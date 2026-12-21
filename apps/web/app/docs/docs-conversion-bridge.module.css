@@ -1,0 +1,554 @@
+.strip {
+  margin: 14px 0 18px;
+  padding: 12px 14px 9px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  background: linear-gradient(135deg, #0e2e24, #082119);
+  box-shadow: 3px 3px 0 rgba(4, 19, 14, 0.55);
+  min-width: 0;
+  max-width: 100%;
+  container-type: inline-size;
+}
+
+.ctaRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+
+.connectBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  min-width: 0;
+  width: 100%;
+  min-height: 54px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--control-line);
+  background: #09271ff2;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 3px 0 rgba(4, 15, 11, 0.55);
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.connectBtn:hover:not(:disabled) {
+  background: var(--raised);
+  border-color: var(--control-line-hover);
+}
+
+.connectBtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.connectBtn[data-copied],
+.connectBtn[data-copied]:hover:not(:disabled) {
+  background: #19392c;
+  border-color: var(--panel-stat);
+}
+
+.agentIcons {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: none;
+  color: var(--muted);
+}
+
+/* Keep the idle label in document flow so inline confirmation causes zero shift. */
+.connectLabel {
+  position: relative;
+  min-width: 132px;
+}
+
+.idleLabel {
+  display: block;
+}
+
+.idleLabel strong {
+  display: block;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.idleLabel small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #d0e1d7;
+}
+
+.connectBtn[data-copied] .idleLabel {
+  visibility: hidden;
+}
+
+.copyResult {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  pointer-events: none;
+  text-align: left;
+}
+
+.copyResult strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--panel-stat);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.copyResult small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.primaryWrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.primaryBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+  min-height: 54px;
+  padding: 7px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: none;
+  box-shadow: 0 3px 0 rgba(4, 15, 11, 0.55);
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.primaryBtn:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--on-accent);
+}
+
+.primaryBtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.primaryText {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 0;
+}
+
+.primaryText strong {
+  font-weight: 700;
+}
+
+.primaryText small {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.primaryArrow {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.primaryWrapOffer .primaryBtn {
+  padding-bottom: 24px;
+}
+
+.offerNote {
+  position: absolute;
+  bottom: 4px;
+  left: 0;
+  right: 0;
+  margin: auto;
+  width: fit-content;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--on-accent);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.offerNote button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.offerNote button:hover {
+  text-decoration: underline;
+}
+
+.offerNote button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+.offerDetails {
+  width: min(360px, calc(100vw - 32px));
+  margin: auto;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--control-line);
+  background: var(--surface);
+  color: var(--muted);
+  font: 450 14px/1.5 var(--sans);
+  text-align: left;
+  box-shadow: 0 8px 28px rgba(4, 19, 14, 0.55);
+  pointer-events: auto;
+}
+
+.offerDetails strong {
+  display: block;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+
+.offerDetails::backdrop {
+  background: rgba(3, 17, 13, 0.55);
+}
+
+.utilityRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.utilityLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  font-family: var(--sans);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--muted);
+  text-decoration: underline;
+  text-decoration-color: rgba(246, 243, 236, 0.28);
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1.5px;
+  transition:
+    color 0.14s ease,
+    text-decoration-color 0.14s ease;
+}
+
+.utilityLink:hover {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}
+
+.utilityLink:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.utilityAccent {
+  color: var(--panel-stat);
+  font-weight: 600;
+  text-decoration-color: color-mix(in srgb, var(--panel-stat) 55%, transparent);
+}
+
+.utilityAccent:hover {
+  color: var(--panel-stat);
+  text-decoration-color: var(--panel-stat);
+}
+
+/* Compact stacked icon layout inside narrow docs column / phone viewport */
+@container (max-width: 680px) {
+  .ctaRow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .connectBtn {
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 8px;
+    text-align: center;
+    font-size: 14px;
+  }
+
+  .connectBtn[data-copied] .agentIcons {
+    visibility: hidden;
+  }
+
+  .connectLabel {
+    position: static;
+    min-width: 0;
+  }
+
+  .copyResult {
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+  }
+
+  .copyResult strong {
+    justify-content: center;
+    font-size: 13.5px;
+  }
+
+  .copyPrefix {
+    display: none;
+  }
+
+  .copyResult strong > span::first-letter {
+    text-transform: uppercase;
+  }
+
+  .primaryBtn {
+    padding: 8px 10px;
+    font-size: 14px;
+    gap: 6px;
+  }
+
+  .primaryArrow {
+    display: none;
+  }
+
+  .agentIcons img {
+    width: 15px;
+    height: 15px;
+  }
+}
+
+@container (max-width: 420px) {
+  .strip {
+    padding: 10px 10px 8px;
+  }
+
+  .ctaRow {
+    gap: 6px;
+  }
+
+  .connectBtn,
+  .primaryBtn {
+    min-height: 52px;
+    font-size: 13px;
+    padding: 7px 6px;
+  }
+
+  .idleLabel small,
+  .primaryText small,
+  .copyResult small {
+    font-size: 12px;
+  }
+
+  .agentIcons {
+    gap: 3px;
+  }
+
+  .agentIcons img {
+    width: 14px;
+    height: 14px;
+  }
+
+  .utilityRow {
+    gap: 2px 11px;
+  }
+
+  .utilityLink {
+    font-size: 12.5px;
+    min-height: 28px;
+  }
+}
+
+/* Scroll-triggered floating conversion bar (signed out only, matches Core #130/#133) */
+.floatingBar {
+  position: fixed;
+  z-index: 18;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  inset-inline: 0;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  margin-inline: auto;
+  display: flex;
+  align-items: stretch;
+  padding: 6px;
+  gap: 8px;
+  background: #0b281f;
+  border: 1px solid #567863;
+  border-radius: 15px;
+  box-shadow:
+    0 8px 30px rgba(0, 0, 0, 0.45),
+    0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+.connectCompact {
+  min-height: 46px;
+  width: auto;
+  padding: 5px 15px;
+  border-radius: 10px;
+  font-size: 14px;
+  box-shadow: none;
+}
+
+.connectCompact .idleLabel small {
+  display: none;
+}
+
+.primaryWrapCompact {
+  width: auto;
+}
+
+.primaryCompact {
+  min-height: 46px;
+  width: auto;
+  padding: 5px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  box-shadow: none;
+}
+
+.primaryCompact .primaryText small {
+  margin-top: 1px;
+  font-size: 12px;
+}
+
+:global(html):has([data-docs-floating-bar='true']) {
+  scroll-padding-bottom: calc(90px + env(safe-area-inset-bottom));
+}
+
+:global(body):has([data-docs-floating-bar='true']) :global(.site-footer) {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+
+:global(body):has(
+    main :is(input:focus, textarea:focus, select:focus, [role='combobox'][aria-expanded='true']),
+    dialog[open],
+    [data-testid='docs-search-modal']
+  )
+  .floatingBar {
+  display: none;
+}
+
+@media (max-width: 740px) {
+  .floatingBar {
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    width: min(440px, calc(100% - 16px));
+    display: grid;
+    grid-template-columns: 44fr 56fr;
+    gap: 6px;
+    padding: 5px;
+    border-radius: 13px;
+  }
+
+  .connectCompact {
+    width: 100%;
+    flex-direction: column-reverse;
+    gap: 3px;
+    padding: 5px 6px;
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .connectCompact[data-copied] .agentIcons {
+    visibility: hidden;
+  }
+
+  .connectCompact .connectLabel {
+    position: static;
+    min-width: 0;
+  }
+
+  .connectCompact .copyResult {
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+  }
+
+  .connectCompact .copyResult strong {
+    justify-content: center;
+    font-size: 13px;
+  }
+
+  .connectCompact .copyPrefix {
+    display: none;
+  }
+
+  .connectCompact .copyResult strong > span::first-letter {
+    text-transform: uppercase;
+  }
+
+  .connectCompact .agentIcons img {
+    width: 14px;
+    height: 14px;
+  }
+
+  .primaryWrapCompact,
+  .primaryCompact {
+    width: 100%;
+  }
+
+  .primaryCompact {
+    padding: 5px 8px;
+    font-size: 13px;
+    gap: 4px;
+  }
+
+  .primaryCompact .primaryArrow {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connectBtn,
+  .primaryBtn,
+  .utilityLink {
+    transition: none;
+  }
+}

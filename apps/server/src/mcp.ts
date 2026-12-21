@@ -12,6 +12,7 @@ import {
   canonicalModelId,
   generationWebhookEvents,
   hasMcpClientRequestHeaders,
+  inferModalityFromOperation,
   isBrowserHtmlNavigation,
   legacySseGonePayload,
   mcpAcceptsEventStream,
@@ -19,6 +20,8 @@ import {
   normalizeMcpAcceptHeader,
   skillBySlug,
   skillCatalog,
+  typicalDurationForModality,
+  type ActiveJobPollGuidance,
   type GenerateInput,
   type GenerationIssue,
   type GenerationProfile,
@@ -58,6 +61,7 @@ import {
 import type { EngineLike } from './app.js';
 import {
   INLINE_UPLOAD_MAX_BYTES,
+  MAX_JOB_STATUS_WAIT_MS,
   parseMediaCapabilityUrl,
   resolveMediaCapabilityOrigin,
   resolveMediaCapabilitySecret,
@@ -78,6 +82,7 @@ import {
   enabledExtensionOperations,
   mergeExtensionBalanceExtras,
   mergeExtensionInsufficientBalanceExtras,
+  mergeExtensionUploadExtras,
   type ServerExtension,
 } from './extensions.js';
 import { generationSchema } from './validation.js';
@@ -367,7 +372,7 @@ const previewToolMeta = {
 };
 
 const fullInstructions =
-  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model (accepts id or modelId; compact by default, pass detail="full" for complete raw JSON Schemas), verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; use recommendedMaxCostMicros (the required hold can exceed estimatedCostMicros) and confirm the route and spend cap before submitting. If balance reports availableMicros === 0 (or generate returns 402 insufficient_balance) and the user is not using BYOK, help the user fund their workspace via the advertised top-up tool or billingUrl (or configure BYOK keys at /app/providers) before retrying. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models; for slower 1–4 min video models omit waitMs or keep it short). If a generation fails before provider acceptance due to rate limits or upstream quota limits and returns structuredError.alternativeRoute, you may propose switching to that alternative routeId (confirming any updated maxCostMicros) with a fresh idempotencyKey. Each generate call renders one inline preview card (auto-updating in place while running in MCP Apps hosts with serverTools; otherwise check progress with job_get). For input media use upload_asset (source="url" for public HTTPS import, source="job_output" to reuse a prior output, source="presign_prepare"+"presign_complete" for local files up to 100 MiB, or source="base64" <= 64 KiB last resort) or upload_attachment for hosted chat file attachments. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, or recover a generation without spawning extra preview cards, call job_get with id (plus optional waitMs up to 25000 and afterRevision to long-poll with live progress until delivered; for multi-minute video models avoid tight-looping job_get back-to-back and space checks between polls) or with idempotencyKey to recover a lost submission response without resubmitting. When the user asks to view, play, or refresh the inline preview card for an existing job ID, call job_preview once with id. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get (or job_preview for the card) with the same ID. Never submit a second generation to resume or recover an existing job.';
+  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model (accepts id or modelId; compact by default, pass detail="full" for complete raw JSON Schemas), verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; use recommendedMaxCostMicros (the required hold can exceed estimatedCostMicros) and confirm the route and spend cap before submitting. If balance reports availableMicros === 0 (or generate returns 402 insufficient_balance) and the user is not using BYOK: when a top-up tool (such as topUpTool) is advertised, ALWAYS call that top-up tool directly to generate a direct checkout/handoff link instead of sending the user to a raw /billing page (which hits a sign-in wall inside embedded desktop/mobile browsers); only fall back to billingUrl when no top-up tool is advertised (or configure BYOK keys at /app/providers) before retrying. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models; for slower 1–4 min video models omit waitMs or keep it short). If a generation fails before provider acceptance due to rate limits or upstream quota limits and returns structuredError.alternativeRoute, you may propose switching to that alternative routeId (confirming any updated maxCostMicros) with a fresh idempotencyKey. Each generate call renders one inline preview card (auto-updating in place while running in MCP Apps hosts with serverTools; otherwise check progress with job_get). For input media prefer upload_asset with source="url" (public HTTPS import) or source="job_output" (reuse a prior output), upload_attachment (ChatGPT chat attachments), or any advertised browser upload link tool for hosted chat clients without outbound HTTP PUT access (such as Claude Desktop/Mobile); use source="presign_prepare"+"presign_complete" ONLY in local/shell agents with outbound HTTP PUT access (Cursor, Claude Code, CLI), and keep source="base64" <= 64 KiB as a last resort. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, or recover a generation without spawning extra preview cards, call job_get with id (plus optional waitMs up to 40000 and afterRevision to long-poll with live progress until delivered; follow recommendedWaitMs and typicalDurationSeconds, avoid tight-looping back-to-back, and do NOT call job_cancel while a job is within its typical duration or when cancellable is false) or with idempotencyKey to recover a lost submission response without resubmitting. When the user asks to view, play, or refresh the inline preview card for an existing job ID, call job_preview once with id. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get (or job_preview for the card) with the same ID. Never submit a second generation to resume or recover an existing job.';
 
 function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): string {
   const cleanOrigin = publicUrl?.replace(/\/$/, '');
@@ -498,6 +503,177 @@ function storagePreviewOrigins(env: Readonly<Record<string, string | undefined>>
     return [];
   const host = `s3.${region}.${region.startsWith('cn-') ? 'amazonaws.com.cn' : 'amazonaws.com'}`;
   return [`https://${bucket}.${host}`, `https://${host}`];
+}
+
+const DEFAULT_CANCEL_ADAPTERS = new Set(['fal', 'replicate']);
+const ACTIVE_JOB_STATUSES = new Set(['queued', 'submitting', 'running']);
+
+export type NormalizedInlineBase64Result =
+  | { ok: true; bytes: Buffer }
+  | { ok: false; code: 'upload_too_large' | 'invalid_base64' | 'invalid_upload' };
+
+/**
+ * Normalizes and validates inline MCP base64 uploads:
+ * - Strips an optional leading `data:<mime>;base64,` URI prefix
+ * - Removes whitespace
+ * - Converts URL-safe base64 (`-`/`_`) to standard (`+`/`/`)
+ * - Auto-pads missing `=` when unpadded length % 4 is 2 or 3
+ * - Strictly enforces `maxBytes` (default 64 KiB) and rejects genuinely corrupt base64.
+ */
+export function normalizeInlineBase64Upload(
+  raw: string,
+  maxBytes = INLINE_UPLOAD_MAX_BYTES,
+): NormalizedInlineBase64Result {
+  const maxBase64Chars = Math.ceil(maxBytes / 3) * 4;
+  if (raw.length > maxBase64Chars * 2 + 256) {
+    return { ok: false, code: 'upload_too_large' };
+  }
+  const trimmed = raw.trim();
+  let payload = trimmed;
+  if (trimmed.slice(0, 5).toLowerCase() === 'data:') {
+    const commaIdx = trimmed.indexOf(',');
+    if (
+      commaIdx > 0 &&
+      commaIdx <= 256 &&
+      /^data:[^,]{0,200};base64$/i.test(trimmed.slice(0, commaIdx))
+    ) {
+      payload = trimmed.slice(commaIdx + 1);
+    }
+  }
+  let cleaned = payload.replace(/\s+/g, '');
+  if (!cleaned.length) {
+    return { ok: false, code: 'invalid_base64' };
+  }
+  if (cleaned.length > maxBase64Chars) {
+    return { ok: false, code: 'upload_too_large' };
+  }
+  cleaned = cleaned.replace(/-/g, '+').replace(/_/g, '/');
+  const rem = cleaned.length % 4;
+  if (rem === 1) {
+    return { ok: false, code: 'invalid_base64' };
+  }
+  if ((rem === 2 || rem === 3) && /^[A-Za-z0-9+/]+$/.test(cleaned)) {
+    cleaned += rem === 2 ? '==' : '=';
+  }
+  if (cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
+    return { ok: false, code: 'invalid_base64' };
+  }
+  const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0;
+  const decodedLength = (cleaned.length / 4) * 3 - padding;
+  if (decodedLength < 1) {
+    return { ok: false, code: 'invalid_upload' };
+  }
+  if (decodedLength > maxBytes) {
+    return { ok: false, code: 'upload_too_large' };
+  }
+  const bytes = Buffer.from(cleaned, 'base64');
+  if (bytes.byteLength !== decodedLength || bytes.byteLength > maxBytes) {
+    return { ok: false, code: 'invalid_base64' };
+  }
+  return { ok: true, bytes };
+}
+
+function buildActiveJobPollGuidance(
+  jobRecord: Record<string, unknown>,
+  engine?: EngineLike,
+): ActiveJobPollGuidance | null {
+  const status = typeof jobRecord.status === 'string' ? jobRecord.status : undefined;
+  if (!status || !ACTIVE_JOB_STATUSES.has(status)) return null;
+  const nestedJob =
+    jobRecord.job && typeof jobRecord.job === 'object' && !Array.isArray(jobRecord.job)
+      ? (jobRecord.job as Record<string, unknown>)
+      : undefined;
+  const routeId =
+    typeof jobRecord.routeId === 'string'
+      ? jobRecord.routeId
+      : typeof nestedJob?.routeId === 'string'
+        ? nestedJob.routeId
+        : undefined;
+  const rawInput =
+    jobRecord.input && typeof jobRecord.input === 'object' && !Array.isArray(jobRecord.input)
+      ? (jobRecord.input as Record<string, unknown>)
+      : undefined;
+  const operation = typeof rawInput?.operation === 'string' ? rawInput.operation : undefined;
+  const resolvedRoute = routeId ? resolveRoute(routeId)?.route : undefined;
+  const modelId =
+    typeof rawInput?.modelId === 'string'
+      ? rawInput.modelId
+      : typeof jobRecord.modelId === 'string'
+        ? jobRecord.modelId
+        : resolvedRoute?.modelId;
+  const catalogModel = modelId
+    ? catalog.models.find((item) => item.id === canonicalModelId(modelId))
+    : undefined;
+  const modality = catalogModel?.modality ?? inferModalityFromOperation(operation);
+  const { typicalDurationSeconds, recommendedWaitMs } = typicalDurationForModality(modality);
+  const createdAtRaw =
+    typeof jobRecord.createdAt === 'string'
+      ? jobRecord.createdAt
+      : typeof nestedJob?.createdAt === 'string'
+        ? nestedJob.createdAt
+        : undefined;
+  const createdAtMs = createdAtRaw ? Date.parse(createdAtRaw) : NaN;
+  const elapsedSeconds = Number.isFinite(createdAtMs)
+    ? Math.max(0, Math.floor((Date.now() - createdAtMs) / 1000))
+    : 0;
+  const cancellationState =
+    typeof jobRecord.cancellationState === 'string'
+      ? jobRecord.cancellationState
+      : typeof nestedJob?.cancellationState === 'string'
+        ? nestedJob.cancellationState
+        : 'none';
+  const supportsAdapterCancel = routeId
+    ? engine?.supportsRouteCancellation
+      ? engine.supportsRouteCancellation(routeId)
+      : Boolean(resolvedRoute?.adapter && DEFAULT_CANCEL_ADAPTERS.has(resolvedRoute.adapter))
+    : false;
+  const cancellable =
+    status === 'queued' ||
+    (status === 'running' &&
+      cancellationState !== 'unsupported' &&
+      cancellationState !== 'rejected' &&
+      supportsAdapterCancel);
+  const revision =
+    typeof jobRecord.revision === 'string' && /^[a-f0-9]{64}$/.test(jobRecord.revision)
+      ? jobRecord.revision
+      : typeof nestedJob?.revision === 'string' && /^[a-f0-9]{64}$/.test(nestedJob.revision)
+        ? nestedJob.revision
+        : undefined;
+  const afterRevHint = revision ? ` and afterRevision="${revision}"` : '';
+  const { min, max } = typicalDurationSeconds;
+  const pollGuidance =
+    cancellationState === 'requested'
+      ? `Cancellation was already requested (${elapsedSeconds}s elapsed) and is awaiting provider confirmation. Continue polling job_get with waitMs=${recommendedWaitMs}${afterRevHint} until terminal — reserved funds are only released if cancellation is confirmed non-billable.`
+      : !cancellable
+        ? elapsedSeconds <= max
+          ? `Still ${status} (${elapsedSeconds}s elapsed; ${modality} generations typically take ${min}–${max}s). Do NOT call job_cancel while within typical duration — this ${status} provider task is not cancellable and will keep processing. Poll job_get again with waitMs=${recommendedWaitMs}${afterRevHint}.`
+          : `Still ${status} (${elapsedSeconds}s elapsed; longer than typical ${min}–${max}s). This ${status} provider task is not cancellable — continue polling job_get with waitMs=${recommendedWaitMs}${afterRevHint} until terminal.`
+        : elapsedSeconds <= max
+          ? `Still ${status} (${elapsedSeconds}s elapsed; ${modality} generations typically take ${min}–${max}s). Do NOT call job_cancel while within typical duration. Poll job_get again with waitMs=${recommendedWaitMs}${afterRevHint}.`
+          : `Still ${status} (${elapsedSeconds}s elapsed; longer than typical ${min}–${max}s). Continue polling job_get with waitMs=${recommendedWaitMs}${afterRevHint}, or call job_cancel if you no longer want this job (refunds are only released if cancellation is confirmed non-billable).`;
+  return {
+    elapsedSeconds,
+    typicalDurationSeconds,
+    recommendedWaitMs,
+    cancellable,
+    pollGuidance,
+  };
+}
+
+function withActiveJobPollGuidance(response: CallToolResult, engine?: EngineLike): CallToolResult {
+  if (response.isError || !response.structuredContent) return response;
+  const record = response.structuredContent as Record<string, unknown>;
+  const guidance = buildActiveJobPollGuidance(record, engine);
+  if (!guidance) return response;
+  const merged = {
+    ...record,
+    ...guidance,
+  };
+  return {
+    ...response,
+    structuredContent: merged,
+    content: [{ type: 'text' as const, text: JSON.stringify(merged) }],
+  };
 }
 
 type PreviewJobLike = Partial<
@@ -1075,6 +1251,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   ? rawInput.id
                   : null;
           const modelId = resolveTelemetryModelId(rawModel);
+          const isUiPoll = name === 'job_get' && rawInput?.uiPoll === true;
           const emitToolEvent = async (isError: boolean, errorCode: string | null) => {
             if (!hasTelemetrySink) return;
             try {
@@ -1089,6 +1266,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     model_id: modelId,
                     is_error: isError,
                     error_code: errorCode,
+                    ...(name === 'job_get' ? { caller_source: isUiPoll ? 'widget' : 'agent' } : {}),
                   },
                 });
               } else if (mode === 'readonly') {
@@ -1346,7 +1524,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   `${imageUrl ? `Reference image URL: ${imageUrl} (import privately via upload_asset with source="url" first, or ask me to upload via Playground if private).\n` : 'Ask for a public HTTPS image URL (upload_asset source="url"), prior job output (upload_asset source="job_output"), chat attachment (upload_attachment), or local upload before submitting.\n'}` +
                   `1. ${modelId ? `Inspect "${modelId}" via get_model(id="${modelId}", operation="image-to-video").` : 'Use find_models(modality="video", operation="image-to-video", inputRole="firstFrame") and inspect with get_model.'}\n` +
                   `2. Call estimate_cost and confirm the estimated cost and route with me.\n` +
-                  `3. Submit once via generate with a saved idempotencyKey (the inline preview card auto-updates in place in MCP Apps hosts with serverTools; video models typically take 1–4 minutes), then follow progress via headless job_get(id=..., afterRevision=..., waitMs=25000) without tight-looping until delivered.`,
+                  `3. Submit once via generate with a saved idempotencyKey (the inline preview card auto-updates in place in MCP Apps hosts with serverTools; video models typically take 1–4 minutes), then follow progress via headless job_get(id=..., afterRevision=..., waitMs=40000) without tight-looping or cancelling prematurely until delivered.`,
               },
             },
           ],
@@ -2238,7 +2416,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Check Workspace Balance'),
             description:
-              'Read the authenticated workspace available and reserved USD balance, workspace ID, and billing link/minimum top-up when hosted top-ups are enabled. Read-only.',
+              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. When availableMicros === 0 and a topUpTool is returned, call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Read-only.',
             inputSchema: {},
           },
           async () => {
@@ -2279,6 +2457,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               availableMicros,
               reservedMicros,
             });
+            const { textSummary: extTextSummary, ...restBalanceExtras } = balanceExtras;
             const directPaymentExtras =
               context.paymentsAvailable && Object.keys(balanceExtras).length === 0
                 ? {
@@ -2310,13 +2489,38 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                         : `Available balance is $0.00. Ask your gateway operator for workspace credit or connect BYOK provider keys at ${providersUrl} before generating.`,
                   }
                 : {};
-            return result({
+            const payload: Record<string, unknown> = {
               ...response.structuredContent,
               ...(workspaceId ? { workspaceId } : {}),
               ...zeroBalanceDefaults,
               ...directPaymentExtras,
-              ...balanceExtras,
-            });
+              ...restBalanceExtras,
+            };
+            const leadSummary =
+              typeof extTextSummary === 'string' && extTextSummary.trim().length > 0
+                ? extTextSummary.trim()
+                : payload.fundingRequired === true
+                  ? (() => {
+                      const availLabel = formatMcpMicros(availableMicros ?? 0);
+                      const reservedLabel =
+                        reservedMicros && reservedMicros > 0
+                          ? ` (${formatMcpMicros(reservedMicros)} reserved)`
+                          : '';
+                      const action =
+                        typeof payload.nextAction === 'string' &&
+                        payload.nextAction.trim().length > 0
+                          ? ` ${payload.nextAction.trim()}`
+                          : typeof payload.topUpTool === 'string' &&
+                              payload.topUpTool.trim().length > 0
+                            ? ` Call ${payload.topUpTool.trim()} directly instead of sending the user to /billing.`
+                            : '';
+                      return `Workspace balance: ${availLabel} available${reservedLabel}.${action}`;
+                    })()
+                  : null;
+            if (leadSummary) {
+              return compactResult(payload, `${leadSummary}\n\n${JSON.stringify(payload)}`);
+            }
+            return result(payload);
           },
         );
 
@@ -2325,7 +2529,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Get or Wait for Generation Job'),
             description:
-              'Headless status check, long-poll, and recovery for an existing generation job (does not spawn an inline preview card; use job_preview once when you want to display an existing job inline). Pass id to read immediately (refreshing temporary signed download URLs when delivered), optionally with waitMs (0–25000 ms) and afterRevision to long-poll with live progress updates until delivered or changed. For multi-minute video models (1–4 min), avoid tight-looping job_get back-to-back; space polls or do other work between checks. Pass idempotencyKey instead of id to recover a job whose original generate response was lost without resubmitting. Always include clickable Open/Download output URLs (with expiresAt and job ID) in your reply text alongside any preview card. Read-only.',
+              'Headless status check, long-poll, and recovery for an existing generation job (does not spawn an inline preview card; use job_preview once when you want to display an existing job inline). Pass id to read immediately (refreshing temporary signed download URLs when delivered), optionally with waitMs (0–40000 ms) and afterRevision to long-poll with live progress updates until delivered or changed. Active responses include elapsedSeconds, typicalDurationSeconds, recommendedWaitMs, cancellable, and pollGuidance — use waitMs=40000 for multi-minute video models (120–240s), avoid tight-looping back-to-back, and do NOT call job_cancel while within typical duration or when cancellable is false. Pass idempotencyKey instead of id to recover a job whose original generate response was lost without resubmitting. Always include clickable Open/Download output URLs (with expiresAt and job ID) in your reply text alongside any preview card. Read-only.',
             inputSchema: {
               id: z.string().optional().describe('Existing generation job UUID.'),
               idempotencyKey: z
@@ -2345,14 +2549,27 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 .number()
                 .int()
                 .min(0)
-                .max(25000)
+                .max(MAX_JOB_STATUS_WAIT_MS)
                 .optional()
                 .describe(
-                  'Optional bounded wait window in milliseconds (0–25000) to follow job progress until delivered or changed.',
+                  `Optional bounded wait window in milliseconds (0–${MAX_JOB_STATUS_WAIT_MS}) to follow job progress until delivered or changed.`,
+                ),
+              uiPoll: z
+                .boolean()
+                .optional()
+                .describe(
+                  'Internal flag set by the OpenGen inline preview widget for background status refreshes; agents should omit this.',
                 ),
             },
           },
           async ({ id, idempotencyKey, afterRevision, waitMs }, extra) => {
+            const safeEngine = () => {
+              try {
+                return context.requireEngine();
+              } catch {
+                return undefined;
+              }
+            };
             if (id && idempotencyKey) {
               return invalidArgsError('Provide either id or idempotencyKey, not both.');
             }
@@ -2373,7 +2590,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               );
               const found = lookup.structuredContent as Partial<Job> | undefined;
               if (!lookup.isError && typeof found?.id === 'string') {
-                return jobResult(found.id, lookup, storageOrigins, firstParty, { attachUi: false });
+                return jobResult(
+                  found.id,
+                  withActiveJobPollGuidance(lookup, safeEngine()),
+                  storageOrigins,
+                  firstParty,
+                  { attachUi: false },
+                );
               }
               return lookup;
             }
@@ -2381,7 +2604,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             if (!wantsWait) {
               return jobResult(
                 id!,
-                await invoke('jobs.get', { id: id! }),
+                withActiveJobPollGuidance(await invoke('jobs.get', { id: id! }), safeEngine()),
                 storageOrigins,
                 firstParty,
                 { attachUi: false },
@@ -2433,8 +2656,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     id: parsed.data.id,
                     ...(currentAfterRevision ? { afterRevision: currentAfterRevision } : {}),
                     waitMs: lastResult
-                      ? Math.min(remaining, 25_000)
-                      : Math.min(totalWaitMs, 25_000),
+                      ? Math.min(remaining, MAX_JOB_STATUS_WAIT_MS)
+                      : Math.min(totalWaitMs, MAX_JOB_STATUS_WAIT_MS),
                   },
                   lastResult ? { baseline: lastResult.job } : undefined,
                 );
@@ -2505,23 +2728,29 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     (fullJob.deliveryStatus ?? null) ===
                       (finalSnapshot.job.deliveryStatus ?? null) &&
                     fullJob.updatedAt === finalSnapshot.job.updatedAt;
-                  const enriched = result({
-                    ...fullResponse.structuredContent,
-                    ...(revisionMatches ? { revision: finalSnapshot.job.revision } : {}),
-                    changed: finalSnapshot.changed,
-                    timedOut: finalSnapshot.timedOut,
-                  });
+                  const enriched = withActiveJobPollGuidance(
+                    result({
+                      ...fullResponse.structuredContent,
+                      ...(revisionMatches ? { revision: finalSnapshot.job.revision } : {}),
+                      changed: finalSnapshot.changed,
+                      timedOut: finalSnapshot.timedOut,
+                    }),
+                    safeEngine(),
+                  );
                   return jobResult(id!, enriched, storageOrigins, firstParty, { attachUi: false });
                 }
               }
               return jobResult(
                 id!,
-                result({
-                  ...finalSnapshot.job,
-                  job: finalSnapshot.job,
-                  changed: finalSnapshot.changed,
-                  timedOut: finalSnapshot.timedOut,
-                }),
+                withActiveJobPollGuidance(
+                  result({
+                    ...finalSnapshot.job,
+                    job: finalSnapshot.job,
+                    changed: finalSnapshot.changed,
+                    timedOut: finalSnapshot.timedOut,
+                  }),
+                  safeEngine(),
+                ),
                 storageOrigins,
                 firstParty,
                 { attachUi: false },
@@ -2778,6 +3007,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             _meta: previewToolMeta,
           },
           async ({ idempotencyKey, waitMs, ...payload }, extra) => {
+            const safeEngine = () => {
+              try {
+                return context.requireEngine();
+              } catch {
+                return undefined;
+              }
+            };
             const submitted = await executeOperation('media.generate', payload, idempotencyKey);
             if (submitted.isError) return submitted;
             const created = submitted.structuredContent as Partial<Job> | undefined;
@@ -2788,9 +3024,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               });
             }
             if (!waitMs || waitMs <= 0) {
-              return jobResult(created.id, submitted, storageOrigins, firstParty, {
-                attachUi: true,
-              });
+              return jobResult(
+                created.id,
+                withActiveJobPollGuidance(submitted, safeEngine()),
+                storageOrigins,
+                firstParty,
+                {
+                  attachUi: true,
+                },
+              );
             }
             const progressToken = useSseProgress
               ? validProgressToken(extra.mcpReq._meta?.progressToken)
@@ -2804,9 +3046,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               );
               const ownerWorkspaceId = created.workspaceId ?? initialPrincipal.workspaceId;
               if (initialPrincipal.workspaceId !== ownerWorkspaceId) {
-                return jobResult(created.id, submitted, storageOrigins, firstParty, {
-                  attachUi: true,
-                });
+                return jobResult(
+                  created.id,
+                  withActiveJobPollGuidance(submitted, engine),
+                  storageOrigins,
+                  firstParty,
+                  {
+                    attachUi: true,
+                  },
+                );
               }
               const canUseStatusStore = Boolean(
                 engine.jobStatus && initialPrincipal.scopes.includes('read'),
@@ -2870,9 +3118,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     }
                   : {}),
               });
-              return jobResult(outcome.job.id, result(outcome.job), storageOrigins, firstParty, {
-                attachUi: true,
-              });
+              return jobResult(
+                outcome.job.id,
+                withActiveJobPollGuidance(result(outcome.job), engine),
+                storageOrigins,
+                firstParty,
+                {
+                  attachUi: true,
+                },
+              );
             } catch (error) {
               if ((error as { code?: string }).code === 'status_wait_aborted') throw error;
               const statusCode = (error as { statusCode?: number }).statusCode;
@@ -2880,9 +3134,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 return formatStatusError(error);
               }
               // Never hide a committed generation behind a post-submit wait/backpressure error.
-              return jobResult(created.id, submitted, storageOrigins, firstParty, {
-                attachUi: true,
-              });
+              return jobResult(
+                created.id,
+                withActiveJobPollGuidance(submitted, safeEngine()),
+                storageOrigins,
+                firstParty,
+                {
+                  attachUi: true,
+                },
+              );
             }
           },
         );
@@ -2896,11 +3156,47 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               openWorldHint: true,
             }),
             description:
-              'Request cancellation of an existing generation job. Only confirmed cancellation can release reserved funds; running provider tasks may not be cancellable.',
+              'Request cancellation of an existing generation job. Only queued jobs or running jobs with cancellable=true on supported providers can be cancelled; running provider tasks on non-cancellable providers (such as BytePlus Seedance) return 409 cancellation_unconfirmed while continuing to process normally. Do NOT call job_cancel while an active job is still within typicalDurationSeconds — poll job_get instead. Only confirmed non-billable cancellation can release reserved funds.',
             inputSchema: { id: z.string().describe('Existing generation job UUID.') },
           },
-          async ({ id }) => invoke('jobs.cancel', { id }),
+          async ({ id }) => {
+            const cancelRes = await invoke('jobs.cancel', { id });
+            if (cancelRes.isError && cancelRes.structuredContent) {
+              const errObj = (cancelRes.structuredContent as { error?: Record<string, unknown> })
+                .error;
+              if (errObj?.code === 'cancellation_unconfirmed' && !errObj.nextAction) {
+                return {
+                  ...result({
+                    ...(cancelRes.structuredContent as Record<string, unknown>),
+                    error: {
+                      ...errObj,
+                      cancellable: false,
+                      nextAction:
+                        'This job is still active at the provider and cannot be cancelled. Do NOT treat it as failed or submit a duplicate — continue polling job_get (with waitMs=40000 for video) until terminal.',
+                    },
+                  }),
+                  isError: true,
+                };
+              }
+            }
+            return cancelRes;
+          },
         );
+
+        const staticUploadExtras = mergeExtensionUploadExtras(context.extensions, {
+          mode: 'full',
+          publicUrl: context.publicUrl,
+        });
+        const advertisedUploadLinkTool =
+          typeof staticUploadExtras.uploadLinkTool === 'string' &&
+          staticUploadExtras.uploadLinkTool.trim().length > 0
+            ? staticUploadExtras.uploadLinkTool.trim()
+            : undefined;
+        const advertisedUploadLinkHint =
+          typeof staticUploadExtras.uploadLinkHint === 'string' &&
+          staticUploadExtras.uploadLinkHint.trim().length > 0
+            ? staticUploadExtras.uploadLinkHint.trim()
+            : undefined;
 
         server.registerTool(
           'upload_asset',
@@ -2911,7 +3207,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               openWorldHint: true,
             }),
             description:
-              'Upload, import, or reuse private workspace input media and obtain a reusable assetKey for generation inputs. Choose source: "url" (import a public HTTPS file; requires url, type, idempotencyKey), "job_output" (reuse a prior OpenGen job output; requires sourceJobId, idempotencyKey, optional outputIndex), "presign_prepare" (reserve a presigned PUT URL up to 100 MiB for local agents; requires mediaType, size), "presign_complete" (finalize a presigned PUT; requires key), or "base64" (last-resort inline bytes strictly capped at 64 KiB; requires mediaType, dataBase64, idempotencyKey). For hosted chat attachments, use upload_attachment.',
+              'Upload, import, or reuse private workspace input media and obtain a reusable assetKey for generation inputs. Choose source: "url" (import a public HTTPS file; requires url, type, idempotencyKey), "job_output" (reuse a prior OpenGen job output; requires sourceJobId, idempotencyKey, optional outputIndex), "presign_prepare" (ONLY for local/shell agents with outbound HTTP PUT access such as Cursor, Claude Code, or CLI — NOT hosted Claude Desktop/Mobile chats; reserves a presigned PUT URL up to 100 MiB; requires mediaType, size), "presign_complete" (finalize a presigned PUT after uploading bytes; requires key), or "base64" (last-resort inline bytes strictly capped at 64 KiB; accepts standard or URL-safe base64 with optional data URI prefix; requires mediaType, dataBase64, idempotencyKey). For hosted ChatGPT attachments, use upload_attachment.' +
+              (advertisedUploadLinkTool
+                ? ` ${advertisedUploadLinkHint ?? `For hosted chat clients without outbound HTTP PUT access (such as Claude Desktop/Mobile), call ${advertisedUploadLinkTool} to send the user a browser upload link (up to 100 MiB without signing in again).`}`
+                : ''),
             inputSchema: {
               source: z
                 .enum(['url', 'job_output', 'presign_prepare', 'presign_complete', 'base64'])
@@ -2952,7 +3251,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 .max(100 * 1024 * 1024)
                 .optional()
                 .describe(
-                  'Exact byte length up to 100 MiB (required when source="presign_prepare").',
+                  'Exact byte length up to 100 MiB (required when source="presign_prepare"; local/shell agents with outbound HTTP PUT only).',
                 ),
               key: z
                 .string()
@@ -2967,7 +3266,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 .min(1)
                 .optional()
                 .describe(
-                  'Standard base64-encoded file bytes strictly capped at 64 KiB (required when source="base64").',
+                  'Base64-encoded file bytes strictly capped at 64 KiB (accepts standard or URL-safe base64, with optional data:<mime>;base64, prefix; required when source="base64").',
                 ),
               idempotencyKey: z
                 .string()
@@ -2980,6 +3279,40 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             },
           },
           async (args) => {
+            const resolveUploadErrorExtras = (principal?: Principal) => {
+              const extras = mergeExtensionUploadExtras(context.extensions, {
+                mode: 'full',
+                publicUrl: context.publicUrl,
+                workspaceId: principal?.workspaceId,
+                principal,
+              });
+              const uploadLinkTool =
+                typeof extras.uploadLinkTool === 'string' && extras.uploadLinkTool.trim().length > 0
+                  ? extras.uploadLinkTool.trim()
+                  : undefined;
+              const uploadLinkHint =
+                typeof extras.uploadLinkHint === 'string' && extras.uploadLinkHint.trim().length > 0
+                  ? extras.uploadLinkHint.trim()
+                  : undefined;
+              return { uploadLinkTool, uploadLinkHint };
+            };
+            const uploadTooLargeError = (principal?: Principal): CallToolResult => {
+              const { uploadLinkTool, uploadLinkHint } = resolveUploadErrorExtras(principal);
+              const guidance = uploadLinkTool
+                ? `For hosted chat clients (Claude Desktop/Mobile), call ${uploadLinkTool} to send the user a browser upload link (up to 100 MiB without signing in again), or use upload_asset with source="url" or source="job_output", or upload_attachment (ChatGPT). Only use upload_asset with source="presign_prepare"+"presign_complete" if you have local/shell outbound HTTP PUT access.`
+                : `Use upload_asset with source="url" (public HTTPS) or source="job_output", or upload_attachment (ChatGPT), or use upload_asset with source="presign_prepare"+"presign_complete" only if you have local/shell outbound HTTP PUT access.`;
+              return {
+                ...result({
+                  error: {
+                    code: 'upload_too_large',
+                    message: `Inline base64 upload is limited to ${INLINE_UPLOAD_MAX_BYTES} bytes (64 KiB). ${guidance}`,
+                    ...(uploadLinkTool ? { uploadLinkTool } : {}),
+                    ...(uploadLinkHint ? { hint: uploadLinkHint } : {}),
+                  },
+                }),
+                isError: true,
+              };
+            };
             if (args.source === 'url') {
               if (!args.url || !args.type || !args.idempotencyKey) {
                 return invalidArgsError('source="url" requires url, type, and idempotencyKey.');
@@ -3033,71 +3366,43 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 request.headers.authorization,
                 'generate',
               );
-              const maxBase64Chars = Math.ceil(INLINE_UPLOAD_MAX_BYTES / 3) * 4;
-              if (args.dataBase64.length > maxBase64Chars * 2) {
-                return {
-                  ...result({
-                    error: {
-                      code: 'upload_too_large',
-                      message: `Inline base64 upload is limited to ${INLINE_UPLOAD_MAX_BYTES} bytes (64 KiB). Use upload_asset with source="url", upload_attachment, or source="presign_prepare"+"presign_complete" for larger files.`,
-                    },
-                  }),
-                  isError: true,
-                };
-              }
-              const cleaned = args.dataBase64.replace(/\s+/g, '');
-              if (cleaned.length > maxBase64Chars) {
-                return {
-                  ...result({
-                    error: {
-                      code: 'upload_too_large',
-                      message: `Inline base64 upload is limited to ${INLINE_UPLOAD_MAX_BYTES} bytes (64 KiB). Use upload_asset with source="url", upload_attachment, or source="presign_prepare"+"presign_complete" for larger files.`,
-                    },
-                  }),
-                  isError: true,
-                };
-              }
-              if (
-                !cleaned.length ||
-                cleaned.length % 4 !== 0 ||
-                !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)
-              ) {
+              const normalized = normalizeInlineBase64Upload(
+                args.dataBase64,
+                INLINE_UPLOAD_MAX_BYTES,
+              );
+              if (!normalized.ok) {
+                if (normalized.code === 'upload_too_large') {
+                  return uploadTooLargeError(principal);
+                }
+                if (normalized.code === 'invalid_upload') {
+                  return {
+                    ...result({
+                      error: {
+                        code: 'invalid_upload',
+                        message: 'Inline upload must contain at least 1 byte.',
+                      },
+                    }),
+                    isError: true,
+                  };
+                }
+                const { uploadLinkTool, uploadLinkHint } = resolveUploadErrorExtras(principal);
                 return {
                   ...result({
                     error: {
                       code: 'invalid_base64',
                       message:
-                        'dataBase64 must contain valid standard base64 characters without a data URI prefix.',
+                        'dataBase64 must contain valid base64 (standard or URL-safe, with optional data:<mime>;base64, prefix).' +
+                        (uploadLinkTool
+                          ? ` For larger or local files in hosted chat clients, call ${uploadLinkTool} instead of encoding base64.`
+                          : ''),
+                      ...(uploadLinkTool ? { uploadLinkTool } : {}),
+                      ...(uploadLinkHint ? { hint: uploadLinkHint } : {}),
                     },
                   }),
                   isError: true,
                 };
               }
-              const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0;
-              const decodedLength = (cleaned.length / 4) * 3 - padding;
-              if (decodedLength < 1) {
-                return {
-                  ...result({
-                    error: {
-                      code: 'invalid_upload',
-                      message: 'Inline upload must contain at least 1 byte.',
-                    },
-                  }),
-                  isError: true,
-                };
-              }
-              if (decodedLength > INLINE_UPLOAD_MAX_BYTES) {
-                return {
-                  ...result({
-                    error: {
-                      code: 'upload_too_large',
-                      message: `Inline base64 upload is limited to ${INLINE_UPLOAD_MAX_BYTES} bytes (64 KiB). Use upload_asset with source="url", upload_attachment, or source="presign_prepare"+"presign_complete" for larger files.`,
-                    },
-                  }),
-                  isError: true,
-                };
-              }
-              const bytes = Buffer.from(cleaned, 'base64');
+              const bytes = normalized.bytes;
               const assets = context.requireEngine().ownedAssets;
               if (!assets) {
                 return {

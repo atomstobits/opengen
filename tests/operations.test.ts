@@ -394,7 +394,9 @@ describe('MCP typed tools reuse native handlers', () => {
       // MCP balance adds workspaceId and $0 funding guidance without advertising Checkout top-ups when unconfigured.
       const balanceResult = await client.callTool({ name: 'balance', arguments: {} });
       expect(balanceResult.isError).not.toBe(true);
-      const balancePayload = data(balanceResult);
+      const balanceText = (balanceResult.content as { text: string }[])[0]!.text;
+      expect(balanceText).toMatch(/^Workspace balance: \$0\.00 available\./);
+      const balancePayload = balanceResult.structuredContent as Record<string, unknown>;
       expect(balancePayload).toMatchObject({
         availableMicros: 0,
         reservedMicros: 0,

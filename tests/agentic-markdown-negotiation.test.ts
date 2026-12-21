@@ -237,6 +237,13 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
     expect(headerMap.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
     expect(headerMap.get('Permissions-Policy')).toContain('camera=()');
 
+    const uploadRule = configuredHeaders.find((rule) => rule.source === '/app/upload');
+    expect(uploadRule).toBeDefined();
+    const uploadHeaderMap = new Map(uploadRule!.headers.map((h) => [h.key, h.value]));
+    expect(uploadHeaderMap.get('Cache-Control')).toBe('no-store');
+    expect(uploadHeaderMap.get('X-Robots-Tag')).toBe('noindex, nofollow');
+    expect(uploadHeaderMap.get('Referrer-Policy')).toBe('no-referrer');
+
     // Development builds require 'unsafe-eval' for Next.js webpack dev bundles, while production omits it.
     const previousNodeEnv = process.env.NODE_ENV;
     try {
@@ -836,6 +843,9 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
     const disabledEditionRoutes = new Set<string>([
       ...(!webEdition.features.billing ? ['/billing', '/app/billing'] : []),
       ...(!webEdition.features.teams ? ['/app/members'] : []),
+      ...(!(webEdition.features.uploadHandoff || webEdition.features.billing)
+        ? ['/app/upload']
+        : []),
       ...(!webEdition.features.pricingPage ? ['/pricing'] : []),
       ...(!webEdition.features.feedback ? ['/feedback'] : []),
       ...(!webEdition.features.hostedLegal
@@ -868,6 +878,7 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
       '/app/keys',
       ...(webEdition.features.teams ? ['/app/members'] : []),
       '/app/providers',
+      ...(webEdition.features.uploadHandoff || webEdition.features.billing ? ['/app/upload'] : []),
       '/app/workspaces',
       '/openai',
       '/openai/gpt-image-2',

@@ -31,7 +31,7 @@ export function PageOutline({
         const target = document.getElementById(id);
         if (!target || !target.getClientRects().length) continue;
         const top = target.getBoundingClientRect().top;
-        if (top <= threshold || (!active && top < window.innerHeight / 2)) active = id;
+        if (top <= threshold || (!active && top < window.innerHeight * 0.74)) active = id;
       }
       setCurrent(active);
     }

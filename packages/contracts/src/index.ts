@@ -15,7 +15,11 @@ export type {
   OwnedAssetListQuery,
   OwnedAssetListPage,
   JobOutputsPurgeResult,
+  JobTypicalDurationSeconds,
+  ActiveJobPollGuidance,
+  CancellationUnconfirmedDetails,
 } from './core-types';
+export { inferModalityFromOperation, typicalDurationForModality } from './core-types';
 import type { GenerationRequest } from './generation-types';
 export { canonicalModelId } from './model-identity';
 export const keyScopes = [

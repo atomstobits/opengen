@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Job } from '@media-router/contracts';
 import {
+  MAX_JOB_STATUS_WAIT_MS,
   projectJobStatus,
   type ExecutionStatusView,
   type JobStatusStore,
@@ -246,7 +247,7 @@ export const jobStatusQuerySchema = z
       .string()
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
-    waitMs: z.coerce.number().int().min(0).max(25000).optional(),
+    waitMs: z.coerce.number().int().min(0).max(MAX_JOB_STATUS_WAIT_MS).optional(),
   })
   .strict();
 type Auth = (

@@ -12,7 +12,7 @@ agentPrompt: |
   1. Always inspect the model schema (GET {{ORIGIN}}/v1/models/{provider}/{model}) and run POST {{ORIGIN}}/v1/pricing/estimate before confirming maxCostMicros with the user.
   2. Persist a unique Idempotency-Key (1–200 chars) and the exact canonical JSON body before calling POST {{ORIGIN}}/v1/generations (optional Prefer: wait=20 for fast images) or MCP generate(waitMs=20000).
   3. On timeout or network drop, NEVER mint a new Idempotency-Key — call read-only GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or MCP job_get({ idempotencyKey }).
-  4. Follow progress via GET {{ORIGIN}}/v1/generations/{id}/events (SSE), GET {{ORIGIN}}/v1/generations/{id}/status?afterRevision=...&waitMs=25000, or webhooks, then fetch fresh signed output links via GET {{ORIGIN}}/v1/generations/{id} (or job_get).
+  4. Follow progress via GET {{ORIGIN}}/v1/generations/{id}/events (SSE), GET {{ORIGIN}}/v1/generations/{id}/status?afterRevision=...&waitMs=40000, or webhooks, then fetch fresh signed output links via GET {{ORIGIN}}/v1/generations/{id} (or job_get).
 keywords: [generations, prefer wait, sse, long polling, idempotency, lookup, cancel, purge]
 schemaType: TechArticle
 reviewedAt: 2026-12-15
@@ -29,7 +29,7 @@ Every endpoint under the `generations` OpenAPI tag is strictly workspace-private
 | `GET /v1/generations`                 | `jobs.list`         | `read`     | List workspace generation jobs newest-first. Returns `X-Next-Cursor` header for pagination; filters: `modelId`, `providerId`, `deploymentId`, `endpointRegion`, `operation`, `keyId`, `status`, `project`, `since`, `until`, `limit` (`1–100`), `cursor` |
 | `GET /v1/generations/lookup`          | `jobs.lookup`       | `read`     | Read-only recovery of a job by `?idempotencyKey=<key>` when the original submit response was lost. Never creates a job                                                                                                                                   |
 | `GET /v1/generations/{id}`            | `jobs.get`          | `read`     | Read full job details, billing state, `structuredError`, and fresh short-lived signed `/media` output URLs while retained                                                                                                                                |
-| `GET /v1/generations/{id}/status`     | `jobs.status`       | `read`     | Compact status long-poll (`?afterRevision=<64-hex>&waitMs=<0..25000>`). Returns `{ job, changed, timedOut }` with 64-hex `revision`, `progress`, and `timings`                                                                                           |
+| `GET /v1/generations/{id}/status`     | `jobs.status`       | `read`     | Compact status long-poll (`?afterRevision=<64-hex>&waitMs=<0..40000>`). Returns `{ job, changed, timedOut }` with 64-hex `revision`, `progress`, and `timings`                                                                                           |
 | `GET /v1/generations/{id}/events`     | `jobs.events`       | `read`     | Bounded 50-second `text/event-stream` SSE stream (`?afterRevision=` or `Last-Event-ID` header) with 10s heartbeats and clean reconnect cursor                                                                                                            |
 | `POST /v1/generations/{id}/cancel`    | `jobs.cancel`       | `generate` | Immediately cancels a `queued` job (`200 OK`, releases hold) or requests upstream cancellation on a `running` job (`202 Accepted`, `cancellationState: "requested"`)                                                                                     |
 | `DELETE /v1/generations/{id}/outputs` | `jobs.purgeOutputs` | `generate` | Permanently deletes retained private output bytes on a terminal settled job while preserving job metadata and ledger history                                                                                                                             |
@@ -100,7 +100,7 @@ OpenGen tracks execution status, private output delivery, and cancellation indep
 - `rejected` or `unsupported`: the upstream provider rejected or does not support mid-flight cancellation; the job may finish and settle normally.
 
 > [!WARNING]
-> Cancellation does **not** establish refundability on a running provider task. Only confirmed non-billable cancellation releases reserved managed credit.
+> Cancellation does **not** establish refundability on a running provider task. Only confirmed non-billable cancellation releases reserved managed credit. On providers that cannot cancel running tasks once started, `POST /v1/generations/{id}/cancel` returns `409 cancellation_unconfirmed` with `jobStatus`, `elapsedSeconds`, `typicalDurationSeconds`, `recommendedWaitMs`, `cancellable: false`, and `nextAction` — do not treat the job as failed; continue polling until terminal.
 
 ## Synchronous `Prefer: wait`, SSE streaming, and compact polling
 
@@ -108,7 +108,7 @@ Choose the waiting strategy that fits your latency profile:
 
 - **Fast images (`Prefer: wait=20`)**: Send RFC 7240 `Prefer: wait=20` (clamped `0–25`s) on `POST /v1/generations`. If the job reaches a terminal state with non-pending delivery inside the window, OpenGen returns `200 OK` with `Preference-Applied: wait=20` and populated `outputs[]`. Otherwise it returns `202 Accepted` cleanly so you continue asynchronously.
 - **Server-Sent Events (`GET /v1/generations/{id}/events`)**: Streams `event: status` frames carrying `id: <64-hex-revision>`, `: heartbeat` comments every `10` seconds, `event: done` once terminal with non-pending delivery, and `event: reconnect` with `retry: 1000` at the bounded `50`-second connection ceiling so `EventSource` or custom clients reconnect seamlessly using `Last-Event-ID`. Re-authorizes credentials on every poll tick.
-- **Compact status long-poll (`GET /v1/generations/{id}/status`)**: Pass `afterRevision=<previous-revision>&waitMs=25000` to receive `{ job, changed, timedOut }` without resending full input payloads or re-signing media links until the job finishes.
+- **Compact status long-poll (`GET /v1/generations/{id}/status`)**: Pass `afterRevision=<previous-revision>&waitMs=40000` (up to `40000` ms) to receive `{ job, changed, timedOut }` without resending full input payloads or re-signing media links until the job finishes.
 
 ```bash tab="cURL"
 # Stream live job status via SSE (reconnecting with Last-Event-ID if needed)
@@ -134,7 +134,7 @@ const headers = { Authorization: `Bearer ${process.env.OPENGEN_API_KEY}` };
 // Follow status via compact long-poll using revision tokens
 let afterRevision: string | undefined;
 while (true) {
-  const qs = new URLSearchParams({ waitMs: '25000' });
+  const qs = new URLSearchParams({ waitMs: '40000' });
   if (afterRevision) qs.set('afterRevision', afterRevision);
   const { job } = await fetch(`${baseUrl}/v1/generations/${jobId}/status?${qs}`, {
     headers,
@@ -207,7 +207,7 @@ print(completed["outputs"])
   "arguments": {
     "id": "00000000-0000-4000-8000-000000000001",
     "afterRevision": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    "waitMs": 25000
+    "waitMs": 40000
   }
 }
 ```

@@ -206,12 +206,12 @@ describe('bounded same-job status waiting', () => {
   it('returns immediately without a revision or when the projection already changed', async () => {
     const f = fixture();
     const store = new JobStatusStore(f.database);
-    expect(await store.wait(authorize, jobId, { waitMs: 25000 })).toMatchObject({
+    expect(await store.wait(authorize, jobId, { waitMs: 40000 })).toMatchObject({
       changed: true,
       timedOut: false,
     });
     expect(
-      await store.wait(authorize, jobId, { waitMs: 25000, afterRevision: 'a'.repeat(64) }),
+      await store.wait(authorize, jobId, { waitMs: 40000, afterRevision: 'a'.repeat(64) }),
     ).toMatchObject({ changed: true, timedOut: false });
     expect(f.query).toHaveBeenCalledTimes(2);
   });
@@ -381,7 +381,8 @@ describe('bounded same-job status waiting', () => {
       store.wait(authorize, jobId, { waitMs: 100, afterRevision: before.revision }),
     ).rejects.toMatchObject({ code: 'status_backpressure', statusCode: 429 });
     expect(await store.get(authorize, jobId)).toEqual(before);
-    await expect(store.wait(authorize, jobId, { waitMs: 25001 })).rejects.toMatchObject({
+    await expect(store.wait(authorize, jobId, { waitMs: 40001 })).rejects.toMatchObject({
+      code: 'invalid_status_wait',
       statusCode: 400,
     });
     await expect(store.wait(authorize, jobId, { afterRevision: 'invalid' })).rejects.toMatchObject({

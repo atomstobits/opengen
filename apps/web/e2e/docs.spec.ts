@@ -1098,3 +1098,163 @@ test('Instinct uses public discovery in its setup guide, copy buttons and Markdo
   expect(content).toContain('/mcp/readonly');
   expect(content).not.toMatch(/workspace balance|\/mcp(?:\s|$)/);
 });
+
+test('docs above-the-fold conversion bridge copies inline with zero shift, syncs to floating bar, and keeps header clear', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL! });
+  await page.route('**/api/session', (route) =>
+    route.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+  );
+  await page.route('**/api/promotions', (route) =>
+    route.fulfill({
+      json: { data: { authenticated: false, enabled: false, promotions: [], banner: null } },
+    }),
+  );
+
+  for (const vp of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(vp);
+    for (const path of ['/docs', '/docs/mcp', '/docs/quickstart', '/docs/guides/text-to-image']) {
+      await page.goto(path);
+      const strip = page.getByTestId('docs-conversion-strip');
+      await expect(strip).toBeVisible();
+      const box = (await strip.boundingBox())!;
+      expect(box.y + box.height, `${path} strip fits above fold at ${vp.width}px`).toBeLessThan(
+        vp.height,
+      );
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        vp.width,
+      );
+      if (vp.width >= 1280) {
+        const clearance = await page.evaluate(() => {
+          const docsLink = document.querySelector<HTMLElement>('.header-links .nav-docs');
+          const searchBtn = document.querySelector<HTMLElement>(
+            '[data-testid="docs-search-trigger"]',
+          );
+          if (!docsLink || !searchBtn) return null;
+          return searchBtn.getBoundingClientRect().left - docsLink.getBoundingClientRect().right;
+        });
+        expect(clearance, `${path} header Docs/Search gap`).not.toBeNull();
+        expect(clearance!).toBeGreaterThanOrEqual(8);
+      }
+    }
+  }
+
+  // Test nonblocking 1-click inline copy, zero layout shift, floating bar sync, and setup dialog on /docs
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/docs');
+  const strip = page.getByTestId('docs-conversion-strip');
+  const connectBtn = strip.getByTestId('docs-strip-connect-agent');
+  const primaryCta = strip.getByTestId('docs-strip-primary-cta');
+  await expect(primaryCta).toHaveAttribute('rel', 'nofollow');
+  const beforeConnectBox = (await connectBtn.boundingBox())!;
+  const beforePrimaryBox = (await primaryCta.boundingBox())!;
+
+  await connectBtn.click();
+  await expect(connectBtn.getByText('Paste into your agent')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(connectBtn).toBeFocused();
+  expect(await connectBtn.boundingBox()).toEqual(beforeConnectBox);
+  expect(await primaryCta.boundingBox()).toEqual(beforePrimaryBox);
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('/mcp/readonly');
+
+  // Scroll past top strip -> floating bar mounts with synced inline copied confirmation
+  await strip.evaluate((el) =>
+    window.scrollBy({ top: el.getBoundingClientRect().bottom + 40, behavior: 'instant' }),
+  );
+  const floatingBar = page.getByTestId('docs-floating-bar');
+  await expect(floatingBar).toBeVisible();
+  await expect(floatingBar.getByText('Paste into your agent')).toBeVisible();
+  await expect(floatingBar.getByTestId('docs-floating-primary-cta')).toHaveAttribute(
+    'rel',
+    'nofollow',
+  );
+
+  // DocsSearch modal hides the floating bar cleanly
+  await openDocsSearch(page);
+  await expect(floatingBar).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(floatingBar).toBeVisible();
+
+  // Footer stays clear of the floating bar at the bottom of the page
+  await page.evaluate(() =>
+    window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }),
+  );
+  const lastFooterBox = (await page.locator('.site-footer a').last().boundingBox())!;
+  const floatingBox = (await floatingBar.boundingBox())!;
+  expect(lastFooterBox.y + lastFooterBox.height).toBeLessThan(floatingBox.y);
+
+  // Scroll back to top -> floating bar unmounts; MCP setup link opens the client dialog
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await expect(floatingBar).toHaveCount(0);
+  const setupLink = strip.getByRole('link', { name: 'MCP setup', exact: true });
+  await setupLink.click();
+  const dialog = page.getByRole('dialog', { name: 'Connect agent' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(setupLink).toBeFocused();
+
+  // Guide pages carry rel="nofollow" on compatible model+operation /playground links and load Playground HTTP 200
+  for (const [guidePath, expectedModel, expectedOp] of [
+    ['/docs/guides/text-to-image', 'openai/gpt-image-2', 'text-to-image'],
+    ['/docs/guides/text-to-video', 'bytedance/seedance-2.5', 'text-to-video'],
+    ['/docs/guides/text-to-speech', 'elevenlabs/eleven-v4', 'text-to-speech'],
+  ] as const) {
+    await page.goto(guidePath);
+    const guidePlayLink = page
+      .getByTestId('docs-conversion-strip')
+      .getByRole('link', { name: 'Try free in Playground →' });
+    await expect(guidePlayLink).toHaveAttribute(
+      'href',
+      `/playground?model=${encodeURIComponent(expectedModel)}&operation=${expectedOp}`,
+    );
+    await expect(guidePlayLink).toHaveAttribute('rel', 'nofollow');
+    if (expectedOp !== 'text-to-image') {
+      const [navRes] = await Promise.all([
+        page.waitForResponse(
+          (res) =>
+            new URL(res.url()).pathname === '/playground' && res.request().isNavigationRequest(),
+        ),
+        guidePlayLink.click(),
+      ]);
+      expect(navRes.status(), `${guidePath} -> Playground status`).toBe(200);
+      await expect(page).toHaveURL(
+        new RegExp(
+          `/playground\\?model=${encodeURIComponent(expectedModel)}&operation=${expectedOp}$`,
+        ),
+      );
+      await expect(page.getByRole('heading', { level: 1 })).not.toContainText('404');
+    }
+  }
+});
+
+test('docs conversion bridge falls back to selectable prompt dialog when clipboard is blocked', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: () => Promise.reject(new Error('Denied')) },
+    }),
+  );
+  await page.route('**/api/session', (route) =>
+    route.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+  );
+  await page.goto('/docs/mcp');
+  const connectBtn = page.getByTestId('docs-strip-connect-agent');
+  await connectBtn.click();
+  const dialog = page.getByRole('dialog', { name: 'Connect agent' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('status')).toContainText('Copy unavailable');
+  await expect(dialog.getByRole('textbox')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(connectBtn).toBeFocused();
+});

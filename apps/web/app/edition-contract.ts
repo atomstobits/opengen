@@ -87,6 +87,7 @@ export interface WebEditionFeatures {
   readonly teams: boolean;
   readonly feedback: boolean;
   readonly heroVideo: boolean;
+  readonly uploadHandoff?: boolean;
 }
 
 export interface WebProtocolTarget {
@@ -327,6 +328,7 @@ export interface WebEditionPages {
   readonly BillingPage: ComponentType;
   readonly PricingPage: ComponentType;
   readonly FeedbackPage: ComponentType;
+  readonly UploadPage: ComponentType;
   readonly renderLegalPage: (slug: WebLegalSlug) => ReactNode;
   readonly renderRefundsPage: () => never;
 }
@@ -386,6 +388,7 @@ export interface WebEdition {
   readonly membersMetadata: Metadata;
   readonly pricingMetadata: Metadata;
   readonly feedbackMetadata: Metadata;
+  readonly uploadMetadata: Metadata;
   readonly legalPageMetadata: (slug: WebLegalSlug) => Metadata;
   readonly renderLegalMarkdown: (slug: WebLegalSlug) => Response;
   readonly renderLegalPublicationManifest: () => Response;

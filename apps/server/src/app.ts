@@ -135,6 +135,7 @@ export interface EngineLike extends AccountsEngine, Partial<ComparisonEngine> {
     filters?: ActivityFilters,
   ): Promise<{ items: unknown[]; nextCursor: string | null }>;
   cancel(workspaceId: string, id: string): Promise<unknown>;
+  supportsRouteCancellation?(routeId: string): boolean;
   getBalance(workspaceId: string): Promise<unknown>;
   routeMetrics(configuration?: GenerateInput): Promise<RouteMetrics[]>;
   ledger?(workspaceId: string, options?: { after?: string; limit?: number }): Promise<unknown>;
@@ -258,6 +259,7 @@ export async function buildApp(options: AppOptions = {}) {
       name?: string;
       retryAfterSeconds?: number;
       quota?: unknown;
+      details?: Record<string, unknown>;
     };
     if (
       e.statusCode === 429 &&
@@ -329,8 +331,36 @@ export async function buildApp(options: AppOptions = {}) {
         request.log.error(logEntry, 'Server request failed.');
       }
     }
+    const safeCancelDetails =
+      responseStatus < 500 &&
+      e.code === 'cancellation_unconfirmed' &&
+      e.details &&
+      typeof e.details === 'object' &&
+      !Array.isArray(e.details)
+        ? {
+            ...(typeof e.details.jobStatus === 'string' ? { jobStatus: e.details.jobStatus } : {}),
+            ...(typeof e.details.elapsedSeconds === 'number'
+              ? { elapsedSeconds: e.details.elapsedSeconds }
+              : {}),
+            ...(e.details.typicalDurationSeconds &&
+            typeof e.details.typicalDurationSeconds === 'object' &&
+            !Array.isArray(e.details.typicalDurationSeconds)
+              ? { typicalDurationSeconds: e.details.typicalDurationSeconds }
+              : {}),
+            ...(typeof e.details.recommendedWaitMs === 'number'
+              ? { recommendedWaitMs: e.details.recommendedWaitMs }
+              : {}),
+            ...(typeof e.details.cancellable === 'boolean'
+              ? { cancellable: e.details.cancellable }
+              : {}),
+            ...(typeof e.details.nextAction === 'string'
+              ? { nextAction: e.details.nextAction }
+              : {}),
+          }
+        : undefined;
     reply.status(responseStatus).send({
       error: {
+        ...(safeCancelDetails ?? {}),
         code: e.code ?? 'invalid_request',
         message:
           responseStatus >= 500 &&

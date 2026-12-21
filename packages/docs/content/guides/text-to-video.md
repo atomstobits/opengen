@@ -13,7 +13,7 @@ agentPrompt: |
   2. Inspect the exact model's resolutions, integer duration bounds, native audio policy, regional endpoints, privacy disclosures, and published pricing via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-video (or MCP get_model with detail="full", e.g. id="alibaba/wan-3.0", operation="text-to-video", detail="full").
   3. Run a stateless dry-run estimate with POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and present the selected regional route, estimatedCostMicros, recommendedMaxCostMicros, and workspaceEligibility.
   4. Wait for my confirmation of the route and maxCostMicros spend ceiling before submitting.
-  5. Persist a unique Idempotency-Key and submit once via POST {{ORIGIN}}/v1/generations or MCP generate, then follow progress via GET {{ORIGIN}}/v1/generations/{id}/status (or /events SSE) or MCP job_get(id, afterRevision, waitMs=25000) without ever creating a second Idempotency-Key.
+  5. Persist a unique Idempotency-Key and submit once via POST {{ORIGIN}}/v1/generations or MCP generate, then follow progress via GET {{ORIGIN}}/v1/generations/{id}/status (or /events SSE) or MCP job_get(id, afterRevision, waitMs=40000) without ever creating a second Idempotency-Key.
 keywords: [text-to-video API, AI video API, Wan 3.0, Kling 4.0, FLUX 3 Video, OpenGen]
 schemaType: HowTo
 supportedOperation: text-to-video

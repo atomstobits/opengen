@@ -90,8 +90,11 @@ import {
 import {
   MAX_PRICING_ESTIMATE_BATCH,
   defaultGenerationWebhookEvents,
+  inferModalityFromOperation,
   resolveCatalogRoute,
+  typicalDurationForModality,
   type CancellationState,
+  type CancellationUnconfirmedDetails,
   type Catalog,
   type ComparisonChild,
   type ComparisonJob,
@@ -228,6 +231,15 @@ class InsufficientBalanceEngineError extends EngineError {
     readonly requiredMicros: number,
   ) {
     super('insufficient_balance', message, 402);
+  }
+}
+
+class CancellationUnconfirmedEngineError extends EngineError {
+  constructor(
+    message: string,
+    readonly details: CancellationUnconfirmedDetails,
+  ) {
+    super('cancellation_unconfirmed', message, 409);
   }
 }
 
@@ -5202,6 +5214,14 @@ export class Engine {
     }));
   }
 
+  supportsRouteCancellation(routeId: string): boolean {
+    if (!this.providerExecutionEnabled) return false;
+    const route = resolveCatalogRoute(this.catalog, routeId)?.route;
+    if (!route?.adapter) return false;
+    const adapter = this.adapters.find((value) => value.id === route.adapter);
+    return typeof adapter?.cancel === 'function';
+  }
+
   async cancel(workspaceId: string, id: string): Promise<Job> {
     validateId(id);
     let terminalFailureObservation: TerminalFailureObservation | null = null;
@@ -5282,11 +5302,37 @@ export class Engine {
           return job(updated.rows[0]!);
         }
       }
-      throw new EngineError(
-        'cancellation_unconfirmed',
-        'This job has reached the provider. Cancellation and a refund cannot be guaranteed; no local cancellation was applied.',
-        409,
+      const elapsedSeconds = Math.max(
+        0,
+        Math.floor((Date.now() - row.created_at.getTime()) / 1000),
       );
+      const modelModality =
+        this.catalog.models.find((m) => m.id === row.route_snapshot.modelId)?.modality ??
+        inferModalityFromOperation(row.input?.operation);
+      const { typicalDurationSeconds, recommendedWaitMs } =
+        typicalDurationForModality(modelModality);
+      const { min, max } = typicalDurationSeconds;
+      const statusPollHint = `GET /v1/generations/${row.id}/status or MCP job_get (with waitMs=${recommendedWaitMs})`;
+      const nextAction =
+        row.status === 'running'
+          ? `Job is still running (${elapsedSeconds}s elapsed; ${modelModality} generations typically take ${min}–${max}s). Do NOT treat this job as failed or submit a duplicate — continue polling ${statusPollHint} until terminal.`
+          : row.status === 'submitting'
+            ? `Job is currently being submitted to the provider (${elapsedSeconds}s elapsed). Do NOT treat it as failed or submit a duplicate — continue polling ${statusPollHint}.`
+            : `Provider acceptance is unresolved (${elapsedSeconds}s elapsed). Do NOT submit a duplicate paid job — poll ${statusPollHint} or contact the operator to reconcile.`;
+      const message =
+        row.status === 'running'
+          ? `This job is currently running at the provider (${elapsedSeconds}s elapsed; ${modelModality} generations typically take ${min}–${max}s) and cannot be cancelled once started. No local cancellation or refund was applied — do NOT treat it as failed; continue polling ${statusPollHint} until terminal.`
+          : row.status === 'submitting'
+            ? `This job is currently being submitted to the provider (${elapsedSeconds}s elapsed). Cancellation and a refund cannot be guaranteed while submission is in flight; no local cancellation was applied. Continue polling ${statusPollHint}.`
+            : `This job has reached the provider with unresolved acceptance (${elapsedSeconds}s elapsed). Cancellation and a refund cannot be guaranteed; no local cancellation was applied. Do NOT resubmit — poll ${statusPollHint} or reconcile through the operator.`;
+      throw new CancellationUnconfirmedEngineError(message, {
+        jobStatus: row.status,
+        elapsedSeconds,
+        typicalDurationSeconds,
+        recommendedWaitMs,
+        cancellable: false,
+        nextAction,
+      });
     });
     this.emitTerminalFailure(terminalFailureObservation);
     return this.withFreshAssets(committed);
