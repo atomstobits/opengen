@@ -69,7 +69,7 @@ function renderStatusHtml(options: {
     .map((text) => `<p>${escapeHtml(text)}</p>`)
     .join('\n  ');
   const jobGuidance = options.expiredJobId
-    ? `<p>Ask your assistant to refresh ID <code>${escapeHtml(options.expiredJobId)}</code> using <code>job_get</code> (<code>GET /v1/generations/${escapeHtml(options.expiredJobId)}</code>) for generation outputs or <code>media_task_get</code> (<code>GET /v1/media/tasks/${escapeHtml(options.expiredJobId)}</code>) for media-task outputs, or open Generation Activity in your OpenGen workspace for a fresh link.</p>`
+    ? `<p>For generation outputs, ask your assistant to refresh ID <code>${escapeHtml(options.expiredJobId)}</code> using <code>job_get</code> (<code>GET /v1/generations/${escapeHtml(options.expiredJobId)}</code>) or open Generation Activity in your OpenGen workspace for a fresh link. For media-task outputs, refresh ID <code>${escapeHtml(options.expiredJobId)}</code> using <code>media_task_get</code> (<code>GET /v1/media/tasks/${escapeHtml(options.expiredJobId)}</code>).</p>`
     : '';
   const action =
     options.actionHref && options.actionLabel
