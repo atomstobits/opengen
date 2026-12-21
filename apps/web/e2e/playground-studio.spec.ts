@@ -388,6 +388,28 @@ test('configured URLs keep recording permissions, validate pins and only deliver
   }
 });
 
+test('changing routes clears a hidden watermark only on incompatible pins', async ({ page }) => {
+  await page.goto('/playground?model=bytedance%2Fseedance-2.6&operation=text-to-video');
+  await page.locator('textarea[name="prompt"]').fill('A blue kite');
+  await page.locator('summary').filter({ hasText: 'Additional settings' }).click();
+  const toggle = page.getByRole('switch', { name: 'Watermark', exact: true });
+  await toggle.click();
+  await page
+    .locator('summary')
+    .filter({ hasText: /Routing & (limits|billing)/ })
+    .click();
+  const route = page.getByLabel('Provider route', { exact: true });
+  await route.selectOption('byteplus-modelark-ap-southeast-1/bytedance-seedance-2.6');
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await route.selectOption('auto');
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await route.selectOption('fal-undisclosed/bytedance-seedance-2.6');
+  await expect(toggle).toHaveCount(0);
+  await expect(page.getByText(/Watermark setting cleared/)).toBeVisible();
+  await route.selectOption('auto');
+  await expect(toggle).toHaveText('Off (default)');
+});
+
 test('model chooser stays usable, selected watermark is unambiguous and a snippet copies once', async ({
   page,
   context,
