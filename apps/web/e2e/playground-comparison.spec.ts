@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import type { ComparisonJob, ComparisonRun, ComparisonSummary } from '@media-router/contracts';
 import { recoveryContext, recoveryKey } from '../app/playground-recovery';
 
@@ -68,6 +68,56 @@ function comparisonRun(
   };
 }
 
+// Public and authenticated controls have the same labels. Scope submission
+// tests to the workspace so a session response cannot replace a field mid-edit.
+const workspaceSettings = (page: Page) =>
+  page.getByRole('group', { name: 'Comparison settings', exact: true });
+const workspacePrompt = (page: Page) =>
+  workspaceSettings(page).getByRole('textbox', { name: 'Shared prompt' });
+
+test('carries preview edits into the workspace when the session resolves without submitting', async ({
+  page,
+}) => {
+  let releaseSession!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    releaseSession = resolve;
+  });
+  await page.route('**/api/session', async (route) => {
+    await pending;
+    await route.fulfill({
+      json: {
+        authenticated: true,
+        workspaceId: 'private-test',
+        recoveryScope: 'fixture-authority',
+        scopes: ['read', 'generate'],
+      },
+    });
+  });
+  let submissions = 0;
+  await page.route('**/v1/comparisons', (route) => {
+    if (route.request().method() === 'POST') submissions++;
+    return route.fulfill({ json: { data: [] } });
+  });
+
+  try {
+    await page.goto('/playground/compare', { waitUntil: 'domcontentloaded' });
+    const preview = page.getByRole('group', { name: 'Comparison preview settings', exact: true });
+    await preview.getByLabel('Model 1 and route').selectOption(ids[0]);
+    await preview.getByLabel('Model 2 and route').selectOption(ids[1]);
+    const prompt = preview.getByRole('textbox', { name: 'Shared prompt' });
+    await prompt.fill(privatePrompt);
+    await expect(prompt).toHaveValue(privatePrompt);
+  } finally {
+    releaseSession();
+  }
+
+  await expect(workspacePrompt(page)).toHaveValue(privatePrompt);
+  await expect(workspaceSettings(page).getByLabel('Model 1 and route')).toHaveValue(ids[0]);
+  await expect(workspaceSettings(page).getByLabel('Model 2 and route')).toHaveValue(ids[1]);
+  await expect(page.getByRole('button', { name: 'Run comparison', exact: true })).toBeEnabled();
+  expect(submissions).toBe(0);
+});
+
 for (const width of [1440, 390]) {
   test(`submits once with idempotency recovery and resumes private children at ${width}px`, async ({
     page,
@@ -118,12 +168,14 @@ for (const width of [1440, 390]) {
     });
 
     await page.goto('/playground/compare');
-    await page.getByLabel('Model 1 and route').selectOption(ids[0]);
-    await page.getByLabel('Model 2 and route').selectOption(ids[1]);
-    await expect(page.getByLabel('Model 1 and route')).not.toContainText(/not disclosed/i);
+    await workspaceSettings(page).getByLabel('Model 1 and route').selectOption(ids[0]);
+    await workspaceSettings(page).getByLabel('Model 2 and route').selectOption(ids[1]);
+    await expect(workspaceSettings(page).getByLabel('Model 1 and route')).not.toContainText(
+      /not disclosed/i,
+    );
     await expect(page.locator('main')).toContainText('BytePlus · SG');
     await expect(page.locator('main')).not.toContainText(/not disclosed/i);
-    const prompt = page.getByRole('textbox', { name: 'Shared prompt' });
+    const prompt = workspacePrompt(page);
     await prompt.fill(privatePrompt);
     await expect(page.getByText('Combined listed rate')).toBeVisible();
     await expect(page.getByRole('button', { name: /quote/i })).toHaveCount(0);
@@ -230,7 +282,7 @@ test('an uncertain submission survives edits, missing lookup and reload without 
   });
 
   await page.goto('/playground/compare');
-  const prompt = page.getByRole('textbox', { name: 'Shared prompt' });
+  const prompt = workspacePrompt(page);
   const runButton = page.getByRole('button', { name: 'Run comparison', exact: true });
   await prompt.fill(privatePrompt);
   await runButton.click();
@@ -322,18 +374,18 @@ test('another preopened tab cannot erase an uncertain submission in this tab', a
   const other = await context.newPage();
   // Both tabs restore before A saves its unknown paid intent.
   await Promise.all([page.goto('/playground/compare'), other.goto('/playground/compare')]);
-  await page.getByRole('textbox', { name: 'Shared prompt' }).fill(firstPrompt);
+  await workspacePrompt(page).fill(firstPrompt);
   await page.getByRole('button', { name: 'Run comparison', exact: true }).click();
   await expect(page.locator('.error-notice[role="alert"]')).toContainText(
     'Submission could not be confirmed',
   );
-  await other.getByRole('textbox', { name: 'Shared prompt' }).fill(secondPrompt);
+  await workspacePrompt(other).fill(secondPrompt);
   await other.getByRole('button', { name: 'Run comparison', exact: true }).click();
   await expect(other.getByRole('heading', { name: 'One comparison run' })).toBeVisible();
   await expect(other.getByRole('button', { name: 'Recover original comparison' })).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('button', { name: 'Recover original comparison' })).toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Shared prompt' })).toHaveValue(firstPrompt);
+  await expect(workspacePrompt(page)).toHaveValue(firstPrompt);
   await expect(page.getByRole('button', { name: 'Run comparison', exact: true })).toBeDisabled();
   expect(lookups.at(-1)).toBe(keysByPrompt.get(firstPrompt));
   expect(keysByPrompt.get(firstPrompt)?.length).toBeGreaterThan(0);
@@ -407,7 +459,7 @@ test('recovers legacy pre-upgrade pending comparison approvals before permitting
   await page.goto('/playground/compare');
   const runButton = page.getByRole('button', { name: 'Run comparison', exact: true });
   const recover = page.getByRole('button', { name: 'Recover original comparison' });
-  await page.getByRole('textbox', { name: 'Shared prompt' }).fill('Another prompt draft.');
+  await workspacePrompt(page).fill('Another prompt draft.');
   await expect(recover).toBeVisible();
   await expect(runButton).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Retry original submission' })).toHaveCount(0);
@@ -485,7 +537,7 @@ test('preserves an unresolved submission key when a retry receives 401 or 403', 
   });
 
   await page.goto('/playground/compare');
-  const prompt = page.getByRole('textbox', { name: 'Shared prompt' });
+  const prompt = workspacePrompt(page);
   const runButton = page.getByRole('button', { name: 'Run comparison', exact: true });
   const recover = page.getByRole('button', { name: 'Recover original comparison' });
   const retry = page.getByRole('button', { name: 'Retry original submission' });
