@@ -15,16 +15,13 @@ import {
 import styles from './agent-setup-dialog.module.css';
 
 const steps = ['prompt', 'manual', 'verify', 'api'] as const;
+const copyError = 'Copy unavailable. Select and copy the text below.';
 
-export default function AgentSetupInstructions({
-  initialCopy,
-}: {
-  initialCopy?: Promise<boolean>;
-}) {
+export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: boolean }) {
   const origin = usePublicOrigin();
   const [choice, setChoice] = useState(initialChoice);
   const [message, setMessage] = useState(
-    initialCopy ? 'Copying prompt…' : 'Choose a path, then copy the instructions below.',
+    copyBlocked ? copyError : 'Choose a path, then copy the instructions below.',
   );
   const [canShare, setCanShare] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -53,25 +50,15 @@ export default function AgentSetupInstructions({
   const clientName = setupClients.find((c) => c.slug === client)?.name;
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname);
 
-  function copied(success: boolean, confirmation: string) {
-    if (success) setMessage(confirmation);
-    else {
-      setMessage('Copy unavailable. Select and copy the text below.');
-      field.current?.focus();
-      field.current?.select();
-    }
+  function selectForCopy() {
+    field.current?.focus();
+    field.current?.select();
   }
 
   useEffect(() => {
     setCanShare(typeof navigator.share === 'function');
-    let current = true;
-    initialCopy?.then((ok) => {
-      if (current && revision.current === 0) copied(ok, 'Prompt copied. Paste it into your agent.');
-    });
-    return () => {
-      current = false;
-    };
-  }, [initialCopy]);
+    if (copyBlocked) selectForCopy();
+  }, [copyBlocked]);
 
   function choose(patch: Partial<SetupChoice>) {
     const updated = { ...choice, ...patch };
@@ -91,15 +78,19 @@ export default function AgentSetupInstructions({
   async function copy() {
     const id = ++revision.current;
     const ok = await copySetup(text);
-    if (id === revision.current)
-      copied(
-        ok,
-        action
-          ? 'Copied. Review before use.'
-          : step === 'verify'
-            ? 'Check copied. Paste it into a fresh session.'
-            : 'Prompt copied. Paste it into your agent.',
-      );
+    if (id !== revision.current) return;
+    if (!ok) {
+      setMessage(copyError);
+      selectForCopy();
+      return;
+    }
+    setMessage(
+      action
+        ? 'Copied. Review before use.'
+        : step === 'verify'
+          ? 'Check copied. Paste it into a fresh session.'
+          : 'Prompt copied. Paste it into your agent.',
+    );
   }
 
   async function share() {

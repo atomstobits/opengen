@@ -120,7 +120,11 @@ for (const viewport of [
       await page.keyboard.press('Tab');
       await expect(primary).toBeFocused();
       await connect.click();
-      await expect(page.getByRole('dialog', { name: 'Connect agent' })).toBeVisible();
+      const receipt = page.getByRole('dialog', { name: 'Setup prompt copied' });
+      await expect(receipt).toContainText('Paste it into your agent');
+      await expect(receipt.getByRole('combobox')).toHaveCount(0);
+      await expect(receipt.getByRole('textbox')).toHaveCount(0);
+      expect((await receipt.boundingBox())!.height).toBeLessThan(200);
       await page.keyboard.press('Escape');
       await expect(connect).toBeFocused();
       const search = page.getByRole('searchbox', { name: 'Search all models' });
@@ -256,7 +260,7 @@ for (const viewport of [
         .locator('.hero')
         .getByRole('button', { name: 'Connect agent', exact: true });
       await connect.click();
-      const dialog = page.getByRole('dialog', { name: 'Connect agent' });
+      const dialog = page.getByRole('dialog', { name: 'Setup prompt copied' });
       await expect(dialog).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(dialog).not.toBeVisible();
@@ -422,8 +426,13 @@ for (const viewport of [
       await expect(page.getByTestId('header-balance')).toHaveCount(0);
       await expect(page.locator('.hero')).toBeVisible();
       const homeNav = page.getByRole('navigation', { name: 'Main navigation' });
-      if (viewport.name === 'phone') await homeNav.getByLabel('Navigation menu').click();
       await expect(homeNav.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
+      if (viewport.name === 'phone') {
+        await homeNav.getByLabel('Navigation menu').click();
+        await expect(
+          homeNav.locator('.mobile-nav').getByRole('link', { name: 'Sign in', exact: true }),
+        ).toBeVisible();
+      }
     });
   });
 }

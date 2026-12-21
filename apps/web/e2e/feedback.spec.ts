@@ -155,6 +155,7 @@ test('home onboarding uses the configured public origin and the setup dialog kee
     process.env.OPENGEN_PUBLIC_URL ?? process.env.MEDIA_ROUTER_PUBLIC_URL ?? 'https://opengen.dev',
   ).origin;
   await page.locator('.hero').getByRole('button', { name: 'Connect agent' }).click();
+  await page.getByRole('button', { name: 'View setup instructions' }).click();
   const sheet = page.getByRole('dialog', { name: 'Connect agent' });
   const setupPrompt = await sheet.getByRole('textbox').inputValue();
   expect(setupPrompt).toContain(origin + '/setup.md');

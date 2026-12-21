@@ -238,8 +238,8 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   const connect = hero.getByRole('button', { name: 'Connect agent', exact: true });
   await expect(connect.locator('img')).toHaveCount(6);
   await connect.click();
+  await page.getByRole('button', { name: 'View setup instructions' }).click();
   const setup = page.getByRole('dialog', { name: 'Connect agent' });
-  await expect(setup.getByRole('status')).toContainText('Prompt copied');
   const prompt = await setup.getByRole('textbox').inputValue();
   expect(prompt).toContain(new URL('/setup.md', canonical ?? page.url()).href);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
@@ -335,6 +335,7 @@ test.describe('phone model discovery', () => {
     await expect(connect.locator('img')).toHaveCount(6);
     await expect(connect.locator('img[src="/agent-icons/muse.svg"]')).toBeVisible();
     await connect.click();
+    await page.getByRole('button', { name: 'View setup instructions' }).click();
     const dialog = page.getByRole('dialog', { name: 'Connect agent' });
     const picker = dialog.getByLabel('Choose your agent');
     for (const slug of ['muse', 'instinct', 'grok-bot']) {

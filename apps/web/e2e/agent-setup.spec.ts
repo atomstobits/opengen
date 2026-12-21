@@ -73,9 +73,13 @@ test.describe('agent setup flow', () => {
     );
     await page.goto('/');
     await page.locator('.hero .home-connect').click();
+    const notice = page.getByRole('dialog', { name: 'Setup prompt copied' });
+    await expect(notice).toContainText('Paste it into your agent');
+    await expect(notice.getByRole('textbox')).toHaveCount(0);
+    await expect(notice.getByRole('combobox')).toHaveCount(0);
+    await notice.getByRole('button', { name: 'View setup instructions' }).click();
     const dialog = page.getByRole('dialog', { name: 'Connect agent' });
     const field = dialog.getByRole('textbox');
-    await expect(dialog.getByRole('status')).toContainText('Prompt copied');
     expect(writes).toEqual([await field.inputValue()]);
     await dialog.getByRole('button', { name: 'Verify' }).click();
     await expect(dialog.getByRole('status')).toContainText('Copy again');

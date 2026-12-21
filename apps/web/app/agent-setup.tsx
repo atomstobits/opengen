@@ -42,6 +42,20 @@ export function useAgentSetup() {
 
 function SetupDialog({ launch, close }: { launch: Launch; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const [view, setView] = useState<'copying' | 'copied' | 'blocked' | 'instructions'>(
+    launch.copied ? 'copying' : 'instructions',
+  );
+  const compact = view === 'copying' || view === 'copied';
+  useEffect(() => {
+    let active = true;
+    void launch.copied?.then((ok) => {
+      if (active) setView(ok ? 'copied' : 'blocked');
+    });
+    return () => {
+      active = false;
+    };
+  }, [launch]);
   useEffect(() => {
     const dialog = ref.current!;
     const previous = document.body.style.overflow;
@@ -56,8 +70,9 @@ function SetupDialog({ launch, close }: { launch: Launch; close: () => void }) {
   return (
     <dialog
       ref={ref}
-      className="agent-dialog"
+      className={compact ? 'agent-dialog agent-confirmation' : 'agent-dialog'}
       aria-labelledby="agent-setup-title"
+      aria-describedby={view === 'copied' ? 'agent-paste-hint' : undefined}
       onClose={(e) => {
         if (!e.currentTarget.open) close();
       }}
@@ -71,17 +86,55 @@ function SetupDialog({ launch, close }: { launch: Launch; close: () => void }) {
     >
       <div className="agent-dialog-inner">
         <header>
-          <h2 id="agent-setup-title">
-            <McpIcon size={24} />
-            Connect agent
-          </h2>
-          <button type="button" aria-label="Close setup" onClick={close}>
+          {compact ? (
+            <div role="status">
+              <h2 id="agent-setup-title">
+                {view === 'copied' && (
+                  <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="11" fill="currentColor" />
+                    <path
+                      d="m7 12 3.3 3.4L17 8.7"
+                      stroke="#0b251d"
+                      strokeWidth="2.3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      fill="none"
+                    />
+                  </svg>
+                )}
+                {view === 'copied' ? 'Setup prompt copied' : 'Copying setup prompt…'}
+              </h2>
+              {view === 'copied' && (
+                <p id="agent-paste-hint">Paste it into your agent to connect OpenGen.</p>
+              )}
+            </div>
+          ) : (
+            <h2 id="agent-setup-title">
+              <McpIcon size={24} />
+              Connect agent
+            </h2>
+          )}
+          <button ref={closeButton} type="button" aria-label="Close setup" onClick={close}>
             ×
           </button>
         </header>
-        <Suspense fallback={<p role="status">Loading instructions…</p>}>
-          <Instructions initialCopy={launch.copied} />
-        </Suspense>
+        {view === 'copied' && (
+          <button
+            type="button"
+            className="agent-view-instructions"
+            onClick={() => {
+              closeButton.current?.focus();
+              setView('instructions');
+            }}
+          >
+            View setup instructions <span aria-hidden="true">→</span>
+          </button>
+        )}
+        {!compact && (
+          <Suspense fallback={<p role="status">Loading instructions…</p>}>
+            <Instructions copyBlocked={view === 'blocked'} />
+          </Suspense>
+        )}
       </div>
     </dialog>
   );
@@ -100,7 +153,7 @@ export function ConnectAgentButton({
       className="button button-outline home-connect"
       aria-haspopup="dialog"
       aria-label="Connect agent"
-      title="Copy setup prompt and open instructions"
+      title="Copy setup prompt"
       onClick={(event) => onConnect(event.currentTarget, true)}
     >
       <span className="home-agent-icons" aria-hidden="true">
