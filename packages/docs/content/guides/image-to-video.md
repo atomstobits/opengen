@@ -411,7 +411,7 @@ curl --fail-with-body \
   -H "Authorization: Bearer $OPENGEN_API_KEY" \
   "{{ORIGIN}}/v1/generations/lookup?idempotencyKey=$IDEMPOTENCY_KEY"
 
-# Fetch fresh ~1-hour first-party /media/... capability URLs right before downloading
+# Fetch fresh 24-hour first-party /media/... capability URLs right before downloading
 curl --fail-with-body \
   -H "Authorization: Bearer $OPENGEN_API_KEY" \
   "{{ORIGIN}}/v1/generations/$JOB_ID"
@@ -466,7 +466,7 @@ opengen job get "$JOB_ID"
 ```
 
 > [!WARNING]
-> A `404` on recovery does not prove a concurrent submission was rejected, and `submission-unknown` requires operator reconciliation rather than a replacement submission. Signed output URLs expire after roughly 1 hour; call `GET /v1/generations/{id}` (or MCP `job_get`) again to receive fresh URLs while the file is retained.
+> A `404` on recovery does not prove a concurrent submission was rejected, and `submission-unknown` requires operator reconciliation rather than a replacement submission. Signed first-party `/media/...` output URLs expire after 24 hours by default; call `GET /v1/generations/{id}` (or MCP `job_get`) again to receive fresh URLs while the file is retained.
 
 ## Next steps
 

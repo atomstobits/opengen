@@ -78,7 +78,7 @@ MR_INPUT_RETENTION_MS=604800000
 
 Storage requirements:
 
-- **Private ACL / block public access:** every customer input and output stays private; `api` serves temporary first-party `/media/v1.<payload>.<hmac>.<ext>` capability links signed with `OPENGEN_MEDIA_SIGNING_SECRET` (or domain-separated `MR_SESSION_SECRET`, >= 32 characters).
+- **Private ACL / block public access:** every customer input and output stays private; `api` serves temporary first-party `/media/v1.<payload>.<hmac>.<ext>` capability links signed with `OPENGEN_MEDIA_SIGNING_SECRET` (or domain-separated `MR_SESSION_SECRET`, >= 32 characters), valid for 24 hours by default (configurable via `OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS`, 60–604800 seconds) and immediately revoked on output purge.
 - **Bucket CORS for presigned browser PUTs:** allow `PUT` from your `OPENGEN_PUBLIC_URL` origin with headers `Content-Type`, `If-None-Match` (S3/R2), and `x-goog-if-generation-match` (GCS).
 - **No age-only bucket lifecycle deletion on `inputs/`:** OpenGen pins accepted generation inputs in PostgreSQL and performs bounded cleanup in the worker only once pins and active write leases clear.
 

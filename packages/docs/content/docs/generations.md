@@ -222,7 +222,7 @@ opengen job recover --idempotency-key "$OPENGEN_IDEMPOTENCY_KEY"
 
 ## Private media delivery, cancellation, and output purging
 
-- **First-party `/media` URLs**: Images `<= 3.5 MiB` stream directly (`200 OK`) from the OpenGen origin; larger images, videos, and HTTP `Range` requests return `302 Found` to a short-lived private storage URL (`<= 300` seconds) stripped of any caller tracking query parameters (such as `?utm_source=...`). Re-read `GET /v1/generations/{id}` (or MCP `job_get`) to refresh an expired (`410 Gone`) URL while outputs remain retained.
+- **First-party `/media` URLs**: First-party `/media/v1.<payload>.<hmac>.<ext>` capability links remain valid for 24 hours by default (configurable up to 7 days via `OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS`, and immediately invalidated on `DELETE /v1/generations/{id}/outputs`). Images `<= 3.5 MiB` stream directly (`200 OK`) from the OpenGen origin; larger images, videos, and HTTP `Range` requests return `302 Found` to a short-lived private storage URL (`<= 300` seconds) stripped of any caller tracking query parameters (such as `?utm_source=...`). Re-read `GET /v1/generations/{id}` (or MCP `job_get`) to refresh an expired (`410 Gone`) URL while outputs remain retained.
 - **Reusing an output**: Pass `output.outputIndex` (the stable receipt slot, independent of array position) to `POST /v1/assets` with `{ "source": "job_output", "sourceJobId": "<jobId>", "outputIndex": 0 }` to feed a generated image or video into a downstream edit or video model.
 - **Cancelling and purging outputs**:
 

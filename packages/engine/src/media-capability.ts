@@ -3,8 +3,9 @@ import type { OutputAsset } from '@media-router/contracts';
 import type { OutputSigner } from './delivery-projection.js';
 
 export const MEDIA_CAPABILITY_SECRET_MIN_LENGTH = 32;
-export const MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS = 3600;
-export const MEDIA_CAPABILITY_MAX_TTL_SECONDS = 3600;
+export const MEDIA_CAPABILITY_MIN_ENV_TTL_SECONDS = 60;
+export const MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS = 86_400;
+export const MEDIA_CAPABILITY_MAX_TTL_SECONDS = 604_800;
 const MEDIA_CAPABILITY_HMAC_DOMAIN = 'opengen-media-capability-v1\n';
 const PAYLOAD_BYTES = 37; // 16B jobUuid + 16B fileUuid + 1B extCode + 4B uint32BE expUnixSec
 
@@ -106,6 +107,48 @@ export function resolveMediaCapabilitySecret(
   return session && session.length >= MEDIA_CAPABILITY_SECRET_MIN_LENGTH ? session : undefined;
 }
 
+/** Validate an explicit first-party `/media/:token` capability TTL in seconds (1–604800). */
+export function validateMediaCapabilityTtlSeconds(ttlSeconds: number | undefined): number {
+  if (ttlSeconds === undefined) return MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS;
+  if (
+    !Number.isSafeInteger(ttlSeconds) ||
+    ttlSeconds < 1 ||
+    ttlSeconds > MEDIA_CAPABILITY_MAX_TTL_SECONDS
+  )
+    throw Object.assign(new Error('Media read capability must expire within 7 days.'), {
+      statusCode: 400,
+    });
+  return ttlSeconds;
+}
+
+/**
+ * Resolve the default TTL for first-party `/media/:token` capabilities from
+ * `OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS` (default 86400s / 24 hours, bounded to 60–604800s).
+ * Throws on an explicitly configured invalid or out-of-range value.
+ */
+export function resolveMediaCapabilityTtlSeconds(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): number {
+  const raw = env.OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS?.trim();
+  if (!raw) return MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS;
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(
+      `OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS must be an integer between ${MEDIA_CAPABILITY_MIN_ENV_TTL_SECONDS} and ${MEDIA_CAPABILITY_MAX_TTL_SECONDS}.`,
+    );
+  }
+  const parsed = Number(raw);
+  if (
+    !Number.isSafeInteger(parsed) ||
+    parsed < MEDIA_CAPABILITY_MIN_ENV_TTL_SECONDS ||
+    parsed > MEDIA_CAPABILITY_MAX_TTL_SECONDS
+  ) {
+    throw new Error(
+      `OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS must be an integer between ${MEDIA_CAPABILITY_MIN_ENV_TTL_SECONDS} and ${MEDIA_CAPABILITY_MAX_TTL_SECONDS}.`,
+    );
+  }
+  return parsed;
+}
+
 /**
  * First-party media capability URLs require an HTTPS public origin without credentials
  * so customer output invariants remain strict across web, MCP, and compatibility surfaces.
@@ -137,7 +180,7 @@ export function createMediaCapabilityToken(options: {
     expiresIn < 1 ||
     expiresIn > MEDIA_CAPABILITY_MAX_TTL_SECONDS
   )
-    throw Object.assign(new Error('Media read capability must expire within one hour.'), {
+    throw Object.assign(new Error('Media read capability must expire within 7 days.'), {
       statusCode: 400,
     });
   const match = OUTPUT_KEY_PATTERN.exec(options.key);
@@ -257,12 +300,14 @@ export function createMediaCapabilitySigner(options: {
   publicOrigin: string;
   secret: string;
   storage: OutputSigner;
+  defaultTtlSeconds?: number;
   now?: () => number;
 }): OutputSigner {
   const origin = resolveMediaCapabilityOrigin(options.publicOrigin);
   if (!origin) throw new Error('First-party media capability URLs require an HTTPS public origin.');
   const secret = validateMediaCapabilitySecret(options.secret);
   if (!secret) throw new Error('First-party media capability URLs require a signing secret.');
+  const defaultTtlSeconds = validateMediaCapabilityTtlSeconds(options.defaultTtlSeconds);
   const now = options.now ?? Date.now;
 
   return {
@@ -275,7 +320,7 @@ export function createMediaCapabilitySigner(options: {
     async sign(
       key: string,
       mediaType: string,
-      expiresIn = MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS,
+      expiresIn = defaultTtlSeconds,
     ): Promise<OutputAsset> {
       const { token, expiresAt } = createMediaCapabilityToken({
         key,

@@ -27,7 +27,11 @@ import {
   type RenderCompositionRequest,
   type SpendScaledDailyQuotaPolicy,
 } from '@media-router/contracts';
-import { createMediaCapabilityToken, resolveMediaCapabilityOrigin } from './media-capability.js';
+import {
+  createMediaCapabilityToken,
+  resolveMediaCapabilityOrigin,
+  validateMediaCapabilityTtlSeconds,
+} from './media-capability.js';
 import {
   MediaRunnerError,
   validateMediaRunnerOutput,
@@ -41,7 +45,7 @@ import { detectInputMediaType } from './input-media.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_LEASE_MS = 360_000;
-const CAPABILITY_TTL_SECONDS = 3600;
+const STORAGE_CAPABILITY_TTL_SECONDS = 3600;
 
 interface StoredMediaOutputRecord {
   kind: MediaTaskOutputAsset['kind'];
@@ -323,6 +327,7 @@ export interface MediaTaskServiceOptions {
   runnerConfigured?: boolean;
   publicUrl?: string;
   mediaSigningSecret?: string;
+  mediaCapabilityTtlSeconds?: number;
   /** Option A v1 guardrail: require a funded workspace (balance > 0 or prior top-up/activity) for free utility compute. */
   requireFundedWorkspace?: boolean;
   maxActivePerWorkspace?: number;
@@ -864,6 +869,7 @@ export class MediaTaskService {
   private readonly runnerConfigured: boolean;
   private readonly mediaOrigin?: string;
   private readonly mediaSigningSecret?: string;
+  private readonly mediaCapabilityTtlSeconds: number;
   private readonly requireFundedWorkspace: boolean;
   private readonly maxActivePerWorkspace: number;
   private readonly maxDailyPerWorkspace: number;
@@ -882,6 +888,9 @@ export class MediaTaskService {
     this.runnerConfigured = options.runnerConfigured ?? Boolean(options.runner);
     this.mediaOrigin = resolveMediaCapabilityOrigin(options.publicUrl);
     this.mediaSigningSecret = options.mediaSigningSecret;
+    this.mediaCapabilityTtlSeconds = validateMediaCapabilityTtlSeconds(
+      options.mediaCapabilityTtlSeconds,
+    );
     this.requireFundedWorkspace = options.requireFundedWorkspace ?? false;
     this.maxActivePerWorkspace = normalizeBoundedInt(
       options.maxActivePerWorkspace,
@@ -1162,7 +1171,7 @@ export class MediaTaskService {
           key: record.storageKey,
           mediaType: record.mediaType,
           secret: this.mediaSigningSecret,
-          expiresInSeconds: CAPABILITY_TTL_SECONDS,
+          expiresInSeconds: this.mediaCapabilityTtlSeconds,
         });
         url = `${this.mediaOrigin}/media/${cap.token}`;
         downloadUrl = `${url}/download`;
@@ -1174,21 +1183,23 @@ export class MediaTaskService {
         const signed = await this.storage.sign(
           record.storageKey,
           record.mediaType,
-          CAPABILITY_TTL_SECONDS,
+          STORAGE_CAPABILITY_TTL_SECONDS,
         );
         url = signed.url;
         expiresAt =
-          signed.expiresAt ?? new Date(Date.now() + CAPABILITY_TTL_SECONDS * 1000).toISOString();
+          signed.expiresAt ??
+          new Date(Date.now() + STORAGE_CAPABILITY_TTL_SECONDS * 1000).toISOString();
       }
     } else if (this.storage) {
       const signed = await this.storage.sign(
         record.storageKey,
         record.mediaType,
-        CAPABILITY_TTL_SECONDS,
+        STORAGE_CAPABILITY_TTL_SECONDS,
       );
       url = signed.url;
       expiresAt =
-        signed.expiresAt ?? new Date(Date.now() + CAPABILITY_TTL_SECONDS * 1000).toISOString();
+        signed.expiresAt ??
+        new Date(Date.now() + STORAGE_CAPABILITY_TTL_SECONDS * 1000).toISOString();
     } else {
       throw new MediaTaskErrorResponse('storage_not_configured', 'Storage unavailable.', 503);
     }

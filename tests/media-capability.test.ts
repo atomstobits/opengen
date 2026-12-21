@@ -4,11 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Job } from '@media-router/contracts';
 import {
   MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS,
+  MEDIA_CAPABILITY_MAX_TTL_SECONDS,
   createMediaCapabilitySigner,
   createMediaCapabilityToken,
   parseMediaCapabilityUrl,
   resolveMediaCapabilityOrigin,
   resolveMediaCapabilitySecret,
+  resolveMediaCapabilityTtlSeconds,
   verifyMediaCapabilityToken,
   type AssetStore,
 } from '@media-router/engine';
@@ -176,12 +178,21 @@ describe('first-party media capability tokens and signer', () => {
         key,
         mediaType: 'image/png',
         secret,
-        expiresInSeconds: 3601,
+        expiresInSeconds: MEDIA_CAPABILITY_MAX_TTL_SECONDS + 1,
       }),
-    ).toThrow();
+    ).toThrow(/7 days/);
+    expect(
+      createMediaCapabilityToken({
+        key,
+        mediaType: 'image/png',
+        secret,
+        expiresInSeconds: MEDIA_CAPABILITY_MAX_TTL_SECONDS,
+        nowMs,
+      }).expiresAt,
+    ).toBe(new Date(nowMs + MEDIA_CAPABILITY_MAX_TTL_SECONDS * 1000).toISOString());
   });
 
-  it('resolves signing secret and HTTPS origin strictly', () => {
+  it('resolves signing secret, TTL, and HTTPS origin strictly', () => {
     expect(
       resolveMediaCapabilitySecret({
         OPENGEN_MEDIA_SIGNING_SECRET: secret,
@@ -194,6 +205,23 @@ describe('first-party media capability tokens and signer', () => {
     expect(() => resolveMediaCapabilitySecret({ OPENGEN_MEDIA_SIGNING_SECRET: 'short' })).toThrow(
       /at least 32 characters/,
     );
+
+    expect(resolveMediaCapabilityTtlSeconds({})).toBe(86_400);
+    expect(resolveMediaCapabilityTtlSeconds({ OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS: '7200' })).toBe(
+      7200,
+    );
+    expect(
+      resolveMediaCapabilityTtlSeconds({ OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS: '604800' }),
+    ).toBe(604_800);
+    expect(() =>
+      resolveMediaCapabilityTtlSeconds({ OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS: '59' }),
+    ).toThrow(/OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS/);
+    expect(() =>
+      resolveMediaCapabilityTtlSeconds({ OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS: '604801' }),
+    ).toThrow(/OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS/);
+    expect(() =>
+      resolveMediaCapabilityTtlSeconds({ OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS: '24h' }),
+    ).toThrow(/OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS/);
 
     expect(resolveMediaCapabilityOrigin('https://opengen.dev/path')).toBe('https://opengen.dev');
     expect(resolveMediaCapabilityOrigin('http://localhost:4320')).toBeUndefined();
@@ -373,7 +401,6 @@ describe('GET and HEAD /media/:token HTTP capability endpoint', () => {
         key: mp4Key,
         mediaType: 'video/mp4',
         secret,
-        expiresInSeconds: 900,
       }).token;
       const mp4Res = await app.inject({
         method: 'GET',
@@ -538,7 +565,9 @@ describe('GET and HEAD /media/:token HTTP capability endpoint', () => {
       expect(htmlExpired.headers['content-security-policy']).toContain("default-src 'none'");
       expect(htmlExpired.body).toContain(jobId);
       expect(htmlExpired.body).toContain('job_get');
-      expect(htmlExpired.body).toContain('href="/app"');
+      expect(htmlExpired.body).toContain(`GET /v1/generations/${jobId}`);
+      expect(htmlExpired.body).toContain('href="/app/activity"');
+      expect(htmlExpired.body).toContain('Open Generation Activity');
 
       const tampered = await app.inject({
         method: 'GET',
@@ -653,8 +682,9 @@ describe('GET and HEAD /media/:token HTTP capability endpoint', () => {
     }
   });
 
-  it('defaults first-party media capability tokens and signers to 3600 seconds (1 hour)', async () => {
-    expect(MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS).toBe(3600);
+  it('defaults first-party media capability tokens and signers to 86400 seconds (24 hours) and supports custom bounded defaults', async () => {
+    expect(MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS).toBe(86_400);
+    expect(MEDIA_CAPABILITY_MAX_TTL_SECONDS).toBe(604_800);
     const nowMs = Date.UTC(2026, 11, 16, 12, 0, 0);
     const key = `outputs/${jobId}/${fileId}.mp4`;
 
@@ -664,8 +694,8 @@ describe('GET and HEAD /media/:token HTTP capability endpoint', () => {
       secret,
       nowMs,
     });
-    expect(Date.parse(created.expiresAt) - nowMs).toBe(3_600_000);
-    const verified = verifyMediaCapabilityToken(created.token, secret, nowMs + 3_599_000);
+    expect(Date.parse(created.expiresAt) - nowMs).toBe(86_400_000);
+    const verified = verifyMediaCapabilityToken(created.token, secret, nowMs + 86_399_000);
     expect(verified).toMatchObject({ ok: true, remainingSeconds: 1 });
 
     const fallbackSign = vi.fn();
@@ -676,7 +706,18 @@ describe('GET and HEAD /media/:token HTTP capability endpoint', () => {
       now: () => nowMs,
     });
     const signed = await signer.sign(key, 'video/mp4');
-    expect(Date.parse(signed.expiresAt!) - nowMs).toBe(3_600_000);
+    expect(Date.parse(signed.expiresAt!) - nowMs).toBe(86_400_000);
+    expect(fallbackSign).not.toHaveBeenCalled();
+
+    const customSigner = createMediaCapabilitySigner({
+      publicOrigin,
+      secret,
+      storage: { sign: fallbackSign },
+      defaultTtlSeconds: 172_800,
+      now: () => nowMs,
+    });
+    const customSigned = await customSigner.sign(key, 'video/mp4');
+    expect(Date.parse(customSigned.expiresAt!) - nowMs).toBe(172_800_000);
     expect(fallbackSign).not.toHaveBeenCalled();
   });
 
