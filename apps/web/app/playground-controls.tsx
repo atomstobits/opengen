@@ -577,9 +577,18 @@ export function CanonicalControls({
     () => getPlaygroundFields(modelId, operation, route, routes),
     [modelId, operation, route, routes],
   );
+  // Exclude free-text prompt fields from route-compatibility recomputation so typing never
+  // triggers full schema-by-route evaluation on every keystroke.
+  const compatibilityArgsKey = JSON.stringify({
+    ...value,
+    prompt: undefined,
+    negativePrompt: undefined,
+    systemPrompt: undefined,
+  });
   const compatibility = useMemo(
     () => computeControlRouteCompatibility({ modelId, operation, route, routes, args: value }),
-    [modelId, operation, route, routes, value],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [modelId, operation, route, routes, compatibilityArgsKey],
   );
   const prefix = useId();
   const definition = getGenerationDefinition(modelId, operation);
@@ -870,9 +879,18 @@ export function CanonicalControls({
 
     const defaultLabel =
       field.schema.default !== undefined ? String(field.schema.default) : undefined;
-    const placeholder =
-      field.placeholder ?? (defaultLabel ? `Default (${defaultLabel})` : 'Default');
     const multiline = ['prompt', 'negativePrompt', 'systemPrompt'].includes(name);
+    const placeholder =
+      field.placeholder ??
+      (name === 'prompt'
+        ? 'Describe what you want to create…'
+        : name === 'negativePrompt'
+          ? 'Describe what to avoid…'
+          : name === 'systemPrompt'
+            ? 'Optional system instructions…'
+            : defaultLabel
+              ? `Default (${defaultLabel})`
+              : 'Default');
     const numeric =
       field.schema.type === 'number' || field.schema.type === 'integer' || name === 'duration';
     const choices = field.choices;
@@ -1285,7 +1303,7 @@ export function CanonicalControls({
               data-og-private="true"
               aria-label={fieldLabel}
               required={field.required}
-              rows={name === 'prompt' ? 4 : 3}
+              rows={name === 'prompt' ? 3 : 2}
               value={(current as string) ?? ''}
               placeholder={placeholder}
               onSelect={

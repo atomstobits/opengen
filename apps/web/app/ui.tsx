@@ -497,17 +497,36 @@ export function SiteHeader({
   };
 
   useEffect(() => {
+    const LAST_PLAYGROUND_KEY = 'opengen.last_playground_href.v1';
     const syncBillingHref = () => {
       const currentPathname = window.location.pathname;
       const isPlayground =
         currentPathname === '/playground' || currentPathname.startsWith('/playground/');
-      if (!isPlayground) {
-        setBillingHref('/billing');
+      if (isPlayground) {
+        const currentLocation = `${currentPathname}${window.location.search}`;
+        const returnTo = safeReturnToPath(currentLocation) ?? '/playground';
+        try {
+          window.sessionStorage.setItem(LAST_PLAYGROUND_KEY, returnTo);
+        } catch {
+          // Ignore storage restrictions.
+        }
+        setBillingHref(`/billing?topup=1&returnTo=${encodeURIComponent(returnTo)}`);
         return;
       }
-      const currentLocation = `${currentPathname}${window.location.search}`;
-      const returnTo = safeReturnToPath(currentLocation) ?? '/playground';
-      setBillingHref(`/billing?topup=1&returnTo=${encodeURIComponent(returnTo)}`);
+      // Preserve a recent Playground return path when the user detours briefly (e.g. via /app)
+      // before opening Billing, while keeping /billing itself clean.
+      if (currentPathname !== '/billing') {
+        try {
+          const recent = safeReturnToPath(window.sessionStorage.getItem(LAST_PLAYGROUND_KEY));
+          if (recent && (recent === '/playground' || recent.startsWith('/playground'))) {
+            setBillingHref(`/billing?topup=1&returnTo=${encodeURIComponent(recent)}`);
+            return;
+          }
+        } catch {
+          // Ignore storage restrictions.
+        }
+      }
+      setBillingHref('/billing');
     };
     syncBillingHref();
     window.addEventListener('popstate', syncBillingHref);

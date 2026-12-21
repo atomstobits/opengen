@@ -7,7 +7,7 @@ import {
   hasGenerationOffer,
   SignupNote,
 } from './signup-offer';
-import { useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ModelIcon, ProviderIcon } from './brand-icons';
 import studio from './playground-studio.module.css';
 import {
@@ -249,6 +249,62 @@ function buildCompareHref(
   return `/playground/compare?${params.toString()}`;
 }
 
+const catalogT2IPricedCache = new WeakMap<
+  Catalog,
+  ReturnType<typeof planGeneration>['candidates']
+>();
+
+function getCatalogPricedT2I(catalog: Catalog) {
+  const cached = catalogT2IPricedCache.get(catalog);
+  if (cached) return cached;
+  const catalogT2IModelIds = [
+    ...new Set(
+      catalog.routes
+        .filter(
+          (entry) =>
+            entry.status !== 'retired' &&
+            entry.adapter !== null &&
+            entry.operations.includes('text-to-image'),
+        )
+        .map((entry) => entry.modelId),
+    ),
+  ];
+  const priced = catalogT2IModelIds
+    .flatMap((id) => {
+      const active = catalog.routes.filter(
+        (entry) =>
+          entry.modelId === id &&
+          entry.status !== 'retired' &&
+          entry.adapter !== null &&
+          entry.operations.includes('text-to-image'),
+      );
+      if (!active.length) return [];
+      try {
+        const plan = planGeneration(
+          {
+            modelId: id,
+            operation: 'text-to-image',
+            input: { prompt: 'Comparison probe', count: 1 },
+          },
+          { executableRouteIds: active.map((entry) => entry.id) },
+        );
+        return plan.candidates.filter(
+          (candidate) =>
+            candidate.estimatedCostMicros !== null && (candidate.issues?.length ?? 0) === 0,
+        );
+      } catch {
+        return [];
+      }
+    })
+    .sort(
+      (left, right) =>
+        left.estimatedCostMicros! - right.estimatedCostMicros! ||
+        left.routeId.localeCompare(right.routeId),
+    );
+  catalogT2IPricedCache.set(catalog, priced);
+  return priced;
+}
+
 export function resolveCompareCheapestVsFastest({
   modelId,
   operation,
@@ -309,27 +365,7 @@ export function resolveCompareCheapestVsFastest({
 
   const activeRoutes = routes ?? catalog.routes;
   const activePriced = planModelPricedT2I(modelId, activeRoutes);
-
-  const catalogT2IModelIds = [
-    ...new Set(
-      catalog.routes
-        .filter(
-          (entry) =>
-            entry.status !== 'retired' &&
-            entry.adapter !== null &&
-            entry.operations.includes('text-to-image'),
-        )
-        .map((entry) => entry.modelId),
-    ),
-  ];
-
-  const catalogPriced = catalogT2IModelIds
-    .flatMap((id) => planModelPricedT2I(id, catalog.routes))
-    .sort(
-      (left, right) =>
-        left.estimatedCostMicros! - right.estimatedCostMicros! ||
-        left.routeId.localeCompare(right.routeId),
-    );
+  const catalogPriced = getCatalogPricedT2I(catalog);
 
   const poolCandidates = activePriced.length >= 2 ? activePriced : catalogPriced;
   const cheapestCandidate = activePriced[0] ?? catalogPriced[0] ?? null;
@@ -983,18 +1019,45 @@ export function PlaygroundPricing({
   const publicSignup = usePublicSignup();
   const liveBanner = webEditionClient.usePromotionBanner?.() ?? null;
   const promotionBanner = promotionsPending ? publicSignup?.offer : liveBanner;
-  const costSummary = computePlaygroundCostSummary({
-    modelId: model.id,
-    operation: draft.operation,
-    route: active,
-    routes,
-    input: draft.input,
-    catalog,
-    billing: draft.billing,
-    routing: draft.routing,
-    maxCostMicros: draft.maxCostMicros,
-    metrics,
-  });
+  // Exclude prompt text from cost memoization for non-audio models so typing in the prompt
+  // box never re-runs full multi-route planning on every keystroke (eliminating INP lag).
+  const costInputKey =
+    model.modality === 'audio'
+      ? JSON.stringify(draft.input)
+      : JSON.stringify({
+          ...draft.input,
+          prompt: draft.input.prompt?.trim() ? '__nonempty__' : '',
+          negativePrompt: undefined,
+          systemPrompt: undefined,
+        });
+  const costSummary = useMemo(
+    () =>
+      computePlaygroundCostSummary({
+        modelId: model.id,
+        operation: draft.operation,
+        route: active,
+        routes,
+        input: draft.input,
+        catalog,
+        billing: draft.billing,
+        routing: draft.routing,
+        maxCostMicros: draft.maxCostMicros,
+        metrics,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      model.id,
+      draft.operation,
+      active?.id,
+      routes,
+      costInputKey,
+      catalog,
+      draft.billing,
+      draft.routing,
+      draft.maxCostMicros,
+      metrics,
+    ],
+  );
 
   const resolvedTargetRoute =
     active ??
@@ -1060,7 +1123,6 @@ export function PlaygroundPricing({
     const percent = item.promotion?.discountPercent || percentOff(item.price, highest);
     return <DiscountBadge percent={percent} className={studio.discount} />;
   }
-  const signupOffer = signInNotice && hasGenerationOffer(promotionBanner) ? promotionBanner : null;
   const teaser =
     signInNotice && requestedCount === 1 && activePromotion
       ? activePromotion.kind === 'free-generations' && !activePromotion.coversFullCost
@@ -1073,14 +1135,52 @@ export function PlaygroundPricing({
       ? undefined
       : creditNotice;
 
-  const compareInfo = resolveCompareCheapestVsFastest({
-    modelId: model.id,
-    operation: draft.operation,
-    routes,
-    metrics,
-    input: draft.input,
-    catalog,
-  });
+  const modelHasFreeOffer = Boolean(teaser) || activePromotion?.kind === 'free-generations';
+  const signupOffer =
+    signInNotice && modelHasFreeOffer && hasGenerationOffer(promotionBanner)
+      ? promotionBanner
+      : null;
+  const secondarySignupPromo =
+    signInNotice && !teaser && hasGenerationOffer(promotionBanner) ? promotionBanner : null;
+  const signedInFreeRemaining =
+    !signInNotice && activePromotion?.coversFullCost
+      ? activePromotion.remainingFreeUnits
+      : undefined;
+  const signedInCrossModelPromo =
+    !signInNotice &&
+    !activePromotion?.coversFullCost &&
+    promotionBanner &&
+    !promotionBanner.requiresSignUp &&
+    (promotionBanner.freeRemainingUnits ?? 0) > 0
+      ? promotionBanner
+      : null;
+
+  const compareInfo = useMemo(
+    () =>
+      draft.operation === 'text-to-image'
+        ? resolveCompareCheapestVsFastest({
+            modelId: model.id,
+            operation: draft.operation,
+            routes,
+            metrics,
+            input: draft.input,
+            catalog,
+          })
+        : {
+            available: false,
+            mode: 'unavailable' as const,
+            label: 'Compare Cheapest vs. Fastest ↗',
+            title: 'Comparison is available for text-to-image routes.',
+            href: null,
+            cheapestRouteId: null,
+            fastestRouteId: null,
+            cheapestMicros: null,
+            fastestP50Ms: null,
+            sampledCount: 0,
+          },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [model.id, draft.operation, routes, metrics, costInputKey, catalog],
+  );
 
   const resolvedBillingHref =
     creditNotice?.billingHref === '/billing'
@@ -1196,6 +1296,25 @@ export function PlaygroundPricing({
         </p>
       )}
       <div className={styles.actionDock}>
+        {error && (
+          <p className={styles.mobileDockError} role="alert">
+            {error}
+          </p>
+        )}
+        {!error && effectiveCreditNotice && (
+          <div className={styles.mobileDockCredit} role="status">
+            <span>
+              {effectiveCreditNotice.kind === 'insufficient-balance'
+                ? 'Insufficient credit'
+                : '$0.00 credit'}
+            </span>
+            {resolvedBillingHref ? (
+              <a href={resolvedBillingHref}>Add credit →</a>
+            ) : (
+              <a href="/app/providers">Use BYOK →</a>
+            )}
+          </div>
+        )}
         <p className={styles.desktopStatus} role="status" aria-atomic="true">
           {error ? 'Review the request error above.' : readiness}
         </p>
@@ -1209,9 +1328,7 @@ export function PlaygroundPricing({
           aria-label="Compare providers"
           aria-haspopup="dialog"
           disabled={busy || !offers.length}
-          onClick={() => {
-            dialog.current?.showModal();
-          }}
+          onClick={() => dialog.current?.showModal()}
         >
           <span>
             <strong className={studio.provider}>
@@ -1259,6 +1376,31 @@ export function PlaygroundPricing({
               <small>New verified Google or GitHub personal accounts.</small>
             </span>
           </div>
+        )}
+        {!signInNotice && activePromotion?.coversFullCost && (
+          <div className={styles.signedInFreePill} data-testid="playground-free-quota-badge">
+            <Icon name="spark" size={14} />
+            <span>
+              <strong>
+                {activePromotion.remainingFreeUnits != null && activePromotion.quotaLimit != null
+                  ? `${activePromotion.remainingFreeUnits} of ${activePromotion.quotaLimit} free generations left`
+                  : activePromotion.badgeLabel}
+              </strong>
+              {' · No credit deducted'}
+            </span>
+          </div>
+        )}
+        {!signInNotice &&
+          !activePromotion?.coversFullCost &&
+          activePromotion?.ineligibilityNote && (
+            <p className={styles.promoNote} data-testid="playground-promo-ineligible">
+              {activePromotion.ineligibilityNote}
+            </p>
+          )}
+        {signedInCrossModelPromo && (
+          <p className={styles.promoNote} data-testid="playground-free-promo-link">
+            <a href={signedInCrossModelPromo.ctaHref}>{signedInCrossModelPromo.headline} →</a>
+          </p>
         )}
         <dialog
           className={studio.modal}
@@ -1410,13 +1552,13 @@ export function PlaygroundPricing({
               data-testid="playground-signin-cta"
             >
               <span>
-                {signupOffer
-                  ? generationSignupLabel
-                  : activePromotion?.coversFullCost
-                    ? 'Generate free'
-                    : signInNotice.billingEnabled
-                      ? signupLabel
-                      : 'Sign up to generate'}
+                {modelHasFreeOffer
+                  ? signupOffer
+                    ? generationSignupLabel
+                    : 'Generate free'
+                  : signInNotice.billingEnabled
+                    ? signupLabel
+                    : 'Sign up to generate'}
               </span>
               <kbd className={styles.shortcutHint} aria-hidden="true">
                 ⌘↵
@@ -1430,7 +1572,13 @@ export function PlaygroundPricing({
               disabled={busy || !canGenerate}
               onClick={onGenerate}
             >
-              {busy ? 'Submitting…' : submissionLabel}
+              {busy
+                ? 'Submitting…'
+                : submissionLabel === 'Generate' && activePromotion?.coversFullCost
+                  ? signedInFreeRemaining != null
+                    ? `Generate free (${signedInFreeRemaining} left)`
+                    : 'Generate free'
+                  : submissionLabel}
               {!busy && canGenerate && (
                 <kbd className={styles.shortcutHint} aria-hidden="true">
                   ⌘↵
@@ -1499,15 +1647,17 @@ export function PlaygroundPricing({
               ? 'Your current draft is saved through sign-in.'
               : 'Keep your draft through sign-in.'}
           </p>
-          {!teaser && signupOffer && (
+          {secondarySignupPromo && (
             <p className={styles.signInPromo} data-testid="playground-signin-promo">
               New account offer:{' '}
               <a
-                href={signupOffer.ctaHref}
+                href={secondarySignupPromo.ctaHref}
                 onClick={signInNotice.onNavigate}
-                rel={signupOffer.ctaHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+                rel={
+                  secondarySignupPromo.ctaHref.startsWith('/auth/login') ? 'nofollow' : undefined
+                }
               >
-                {signupOffer.headline} →
+                {secondarySignupPromo.headline} →
               </a>
             </p>
           )}

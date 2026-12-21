@@ -339,4 +339,69 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(pageTsx).toContain('preload(');
     expect(pageTsx).toContain("fetchPriority: 'high'");
   });
+
+  it('prevents Playground & Compare CLS, makes History items clickable, and keeps mobile pane tabs & dock ergonomic', () => {
+    const selectionPage = readFileSync(
+      join(webAppDir, 'playground', 'selection', 'page.tsx'),
+      'utf8',
+    );
+    const selectionModelPage = readFileSync(
+      join(
+        webAppDir,
+        'playground',
+        'selection',
+        '[provider]',
+        '[model]',
+        '[operation]',
+        'page.tsx',
+      ),
+      'utf8',
+    );
+    const globalsCss = readFileSync(join(webAppDir, 'globals.css'), 'utf8');
+    const privateCss = readFileSync(join(webAppDir, 'private-playground.module.css'), 'utf8');
+    const studioCss = readFileSync(join(webAppDir, 'playground-studio.module.css'), 'utf8');
+    const resultTsx = readFileSync(join(webAppDir, 'playground-result.tsx'), 'utf8');
+    const historyTsx = readFileSync(join(webAppDir, 'playground-history.tsx'), 'utf8');
+    const pricingTsx = readFileSync(join(webAppDir, 'playground-pricing.tsx'), 'utf8');
+    const comparePage = readFileSync(join(webAppDir, 'playground', 'compare', 'page.tsx'), 'utf8');
+    const compareTsx = readFileSync(
+      join(webAppDir, 'playground', 'compare', 'private-comparison.tsx'),
+      'utf8',
+    );
+
+    expect(selectionPage).toContain('PublicSignupBoundary');
+    expect(selectionModelPage).toContain('PublicSignupBoundary');
+    expect(globalsCss).not.toMatch(/body:has\([^)]*\.generation-signup-note/);
+
+    // Mobile 620px media query overrides must appear after base .routeControls/.inlineSelect rules.
+    const baseRouteControlsIdx = privateCss.indexOf('.routeControls {');
+    const mobile620Idx = privateCss.lastIndexOf('@media (max-width: 620px)');
+    expect(baseRouteControlsIdx).toBeGreaterThan(-1);
+    expect(mobile620Idx).toBeGreaterThan(baseRouteControlsIdx);
+
+    // Media stage reserves aspect ratio and Lightbox supports touch swipe.
+    expect(resultTsx).toContain('resolveMediaStageAspectRatio');
+    expect(resultTsx).toContain('onTouchStart');
+    expect(resultTsx).toContain('onTouchEnd');
+
+    // History cards and thumbnails open jobs on click and include video frame hint.
+    expect(historyTsx).toContain('onOpenJob(item)');
+    expect(historyTsx).toContain('#t=0.1');
+
+    // Mobile pane tabs and dismissible notice bar exist in Playground studio CSS.
+    expect(studioCss).toContain('.mobilePaneTabs');
+    expect(studioCss).toContain('.noticeBar');
+
+    // Signed-in free quota badge, email-OTP ineligibility note, and mobile dock status strip exist.
+    expect(pricingTsx).toContain('data-testid="playground-free-quota-badge"');
+    expect(pricingTsx).toContain('data-testid="playground-promo-ineligible"');
+    expect(pricingTsx).toContain('data-testid="playground-free-promo-link"');
+    expect(pricingTsx).toContain('styles.mobileDockError');
+    expect(pricingTsx).toContain('styles.mobileDockCredit');
+
+    // Compare page uses plain language and renders a public interactive preview when signed out.
+    expect(comparePage).not.toContain('Atomic admission');
+    expect(compareTsx).toContain('data-testid="comparison-public-preview"');
+    expect(compareTsx).toContain('data-testid="comparison-signin-cta"');
+  });
 });

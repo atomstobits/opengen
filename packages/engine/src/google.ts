@@ -13,7 +13,10 @@ import type { GenerationArguments } from '@media-router/contracts';
 import type { StoreProviderImage } from './openai.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
-import { observedGoogleImageCostMicros } from './google-usage.js';
+import {
+  isGooglePreGenerationZeroBillFailure,
+  observedGoogleImageCostMicros,
+} from './google-usage.js';
 import { providerFailureError } from './execution-telemetry.js';
 import {
   classifyProviderErrorBody,
@@ -360,13 +363,17 @@ export function createGoogleImageAdapter(
       }
       if (body.status === 'failed') {
         const classified = classifyProviderErrorBody(body, { provider: 'google' });
+        const confirmedZeroBill =
+          billedCostMicros === 0 ||
+          (billedCostMicros === null &&
+            isGooglePreGenerationZeroBillFailure(body, classified.failureCategory));
         return {
           status: 'failed',
           failureCategory: classified.failureCategory,
           structuredError: classified.structuredError,
           error: classified.error,
-          billedCostMicros,
-          ...(billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
+          billedCostMicros: confirmedZeroBill ? 0 : billedCostMicros,
+          ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
         };
       }
       if (body.status !== 'completed') throw new Error('Unrecognized Google interaction status.');

@@ -255,30 +255,93 @@ export function PlaygroundHistory({
               hasUsableThumbnailUrl(firstOutput.url, firstOutput.expiresAt);
             const hasThumb = Boolean(showImageThumb || showVideoThumb || firstOutput);
             const promptText = item.input.input.prompt?.trim();
+            const canOpenCard = Boolean(onOpenJob);
             return (
               <article
                 key={item.id}
                 className={styles.historyItem}
                 data-has-thumb={hasThumb ? 'true' : 'false'}
+                data-clickable={canOpenCard ? 'true' : 'false'}
+                onClick={
+                  canOpenCard
+                    ? (event) => {
+                        if ((event.target as HTMLElement | null)?.closest('button, a')) return;
+                        onOpenJob?.(item);
+                      }
+                    : undefined
+                }
               >
-                {hasThumb && (
-                  <div className={styles.historyThumb}>
-                    {showImageThumb && firstOutput ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={firstOutput.url}
-                        alt={`${model?.name ?? item.input.modelId} output`}
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : showVideoThumb && firstOutput ? (
-                      <video src={firstOutput.url} muted playsInline preload="metadata" />
-                    ) : firstOutput?.mediaType.startsWith('audio/') ? (
-                      <span aria-hidden="true">♪</span>
-                    ) : (
-                      <span aria-hidden="true">◻</span>
-                    )}
-                  </div>
-                )}
+                {hasThumb &&
+                  (canOpenCard ? (
+                    <button
+                      type="button"
+                      className={styles.historyThumbBtn}
+                      aria-label={`Open ${model?.name ?? item.input.modelId} job`}
+                      onClick={() => onOpenJob?.(item)}
+                    >
+                      <span className={styles.historyThumb}>
+                        {showImageThumb && firstOutput ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={firstOutput.url}
+                            alt={`${model?.name ?? item.input.modelId} output`}
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : showVideoThumb && firstOutput ? (
+                          <>
+                            <video
+                              src={
+                                firstOutput.url.includes('#')
+                                  ? firstOutput.url
+                                  : `${firstOutput.url}#t=0.1`
+                              }
+                              muted
+                              playsInline
+                              preload="metadata"
+                            />
+                            <span className={styles.historyPlayBadge} aria-hidden="true">
+                              ▶
+                            </span>
+                          </>
+                        ) : firstOutput?.mediaType.startsWith('audio/') ? (
+                          <span aria-hidden="true">♪</span>
+                        ) : (
+                          <span className={styles.historyExpiredHint}>Tap to open</span>
+                        )}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className={styles.historyThumb}>
+                      {showImageThumb && firstOutput ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={firstOutput.url}
+                          alt={`${model?.name ?? item.input.modelId} output`}
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : showVideoThumb && firstOutput ? (
+                        <>
+                          <video
+                            src={
+                              firstOutput.url.includes('#')
+                                ? firstOutput.url
+                                : `${firstOutput.url}#t=0.1`
+                            }
+                            muted
+                            playsInline
+                            preload="metadata"
+                          />
+                          <span className={styles.historyPlayBadge} aria-hidden="true">
+                            ▶
+                          </span>
+                        </>
+                      ) : firstOutput?.mediaType.startsWith('audio/') ? (
+                        <span aria-hidden="true">♪</span>
+                      ) : (
+                        <span className={styles.historyExpiredHint}>Tap to open</span>
+                      )}
+                    </div>
+                  ))}
                 <div className={styles.historyMeta}>
                   <div className={styles.historyTop}>
                     <span className={styles.historyTitle}>
@@ -300,7 +363,10 @@ export function PlaygroundHistory({
                       <button
                         type="button"
                         className={styles.actionBtn}
-                        onClick={() => onOpenJob(item)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpenJob(item);
+                        }}
                       >
                         Open job
                       </button>
@@ -309,7 +375,10 @@ export function PlaygroundHistory({
                       <button
                         type="button"
                         className={styles.actionBtn}
-                        onClick={() => onReuseJob(item)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onReuseJob(item);
+                        }}
                       >
                         Reuse inputs
                       </button>

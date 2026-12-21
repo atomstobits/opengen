@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { catalog as defaultCatalog } from '@media-router/catalog/data';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
 import {
@@ -17,7 +17,11 @@ import {
 import { CopyForAgentButton } from '../../agent-copy-button';
 import { GatewayAccess, readCachedBrowserSession, type BrowserSession } from '../../gateway-access';
 import { playgroundHref } from '../../links';
-import { consumeComparisonPromptHandoff } from '../../playground-prefill';
+import { buildLoginHref } from '../../login-href';
+import {
+  consumeComparisonPromptHandoff,
+  writeComparisonPromptHandoff,
+} from '../../playground-prefill';
 import {
   clearRecovery,
   readRecovery,
@@ -203,24 +207,30 @@ export function PrivateComparison({
     'comparison',
     'text-to-image',
   );
-  const choices = catalog.routes
-    .filter(
-      (route) =>
-        route.status !== 'retired' && route.adapter && route.operations.includes('text-to-image'),
-    )
-    .map((route) => routeChoice(catalog, route))
-    .filter((choice) => choice.rate !== undefined)
-    .sort((left, right) => Number(right.official) - Number(left.official));
+  const choices = useMemo(
+    () =>
+      catalog.routes
+        .filter(
+          (route) =>
+            route.status !== 'retired' &&
+            route.adapter &&
+            route.operations.includes('text-to-image'),
+        )
+        .map((route) => routeChoice(catalog, route))
+        .filter((choice) => choice.rate !== undefined)
+        .sort((left, right) => Number(right.official) - Number(left.official)),
+    [catalog],
+  );
 
   return (
     <>
-      <GatewayAccess onChange={() => {}} onSession={setSession} />
       {!active && (
-        <p role="status" className={styles.note}>
-          {session.checkingAuthority
-            ? 'Checking workspace access…'
-            : 'Sign in to run a private comparison.'}
-        </p>
+        <PublicComparisonPreview
+          catalog={catalog}
+          choices={choices}
+          checkingAuthority={Boolean(session.checkingAuthority)}
+          initialSearch={initialSearch}
+        />
       )}
       {context && context.scopes.includes('read') && (
         <ComparisonWorkspace
@@ -235,7 +245,236 @@ export function PrivateComparison({
       {active && context && !context.scopes.includes('read') && (
         <p role="status">This workspace session needs read access to open comparisons.</p>
       )}
+      <div className={styles.accessFooter}>
+        <GatewayAccess compact onChange={() => {}} onSession={setSession} />
+      </div>
     </>
+  );
+}
+
+const DEFAULT_COMPARE_SAMPLE_PROMPT =
+  'A handcrafted ceramic pour-over coffee dripper on a sunlit walnut counter, soft morning steam, 85mm editorial studio photo.';
+
+function findProviderPricePair(choices: Choice[]): [string, string] | null {
+  const byModel = new Map<string, Choice[]>();
+  for (const choice of choices) {
+    const bucket = byModel.get(choice.route.modelId) ?? [];
+    bucket.push(choice);
+    byModel.set(choice.route.modelId, bucket);
+  }
+  let best: { spread: number; pair: [string, string] } | null = null;
+  for (const list of byModel.values()) {
+    if (list.length < 2) continue;
+    const sorted = [...list].sort(
+      (a, b) => (a.rate?.usdMicros ?? Infinity) - (b.rate?.usdMicros ?? Infinity),
+    );
+    const cheapest = sorted[0]!;
+    const priciest = sorted[sorted.length - 1]!;
+    const spread = (priciest.rate?.usdMicros ?? 0) - (cheapest.rate?.usdMicros ?? 0);
+    if (spread > 0 && (!best || spread > best.spread)) {
+      best = { spread, pair: [cheapest.route.id, priciest.route.id] };
+    }
+  }
+  return best?.pair ?? null;
+}
+
+function PublicComparisonPreview({
+  catalog,
+  choices,
+  checkingAuthority,
+  initialSearch,
+}: {
+  catalog: Catalog;
+  choices: Choice[];
+  checkingAuthority: boolean;
+  initialSearch?: string;
+}) {
+  const canonicalRouteId = (id?: string) =>
+    (id ? resolveCatalogRoute(catalog, id)?.route.id : undefined) ?? id;
+  const crossModelPair: [string, string] = [
+    choices[0]?.route.id ?? '',
+    choices.find((choice) => choice.route.modelId !== choices[0]?.route.modelId)?.route.id ??
+      choices.find((choice) => choice.route.id !== choices[0]?.route.id)?.route.id ??
+      '',
+  ];
+  const providerSpreadPair = useMemo(() => findProviderPricePair(choices), [choices]);
+  const initialPrefill = parseComparisonPrefillSearch(
+    initialSearch ?? (typeof window !== 'undefined' ? window.location.search : ''),
+    catalog,
+    choices.map((choice) => choice.route.id),
+  );
+  const [prompt, setPrompt] = useState(DEFAULT_COMPARE_SAMPLE_PROMPT);
+  const [routeIds, setRouteIds] = useState<[string, string]>(
+    initialPrefill.routeIds ?? crossModelPair,
+  );
+  const selected = routeIds.map((id) =>
+    choices.find((item) => item.route.id === canonicalRouteId(id)),
+  );
+  const distinct = areComparisonRoutesDistinct(selected[0], selected[1]);
+  const firstRate = selected[0]?.rate?.usdMicros ?? null;
+  const secondRate = selected[1]?.rate?.usdMicros ?? null;
+  const combinedListedMicros =
+    distinct && firstRate !== null && secondRate !== null ? firstRate + secondRate : null;
+  const savingsInfo =
+    distinct && firstRate !== null && secondRate !== null && firstRate !== secondRate
+      ? (() => {
+          const cheaper = firstRate < secondRate ? selected[0]! : selected[1]!;
+          const pricier = firstRate < secondRate ? selected[1]! : selected[0]!;
+          const low = Math.min(firstRate, secondRate);
+          const high = Math.max(firstRate, secondRate);
+          const percent = Math.round(((high - low) / high) * 100);
+          return {
+            cheaper,
+            pricier,
+            percent,
+            sameModel: cheaper.route.modelId === pricier.route.modelId,
+          };
+        })()
+      : null;
+
+  const returnTo =
+    routeIds[0] && routeIds[1]
+      ? `/playground/compare?routes=${encodeURIComponent(routeIds[0])},${encodeURIComponent(routeIds[1])}`
+      : '/playground/compare';
+  const loginHref = buildLoginHref({ returnTo });
+
+  return (
+    <div className={styles.workspace} data-testid="comparison-public-preview">
+      <section className={styles.panel} aria-labelledby="comparison-preview-input">
+        <span className="eyebrow">01 / SIDE-BY-SIDE COMPARE</span>
+        <h2 id="comparison-preview-input">One prompt, two models or providers</h2>
+        <p className={styles.note}>
+          Compare output quality and per-image pricing across any two text-to-image routes before
+          committing to one. Your prompt and selected routes carry straight through sign-in.
+        </p>
+        <div className={styles.presetRow} role="group" aria-label="Comparison presets">
+          <button
+            type="button"
+            className={styles.presetChip}
+            onClick={() => setRouteIds(crossModelPair)}
+          >
+            Two models A vs B
+          </button>
+          {providerSpreadPair && (
+            <button
+              type="button"
+              className={styles.presetChip}
+              onClick={() => setRouteIds(providerSpreadPair)}
+            >
+              Cheapest vs. alternate provider
+            </button>
+          )}
+        </div>
+        <fieldset>
+          <legend className={styles.srOnly}>Comparison preview settings</legend>
+          <label className={styles.field} htmlFor="comparison-preview-prompt">
+            Shared prompt
+            <textarea
+              id="comparison-preview-prompt"
+              rows={3}
+              maxLength={32_000}
+              placeholder="Describe the image you want to compare across both routes…"
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+            />
+          </label>
+          <div className={styles.pair}>
+            {routeIds.map((routeId, index) => (
+              <div key={index} className={styles.route}>
+                <label className={styles.field}>
+                  Model {index + 1} and route
+                  <select
+                    value={routeId}
+                    onChange={(event) => {
+                      const next: [string, string] = [...routeIds];
+                      next[index] = event.target.value;
+                      setRouteIds(next);
+                    }}
+                  >
+                    <option value="">Choose a route</option>
+                    {choices.map((choice) => (
+                      <option key={choice.route.id} value={choice.route.id}>
+                        {[choice.modelName, choice.providerLabel, choice.region]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {selected[index] && <RouteRate choice={selected[index]} />}
+              </div>
+            ))}
+          </div>
+        </fieldset>
+        <div className={styles.actions}>
+          {checkingAuthority ? (
+            <button type="button" className="button button-dark" disabled>
+              Checking workspace access…
+            </button>
+          ) : (
+            <a
+              className="button button-dark"
+              href={loginHref}
+              rel="nofollow"
+              data-testid="comparison-signin-cta"
+              onClick={() => {
+                if (prompt.trim() && routeIds[0] && routeIds[1]) {
+                  writeComparisonPromptHandoff({
+                    prompt,
+                    routeIds,
+                  });
+                }
+              }}
+            >
+              Sign in to run comparison →
+            </a>
+          )}
+        </div>
+        {!distinct && (
+          <p className={styles.note}>
+            Choose two different exact routes with priced text-to-image support.
+          </p>
+        )}
+      </section>
+
+      <section className={styles.panel} aria-labelledby="comparison-preview-cost">
+        <span className="eyebrow">02 / LIVE COST COMPARISON</span>
+        <h2 id="comparison-preview-cost">Published route pricing</h2>
+        <dl className={styles.money}>
+          <div>
+            <dt>{selected[0]?.modelName ?? 'Model 1'}</dt>
+            <dd>{firstRate !== null ? formatUsdPrice(firstRate) : '—'}</dd>
+          </div>
+          <div>
+            <dt>{selected[1]?.modelName ?? 'Model 2'}</dt>
+            <dd>{secondRate !== null ? formatUsdPrice(secondRate) : '—'}</dd>
+          </div>
+          {combinedListedMicros !== null && (
+            <div>
+              <dt>Combined 2-image listed rate</dt>
+              <dd>{formatUsdPrice(combinedListedMicros)}</dd>
+            </div>
+          )}
+        </dl>
+        {savingsInfo && savingsInfo.percent > 0 && (
+          <p className={styles.savingsCallout} data-testid="comparison-savings-callout">
+            <strong>{savingsInfo.percent}% lower per image</strong> on{' '}
+            {savingsInfo.sameModel
+              ? savingsInfo.cheaper.providerLabel
+              : `${savingsInfo.cheaper.modelName} (${savingsInfo.cheaper.providerLabel})`}
+            .
+          </p>
+        )}
+        <p className={styles.note}>
+          Sign in to generate both outputs side by side in your private workspace, or test single
+          models in{' '}
+          <a className="text-link" href="/playground">
+            Playground
+          </a>
+          .
+        </p>
+      </section>
+    </div>
   );
 }
 

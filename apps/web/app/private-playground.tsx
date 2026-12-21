@@ -97,6 +97,9 @@ import {
   recoveryKey,
   readRecovery,
   writeRecovery,
+  readDraftBackup,
+  writeDraftBackup,
+  clearDraftBackup,
   retireLegacyPlaygroundStorage,
   requestFingerprint,
   equivalentRequestFingerprints,
@@ -531,11 +534,14 @@ export function Playground({
       initialOperation,
       initialRegion,
     );
-    // Only seed a public, text-only example on a fresh visit. Route links,
-    // signed-in recovery and one-shot guide transfers keep their own inputs.
+    // Seed a public, text-only example on a fresh visit OR when returning to the launch
+    // promo model (Kling Image 4.0) with no explicit user draft so post-OAuth redirects
+    // never wipe the prompt to an empty disabled state.
+    const isPromoWelcomeModel =
+      model.id === 'kling/kling-image-4.0' && request.operation === 'text-to-image';
     const sample = playgroundExamples[`${model.id}:${request.operation}`];
     if (
-      startWithExample &&
+      (startWithExample || isPromoWelcomeModel) &&
       request.operation === 'text-to-image' &&
       sample?.result &&
       sample.input.prompt
@@ -584,7 +590,12 @@ export function Playground({
   const [sessionResolved, setSessionResolved] = useState(() => Boolean(readCachedBrowserSession()));
   // Only this immutable public seed can survive the first cold session resolution.
   // Later authority changes always start from defaults before scoped recovery.
-  const welcomeDraft = useRef(startWithExample && !sessionResolved ? draft : null);
+  const seededDefaultPrompt =
+    startWithExample ||
+    (model.id === 'kling/kling-image-4.0' && draft.operation === 'text-to-image');
+  const welcomeDraft = useRef(seededDefaultPrompt && !sessionResolved ? draft : null);
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const [mobilePane, setMobilePane] = useState<'input' | 'result' | 'history'>('input');
   const [byokConnections, setByokConnections] = useState<{
     boundary: string;
     loaded: boolean;
@@ -681,14 +692,20 @@ export function Playground({
     session.recoveryScope,
     [...(session.scopes ?? [])].sort(),
   ]);
-  let validRequest: GenerateInput | undefined;
-  let validationError = '';
-  try {
-    validRequest = validatePlaygroundRequest(draft, catalog, model.id);
-  } catch (cause) {
-    validationError = cause instanceof Error ? cause.message : 'Check the canonical request.';
-  }
-  const fingerprint = requestFingerprint(validRequest ?? draft);
+  const { validRequest, validationError, fingerprint } = useMemo(() => {
+    let valid: GenerateInput | undefined;
+    let err = '';
+    try {
+      valid = validatePlaygroundRequest(draft, catalog, model.id);
+    } catch (cause) {
+      err = cause instanceof Error ? cause.message : 'Check the canonical request.';
+    }
+    return {
+      validRequest: valid,
+      validationError: err,
+      fingerprint: requestFingerprint(valid ?? draft),
+    };
+  }, [draft, catalog, model.id]);
   // Render-time guard prevents a response landing between a session change and effect cleanup.
   const currentJobId = job?.id ?? null;
   const live = useRef({ boundary, fingerprint, jobId: currentJobId, version: 0 });
@@ -823,6 +840,7 @@ export function Playground({
   const draftStartedTracked = useRef(false);
 
   function update(next: GenerateInput, restoreOperationDraft = false) {
+    setHasInteracted(true);
     if (!draftStartedTracked.current) {
       draftStartedTracked.current = true;
       trackClientEvent('playground_draft_started', {
@@ -916,7 +934,8 @@ export function Playground({
         // presets still start from defaults, as do unrelated or missing drafts.
         const recovered =
           !handoff && !prefill?.settings
-            ? readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft)
+            ? (readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft) ??
+              readDraftBackup(localStorage, context, isPlaygroundDraft))
             : null;
         const matching =
           recovered?.modelId === model.id && recovered.operation === activeDraft.operation
@@ -1069,6 +1088,9 @@ export function Playground({
     if (!context || loadedKey !== contextKey) return;
     try {
       setStorageReady(writeRecovery(sessionStorage, context, 'draft', draft));
+      if (draft.input.prompt?.trim()) {
+        writeDraftBackup(localStorage, context, draft);
+      }
     } catch {
       setStorageReady(false);
     }
@@ -1267,23 +1289,27 @@ export function Playground({
     setNotice('Private output attached to this draft. Review settings before generating.');
   }, [transferredDraft, resultKey, authorityPending]);
 
-  let savedSubmission: ReturnType<typeof findSubmission>;
-  let hasResultSubmission = false;
-  try {
-    if (context && loadedKey === contextKey)
-      savedSubmission = findSubmission(
-        sessionStorage,
-        context,
-        equivalentRequestFingerprints(validRequest ?? draft, catalog),
-      );
-    if (job) {
-      const resultContext = recoveryContext(session, job.input.modelId, job.input.operation);
-      if (resultContext)
-        hasResultSubmission = !!findSubmissionForJob(sessionStorage, resultContext, job.id);
+  const { savedSubmission, hasResultSubmission } = useMemo(() => {
+    let saved: ReturnType<typeof findSubmission>;
+    let hasResult = false;
+    try {
+      if (context && loadedKey === contextKey)
+        saved = findSubmission(
+          sessionStorage,
+          context,
+          equivalentRequestFingerprints(validRequest ?? draft, catalog),
+        );
+      if (job) {
+        const resultContext = recoveryContext(session, job.input.modelId, job.input.operation);
+        if (resultContext)
+          hasResult = !!findSubmissionForJob(sessionStorage, resultContext, job.id);
+      }
+    } catch {
+      // Generation still checks that its key survives a private storage write.
     }
-  } catch {
-    // Generation still checks that its key survives a private storage write.
-  }
+    return { savedSubmission: saved, hasResultSubmission: hasResult };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contextKey, loadedKey, fingerprint, job?.id, busy]);
   const pendingAttempt =
     newAttempt?.fingerprint === fingerprint &&
     (!savedSubmission || newAttempt.jobId === savedSubmission.jobId)
@@ -1541,7 +1567,15 @@ export function Playground({
   const selectionHref = playgroundHref(model.id, draft.routeId, draft.operation, selectedRegion);
   const loginHref = buildLoginHref({ returnTo: selectionHref });
   const hasSignedOutDraft = Boolean(sanitizeSignedOutDraft(draft));
-  const persistSignedOutDraft = () => {
+  const persistSignedOutDraft = (source: 'cta' | 'shortcut' = 'cta') => {
+    if (source === 'cta') {
+      trackClientEvent('playground_signin_clicked', {
+        model_id: model.id,
+        operation: draft.operation,
+        has_draft: hasSignedOutDraft,
+        source: 'playground_cta',
+      });
+    }
     if (
       !session.authenticated &&
       !authorityPending &&
@@ -1615,7 +1649,7 @@ export function Playground({
           loginHref,
           billingEnabled: webEditionClient.features.billing,
           hasDraft: hasSignedOutDraft,
-          onNavigate: persistSignedOutDraft,
+          onNavigate: () => persistSignedOutDraft('cta'),
         }
       : undefined;
   const starterPrompts = starterPromptsByOperation[draft.operation] ?? [];
@@ -1628,11 +1662,11 @@ export function Playground({
     loadedKey === contextKey &&
     storageReady;
   let readiness =
-    'Review the published rate above and select Generate to submit this billable request.';
+    'Review the estimated cost below and select Generate to submit this billable request.';
   let mobileStatus = 'Ready to generate';
   if (error) {
     readiness = error;
-    mobileStatus = 'Request needs attention · See pricing';
+    mobileStatus = 'Request needs attention · See details';
   } else if (busy) {
     readiness = 'Submitting your request…';
     mobileStatus = readiness;
@@ -1649,12 +1683,20 @@ export function Playground({
         ? 'Pay as you go · Cheapest routes'
         : '0% markup on official routes';
   } else if (!ready) {
+    const emptyPromptOnly =
+      !jsonDirty && controlsValid && !draft.input.prompt?.trim() && /prompt/i.test(validationError);
     readiness = jsonDirty
       ? 'Apply or discard your JSON edits.'
       : !controlsValid
         ? 'Apply or discard your advanced field edits.'
-        : validationError;
-    mobileStatus = jsonDirty ? 'Apply your JSON edits' : 'Input needs attention';
+        : emptyPromptOnly
+          ? 'Enter a prompt or tap an idea above to generate.'
+          : validationError;
+    mobileStatus = jsonDirty
+      ? 'Apply your JSON edits'
+      : emptyPromptOnly
+        ? 'Enter a prompt or tap an idea above'
+        : 'Input needs attention';
   } else if (!session.authenticated) {
     readiness = session.unavailable
       ? 'Workspace sign-in is unavailable. Retry workspace access.'
@@ -1802,6 +1844,7 @@ export function Playground({
       draft.operation,
       selectedRegion,
     );
+    if (context) clearDraftBackup(localStorage, context);
     setLineage([]);
     setMode('form');
     setJson(JSON.stringify(fresh, null, 2));
@@ -1836,7 +1879,7 @@ export function Playground({
         operation: draft.operation,
         source: 'playground_shortcut',
       });
-      persistSignedOutDraft();
+      persistSignedOutDraft('shortcut');
       window.location.assign(signInNotice.loginHref);
       return;
     }
@@ -1938,6 +1981,7 @@ export function Playground({
     const applied = { ...draft, input: { ...draft.input, prompt: text } };
     setUndo({ boundary, applied, previous: draft, full: false });
     update(applied);
+    setMobilePane('input');
     const field = document.querySelector<HTMLTextAreaElement>(
       '#playground-input-form textarea[name="prompt"]',
     );
@@ -2106,6 +2150,7 @@ export function Playground({
                 onClick={() => {
                   setWorkspaceTab('playground');
                   setResultTab('history');
+                  setMobilePane('history');
                   requestAnimationFrame(() =>
                     document
                       .getElementById('playground-result')
@@ -2173,11 +2218,55 @@ export function Playground({
             />
           </div>
         )}
+        {workspaceTab === 'playground' && side && (
+          <div className={studio.mobilePaneTabs} role="group" aria-label="Studio pane">
+            <button
+              type="button"
+              className={mobilePane === 'input' ? 'ph-no-deadclick' : undefined}
+              aria-pressed={mobilePane === 'input'}
+              onClick={() => setMobilePane('input')}
+            >
+              Input
+            </button>
+            <button
+              type="button"
+              className={mobilePane === 'result' ? 'ph-no-deadclick' : undefined}
+              aria-pressed={mobilePane === 'result'}
+              onClick={() => {
+                setResultTab('output');
+                setMobilePane('result');
+              }}
+            >
+              {showResult ? 'Result' : 'Examples'}
+              {job && (
+                <span
+                  className={studio.mobileStatusDot}
+                  data-status={job.status}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+            {canReadWorkspace && (
+              <button
+                type="button"
+                className={mobilePane === 'history' ? 'ph-no-deadclick' : undefined}
+                aria-pressed={mobilePane === 'history'}
+                onClick={() => {
+                  setResultTab('history');
+                  setMobilePane('history');
+                }}
+              >
+                History
+              </button>
+            )}
+          </div>
+        )}
         <div
           id={`${workspaceTabBaseId}-panel-playground`}
           role="tabpanel"
           aria-labelledby={`${workspaceTabBaseId}-tab-playground`}
           className={`playground-view ${studio.layout} ${side ? '' : studio.solo}`}
+          data-mobile-pane={mobilePane}
           hidden={workspaceTab !== 'playground'}
         >
           <div className={studio.editor}>
@@ -2252,9 +2341,17 @@ export function Playground({
                   </p>
                 ))}
               {notice && (
-                <p className="recovery-notice" role="status">
-                  {notice}
-                </p>
+                <div className={studio.noticeBar} role="status">
+                  <p className="recovery-notice">{notice}</p>
+                  <button
+                    type="button"
+                    className={studio.noticeDismiss}
+                    aria-label="Dismiss notice"
+                    onClick={() => setNotice('')}
+                  >
+                    ×
+                  </button>
+                </div>
               )}
               {pendingSiblingConflict && pendingSiblingConflict.operation === draft.operation && (
                 <div
@@ -2671,9 +2768,12 @@ export function Playground({
                 )}
               </div>
 
-              {validationError && (
-                <p className={styles.incompatibility}>Review settings: {validationError}</p>
-              )}
+              {validationError &&
+                (hasInteracted ||
+                  Boolean(draft.input.prompt?.trim()) ||
+                  !/prompt/i.test(validationError)) && (
+                  <p className={styles.incompatibility}>Review settings: {validationError}</p>
+                )}
               {!controlsValid && (
                 <p className={styles.incompatibility}>
                   Apply or discard the structured field edits before generating.
@@ -2717,7 +2817,10 @@ export function Playground({
                 metrics={routeMetrics}
                 onSelectProvider={selectProvider}
                 showResult={showResult || showHistory}
-                onGenerate={() => void submitGeneration()}
+                onGenerate={() => {
+                  setHasInteracted(true);
+                  void submitGeneration();
+                }}
               />
             </div>
           </div>
@@ -2809,6 +2912,7 @@ export function Playground({
                           );
                           setWorkspaceTab('playground');
                           setResultTab('output');
+                          setMobilePane('input');
                           applyResultDraft(
                             next,
                             nextLineage,
@@ -2874,6 +2978,7 @@ export function Playground({
                           );
                           setWorkspaceTab('playground');
                           setResultTab('output');
+                          setMobilePane('input');
                           applyResultDraft(
                             nextRequest,
                             nextLineage,
@@ -2919,6 +3024,7 @@ export function Playground({
                             return;
                           setWorkspaceTab('playground');
                           setResultTab('output');
+                          setMobilePane('input');
                           applyResultDraft(
                             finalRequest,
                             lineage,
@@ -2966,6 +3072,7 @@ export function Playground({
                           ];
                           setWorkspaceTab('playground');
                           setResultTab('output');
+                          setMobilePane('input');
                           applyResultDraft(
                             nextRequest,
                             nextLineage,
@@ -2979,6 +3086,7 @@ export function Playground({
                           setJob(selectedJob);
                           setResultView('preview');
                           setResultTab('output');
+                          setMobilePane('result');
                           if (
                             canRefreshJobMedia(selectedJob) &&
                             jobHasExpiringOutputs(selectedJob)
@@ -2994,6 +3102,7 @@ export function Playground({
                             return;
                           }
                           setWorkspaceTab('playground');
+                          setMobilePane('input');
                           copyResultSettings(selectedJob, false);
                         }}
                         refreshing={refreshingJob}
@@ -3008,6 +3117,7 @@ export function Playground({
                           job && (job.input.modelId === model.id || onModelDraft)
                             ? () => {
                                 setWorkspaceTab('playground');
+                                setMobilePane('input');
                                 copyResultSettings(job, false);
                               }
                             : undefined
@@ -3020,6 +3130,7 @@ export function Playground({
                           context.scopes.includes('generate')
                             ? () => {
                                 setWorkspaceTab('playground');
+                                setMobilePane('input');
                                 copyResultSettings(job, true);
                               }
                             : undefined

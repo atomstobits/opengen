@@ -1,6 +1,7 @@
 import { AppLink, Footer, SiteHeader } from '../../ui';
 import { pageMetadata } from '../../seo';
 import studioStyles from '../../private-playground.module.css';
+import compareStyles from './comparison.module.css';
 import { PrivateComparison } from './private-comparison';
 
 export const metadata = pageMetadata({
@@ -22,15 +23,25 @@ export default function ComparisonPage() {
         >
           <div className={studioStyles.workspace}>
             <header className={studioStyles.workspaceHeader}>
-              <div className={studioStyles.breadcrumbBar}>
-                <span className={studioStyles.creator}>Studio</span>
-                <span className={studioStyles.slash} aria-hidden="true">
+              <div className={`${studioStyles.breadcrumbBar} ${compareStyles.compareBreadcrumb}`}>
+                <span className={`${studioStyles.creator} ${compareStyles.desktopCrumb}`}>
+                  Studio
+                </span>
+                <span
+                  className={`${studioStyles.slash} ${compareStyles.desktopCrumb}`}
+                  aria-hidden="true"
+                >
                   /
                 </span>
-                <h1 className={studioStyles.modelNameStatic} style={{ margin: 0 }}>
+                <h1
+                  className={`${studioStyles.modelNameStatic} ${compareStyles.compareTitle}`}
+                  style={{ margin: 0 }}
+                >
                   Compare two image models
                 </h1>
-                <span className="modality-tag">Image</span>
+                <span className="modality-tag" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+                  Image
+                </span>
               </div>
               <div className={studioStyles.headerLinks}>
                 <AppLink className="text-link" href="/models">
@@ -47,7 +58,7 @@ export default function ComparisonPage() {
               </nav>
               <div className={studioStyles.routeControls}>
                 <span className={studioStyles.inlineSelect}>
-                  Private A/B comparison · Atomic admission
+                  Side-by-side model &amp; route comparison
                 </span>
               </div>
             </div>
