@@ -427,8 +427,8 @@ export function resolveSeriesVariantQuery(
 }
 
 /**
- * Returns the canonical permanent redirect destination for share links and retired legacy paths
- * (`/agents`, `/agents/:client`, `/guides/image-to-video`, and their `.md` twins),
+ * Returns the canonical permanent redirect destination for share links and retired/duplicate paths
+ * (`/index`, `/agents`, `/agents/:client`, `/guides/image-to-video`, and their `.md` twins),
  * or `null` for non-legacy paths and unknown legacy slugs.
  */
 export function resolveLegacyRedirect(pathname: string): string | null {
@@ -439,6 +439,7 @@ export function resolveLegacyRedirect(pathname: string): string | null {
     pathname.endsWith('/') && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
   const shareTarget = shareRedirects.get(normalized);
   if (shareTarget) return shareTarget;
+  if (normalized === '/index') return '/';
   if (normalized === '/agents') return '/docs/clients';
   if (normalized === '/agents.md') return '/docs/clients.md';
   if (normalized === '/guides/image-to-video') return '/docs/guides/image-to-video';
