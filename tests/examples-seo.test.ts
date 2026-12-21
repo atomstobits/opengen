@@ -57,6 +57,7 @@ import {
   listPublishedMcpSkills,
 } from '../apps/web/app/skills/skill-catalog-ui';
 import sitemap from '../apps/web/app/sitemap';
+import { buildExampleFeedEntries } from '../apps/web/app/feed';
 import { GET as feedGet, dynamic as feedDynamic } from '../apps/web/app/feed.xml/route';
 import { GET as llmsGet } from '../apps/web/app/llms.txt/route';
 import { GET as playgroundGalleryGet } from '../apps/web/app/playground/gallery/[operation]/route';
@@ -489,7 +490,7 @@ describe('Layer 2: /examples hub, /examples/[slug] detail pages, and discovery s
     });
     expect(missingMeta.robots).toMatchObject({ index: false, follow: false });
 
-    // Helper functions match page metadata directly and produce unique titles/canonicals.
+    // Helper functions match page metadata directly and produce unique titles, descriptions, and canonicals.
     expect(examplesHubMetadata().title).toBe(EXAMPLES_HUB_TITLE);
     expect(exampleMetadata(sample).alternates?.canonical).toBe(
       `http://127.0.0.1:4320/examples/${slug}`,
@@ -497,9 +498,122 @@ describe('Layer 2: /examples hub, /examples/[slug] detail pages, and discovery s
     const allCurated = getCuratedExamplesSync();
     const allMeta = allCurated.map((item) => exampleMetadata(item));
     expect(new Set(allMeta.map((m) => String(m.title))).size).toBe(allCurated.length);
+    expect(new Set(allMeta.map((m) => String(m.description))).size).toBe(allCurated.length);
+    expect(new Set(allMeta.map((m) => String(m.openGraph?.description))).size).toBe(
+      allCurated.length,
+    );
+    expect(new Set(allMeta.map((m) => String(m.twitter?.description))).size).toBe(
+      allCurated.length,
+    );
     expect(new Set(allMeta.map((m) => String(m.alternates?.canonical))).size).toBe(
       allCurated.length,
     );
+    for (let i = 0; i < allCurated.length; i += 1) {
+      const desc = String(allMeta[i]!.description);
+      expect(desc.length, `${allCurated[i]!.id} description <= 160c`).toBeLessThanOrEqual(160);
+      expect(desc, `${allCurated[i]!.id} includes example title`).toContain(allCurated[i]!.title);
+      expect(allMeta[i]!.openGraph?.description).toBe(desc);
+      expect(allMeta[i]!.twitter?.description).toBe(desc);
+    }
+
+    // Distinct examples sharing model + settings with no prompt or a shared boilerplate prompt prefix
+    // must never collide on meta/OG/Twitter descriptions or truncate the OpenGen CTA mid-phrase.
+    const promptlessA: GalleryExample = {
+      id: 'bg-a',
+      modelId: 'bria/remove-background',
+      operation: 'background-remove',
+      title: 'The opening in a cup handle',
+      kind: 'image',
+      src: '/example-media/bg-a.webp',
+      settings: '960 × 960',
+    };
+    const promptlessB: GalleryExample = {
+      ...promptlessA,
+      id: 'bg-b',
+      title: 'A carton against pale stone',
+      src: '/example-media/bg-b.webp',
+    };
+    const sharedPrefix =
+      'Use case: precise local image edit. Input image: the edit target, the full frame of an existing photograph. Reconstruct finer detail within the visible forms while preserving the same composition and image boundaries. ';
+    const sharedPromptExamples: GalleryExample[] = [
+      {
+        id: 'up-a',
+        modelId: 'clarity/clarity-upscaler',
+        operation: 'image-upscale',
+        title: 'An astrolabe under a loupe',
+        kind: 'image',
+        src: '/example-media/up-a.webp',
+        settings: '2×',
+        prompt: `${sharedPrefix}Preserve the original aged brass finish.`,
+      },
+      {
+        id: 'up-b',
+        modelId: 'clarity/clarity-upscaler',
+        operation: 'image-upscale',
+        title: 'The LUMEN label',
+        kind: 'image',
+        src: '/example-media/up-b.webp',
+        settings: '2×',
+        prompt: `${sharedPrefix}Preserve the warm amber glass and black lettering.`,
+      },
+      {
+        id: 'up-c',
+        modelId: 'clarity/clarity-upscaler',
+        operation: 'image-upscale',
+        title: 'Weathered bookshop lettering',
+        kind: 'image',
+        src: '/example-media/up-c.webp',
+        settings: '2×',
+        prompt: `${sharedPrefix}Preserve the painted timber fascia and reflections.`,
+      },
+    ];
+    const syntheticMeta = [promptlessA, promptlessB, ...sharedPromptExamples].map((item) =>
+      exampleMetadata(item),
+    );
+    const syntheticDescs = syntheticMeta.map((m) => String(m.description));
+    expect(new Set(syntheticDescs).size).toBe(5);
+    for (const desc of syntheticDescs) {
+      expect(desc.length).toBeLessThanOrEqual(160);
+      expect(desc).toMatch(/Compare API & MCP pricing on OpenGen\.$/);
+      expect(desc).not.toContain('.…');
+    }
+
+    const syntheticFeed = buildExampleFeedEntries([
+      promptlessA,
+      promptlessB,
+      ...sharedPromptExamples,
+    ]);
+    expect(new Set(syntheticFeed.map((entry) => entry.summary)).size).toBe(5);
+    expect(syntheticFeed[0]!.summary).toContain(promptlessA.title);
+    expect(syntheticFeed[1]!.summary).toContain(promptlessB.title);
+
+    // Short prompt without terminal punctuation gets a clean period before the CTA suffix.
+    const shortPromptMeta = exampleMetadata({
+      ...sharedPromptExamples[0]!,
+      id: 'up-short',
+      prompt: 'Sharpen brass engraving',
+    });
+    expect(String(shortPromptMeta.description)).toBe(
+      'An astrolabe under a loupe — Clarity Upscaler image upscaling example (2×). Prompt: Sharpen brass engraving. Compare API & MCP pricing on OpenGen.',
+    );
+
+    // Long title + settings falls back cleanly without chopping the CTA mid-phrase, and extreme titles stay <= 160c.
+    const longLeadMeta = exampleMetadata({
+      ...SYNTHETIC_CURATED_EXAMPLES[0]!,
+      id: 'long-lead',
+      title: 'Dusk commuter train crossing misty iron bridge',
+      settings: '480p Draft -> 1080p final · 3 seconds · 16:9 · Native audio',
+    });
+    expect(String(longLeadMeta.description).length).toBeLessThanOrEqual(160);
+    expect(String(longLeadMeta.description)).not.toMatch(/Compare[^.]*…$/);
+
+    const ultraLongTitleMeta = exampleMetadata({
+      ...promptlessA,
+      id: 'ultra-long',
+      title: 'A'.repeat(180),
+    });
+    expect(String(ultraLongTitleMeta.description).length).toBeLessThanOrEqual(160);
+    expect(String(ultraLongTitleMeta.description)).toMatch(/…$/);
   });
 
   it('renders /examples hub SSR HTML with all curated examples, JSON-LD, and filter controls', async () => {

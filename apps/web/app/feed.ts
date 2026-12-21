@@ -112,7 +112,11 @@ export function buildModelFeedEntries(options?: {
 
 function compactExampleSummary(example: GalleryExample, modelName: string): string {
   const opLabel = operationLabel(example.operation).toLowerCase();
-  const base = `${modelName} ${opLabel} example (${example.settings}).`;
+  const titleText = example.title.replace(/\s+/g, ' ').trim();
+  const settingsText = example.settings.replace(/\s+/g, ' ').trim();
+  const settingsClause = settingsText ? ` (${settingsText})` : '';
+  const context = `${modelName} ${opLabel} example${settingsClause}.`;
+  const base = titleText ? `${titleText} — ${context}` : context;
   const prompt = example.prompt?.replace(/\s+/g, ' ').trim();
   if (!prompt) return base;
   const maxPrompt = 240;
