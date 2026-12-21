@@ -257,6 +257,7 @@ export async function buildApp(options: AppOptions = {}) {
       message: string;
       name?: string;
       retryAfterSeconds?: number;
+      quota?: unknown;
     };
     if (
       e.statusCode === 429 &&
@@ -336,6 +337,9 @@ export async function buildApp(options: AppOptions = {}) {
           !['database_not_configured', 'authentication_not_configured'].includes(e.code ?? '')
             ? 'Service could not complete this request.'
             : e.message,
+        ...(responseStatus < 500 && e.quota && typeof e.quota === 'object'
+          ? { quota: e.quota }
+          : {}),
       },
     });
   });
