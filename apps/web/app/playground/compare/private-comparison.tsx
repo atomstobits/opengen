@@ -318,12 +318,14 @@ function PublicComparisonPreview({
     catalog,
     choices.map((choice) => choice.route.id),
   );
+  const [hydrated, setHydrated] = useState(false);
   const [prompt, setPrompt] = useState(DEFAULT_COMPARE_SAMPLE_PROMPT);
   const userEditedPrompt = useRef(false);
   const [routeIds, setRouteIds] = useState<[string, string]>(
     initialPrefill.routeIds ?? crossModelPair,
   );
   useEffect(() => {
+    setHydrated(true);
     if (userEditedPrompt.current) return;
     const incoming = peekComparisonPromptHandoff({
       routeIds: initialPrefill.routeIds,
@@ -398,7 +400,7 @@ function PublicComparisonPreview({
             </button>
           )}
         </div>
-        <fieldset>
+        <fieldset disabled={!hydrated}>
           <legend className={styles.srOnly}>Comparison preview settings</legend>
           <label className={styles.field} htmlFor="comparison-preview-prompt">
             Shared prompt
