@@ -947,17 +947,61 @@ describe('Cross-provider failure classification & poll resilience', () => {
       operation: 'text-to-speech',
       input: { prompt: 'Hello' },
     });
-    const bpAudioMsgOnly = await createBytePlusAudioAdapter({
+    // Message-only timeout / overload / internal errors MUST throw SubmissionUnknown (both image & audio)
+    for (const msg of ['Request timed out', 'Service temporarily unavailable', 'Internal error']) {
+      await expect(
+        createBytePlusAudioAdapter({
+          env: { BYTEPLUS_API_KEY: 'fixture' },
+          fetch: async () => jsonResponse({ error: { message: msg } }),
+        }).submit(bpAudioCtx),
+      ).rejects.toBeInstanceOf(SubmissionUnknown);
+      await expect(
+        createBytePlusAdapter({
+          env: { BYTEPLUS_API_KEY: 'fixture' },
+          fetch: async () => jsonResponse({ error: { message: msg } }),
+        }).submit(bpImgCtx),
+      ).rejects.toBeInstanceOf(SubmissionUnknown);
+    }
+    // Message-only quota without explicit code or zero usage stays fail-closed (billedCostMicros: null)
+    const bpAudioMsgOnlyNoUsage = await createBytePlusAudioAdapter({
       env: { BYTEPLUS_API_KEY: 'fixture' },
       fetch: async () => jsonResponse({ error: { message: 'Account overdue balance exhausted' } }),
     }).submit(bpAudioCtx);
-    expect(bpAudioMsgOnly.immediateResult).toMatchObject({
+    expect(bpAudioMsgOnlyNoUsage.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      structuredError: { providerCode: 'insufficient_quota' },
+      billedCostMicros: null,
+    });
+    expect(bpAudioMsgOnlyNoUsage.immediateResult?.verifiedZeroBill).toBeUndefined();
+    // Message-only quota WITH explicit zero usage proves $0
+    const bpAudioMsgOnlyZeroUsage = await createBytePlusAudioAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          error: { message: 'Account overdue balance exhausted' },
+          usage: { duration_ms: 0 },
+        }),
+    }).submit(bpAudioCtx);
+    expect(bpAudioMsgOnlyZeroUsage.immediateResult).toMatchObject({
       status: 'failed',
       failureCategory: 'technical',
       structuredError: { providerCode: 'insufficient_quota' },
       billedCostMicros: 0,
       verifiedZeroBill: true,
     });
+    // Explicit timeout/internal code does NOT claim verifiedZeroBill without usage
+    const bpImgExplicitInternal = await createBytePlusAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({ error: { code: 'InternalServiceError', message: 'Internal failure' } }),
+    }).submit(bpImgCtx);
+    expect(bpImgExplicitInternal.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+    });
+    expect(bpImgExplicitInternal.immediateResult?.verifiedZeroBill).toBeUndefined();
 
     // 6. Meta cancelled / expired, Pika expired / cancelled $0 / missing-output structuredError
     const metaCtx = { ...routeContext('meta', 'muse-video-2.0'), upstreamId: 'meta-1' };

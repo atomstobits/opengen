@@ -144,12 +144,21 @@ export function createBytePlusAudioAdapter(
       );
 
       const error = providerObject(body.error);
-      if (
-        (typeof error.code === 'string' && error.code.length > 0) ||
-        typeof error.code === 'number' ||
-        (typeof error.message === 'string' && error.message.trim().length > 0)
-      ) {
+      const hasErrorCode =
+        (typeof error.code === 'string' && error.code.trim().length > 0) ||
+        typeof error.code === 'number';
+      const hasErrorMessage = typeof error.message === 'string' && error.message.trim().length > 0;
+      if (hasErrorCode || hasErrorMessage) {
         const classified = classifyProviderErrorBody({ error }, { provider: 'byteplus' });
+        const isAmbiguous =
+          classified.providerCode === 'internal_error' ||
+          classified.providerCode === 'timeout' ||
+          classified.providerCode === 'provider_overloaded';
+        if (!hasErrorCode && (classified.failureCategory === 'unknown' || isAmbiguous)) {
+          throw new SubmissionUnknown(
+            'BytePlus ModelArk submission acceptance could not be confirmed. Billing requires reconciliation.',
+          );
+        }
         const hasContentAudio = (container: unknown): boolean => {
           if (container === undefined || container === null) return false;
           if (typeof container !== 'object' || Array.isArray(container)) return true;
@@ -164,8 +173,17 @@ export function createBytePlusAudioAdapter(
           'output_tokens',
           'total_tokens',
         ]);
+        const usageObj =
+          body.usage !== null && typeof body.usage === 'object' && !Array.isArray(body.usage)
+            ? (body.usage as Record<string, unknown>)
+            : null;
+        const hasExplicitZeroUsage = usageObj !== null && usageObj.duration_ms === 0 && !hasUsage;
         const confirmedZeroBill =
-          classified.failureCategory !== 'unknown' && !hasAudio && !hasUsage;
+          !isAmbiguous &&
+          classified.failureCategory !== 'unknown' &&
+          !hasAudio &&
+          !hasUsage &&
+          (hasErrorCode || hasExplicitZeroUsage);
         return {
           immediateResult: {
             status: 'failed',
