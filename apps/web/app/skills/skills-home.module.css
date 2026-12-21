@@ -18,7 +18,7 @@
   font-family: var(--sans);
 }
 .kicker,
-.kicker a,
+.kicker nav,
 .heroActions,
 .row,
 .sectionTitle,
@@ -36,16 +36,36 @@
   align-items: center;
 }
 .kicker {
-  gap: 10px;
+  gap: 8px 16px;
+  flex-wrap: wrap;
   font: 600 13px/1.4 var(--mono);
   color: var(--panel-stat);
 }
-.kicker span {
+.kicker nav {
+  gap: 8px;
+}
+.kicker nav > span[aria-hidden='true'] {
   color: var(--control-line);
 }
-.kicker a {
-  gap: 5px;
+.kicker nav > :last-child:not(:hover) {
   color: var(--subtle);
+}
+.kicker .shortLink {
+  min-height: 32px;
+  padding: 5px 10px;
+  gap: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.kicker input {
+  flex-basis: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
 }
 .kicker a:hover,
 .resources a:hover {
@@ -472,6 +492,12 @@
   }
 }
 @media (max-width: 540px) {
+  .kicker nav {
+    gap: 6px;
+  }
+  .kicker .shortLink {
+    margin-left: auto;
+  }
   .kicker {
     font-size: 12px;
     gap: 8px;
@@ -933,5 +959,19 @@
 @media (max-width: 580px) {
   .hero .intro h1 {
     text-wrap: balance;
+  }
+}
+@media (max-width: 375px) {
+  .kicker .shortLink {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+  }
+  .kicker .shortLink span {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }

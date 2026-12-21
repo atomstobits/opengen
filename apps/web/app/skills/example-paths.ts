@@ -2,8 +2,9 @@ import type { SkillShowcaseExample as Example } from '../edition-contract';
 
 export const galleryPath = '/skills/reverse-video/examples';
 export const watchPath = (id: string) => galleryPath + '/' + encodeURIComponent(id);
-export const composerPath = (id: string) =>
-  '/skills?example=' + encodeURIComponent(id) + '#composer';
+export type SkillsPath = '/skills' | '/skills/reverse-video';
+export const composerPath = (id?: string, pagePath: SkillsPath = '/skills') =>
+  pagePath + (id ? '?example=' + encodeURIComponent(id) : '') + '#composer';
 export const lengthLabel = (e: Example) =>
   (e.media.replicaDurationSeconds ?? e.source.durationSeconds).toFixed(1) + 's';
 const shortCount = new Intl.NumberFormat('en-US', {

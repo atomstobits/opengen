@@ -142,7 +142,8 @@ test.describe('Reverse Video', () => {
         },
       });
     });
-    await page.goto('/skills');
+    await page.goto('/reverse');
+    await expect(page).toHaveURL(/\/skills\/reverse-video$/);
     const panel = page.locator('#handoff');
     await expect(panel).toHaveAttribute('data-state', 'authorized');
     await expect(panel).toContainText('Continue in Codex');
