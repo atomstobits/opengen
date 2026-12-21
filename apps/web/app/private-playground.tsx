@@ -932,10 +932,17 @@ export function Playground({
         // A gallery link edits only the prompt. Restore the scoped draft before
         // applying it, then resolve any explicit route or region below. Complete
         // presets still start from defaults, as do unrelated or missing drafts.
+        let backupDraft: GenerateInput | null = null;
+        if (!handoff && !prefill?.settings) {
+          try {
+            backupDraft = readDraftBackup(localStorage, context, isPlaygroundDraft);
+          } catch {
+            // Optional backup; never blocks recovery when localStorage is restricted.
+          }
+        }
         const recovered =
           !handoff && !prefill?.settings
-            ? (readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft) ??
-              readDraftBackup(localStorage, context, isPlaygroundDraft))
+            ? (readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft) ?? backupDraft)
             : null;
         const matching =
           recovered?.modelId === model.id && recovered.operation === activeDraft.operation
@@ -1088,11 +1095,17 @@ export function Playground({
     if (!context || loadedKey !== contextKey) return;
     try {
       setStorageReady(writeRecovery(sessionStorage, context, 'draft', draft));
-      if (draft.input.prompt?.trim()) {
-        writeDraftBackup(localStorage, context, draft);
-      }
     } catch {
       setStorageReady(false);
+    }
+    try {
+      if (draft.input.prompt?.trim()) {
+        writeDraftBackup(localStorage, context, draft);
+      } else {
+        clearDraftBackup(localStorage, context);
+      }
+    } catch {
+      // Optional localStorage backup; never blocks generation when restricted.
     }
   }, [draft, contextKey, loadedKey]);
 
@@ -1567,15 +1580,7 @@ export function Playground({
   const selectionHref = playgroundHref(model.id, draft.routeId, draft.operation, selectedRegion);
   const loginHref = buildLoginHref({ returnTo: selectionHref });
   const hasSignedOutDraft = Boolean(sanitizeSignedOutDraft(draft));
-  const persistSignedOutDraft = (source: 'cta' | 'shortcut' = 'cta') => {
-    if (source === 'cta') {
-      trackClientEvent('playground_signin_clicked', {
-        model_id: model.id,
-        operation: draft.operation,
-        has_draft: hasSignedOutDraft,
-        source: 'playground_cta',
-      });
-    }
+  const persistSignedOutDraft = () => {
     if (
       !session.authenticated &&
       !authorityPending &&
@@ -1583,6 +1588,16 @@ export function Playground({
     ) {
       writeSignInHandoff(draft);
     }
+  };
+  const trackSignInClick = (
+    source: 'playground_cta' | 'playground_shortcut' | 'playground_gate',
+  ) => {
+    trackClientEvent('playground_signin_clicked', {
+      model_id: model.id,
+      operation: draft.operation,
+      has_draft: hasSignedOutDraft,
+      source,
+    });
   };
   useEffect(() => {
     // Let the sample consumer validate the one-time guide fragment against the
@@ -1649,7 +1664,10 @@ export function Playground({
           loginHref,
           billingEnabled: webEditionClient.features.billing,
           hasDraft: hasSignedOutDraft,
-          onNavigate: () => persistSignedOutDraft('cta'),
+          onNavigate: () => {
+            persistSignedOutDraft();
+            trackSignInClick('playground_cta');
+          },
         }
       : undefined;
   const starterPrompts = starterPromptsByOperation[draft.operation] ?? [];
@@ -1844,7 +1862,13 @@ export function Playground({
       draft.operation,
       selectedRegion,
     );
-    if (context) clearDraftBackup(localStorage, context);
+    if (context) {
+      try {
+        clearDraftBackup(localStorage, context);
+      } catch {
+        // Optional backup cleanup; Reset continues.
+      }
+    }
     setLineage([]);
     setMode('form');
     setJson(JSON.stringify(fresh, null, 2));
@@ -1879,7 +1903,8 @@ export function Playground({
         operation: draft.operation,
         source: 'playground_shortcut',
       });
-      persistSignedOutDraft('shortcut');
+      persistSignedOutDraft();
+      trackSignInClick('playground_shortcut');
       window.location.assign(signInNotice.loginHref);
       return;
     }
@@ -2228,24 +2253,26 @@ export function Playground({
             >
               Input
             </button>
-            <button
-              type="button"
-              className={mobilePane === 'result' ? 'ph-no-deadclick' : undefined}
-              aria-pressed={mobilePane === 'result'}
-              onClick={() => {
-                setResultTab('output');
-                setMobilePane('result');
-              }}
-            >
-              {showResult ? 'Result' : 'Examples'}
-              {job && (
-                <span
-                  className={studio.mobileStatusDot}
-                  data-status={job.status}
-                  aria-hidden="true"
-                />
-              )}
-            </button>
+            {(showResult || Boolean(exactExample)) && (
+              <button
+                type="button"
+                className={mobilePane === 'result' ? 'ph-no-deadclick' : undefined}
+                aria-pressed={mobilePane === 'result'}
+                onClick={() => {
+                  setResultTab('output');
+                  setMobilePane('result');
+                }}
+              >
+                {showResult ? 'Result' : 'Examples'}
+                {job && (
+                  <span
+                    className={studio.mobileStatusDot}
+                    data-status={job.status}
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            )}
             {canReadWorkspace && (
               <button
                 type="button"
@@ -2266,7 +2293,7 @@ export function Playground({
           role="tabpanel"
           aria-labelledby={`${workspaceTabBaseId}-tab-playground`}
           className={`playground-view ${studio.layout} ${side ? '' : studio.solo}`}
-          data-mobile-pane={mobilePane}
+          data-mobile-pane={side ? mobilePane : 'input'}
           hidden={workspaceTab !== 'playground'}
         >
           <div className={studio.editor}>
@@ -3184,14 +3211,9 @@ export function Playground({
           tabIndex={-1}
           onClickCapture={(event) => {
             persistSignedOutDraft();
-            const anchor =
-              event.target instanceof Element ? event.target.closest('a[href], dialog') : null;
+            const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
             if (anchor?.getAttribute('href')?.startsWith('/auth/login')) {
-              trackClientEvent('playground_signin_clicked', {
-                model_id: model.id,
-                operation: draft.operation,
-                source: 'playground_gate',
-              });
+              trackSignInClick('playground_gate');
             }
           }}
         >

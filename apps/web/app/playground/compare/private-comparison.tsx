@@ -20,6 +20,7 @@ import { playgroundHref } from '../../links';
 import { buildLoginHref } from '../../login-href';
 import {
   consumeComparisonPromptHandoff,
+  peekComparisonPromptHandoff,
   writeComparisonPromptHandoff,
 } from '../../playground-prefill';
 import {
@@ -304,9 +305,21 @@ function PublicComparisonPreview({
     choices.map((choice) => choice.route.id),
   );
   const [prompt, setPrompt] = useState(DEFAULT_COMPARE_SAMPLE_PROMPT);
+  const userEditedPrompt = useRef(false);
   const [routeIds, setRouteIds] = useState<[string, string]>(
     initialPrefill.routeIds ?? crossModelPair,
   );
+  useEffect(() => {
+    if (userEditedPrompt.current) return;
+    const incoming = peekComparisonPromptHandoff({
+      routeIds: initialPrefill.routeIds,
+    });
+    if (incoming) {
+      setPrompt(incoming);
+    }
+    // Restore incoming Playground handoff once after hydration before seeding the sample.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const selected = routeIds.map((id) =>
     choices.find((item) => item.route.id === canonicalRouteId(id)),
   );
@@ -375,7 +388,10 @@ function PublicComparisonPreview({
               maxLength={32_000}
               placeholder="Describe the image you want to compare across both routes…"
               value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
+              onChange={(event) => {
+                userEditedPrompt.current = true;
+                setPrompt(event.target.value);
+              }}
             />
           </label>
           <div className={styles.pair}>

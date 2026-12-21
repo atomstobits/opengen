@@ -1446,15 +1446,51 @@ export function PlaygroundResult({
           <div
             className={studioStyles.lightboxStage}
             onTouchStart={(event) => {
-              const touch = event.touches[0];
-              if (touch) {
-                (event.currentTarget as HTMLDivElement).dataset.swipeX = String(touch.clientX);
+              const stage = event.currentTarget as HTMLDivElement;
+              if (event.touches.length !== 1) {
+                delete stage.dataset.swipeId;
+                delete stage.dataset.swipeX;
+                return;
               }
+              const touch = event.touches[0];
+              if (!touch) return;
+              // Never hijack horizontal drags inside native video playback controls (bottom 52px).
+              const targetVideo =
+                event.target instanceof Element ? event.target.closest('video') : null;
+              if (targetVideo) {
+                const rect = targetVideo.getBoundingClientRect();
+                if (touch.clientY - rect.top > rect.height - 52) {
+                  delete stage.dataset.swipeId;
+                  delete stage.dataset.swipeX;
+                  return;
+                }
+              }
+              stage.dataset.swipeId = String(touch.identifier);
+              stage.dataset.swipeX = String(touch.clientX);
+            }}
+            onTouchCancel={(event) => {
+              const stage = event.currentTarget as HTMLDivElement;
+              delete stage.dataset.swipeId;
+              delete stage.dataset.swipeX;
             }}
             onTouchEnd={(event) => {
-              const startX = Number((event.currentTarget as HTMLDivElement).dataset.swipeX);
-              const touch = event.changedTouches[0];
-              if (!Number.isFinite(startX) || !touch || job.outputs.length < 2) return;
+              const stage = event.currentTarget as HTMLDivElement;
+              const startId = Number(stage.dataset.swipeId);
+              const startX = Number(stage.dataset.swipeX);
+              delete stage.dataset.swipeId;
+              delete stage.dataset.swipeX;
+              if (
+                !Number.isFinite(startId) ||
+                !Number.isFinite(startX) ||
+                event.touches.length !== 0 ||
+                job.outputs.length < 2
+              ) {
+                return;
+              }
+              const touch = Array.from(event.changedTouches).find(
+                (item) => item.identifier === startId,
+              );
+              if (!touch) return;
               const delta = touch.clientX - startX;
               if (Math.abs(delta) < 48) return;
               setSelectedOutputIdx((prev) =>

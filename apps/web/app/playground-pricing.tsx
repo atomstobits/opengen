@@ -251,12 +251,12 @@ function buildCompareHref(
 
 const catalogT2IPricedCache = new WeakMap<
   Catalog,
-  ReturnType<typeof planGeneration>['candidates']
+  { prompt: string; candidates: ReturnType<typeof planGeneration>['candidates'] }
 >();
 
-function getCatalogPricedT2I(catalog: Catalog) {
+function getCatalogPricedT2I(catalog: Catalog, probePrompt: string) {
   const cached = catalogT2IPricedCache.get(catalog);
-  if (cached) return cached;
+  if (cached && cached.prompt === probePrompt) return cached.candidates;
   const catalogT2IModelIds = [
     ...new Set(
       catalog.routes
@@ -284,7 +284,7 @@ function getCatalogPricedT2I(catalog: Catalog) {
           {
             modelId: id,
             operation: 'text-to-image',
-            input: { prompt: 'Comparison probe', count: 1 },
+            input: { prompt: probePrompt, count: 1 },
           },
           { executableRouteIds: active.map((entry) => entry.id) },
         );
@@ -301,7 +301,7 @@ function getCatalogPricedT2I(catalog: Catalog) {
         left.estimatedCostMicros! - right.estimatedCostMicros! ||
         left.routeId.localeCompare(right.routeId),
     );
-  catalogT2IPricedCache.set(catalog, priced);
+  catalogT2IPricedCache.set(catalog, { prompt: probePrompt, candidates: priced });
   return priced;
 }
 
@@ -365,7 +365,7 @@ export function resolveCompareCheapestVsFastest({
 
   const activeRoutes = routes ?? catalog.routes;
   const activePriced = planModelPricedT2I(modelId, activeRoutes);
-  const catalogPriced = getCatalogPricedT2I(catalog);
+  const catalogPriced = activePriced.length >= 2 ? [] : getCatalogPricedT2I(catalog, probePrompt);
 
   const poolCandidates = activePriced.length >= 2 ? activePriced : catalogPriced;
   const cheapestCandidate = activePriced[0] ?? catalogPriced[0] ?? null;
