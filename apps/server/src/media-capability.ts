@@ -69,7 +69,7 @@ function renderStatusHtml(options: {
     .map((text) => `<p>${escapeHtml(text)}</p>`)
     .join('\n  ');
   const jobGuidance = options.expiredJobId
-    ? `<p>Ask your assistant to refresh job <code>${escapeHtml(options.expiredJobId)}</code> using <code>job_get</code>, call <code>GET /v1/generations/${escapeHtml(options.expiredJobId)}</code>, or open Generation Activity in your OpenGen workspace for a fresh link.</p>`
+    ? `<p>Ask your assistant to refresh ID <code>${escapeHtml(options.expiredJobId)}</code> using <code>job_get</code> (<code>GET /v1/generations/${escapeHtml(options.expiredJobId)}</code>) for generation outputs or <code>media_task_get</code> (<code>GET /v1/media/tasks/${escapeHtml(options.expiredJobId)}</code>) for media-task outputs, or open Generation Activity in your OpenGen workspace for a fresh link.</p>`
     : '';
   const action =
     options.actionHref && options.actionLabel
@@ -223,7 +223,7 @@ export async function registerMediaCapabilityRoutes(
           isHead,
           410,
           'media_link_expired',
-          'This private media link has expired. Retrieve the job again (GET /v1/generations/:id or MCP job_get) for a fresh link.',
+          'This private media link has expired. Retrieve the generation (GET /v1/generations/:id or MCP job_get) or media task (GET /v1/media/tasks/:id or MCP media_task_get) again for a fresh link.',
           {
             jobId: verified.jobId,
             html: {

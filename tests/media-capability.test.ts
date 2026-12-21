@@ -550,7 +550,7 @@ describe('GET and HEAD /media/:token HTTP capability endpoint', () => {
         error: {
           code: 'media_link_expired',
           message:
-            'This private media link has expired. Retrieve the job again (GET /v1/generations/:id or MCP job_get) for a fresh link.',
+            'This private media link has expired. Retrieve the generation (GET /v1/generations/:id or MCP job_get) or media task (GET /v1/media/tasks/:id or MCP media_task_get) again for a fresh link.',
           jobId,
         },
       });
@@ -566,6 +566,8 @@ describe('GET and HEAD /media/:token HTTP capability endpoint', () => {
       expect(htmlExpired.body).toContain(jobId);
       expect(htmlExpired.body).toContain('job_get');
       expect(htmlExpired.body).toContain(`GET /v1/generations/${jobId}`);
+      expect(htmlExpired.body).toContain('media_task_get');
+      expect(htmlExpired.body).toContain(`GET /v1/media/tasks/${jobId}`);
       expect(htmlExpired.body).toContain('href="/app/activity"');
       expect(htmlExpired.body).toContain('Open Generation Activity');
 
