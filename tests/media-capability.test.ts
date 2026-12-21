@@ -564,8 +564,10 @@ describe('GET and HEAD /media/:token HTTP capability endpoint', () => {
       expect(htmlExpired.headers['content-type']).toContain('text/html');
       expect(htmlExpired.headers['content-security-policy']).toContain("default-src 'none'");
       expect(htmlExpired.body).toContain(jobId);
+      expect(htmlExpired.body).toContain('For generation outputs');
       expect(htmlExpired.body).toContain('job_get');
       expect(htmlExpired.body).toContain(`GET /v1/generations/${jobId}`);
+      expect(htmlExpired.body).toContain('For media-task outputs');
       expect(htmlExpired.body).toContain('media_task_get');
       expect(htmlExpired.body).toContain(`GET /v1/media/tasks/${jobId}`);
       expect(htmlExpired.body).toContain('href="/app/activity"');
