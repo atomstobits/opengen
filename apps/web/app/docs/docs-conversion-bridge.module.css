@@ -44,7 +44,7 @@
     border-color 0.14s ease;
 }
 
-.connectBtn:hover {
+.connectBtn:hover:not(:disabled) {
   background: var(--raised);
   border-color: var(--control-line-hover);
 }
@@ -55,7 +55,7 @@
 }
 
 .connectBtn[data-copied],
-.connectBtn[data-copied]:hover {
+.connectBtn[data-copied]:hover:not(:disabled) {
   background: #19392c;
   border-color: var(--panel-stat);
 }

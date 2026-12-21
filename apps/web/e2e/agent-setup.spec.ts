@@ -20,29 +20,44 @@ test.describe('agent setup flow', () => {
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const writes = await recordClipboard(page);
-    let releaseScripts!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      releaseScripts = resolve;
-    });
+    let pending: Promise<void> = Promise.resolve();
     await page.route('**/_next/static/**', async (route) => {
       if (route.request().resourceType() === 'script') await pending;
       await route.continue();
     });
-    const hero = page.locator('.hero');
-    const connect = hero.getByRole('button', { name: 'Connect agent' });
-    try {
-      await page.goto('/', { waitUntil: 'commit' });
-      await expect(connect).toBeVisible();
-      await expect(connect).toBeDisabled();
-      await expect(hero.locator('a.hero-primary-cta')).toHaveAttribute('href', /.+/);
-    } finally {
-      releaseScripts();
+    for (const target of [
+      {
+        path: '/',
+        container: '.hero',
+        primary: 'a.hero-primary-cta',
+      },
+      {
+        path: '/docs/mcp',
+        container: '[data-testid="docs-conversion-strip"]',
+        primary: '[data-testid="docs-strip-primary-cta"]',
+      },
+    ]) {
+      writes.length = 0;
+      let releaseScripts!: () => void;
+      pending = new Promise<void>((resolve) => {
+        releaseScripts = resolve;
+      });
+      const root = page.locator(target.container);
+      const connect = root.getByRole('button', { name: 'Connect agent' });
+      try {
+        await page.goto(target.path, { waitUntil: 'commit' });
+        await expect(connect).toBeVisible();
+        await expect(connect).toBeDisabled();
+        await expect(root.locator(target.primary)).toHaveAttribute('href', /.+/);
+      } finally {
+        releaseScripts();
+      }
+      await expect(connect).toBeEnabled();
+      await connect.click();
+      await expect(connect.getByText('Paste into your agent')).toBeVisible();
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toContain('/mcp/readonly');
     }
-    await expect(connect).toBeEnabled();
-    await connect.click();
-    await expect(connect.getByText('Paste into your agent')).toBeVisible();
-    expect(writes).toHaveLength(1);
-    expect(writes[0]).toContain('/mcp/readonly');
   });
 
   test('serves setup instructions for direct links and Markdown clients', async ({ request }) => {

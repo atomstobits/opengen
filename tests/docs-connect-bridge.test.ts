@@ -216,6 +216,7 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     const hubHtml = renderToStaticMarkup(createElement(DocsHubPage));
     expect(hubHtml).toContain('data-testid="docs-conversion-strip"');
     expect(hubHtml).toContain('data-testid="docs-strip-connect-agent"');
+    expect(hubHtml).toMatch(/<button[^>]*disabled=""[^>]*data-testid="docs-strip-connect-agent"/);
     expect(hubHtml).toContain('data-testid="docs-strip-primary-cta"');
     expect(hubHtml).toContain('href="/auth/login?returnTo=%2Fapp%2Fkeys" rel="nofollow"');
     expect(hubHtml).toContain('Try free in Playground');

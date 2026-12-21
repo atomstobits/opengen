@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
@@ -31,6 +32,7 @@ import { Icon } from '../ui';
 import styles from './docs-conversion-bridge.module.css';
 
 const FEATURED_AGENTS = ['claude-code', 'codex', 'muse', 'chatgpt', 'cursor', 'grok-bot'] as const;
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export type DocsConversionSurface = 'top_strip' | 'floating_bar';
 
@@ -251,6 +253,9 @@ function DocsConnectAgentButton({
   const ctx = useContext(DocsConversionContext);
   const origin = usePublicOrigin();
   const fallbackSetup = useAgentSetup();
+  // Clipboard writes require a live user gesture. A pre-hydration tap cannot be replayed later.
+  const [ready, setReady] = useState(false);
+  useIsomorphicLayoutEffect(() => setReady(true), []);
   const [localCopied, setLocalCopied] = useState(false);
   const localTimer = useRef<number | undefined>(undefined);
 
@@ -293,6 +298,7 @@ function DocsConnectAgentButton({
       <button
         type="button"
         className={compact ? `${styles.connectBtn} ${styles.connectCompact}` : styles.connectBtn}
+        disabled={!ready}
         data-copied={copied || undefined}
         data-testid={compact ? 'docs-floating-connect-agent' : 'docs-strip-connect-agent'}
         aria-label="Connect agent"
