@@ -1433,12 +1433,19 @@ describe('Cross-provider failure classification & poll resilience', () => {
         input: { prompt: 'Test 1042 no cooldown', resolution: '2K', quality: 'medium' },
       },
     });
-    await engine.workOnce();
+    for (let tick = 0; tick < 5; tick++) {
+      if (!(await engine.workOnce())) break;
+    }
     const done1042 = await engine.getJob(ws, invalid1042Job.id);
     expect(done1042).toMatchObject({
       status: 'failed',
-      failureCategory: 'invalid',
       settledMicros: 0,
+      structuredError: {
+        code: 'provider_invalid_input',
+        category: 'invalid_input',
+        providerCode: 'invalid_request',
+        field: 'input.prompt',
+      },
     });
     expect(runwaySubmits).toHaveLength(1); // unchanged: no fallback triggered
     const after1042Cooldowns = (await pool.query('SELECT * FROM mr_managed_route_cooldowns')).rows;
