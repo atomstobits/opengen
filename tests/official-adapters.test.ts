@@ -87,7 +87,7 @@ describe('Official Kling AI adapter (synthetic fixtures, no network)', () => {
           aspect_ratio: '16:9',
           dynamic_range: 'sdr',
         },
-        options: { external_task_id: 'job-kling-1' },
+        options: { external_task_id: 'job-kling-1', watermark_info: { enabled: false } },
       },
     });
     expect(await adapter.poll({ ...ctx, upstreamId: 'kling-task-1' })).toEqual({
@@ -626,7 +626,7 @@ describe('Official Alibaba HappyHorse 1.1 adapter (synthetic fixtures, no networ
       body: {
         model: 'happyhorse-1.1-t2v',
         input: { prompt: 'A red paper boat on calm water.' },
-        parameters: { resolution: '480P', duration: 3, ratio: '16:9' },
+        parameters: { resolution: '480P', duration: 3, ratio: '16:9', watermark: false },
       },
     });
     expect(await adapter.poll({ ...ctx, upstreamId: 'hh-task-1' })).toEqual({
