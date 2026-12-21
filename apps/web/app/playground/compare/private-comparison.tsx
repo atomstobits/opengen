@@ -707,18 +707,36 @@ export function ComparisonWorkspace({
             workspaceId: context.workspaceId,
           });
         if (handoffPrompt) consumedHandoffPrompt.current = handoffPrompt;
-        const preAuthPrompt = carriedPreAuthPrompt.current ?? initialPreAuthDraft?.prompt;
-        const preAuthRoutes = carriedPreAuthRoutes.current ?? initialPreAuthDraft?.routeIds;
+        const preAuthPrompt =
+          draftRevision.current === 0
+            ? (carriedPreAuthPrompt.current ?? initialPreAuthDraft?.prompt)
+            : undefined;
+        const preAuthRoutes =
+          draftRevision.current === 0
+            ? (carriedPreAuthRoutes.current ?? initialPreAuthDraft?.routeIds)
+            : undefined;
+        // Consume carried pre-auth edits once so a later same-workspace authority recheck
+        // never reapplies stale mount-time edits over newer authenticated draft changes.
+        carriedPreAuthPrompt.current = undefined;
+        carriedPreAuthRoutes.current = undefined;
         const hasPreAuthPrompt = preAuthPrompt !== undefined;
         const hasPreAuthRoutes = preAuthRoutes !== undefined;
         if (hasPreAuthPrompt) setPrompt(preAuthPrompt);
         if (hasPreAuthRoutes) setRouteIds(preAuthRoutes);
-        if (urlPrefill.hasPrefill || handoffPrompt || hasPreAuthPrompt || hasPreAuthRoutes) {
-          if (!hasPreAuthPrompt && handoffPrompt !== null) setPrompt(handoffPrompt);
-          if (!hasPreAuthRoutes && urlPrefill.routeIds !== undefined) {
-            setRouteIds(urlPrefill.routeIds);
+        if (
+          draftRevision.current > 0 ||
+          urlPrefill.hasPrefill ||
+          handoffPrompt ||
+          hasPreAuthPrompt ||
+          hasPreAuthRoutes
+        ) {
+          if (draftRevision.current === 0) {
+            if (!hasPreAuthPrompt && handoffPrompt !== null) setPrompt(handoffPrompt);
+            if (!hasPreAuthRoutes && urlPrefill.routeIds !== undefined) {
+              setRouteIds(urlPrefill.routeIds);
+            }
+            if (urlPrefill.settingsNote !== undefined) setSettingsNote(urlPrefill.settingsNote);
           }
-          if (urlPrefill.settingsNote !== undefined) setSettingsNote(urlPrefill.settingsNote);
         } else {
           savedRunId = localStorage.getItem(namespace);
         }
@@ -822,7 +840,7 @@ export function ComparisonWorkspace({
       setRestoring(false);
     }
     return () => controller.abort();
-    // The component is keyed by workspace and authority, so session refresh can only resume this boundary.
+    // Keyed by workspace, recovery scope, and scopes; same-boundary authority rechecks preserve newer edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, namespace]);
 
