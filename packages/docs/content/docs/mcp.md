@@ -15,7 +15,7 @@ agentPrompt: |
   4. Use job_preview({ id }) once when the user asks to view, play, or refresh the interactive preview card for an existing job ID. When job_get, job_preview, or generate returns private delivery URLs, include clickable Open/Download links alongside expiresAt and the job ID in your response.
 keywords: [mcp, streamable http, mcp readonly, oauth, tools, mcp apps, resources, cli]
 schemaType: TechArticle
-reviewedAt: 2026-12-18
+reviewedAt: 2026-12-20
 mcpTopic: mcp-cli
 ---
 
@@ -29,6 +29,18 @@ OpenGen helps you compare available published prices to find the cheapest provid
 | {{ORIGIN}}/mcp/readonly | **4 public zero-auth tools** when unauthenticated (**11 read-only** with `read`) | **Zero auth** for `server/discover`, `initialize`, `tools/list` (4 public tools), `resources/*`, `prompts/*`, `find_models`, `get_model`, `estimate_cost`, `search_docs`; `read` OAuth/Bearer unlocks all 11 read-only tools (unauthenticated workspace calls return `401` + `WWW-Authenticate`) | [`/.well-known/oauth-protected-resource/mcp/readonly`]({{ORIGIN}}/.well-known/oauth-protected-resource/mcp/readonly) |
 
 Both hosted endpoints are listed in the [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=opengen) (`dev.opengen/opengen`) and inspectable online via Glama MCP connectors ([`/mcp`](https://glama.ai/mcp/connectors/dev.opengen/open-gen-opengendev) · [`/mcp/readonly`](https://glama.ai/mcp/connectors/dev.opengen/opengen)).
+
+### Machine-readable discovery manifests (`/.well-known/*`)
+
+OpenGen publishes standard `/.well-known/*` manifests so MCP clients, agent directories, and automated registries can inspect endpoints, transports, OAuth metadata, and live catalog coverage with zero authentication (`GET`, `HEAD`, and `OPTIONS`; `Cache-Control: public, max-age=300, s-maxage=3600`; `Access-Control-Allow-Origin: *`):
+
+| Manifest                                                                           | Format / Spec                                                                  | Purpose                                                                                                                                                        |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`/.well-known/mcp/server-card.json`]({{ORIGIN}}/.well-known/mcp/server-card.json) | MCP Server Card (`application/json`)                                           | Full MCP server card advertising `/mcp` and `/mcp/readonly` remotes, protocol versions, OAuth discovery links, tools, resources, prompts, and catalog coverage |
+| [`/.well-known/mcp.json`]({{ORIGIN}}/.well-known/mcp.json)                         | Compact MCP discovery pointer (`application/json`)                             | Lightweight discovery document linking `/mcp`, `/mcp/readonly`, `/.well-known/mcp/server-card.json`, `/docs/mcp`, and `/llms.txt`                              |
+| [`/.well-known/api-catalog`]({{ORIGIN}}/.well-known/api-catalog)                   | RFC 9727 API Catalog (`application/linkset+json`)                              | Linkset anchoring `/v1` (`/openapi.json`, `/docs/api`, `/health`), `/mcp`, and `/mcp/readonly`                                                                 |
+| [`/.well-known/agent-card.json`]({{ORIGIN}}/.well-known/agent-card.json)           | A2A Agent Card (`application/json`; `/.well-known/agent.json` redirects `308`) | Agent discovery card declaring OpenGen's HTTP/MCP interfaces, capabilities, OAuth/Bearer security schemes, and skills                                          |
+| [`/.well-known/glama.json`]({{ORIGIN}}/.well-known/glama.json)                     | Glama ownership metadata (`application/json`)                                  | Glama domain verification manifest (configured via `OPENGEN_GLAMA_CLAIM` or `OPENGEN_GLAMA_MAINTAINERS`, defaulting to public GitHub maintainers)              |
 
 ## Connect full MCP (OAuth) or get an API key
 
@@ -240,7 +252,7 @@ These 7 workspace-private read tools are hidden from unauthenticated `/mcp/reado
 
 ## MCP resources, prompts, and interactive preview apps
 
-Both `/mcp` and `/mcp/readonly` register five MCP Resources and three guided Prompts:
+Both `/mcp` and `/mcp/readonly` register six MCP Resources and four guided Prompts:
 
 - **Resources**:
   - `ui://opengen/job-result` (`text/html;profile=mcp-app`) — sandboxed interactive MCP App preview card attached to `generate` and `job_preview` responses (while keeping `job_get` polling headless so multi-poll runs never stack duplicate cards). Displays model/job context, auto-updates in place via `job_get` while running in compatible hosts (`serverTools`), and renders first-party signed images, videos, and audio with explicit CSP `resourceDomains`.
