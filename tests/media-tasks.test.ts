@@ -1178,10 +1178,12 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
       env: { NODE_ENV: 'test', OPENGEN_MEDIA_SIGNING_SECRET: 'm'.repeat(40) },
     });
 
-    const insertJob = async (
+    const insertSettledJob = async (
       id: string,
+      ledgerId: string,
       settledMicros: number,
-      ageDays: number,
+      jobAgeDays: number,
+      settledAgeDays = jobAgeDays,
       billing: 'managed' | 'byok' = 'managed',
     ) => {
       await db.query(
@@ -1192,7 +1194,17 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
            $1, 'ws-spend-quota', $2, 'hash', $3::jsonb, '{}'::jsonb,
            '{}'::jsonb, 'succeeded', $4, $4, now() - ($5::int * interval '1 day')
          )`,
-        [id, `job-${id}`, JSON.stringify({ billing }), settledMicros, ageDays],
+        [id, `job-${id}`, JSON.stringify({ billing }), settledMicros, jobAgeDays],
+      );
+      await db.query(
+        `INSERT INTO mr_ledger (
+           id, workspace_id, job_id, kind, amount_micros, available_delta_micros,
+           reserved_delta_micros, created_at
+         ) VALUES (
+           $1, 'ws-spend-quota', $2, 'settle', $3, 0, -($3::bigint),
+           now() - ($4::int * interval '1 day')
+         )`,
+        [ledgerId, id, settledMicros, settledAgeDays],
       );
     };
 
@@ -1224,9 +1236,23 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
       expect((await submitInspect('spend-q-1')).statusCode).toBe(202);
       expect((await submitInspect('spend-q-2')).statusCode).toBe(202);
 
-      // Zero-settled promo/BYOK job and expired 31-day-old job do not increase quota.
-      await insertJob('00000000-0000-4000-8000-000000000101', 0, 1, 'byok');
-      await insertJob('00000000-0000-4000-8000-000000000102', 10_000_000, 31, 'managed');
+      // Zero-settled promo/BYOK job and expired 31-day-old settlement do not increase quota.
+      await insertSettledJob(
+        '00000000-0000-4000-8000-000000000101',
+        '00000000-0000-4000-8000-000000000201',
+        0,
+        1,
+        1,
+        'byok',
+      );
+      await insertSettledJob(
+        '00000000-0000-4000-8000-000000000102',
+        '00000000-0000-4000-8000-000000000202',
+        10_000_000,
+        35,
+        31,
+        'managed',
+      );
 
       const blockedAtBase = await submitInspect('spend-q-3');
       expect(blockedAtBase.statusCode).toBe(429);
@@ -1272,8 +1298,15 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
         quota: { used: 2, limit: 2, spendBonus: 0 },
       });
 
-      // $1.00 of settled managed spend within 30 days unlocks +2 tasks (limit 2 -> 4).
-      await insertJob('00000000-0000-4000-8000-000000000103', 1_000_000, 5, 'managed');
+      // Delayed settlement: job created 45 days ago but settled 5 days ago counts in the 30-day window (limit 2 -> 4).
+      await insertSettledJob(
+        '00000000-0000-4000-8000-000000000103',
+        '00000000-0000-4000-8000-000000000203',
+        1_000_000,
+        45,
+        5,
+        'managed',
+      );
       expect((await submitInspect('spend-q-3')).statusCode).toBe(202);
       expect((await submitInspect('spend-q-4')).statusCode).toBe(202);
 
@@ -1292,8 +1325,55 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
       });
       expect(blockedAtScaled.json().error.message).toContain('+2/$1 up to 5');
 
+      // Shrinking spend-derived allowance: when the $1.00 settlement ages out and limit drops from 4 -> 2
+      // while 4 tasks remain in the 24h window, Retry-After / resetAt reflects the 3rd oldest task
+      // (enough tasks expiring to bring usage to 1 < 2), not just the 1st oldest task.
+      const nowMs = Date.now();
+      const staggeredAgesHours = [
+        ['spend-q-1', 20],
+        ['spend-q-2', 15],
+        ['spend-q-3', 10],
+        ['spend-q-4', 2],
+      ] as const;
+      for (const [key, hoursAgo] of staggeredAgesHours) {
+        await db.query(
+          `UPDATE mr_media_tasks SET created_at = $2 WHERE workspace_id = 'ws-spend-quota' AND idempotency_key = $1`,
+          [key, new Date(nowMs - hoursAgo * 3600 * 1000)],
+        );
+      }
+      await db.query(
+        `UPDATE mr_ledger SET created_at = now() - interval '31 days' WHERE id = '00000000-0000-4000-8000-000000000203'`,
+      );
+      const blockedAfterShrink = await submitInspect('spend-q-shrink');
+      expect(blockedAfterShrink.statusCode).toBe(429);
+      const shrinkBody = blockedAfterShrink.json().error;
+      expect(shrinkBody).toMatchObject({
+        code: 'media_daily_quota_exceeded',
+        quota: {
+          used: 4,
+          limit: 2,
+          baseLimit: 2,
+          spendBonus: 0,
+          hardCap: 5,
+          qualifyingSpendMicros: 0,
+        },
+      });
+      // 3rd oldest task (spend-q-3, 10h ago) expires in ~14h; oldest (spend-q-1, 20h ago) would only be ~4h.
+      const expectedShrinkResetMs = nowMs - 10 * 3600 * 1000 + 24 * 3600 * 1000;
+      expect(Math.abs(Date.parse(shrinkBody.quota.resetAt) - expectedShrinkResetMs)).toBeLessThan(
+        5_000,
+      );
+      expect(Number(blockedAfterShrink.headers['retry-after'])).toBeGreaterThan(13 * 3600);
+
       // Additional $10.00 settled spend clamps cleanly at hardCap = 5.
-      await insertJob('00000000-0000-4000-8000-000000000104', 10_000_000, 1, 'managed');
+      await insertSettledJob(
+        '00000000-0000-4000-8000-000000000104',
+        '00000000-0000-4000-8000-000000000204',
+        10_000_000,
+        1,
+        1,
+        'managed',
+      );
       expect((await submitInspect('spend-q-5')).statusCode).toBe(202);
       const blockedAtHardCap = await submitInspect('spend-q-6');
       expect(blockedAtHardCap.statusCode).toBe(429);
@@ -1305,7 +1385,7 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
           baseLimit: 2,
           spendBonus: 3,
           hardCap: 5,
-          qualifyingSpendMicros: 11_000_000,
+          qualifyingSpendMicros: 10_000_000,
         },
       });
       expect(blockedAtHardCap.json().error.message).not.toContain('scales by');

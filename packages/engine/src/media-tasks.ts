@@ -167,10 +167,11 @@ export async function queryWorkspaceSettledSpendMicros(
 ): Promise<number> {
   const windowDays = Math.max(1, Math.floor(spendWindowDays));
   const res = await db.query<{ settled_micros: string | number | null }>(
-    `SELECT COALESCE(SUM(settled_micros), 0)::bigint AS settled_micros
-     FROM mr_jobs
+    `SELECT COALESCE(SUM(amount_micros), 0)::bigint AS settled_micros
+     FROM mr_ledger
      WHERE workspace_id = $1
-       AND settled_micros > 0
+       AND kind = 'settle'
+       AND amount_micros > 0
        AND created_at >= now() - ($2::int * interval '1 day')`,
     [workspaceId, windowDays],
   );
@@ -968,11 +969,8 @@ export class MediaTaskService {
       );
     }
 
-    const daily = await db.query<{
-      count: string | number;
-      oldest_created_at: Date | string | null;
-    }>(
-      `SELECT COUNT(*)::int AS count, MIN(created_at) AS oldest_created_at
+    const daily = await db.query<{ count: string | number }>(
+      `SELECT COUNT(*)::int AS count
        FROM mr_media_tasks
        WHERE workspace_id=$1
          AND created_at >= now() - interval '24 hours'
@@ -988,8 +986,20 @@ export class MediaTaskService {
         spendWindowDays: this.spendWindowDays,
       });
       if (used >= quota.limit) {
+        // Compute when enough counted tasks expire to drop usage strictly below quota.limit
+        // (handles shrinking spend-derived allowances where used > quota.limit).
+        const expiring = await db.query<{ created_at: Date | string }>(
+          `SELECT created_at
+           FROM mr_media_tasks
+           WHERE workspace_id=$1
+             AND created_at >= now() - interval '24 hours'
+             AND NOT (status = 'cancelled' AND attempt_count = 0)
+           ORDER BY created_at ASC
+           OFFSET $2 LIMIT 1`,
+          [workspaceId, Math.max(0, used - quota.limit)],
+        );
         const { resetAt, retryAfterSeconds } = computeRollingWindowReset(
-          daily.rows[0]?.oldest_created_at,
+          expiring.rows[0]?.created_at,
         );
         const canScaleFurther = this.dailyQuotaPerUsd > 0 && quota.limit < quota.hardCap;
         const detailSuffix = canScaleFurther
