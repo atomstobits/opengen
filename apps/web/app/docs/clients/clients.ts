@@ -288,9 +288,9 @@ export const agentClients: AgentClient[] = [
       code: connectCommand('opencode', origin),
     }),
     secondarySnippet: (origin) => ({
-      label: 'Equivalent opencode.json entry to merge into your settings',
+      label: 'Equivalent opencode.json entry for OpenCode 2 to merge into your settings',
       code: JSON.stringify(
-        { mcp: { opengen: { type: 'remote', url: mcpAddress(origin) } } },
+        { mcp: { servers: { opengen: { type: 'remote', url: mcpAddress(origin) } } } },
         null,
         2,
       ),

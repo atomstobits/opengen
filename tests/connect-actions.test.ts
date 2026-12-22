@@ -179,6 +179,16 @@ describe('connect actions', () => {
     }
   });
 
+  it('gives OpenCode 2 its settings under mcp.servers', () => {
+    const client = agentClients.find(({ slug }) => slug === 'opencode')!;
+    const { code } = client.secondarySnippet!('https://opengen.dev');
+    // Version 2 "does not place server names directly under mcp".
+    expect(JSON.parse(code)).toEqual({
+      mcp: { servers: { opengen: { type: 'remote', url: 'https://opengen.dev/mcp' } } },
+    });
+    expect(renderClientPageMarkdown(client, 'https://opengen.dev')).toContain(code);
+  });
+
   it('is found when someone searches the docs for their app', () => {
     const hub = buildDocsSearchIndex().find((item) => item.path === '/docs/clients')!;
     const text = [hub.title, hub.summary, ...hub.keywords].join(' ').toLowerCase();
