@@ -1154,8 +1154,11 @@ test('series pages surface headline price in hero, lead straight into variant ta
     .evaluate((el) => el.getAttribute('id'));
   expect(firstChildId).toBe('providers');
 
-  // Extractable pricing summary prose stays in SSR HTML under #about.
-  const aboutPricing = page.getByTestId('series-about-pricing-summary');
+  // The price question under #about is answered first, in SSR HTML.
+  const aboutPricing = page.getByTestId('series-about-price');
+  await expect(aboutPricing.locator('xpath=preceding-sibling::*[1]')).toHaveText(
+    'How much does Seedance 2.5 cost?',
+  );
   await expect(aboutPricing).toContainText('≈$0.07 / sec');
   await expect(aboutPricing).toContainText('≈$70.00 per 1,000 sec');
 

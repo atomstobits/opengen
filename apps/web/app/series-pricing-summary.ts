@@ -1,5 +1,6 @@
 import { catalog, getModelProvider, getSeriesDetail } from '@media-router/catalog';
 import { expectedRateUnitsForModality } from '@media-router/catalog/rate-units';
+import { webEdition } from '@opengen/web-edition';
 import {
   routePublishedPricingForOperation,
   routeResolutionsForOperation,
@@ -105,6 +106,7 @@ export interface SeriesPricingSummary {
    */
   multiProviderSavings: SeriesMultiProviderSavings | null;
   rows: SeriesProviderPricingRow[];
+  /** The first sentence answers "How much does it cost?"; the rest compares providers and regions. */
   proseSentences: string[];
   hasApproximateRates: boolean;
   allDisclosedRegions: string[];
@@ -817,8 +819,11 @@ function buildProseSentences({
         : routeCount > 1
           ? `across ${routeCount} regional ${routeWord}${variantCount > 1 ? ` (${variantCount} ${variantWord})` : ''}`
           : `across 1 documented route`;
+    // Only the hosted site has offers. This text is cached while they start and stop, so it
+    // never gives an offer price.
+    const offerNote = webEdition.features.billing ? ' A running offer can lower it.' : '';
     sentences.push(
-      `${datePrefix}${seriesName} API pricing starts at ${lowest.unitPriceLabel} (${lowest.costPer1kLabel} ${costPer1kProseUnit}${tierQualifier})${providerClause}, ${coverageClause}.`,
+      `${datePrefix}${seriesName} API pricing starts at a list price of ${lowest.unitPriceLabel} (${lowest.costPer1kLabel} ${costPer1kProseUnit}${tierQualifier})${providerClause}, ${coverageClause}.${offerNote}`,
     );
   } else {
     const providerWord = providerCount === 1 ? 'serving provider' : 'serving providers';

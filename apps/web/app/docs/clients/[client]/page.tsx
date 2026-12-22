@@ -6,15 +6,17 @@ import { CopyButton, Footer } from '../../../ui';
 import { AgentPromptBox } from '../../agent-prompt-box';
 import { buildDocPageJsonLd } from '../../docs-jsonld';
 import { DocsShell } from '../../docs-shell';
+import { renderInlineMarkdown } from '../../markdown-article';
+import { RelatedArticles } from '../../related-articles-list';
 import { buildClientAgentPrompt, renderClientPageMarkdown } from '../client-markdown';
 import {
   AGENT_REVIEW_DATE,
   agentClients,
-  agentSetupPrompt,
   buildClientSetupTitle,
   findAgentClient,
 } from '../clients';
 import { actionsForGuide, mcpAddress } from '../connect-actions';
+import { clientExample, firstPrompt, freeImageNote, startsFree } from '../first-image';
 import { ConnectBody, ConnectCard } from '../connect-cards';
 import connect from '../connect-cards.module.css';
 import styles from '../setup.module.css';
@@ -30,7 +32,7 @@ export async function generateMetadata({ params }: { params: Promise<{ client: s
   }
   return pageMetadata({
     title: buildClientSetupTitle(client),
-    description: `${client.summary} Documentation-based setup, with explicit OpenGen verification status.`,
+    description: `${client.summary} Setup steps and what we have tested.`,
     path: `/docs/clients/${client.slug}`,
     markdownPath: `/docs/clients/${client.slug}.md`,
   });
@@ -51,15 +53,12 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
   const snippet = client.snippet?.(origin);
   const repeatsAction = actions.some((action) => action.copy?.text === snippet?.code);
   const copiesAddress = actions.some((action) => action.copy?.text === mcpAddress(origin));
-  const secondarySnippet = client.secondarySnippet?.(origin);
+  const secondarySnippet = clientExample(client, origin);
   const bindingCommand = ['cursor', 'claude-code'].includes(client.slug)
     ? `opengen bind preview --client ${client.slug} --config "$PWD/${client.slug === 'cursor' ? '.cursor/mcp.json' : '.mcp.json'}" --url ${origin}`
     : null;
-  const firstPrompt = client.publicDiscoveryOnly
-    ? agentSetupPrompt(client, origin)
-    : client.slug === 'cli'
-      ? 'Use the OpenGen CLI to run `opengen doctor`, inspect `openai/gpt-image-2` for `text-to-image` and its published pricing for a 1K low-quality studio product photo of a matte ceramic teapot on dark slate, and wait for my approval before running `opengen generate`.'
-      : 'Check my OpenGen workspace balance, inspect `openai/gpt-image-2` for `text-to-image` and its published pricing for a 1K low-quality studio product photo of a matte ceramic teapot on dark slate, and wait for my approval before generating.';
+  const prompt = firstPrompt(client, origin);
+  const imageNote = client.publicDiscoveryOnly ? null : freeImageNote(client);
 
   return (
     <>
@@ -68,7 +67,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
           schemaType: 'HowTo',
           title: buildClientSetupTitle(client),
           h1: `Create with ${client.name}`,
-          description: `${client.summary} Documentation-based setup with explicit OpenGen verification status.`,
+          description: `${client.summary} Setup steps and what we have tested.`,
           path: `/docs/clients/${client.slug}`,
           reviewedAt,
           keywords: [client.name, 'OpenGen', 'MCP', client.approach, client.kind],
@@ -187,12 +186,17 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
                 className={`${styles.codeBlock} ${styles.promptBlock}`}
                 data-testid="first-prompt"
               >
-                <span>Try your first prompt · discovery is free</span>
+                <span>
+                  {startsFree(client)
+                    ? 'Make your first image · check it costs $0'
+                    : 'Try your first prompt · discovery is free'}
+                </span>
                 <pre className={styles.promptPre}>
-                  <code>{firstPrompt}</code>
+                  <code>{prompt}</code>
                 </pre>
-                <CopyButton text={firstPrompt} label="Copy first prompt" />
+                <CopyButton text={prompt} label="Copy first prompt" />
               </div>
+              {imageNote && <p>{renderInlineMarkdown(imageNote, origin)}</p>}
               <p className={styles.source}>
                 Instructions based on <a href={client.source.url}>{client.source.label} ↗</a>,
                 reviewed {reviewedAt}. Client interfaces and permissions can change.
@@ -215,21 +219,18 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
               </span>
               <h2>Know what you’re connecting.</h2>
               <p>{client.caution}</p>
-              <p className={styles.creditNote}>
-                {client.publicDiscoveryOnly ? (
-                  'Public model discovery works without a workspace, payment or API key.'
-                ) : webEdition.features.billing ? (
-                  <>
-                    New personal workspaces start with $0 managed credit.{' '}
-                    <a href="/billing">Add workspace credit ↗</a>
-                  </>
-                ) : (
-                  <>
-                    Model discovery is free. Connect your own provider keys in{' '}
-                    <a href="/app/providers">Provider keys (BYOK) ↗</a>
-                  </>
-                )}
-              </p>
+              {!imageNote && (
+                <p className={styles.creditNote}>
+                  {client.publicDiscoveryOnly ? (
+                    'Public model discovery works without a workspace, payment or API key.'
+                  ) : (
+                    <>
+                      Model discovery is free. Connect your own provider keys in{' '}
+                      <a href="/app/providers">Provider keys (BYOK) ↗</a>
+                    </>
+                  )}
+                </p>
+              )}
               <dl className={styles.evidence}>
                 <div>
                   <dt>Documentation reviewed</dt>
@@ -273,9 +274,8 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
                       Check availability and the spending ceiling before generation.{' '}
                       {webEdition.features.billing ? (
                         <>
-                          Your new personal workspace starts with $0 managed credit —{' '}
                           <a href="/billing">Add workspace credit ↗</a> when you are ready to run
-                          managed jobs.
+                          paid jobs.
                         </>
                       ) : (
                         <>
@@ -334,6 +334,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
               </section>
             </>
           )}
+          <RelatedArticles path={`/docs/clients/${client.slug}`} className={styles.articles} />
           <AgentPromptBox
             prompt={buildClientAgentPrompt(client)}
             markdownUrl={`/docs/clients/${client.slug}.md`}
