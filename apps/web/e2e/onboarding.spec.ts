@@ -329,8 +329,11 @@ test('dedicated agent setup and evidence remain usable on this viewport', async 
   await expect(page.getByRole('heading', { name: 'Create with Grok Bot.' })).toBeVisible();
   await expect(evidenceAside).toContainText('LIVE GENERATION VERIFIED');
   const grokBot = page.locator('[data-connect="Grok Bot"]');
-  await expect(grokBot).toContainText('Add a custom connector');
-  await expect(grokBot).toContainText('Add plugin');
+  // The guide lists the steps once, under the card.
+  await expect(grokBot).toContainText('Then follow the steps below.');
+  const grokBotSteps = page.getByRole('region', { name: 'A few steps to get connected.' });
+  await expect(grokBotSteps).toContainText('Add a custom connector');
+  await expect(grokBotSteps).toContainText('Add plugin');
   await expect(
     page.getByRole('button', { name: 'Copy address for Grok Bot', exact: true }),
   ).toBeVisible();
