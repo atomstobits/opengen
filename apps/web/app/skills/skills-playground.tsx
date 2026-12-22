@@ -7,6 +7,7 @@ import { WorkflowPanel, useSampleQuote, useSkillCopy } from './skill-tools';
 import { reverseVideoSharePath } from '../share-links';
 import { usePublicOrigin } from '../public-origin';
 import { AppLink, Footer, Icon, SiteHeader } from '../ui';
+import { SocialVideoSources } from './social-video-sources';
 import { ReverseVideoExamples } from './reverse-video-examples';
 import {
   DEFAULT_REVERSE_VIDEO_BRIEF,
@@ -372,7 +373,7 @@ export function SkillsPlayground({
                 <div className={styles.sourceTabs} role="group" aria-label="Video input method">
                   {(
                     [
-                      ['url', 'Video URL'],
+                      ['url', 'Social or video link'],
                       ['attachment', 'Chat upload'],
                       ['local', 'Local file'],
                     ] as readonly [ReverseVideoSourceMode, string][]
@@ -392,10 +393,11 @@ export function SkillsPlayground({
                   <>
                     <input
                       type="url"
-                      aria-label="Source video URL"
+                      aria-label="Source video URL or social post link"
                       className={styles.input}
                       value={state.sourceUrl}
-                      placeholder="https://www.tiktok.com/... or https://.../clip.mp4"
+                      placeholder="Social post or video URL"
+                      aria-describedby="reference-sources"
                       onChange={(event) =>
                         setState((prev) => ({
                           ...prev,
@@ -403,9 +405,8 @@ export function SkillsPlayground({
                         }))
                       }
                     />
-                    <p className={styles.hint}>
-                      TikTok, YouTube, Instagram, X, LinkedIn, or HTTPS MP4/MOV (≤ 100 MiB).
-                    </p>
+                    <SocialVideoSources id="reference-sources" />
+                    <p className={styles.hint}>Public video links up to 100 MiB.</p>
                   </>
                 ) : state.sourceMode === 'local' ? (
                   <>

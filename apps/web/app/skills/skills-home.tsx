@@ -3,6 +3,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { AgentIcon, McpIcon } from '../brand-icons';
+import { trackClientEvent } from '../edition-analytics';
+import { saveRemix, takeRemix } from './remix-session';
 import { buildLoginHref } from '../header-session';
 import { reverseVideoSharePath } from '../share-links';
 import { CopyButton, Footer, Icon, SiteHeader } from '../ui';
@@ -15,6 +17,7 @@ import {
   detectSourceUrlPlatform,
   type ReverseVideoBriefState as Draft,
 } from './skill-catalog-ui';
+import { SocialVideoSources } from './social-video-sources';
 import { ReverseVideoExamples } from './reverse-video-examples';
 import { agents, useAgentAccess, type State } from './agent-access';
 import { composerPath, validUrl, type SkillsPath } from './example-paths';
@@ -22,7 +25,7 @@ import s from './skills-home.module.css';
 
 const Tools = lazy(() => import('./skill-tools').then((m) => ({ default: m.SkillTools })));
 const options = [
-  ['url', 'Video link'],
+  ['url', 'Social or video link'],
   ['attachment', 'Chat attachment'],
   ['local', 'Local file'],
 ] as const;
@@ -33,21 +36,7 @@ const cleanDraft: Draft = {
   budgetCap: 'ask',
   localFileHint: '',
 };
-function Signup({ exampleId, pagePath }: { exampleId?: string; pagePath: SkillsPath }) {
-  return (
-    <a
-      className={s.join}
-      href={buildLoginHref({ returnTo: composerPath(exampleId, pagePath) })}
-      target="_blank"
-      rel="noopener nofollow"
-    >
-      <span>
-        Sign up free <Icon name="arrow" size={17} />
-      </span>
-      <small>No card needed</small>
-    </a>
-  );
-}
+type Placement = 'hero' | 'handoff' | 'dock' | 'header';
 export function SkillsHome({
   examples,
   origin,
@@ -97,6 +86,11 @@ export function SkillsHome({
 
   const [hydrated, setHydrated] = useState(false);
   const timer = useRef<number | undefined>(undefined);
+  const quickSource = useRef<HTMLInputElement>(null);
+  const [linkError, setLinkError] = useState(false);
+  const [notice, setNotice] = useState('');
+  const started = useRef(false);
+  const initialized = useRef(false);
   const editor = useRef<HTMLDivElement>(null);
   const source = useRef<HTMLInputElement>(null);
   const direction = useRef<HTMLTextAreaElement>(null);
@@ -117,11 +111,42 @@ export function SkillsHome({
       ? detectSourceUrlPlatform(draft.sourceUrl)
       : null;
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
+    if (initialized.current) return;
+    initialized.current = true;
+    const url = new URL(location.href);
+    const params = url.searchParams;
+    const resume = params.get('resume');
     const example = examples.find((e) => e.id === params.get('example'));
-    // Never replace an edit made before the page finished hydrating.
-    if (example && !source.current?.value && !direction.current?.value)
-      useExample(example, location.hash !== '#handoff');
+    let saved = null;
+    try {
+      saved = takeRemix(sessionStorage, pagePath, resume);
+    } catch {
+      /* Storage can be disabled in an embedded browser. */
+    }
+    if (params.has('resume') || params.has('skill_flow') || params.has('skill_cta')) {
+      for (const key of ['resume', 'skill_flow', 'skill_cta']) params.delete(key);
+      // Preserve unrelated query parameters and Next's route state.
+      history.replaceState(history.state, '', url);
+    }
+    // An edit made before hydration takes priority over stored or public examples.
+    if (!source.current?.value && !direction.current?.value && !quickSource.current?.value) {
+      if (saved) {
+        setDraft({ ...cleanDraft, ...saved });
+        setExampleId(example?.id ?? '');
+        started.current = true;
+        trackClientEvent('skills_draft_restored');
+        requestAnimationFrame(() =>
+          document
+            .getElementById(url.hash === '#handoff' ? 'handoff' : 'composer')
+            ?.scrollIntoView({ behavior: 'instant' }),
+        );
+      } else if (resume) {
+        setNotice(
+          'Your previous draft is unavailable in this tab. Choose a reference to continue.',
+        );
+        requestAnimationFrame(() => editor.current?.scrollIntoView({ behavior: 'instant' }));
+      } else if (example) useExample(example, url.hash !== '#handoff');
+    }
     setHydrated(true);
     return () => {
       window.clearTimeout(timer.current);
@@ -138,6 +163,17 @@ export function SkillsHome({
       });
     });
   function change(patch: Partial<Draft>) {
+    setLinkError(false);
+    setNotice('');
+    if (
+      !started.current &&
+      (patch.sourceUrl || patch.localFileHint || patch.brief || patch.sourceMode === 'attachment')
+    ) {
+      started.current = true;
+      trackClientEvent('skills_draft_started', {
+        source_mode: patch.sourceMode ?? draft.sourceMode,
+      });
+    }
     turn.current++;
     setFeedback('idle');
     setError('');
@@ -148,6 +184,7 @@ export function SkillsHome({
     setDraft((prev) => ({ ...prev, ...patch }));
   }
   function useExample(ex: Example, scroll = true) {
+    trackClientEvent('skills_example_used');
     change({
       sourceMode: 'url',
       sourceUrl: ex.source.postUrl,
@@ -163,7 +200,9 @@ export function SkillsHome({
   }
   async function copy() {
     if (draft.sourceMode === 'url' && !validUrl(draft.sourceUrl)) {
-      setError('Add a public HTTPS link, choose an example or attach a clip in your chat.');
+      setError(
+        'Add a public HTTPS link to a video or social post, choose an example or attach a clip in your chat.',
+      );
       go();
       return;
     }
@@ -178,6 +217,7 @@ export function SkillsHome({
       if (id !== turn.current) return;
       window.clearTimeout(timer.current);
       setFeedback('success');
+      trackClientEvent('skills_prompt_copied', { access });
       timer.current = window.setTimeout(() => setFeedback('idle'), 3500);
     } catch {
       if (id !== turn.current) return;
@@ -191,7 +231,7 @@ export function SkillsHome({
     }
   }
   const heading: Record<State, string> = {
-    guest: 'Get your prompt',
+    guest: signup ? 'Connect your agent' : 'Get your prompt',
     setup: 'Connect your agent',
     authorized: 'Continue in ' + name,
     limited: 'Review agent access',
@@ -200,7 +240,7 @@ export function SkillsHome({
   };
   const intro: Record<State, string> = {
     guest: signup
-      ? 'Copy the prompt for free. Sign up to connect your agent and run it.'
+      ? 'Connect your agent with a free account. Review the price before generation.'
       : 'Connect your agent and paste the prompt into a new chat.',
     setup: 'Choose an agent and follow its guide to grant workspace access.',
     authorized: 'Paste into a new ' + name + ' chat. Review the quote before generating.',
@@ -214,24 +254,110 @@ export function SkillsHome({
       : access === 'limited'
         ? 'Review access'
         : 'Agent instructions';
-  const label = access === 'authorized' ? 'Copy prompt for ' + name : 'Copy MCP prompt';
+  const label =
+    access === 'authorized'
+      ? 'Copy prompt for ' + name
+      : signup
+        ? 'Copy free prompt'
+        : 'Copy MCP prompt';
   function choose(slug: string) {
     setChoice(slug);
     setSwitching(false);
     setFeedback('idle');
     turn.current++;
   }
-  const nextAction = signup ? (
-    <Signup exampleId={exampleId} pagePath={pagePath} />
-  ) : (
-    <a href="#handoff" className={s.join}>
-      {primary}
-      <Icon name="arrow" size={17} />
-    </a>
+  const hasSource =
+    draft.sourceMode === 'attachment' ||
+    (draft.sourceMode === 'url' ? validUrl(draft.sourceUrl) : !!draft.localFileHint.trim());
+  const returnPath = composerPath(exampleId, pagePath).replace(
+    '#composer',
+    hasSource ? '#handoff' : '#composer',
   );
+  const loginHref = buildLoginHref({ returnTo: returnPath });
+  function beginLogin(event: React.MouseEvent<HTMLAnchorElement>, placement: Placement) {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.defaultPrevented
+    )
+      return;
+    const dest = new URL(returnPath, location.origin);
+    const hasEdits = !!(
+      draft.brief ||
+      draft.sourceUrl ||
+      draft.localFileHint ||
+      draft.sourceMode !== 'url' ||
+      draft.workMode !== 'remix' ||
+      draft.aspectRatio !== 'match' ||
+      draft.reuseVisuals ||
+      draft.reuseAudio
+    );
+    if (hasEdits) {
+      try {
+        dest.searchParams.set('resume', saveRemix(sessionStorage, pagePath, draft));
+      } catch {
+        // Keep the original editor alive if the browser blocks tab storage.
+        event.currentTarget.target = '_blank';
+        event.currentTarget.rel = 'noopener nofollow';
+        setNotice('Return to this tab after signing in to keep your edits.');
+        return;
+      }
+    }
+    if (webEditionClient.canTrackEvents?.() && typeof crypto.randomUUID === 'function') {
+      const flow = crypto.randomUUID();
+      dest.searchParams.set('skill_flow', flow);
+      dest.searchParams.set('skill_cta', placement);
+      trackClientEvent('skills_auth_clicked', {
+        skill_flow: flow,
+        skill_cta: placement,
+        has_draft: hasEdits,
+      });
+    }
+    event.preventDefault();
+    location.assign(buildLoginHref({ returnTo: dest.pathname + dest.search + dest.hash }));
+  }
+  const nextAction = (placement: Exclude<Placement, 'header'>) =>
+    signup ? (
+      <a
+        className={s.join}
+        href={loginHref}
+        rel="nofollow"
+        onClick={(e) => beginLogin(e, placement)}
+      >
+        <span>
+          {placement === 'handoff' ? 'Sign up to connect' : 'Sign up to remix'}{' '}
+          <Icon name="arrow" size={16} />
+        </span>
+        <small>No card needed</small>
+      </a>
+    ) : (
+      <a href="#handoff" className={s.join}>
+        {primary}
+        <Icon name="arrow" size={17} />
+      </a>
+    );
+  function submitLink(e: React.FormEvent) {
+    e.preventDefault();
+    if (draft.sourceMode !== 'url' || !validUrl(draft.sourceUrl)) {
+      setLinkError(true);
+      quickSource.current?.focus();
+      return;
+    }
+    trackClientEvent('skills_link_continued');
+    go(true);
+  }
   return (
     <>
-      <SiteHeader active="skills" skillLanding />
+      <SiteHeader
+        active="skills"
+        skillLanding
+        skillAuth={
+          signup ? { href: loginHref, onClick: (e) => beginLogin(e, 'header') } : undefined
+        }
+      />
       <main className={s.page}>
         <section className={s.hero} aria-labelledby="headline">
           <div className={s.intro}>
@@ -266,22 +392,60 @@ export function SkillsHome({
               Remix a video with your <em>AI agent.</em>
             </h1>
             <p>
-              Keep the cuts and camera moves. Change the product, setting or style. Review the shot
-              list and price before your agent generates anything.
+              Keep the cuts. Change the product, setting or style. Get a free prompt and approve the
+              price before generation.
             </p>
           </div>
           <div className={s.heroActions}>
-            <a
-              className={s.start}
-              href="#composer"
-              onClick={(e) => {
-                e.preventDefault();
-                go();
-              }}
-            >
-              Use my video <span aria-hidden="true">↓</span>
-            </a>
-            {nextAction}
+            <div className={s.quickEntry}>
+              <form
+                onSubmit={submitLink}
+                noValidate
+                className={s.linkBar + ' og-private-content ph-no-capture'}
+              >
+                <Icon name="link" size={18} />
+                <input
+                  type="url"
+                  inputMode="url"
+                  aria-label="Social post or video link for remix"
+                  placeholder="Paste a social link"
+                  autoComplete="off"
+                  ref={quickSource}
+                  value={draft.sourceMode === 'url' ? draft.sourceUrl : ''}
+                  aria-invalid={linkError}
+                  aria-describedby={linkError ? 'quick-error' : 'quick-sources'}
+                  onChange={(e) => change({ sourceMode: 'url', sourceUrl: e.target.value })}
+                />
+                <button type="submit" disabled={!hydrated}>
+                  Next <Icon name="arrow" size={16} />
+                </button>
+              </form>
+              <SocialVideoSources id="quick-sources" />
+              {linkError && (
+                <p id="quick-error" className={s.error} role="alert">
+                  Use an HTTPS link to a public video or social post.
+                </p>
+              )}
+            </div>
+            {examples[0] ? (
+              <button
+                type="button"
+                className={s.start}
+                disabled={!hydrated}
+                onClick={() => {
+                  trackClientEvent('skills_example_selected', { placement: 'hero' });
+                  useExample(examples[0]!);
+                }}
+              >
+                <Icon name="play" size={16} />
+                Try an example
+              </button>
+            ) : (
+              <a className={s.start} href="#composer">
+                More inputs
+              </a>
+            )}
+            {nextAction('hero')}
           </div>
         </section>
         {examples.length > 0 && (
@@ -297,6 +461,7 @@ export function SkillsHome({
             <h2 id="composer-title">Reverse Video</h2>
             <span>Free to prepare · You approve the price before generation</span>
           </div>
+          {notice && <p role="status">{notice}</p>}
           <div className={s.work}>
             <div className={s.fields + ' og-private-content ph-no-capture'} data-fields>
               <div className={s.row}>
@@ -309,6 +474,7 @@ export function SkillsHome({
                     className={s.textLink}
                     onClick={() => {
                       change(cleanDraft);
+                      started.current = false;
                       setShowText(false);
                       go();
                     }}
@@ -338,18 +504,17 @@ export function SkillsHome({
                   <input
                     type="url"
                     ref={source}
-                    aria-label="Source video URL"
+                    aria-label="Source video URL or social post link"
                     autoComplete="off"
-                    placeholder="Paste a video link"
+                    placeholder="Social post or video URL"
+                    aria-describedby="reference-sources"
                     value={draft.sourceUrl}
                     onChange={(e) => change({ sourceUrl: e.target.value })}
                   />
-                  <p className={s.hint}>
-                    {loaded
-                      ? 'Example · ' + loaded
-                      : (detected?.label ??
-                        'TikTok, Instagram, YouTube, X, LinkedIn or a public MP4/MOV link.')}
-                  </p>
+                  <SocialVideoSources id="reference-sources" />
+                  {(loaded || detected) && (
+                    <p className={s.hint}>{loaded ? 'Example · ' + loaded : detected?.label}</p>
+                  )}
                 </>
               ) : draft.sourceMode === 'local' ? (
                 <>
@@ -453,7 +618,7 @@ export function SkillsHome({
                 {access === 'guest' ? (
                   <div className={s.guestPanel}>
                     <div>
-                      <strong>Run with OpenGen MCP</strong>
+                      <strong>{signup ? 'Works with' : 'Run with OpenGen MCP'}</strong>
                       <div className={s.clientMarks}>
                         {agents.map(([id, title]) => (
                           <a
@@ -468,7 +633,7 @@ export function SkillsHome({
                       </div>
                     </div>
                     {signup ? (
-                      <Signup exampleId={exampleId} pagePath={pagePath} />
+                      nextAction('handoff')
                     ) : (
                       <a className={s.join} href="/docs/clients">
                         Agent setup ↗
@@ -550,7 +715,12 @@ export function SkillsHome({
                   rows={9}
                 />
               </details>
-              <button type="button" disabled={!hydrated} className={s.copy} onClick={copy}>
+              <button
+                type="button"
+                disabled={!hydrated}
+                className={signup ? s.copy + ' ' + s.secondaryCopy : s.copy}
+                onClick={copy}
+              >
                 <Icon name={feedback === 'success' ? 'check' : 'copy'} size={17} />
                 {feedback === 'success' ? 'Copied · Paste into your agent' : label}
               </button>
@@ -570,11 +740,15 @@ export function SkillsHome({
         </section>
         {inDraft && !actionsVisible && !viewing && (
           <div className={s.dock} role="group" aria-label="Brief actions">
-            <button type="button" className={s.copy} onClick={copy}>
+            <button
+              type="button"
+              className={signup ? s.copy + ' ' + s.secondaryCopy : s.copy}
+              onClick={copy}
+            >
               <Icon name={feedback === 'success' ? 'check' : 'copy'} size={16} />
               {feedback === 'success' ? 'Copied' : 'Copy prompt'}
             </button>
-            {nextAction}
+            {nextAction('dock')}
           </div>
         )}
         <section className={s.read} id="workflow">

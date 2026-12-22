@@ -476,6 +476,53 @@
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
 }
 
+.remixFooter {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 20px max(10px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line-subtle);
+  background: var(--surface);
+}
+.remixFooter .useBriefBtn {
+  max-width: 410px;
+  min-height: 44px;
+  font-size: 15px;
+}
+@media (max-width: 960px) {
+  .remixFooter {
+    padding-inline: 12px;
+  }
+  .remixFooter .useBriefBtn {
+    max-width: none;
+  }
+  .compareDialog .compareDialogHeader {
+    gap: 8px;
+  }
+  .compareDialog .compareDialogTitle {
+    font-size: 16px;
+    line-height: 1.2;
+  }
+  .compareDialog .breakdownDate {
+    display: none;
+  }
+  .compareDialog .compareDialogControls {
+    gap: 4px;
+  }
+  .compareDialog .compareDialogTitleGroup .breakdownMetaRow {
+    display: none;
+  }
+  .compareDialog {
+    scroll-padding: 100px 0 80px;
+  }
+  @media (max-height: 480px) {
+    .compareDialog .compareDialogHeader {
+      position: static;
+    }
+  }
+}
 .compareDialog::backdrop {
   background: #02110edb;
   backdrop-filter: blur(6px);
@@ -2618,7 +2665,7 @@
     font-size: 13px;
   }
   .showcase[data-hub] .masonryRows {
-    --tile-h: 166px;
+    --tile-h: min(166px, calc(50vw - 16px));
   }
 }
 .hubFacts {

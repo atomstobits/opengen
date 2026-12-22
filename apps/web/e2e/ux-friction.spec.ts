@@ -32,7 +32,7 @@ test.describe('UX friction regressions (/skills, /contact, /playground, /bytedan
           '/skills/reverse-video/examples',
         );
         await expect(
-          main.locator('#handoff').getByRole('link', { name: /Sign up free/ }),
+          main.locator('#handoff').getByRole('link', { name: /Sign up to connect/ }),
         ).toHaveAttribute('href', '/auth/login?returnTo=' + encodeURIComponent(path + '#composer'));
       }
       return main.innerText();

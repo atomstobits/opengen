@@ -246,6 +246,8 @@ export interface WebEditionClient {
   readonly extraFooterLinks?: readonly WebEditionFooterLink[];
   readonly AnalyticsProvider: ComponentType<{ children: ReactNode }> | null;
   readonly AnalyticsFooterControl: ComponentType | null;
+  /** Only opt-in analytics may correlate a browser action with a login. */
+  readonly canTrackEvents?: () => boolean;
   readonly trackEvent: (name: string, properties?: WebAnalyticsProperties) => void;
   readonly TopPromotionBanner: ComponentType<{ overlay?: boolean }> | null;
   readonly RoutePromotionBadge: ComponentType<{
