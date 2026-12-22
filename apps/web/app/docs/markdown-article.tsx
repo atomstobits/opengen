@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import {
+  PRICE_NOTE,
   getSupportedModelsForOperation,
   type DocBlock,
   type DocCalloutKind,
@@ -312,7 +313,8 @@ export function MarkdownArticle({ page, origin }: { page: DocPage; origin: strin
             Live catalog inventory for <code>{supportedOperation}</code> ({supportedModels.length}{' '}
             documented {supportedModels.length === 1 ? 'variant' : 'variants'}). Click any model to
             compare exact regional routes, privacy disclosures, and source-linked tariffs, or
-            inspect its canonical schema directly via the single-call model endpoint.
+            inspect its canonical schema directly via the single-call model endpoint.{' '}
+            {PRICE_NOTE.replaceAll('`', '')}
           </p>
           <div
             className="docs-table-wrap"
@@ -326,7 +328,7 @@ export function MarkdownArticle({ page, origin }: { page: DocPage; origin: strin
                   <th scope="col">Model</th>
                   <th scope="col">Creator</th>
                   <th scope="col">Routes</th>
-                  <th scope="col">Lowest published price</th>
+                  <th scope="col">Lowest price</th>
                   <th scope="col">Single-call API</th>
                 </tr>
               </thead>

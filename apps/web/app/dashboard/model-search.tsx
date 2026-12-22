@@ -10,7 +10,7 @@ import {
 } from '@media-router/catalog';
 import type { Model } from '@media-router/contracts';
 import { CopyForAgentButton } from '../agent-copy-button';
-import { withExpectedCosts } from '../expected-costs';
+import { withExpectedCosts } from '@media-router/catalog/expected-costs';
 import { formatRouteUnitPrice, summarizeVariantCardPricing } from '../route-pricing-comparison';
 import { ProviderIcon } from '../brand-icons';
 import { AppLink, Icon } from '../ui';

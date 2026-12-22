@@ -1,5 +1,6 @@
 import type { Catalog, Operation } from '@media-router/contracts';
 import {
+  PRICE_NOTE,
   getSupportedModelsForOperation,
   renderDocPageMarkdown,
   renderSupportedModelsMarkdown,
@@ -245,6 +246,7 @@ export {
   DOC_SCHEMA_TYPES,
   DOC_SECTIONS,
   DOC_TOPICS,
+  PRICE_NOTE,
   RAW_DOC_SOURCES,
   buildPreviewModelAgentPrompt,
   getSupportedModelsForOperation,

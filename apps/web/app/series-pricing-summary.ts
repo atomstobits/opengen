@@ -23,7 +23,7 @@ import {
   type PricedRoute,
   type PublishedQuality,
 } from './route-pricing-comparison';
-import { withExpectedCosts } from './expected-costs';
+import { withExpectedCosts } from '@media-router/catalog/expected-costs';
 
 const SERIES_TITLE_MAX_CHARS = 65;
 const SERIES_DESCRIPTION_MAX_CHARS = 165;
@@ -315,6 +315,7 @@ function computeMultiProviderSavings(
           const resolved = resolveDisplayedRouteRate(route, resolution, model.modality, operation);
           if (
             !resolved ||
+            resolved.refused ||
             !Number.isSafeInteger(resolved.rate.usdMicros) ||
             resolved.rate.usdMicros <= 0
           ) {
@@ -529,6 +530,7 @@ export function buildSeriesPricingSummary(
         const resolved = resolveDisplayedRouteRate(route, resolution, model.modality, operation);
         if (
           !resolved ||
+          resolved.refused ||
           !Number.isSafeInteger(resolved.rate.usdMicros) ||
           resolved.rate.usdMicros <= 0
         ) {

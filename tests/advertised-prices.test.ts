@@ -9,14 +9,19 @@ import {
   estimateAwaitsFirstBill,
   estimateGenerationPricing,
   getSeriesDetail,
+  listRoutePricing,
+  modelProviders,
   modelSeries,
 } from '@media-router/catalog';
 import type { Model, Operation, Route } from '@media-router/contracts';
+import { generationOperations } from '@media-router/contracts/generation';
+import { getGuideForOperation } from '@media-router/docs';
+import { resolveMarkdownRoute } from '../apps/web/app/agentic-markdown';
 import {
   buildPrecomputedModelsCatalog,
   sliceCatalogForModels,
 } from '../apps/web/app/catalog-slice';
-import { standardRequest } from '../apps/web/app/expected-costs';
+import { standardRequest } from '@media-router/catalog/expected-costs';
 import {
   comparisonDirectory,
   docsPriceModels,
@@ -43,6 +48,7 @@ const routesOf = (model: Model) =>
 const providerOf = new Map(
   catalog.deployments.map((deployment) => [deployment.id, deployment.providerId]),
 );
+const adapterOf = new Map(catalog.routes.map((route) => [route.id, route.adapter]));
 const providerNames = new Map(catalog.providers.map(({ id, name }) => [id, name]));
 
 const estimates = new Map<string, number | null>();
@@ -68,6 +74,33 @@ function estimate(route: Route, operation: Operation, resolution: string, qualit
   }
   estimates.set(key, cost);
   return cost;
+}
+
+/** Next keeps JSX, so compile page components in memory. */
+async function compile<T>(contents: string): Promise<T> {
+  const { outputFiles } = await build({
+    stdin: { contents, resolveDir: resolve(import.meta.dirname, '..'), loader: 'tsx' },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    write: false,
+    jsx: 'automatic',
+    external: ['react', 'react-dom', 'react/jsx-runtime', 'next/*'],
+    loader: { '.css': 'empty', '.module.css': 'empty' },
+    alias: {
+      '@opengen/web-edition/client': resolve(
+        import.meta.dirname,
+        '../apps/web/app/edition-client-oss.ts',
+      ),
+    },
+  });
+  const compiled = { exports: {} };
+  new Function('require', 'module', 'exports', outputFiles[0]!.text)(
+    createRequire(import.meta.url),
+    compiled,
+    compiled.exports,
+  );
+  return compiled.exports as T;
 }
 
 type Cohort = { model: Model; operation: Operation; resolution: string; quality?: string };
@@ -139,6 +172,56 @@ function checkSavings(savings: CardSavingsSummary | null, wrong: string[], where
     wrong.push(`${where}: ${savings.label}, estimate allows ${allowed}%`);
 }
 
+/** Reads "From ≈$0.04 / image (1K medium)", as the guide tables and the Markdown pages print it. */
+function parsePrice(text: string) {
+  const match = /(≈?)\$([\d.,]+) \/ (image|MP|sec|1k chars)(?: \(([^)]*)\))?/.exec(text);
+  if (!match) return null;
+  const [, sign, amount, unit, tier = ''] = match;
+  const words = tier.split(' ').filter(Boolean);
+  const isQuality = (word: string) => ['low', 'medium', 'high', 'auto'].includes(word);
+  return {
+    approximate: sign === '≈',
+    usdMicros: Number(amount!.replace(',', '')) * 1_000_000,
+    unit: unit!,
+    quality: words.find(isQuality),
+    resolution: words.find((word) => !isQuality(word)),
+  };
+}
+
+/** The most a printed amount can differ from the exact one. */
+const printed = (usdMicros: number) => (usdMicros < 10_000 ? 100 : 5_000);
+
+/** A "from" price must be one that some supplier's estimate reaches, at the tier it names. */
+function checkFrom(text: string, model: Model, operation: Operation | undefined, wrong: string[]) {
+  const shown = parsePrice(text);
+  if (!shown || shown.unit === 'MP' || shown.unit === '1k chars') return;
+  const lowest = new Map<string, number>();
+  for (const route of routesOf(model))
+    for (const op of route.operations.filter((item) => !operation || item === operation))
+      for (const resolution of route.resolutions.length ? route.resolutions : ['']) {
+        const cost = estimate(route, op, resolution, shown.quality);
+        if (!cost) continue;
+        const unitCost = cost / (shown.unit === 'sec' ? clipSeconds(route)(op) : 1);
+        const key = resolution.toLowerCase();
+        lowest.set(key, Math.min(unitCost, lowest.get(key) ?? Infinity));
+      }
+  if (!lowest.size) return;
+  const cost = shown.resolution
+    ? lowest.get(shown.resolution.toLowerCase())
+    : // Without a named resolution, the price must hold for each of them.
+      Math.max(...lowest.values());
+  if (!cost || cost > shown.usdMicros * PRICE_TOLERANCE + printed(shown.usdMicros))
+    wrong.push(`${model.id} ${operation ?? ''}: "${text}", estimate ${cost}`);
+}
+
+const modelById = new Map(priced.map((model) => [model.id, model]));
+const markdown = async (path: string) => {
+  const match = resolveMarkdownRoute(path);
+  if (!match || !('render' in match) || !match.render) throw new Error(`No Markdown at ${path}`);
+  return String(await match.render());
+};
+const cells = (row: string) => row.split(' | ').map((cell) => cell.replace(/^\| | \|$/g, ''));
+
 describe('advertised prices agree with the live estimate', () => {
   it('for every series title, headline and cheapest supplier', () => {
     const wrong: string[] = [];
@@ -194,6 +277,89 @@ describe('advertised prices agree with the live estimate', () => {
     expect(wrong).toEqual([]);
   });
 
+  it('for every operation guide, as a page and as Markdown', async () => {
+    const wrong: string[] = [];
+    const { MarkdownArticle } = await compile<
+      typeof import('../apps/web/app/docs/markdown-article')
+    >(`export { MarkdownArticle } from './apps/web/app/docs/markdown-article';`);
+    for (const operation of generationOperations) {
+      const page = getGuideForOperation(operation)!;
+      const html = renderToStaticMarkup(
+        createElement(MarkdownArticle, { page, origin: 'https://opengen.dev' }),
+      );
+      const table = html.slice(html.indexOf('id="supported-models"'));
+      const text = await markdown(`${page.frontmatter.path}.md`);
+      const rows = text.slice(text.indexOf('## Supported Models')).split('\n');
+      for (const route of new Set(catalog.routes.map(({ modelId }) => modelId))) {
+        const model = modelById.get(route);
+        const row = rows.find((line) => line.includes(`| \`${route}\` |`));
+        if (!model || !row) continue;
+        const price = cells(row)[4]!;
+        expect(table, `${operation} ${route}`).toContain(`>${price}<`);
+        const listed = listRoutePricing({ modelId: route, operation }).some(
+          ({ rates, publishedPricing }) => rates.length || publishedPricing?.outputRates?.length,
+        );
+        if (listed && !parsePrice(price)) wrong.push(`${route} ${operation}: "${price}"`);
+        checkFrom(price, model, operation, wrong);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('for every row of /models.md and the provider Markdown pages', async () => {
+    const wrong: string[] = [];
+    const seen = new Set<string>();
+    for (const path of ['/models.md', ...modelProviders.map(({ id }) => `/${id}.md`)]) {
+      for (const row of (await markdown(path)).split('\n')) {
+        const model = modelById.get(/^\| `([^`]+)` \|/.exec(row)?.[1] ?? '');
+        if (!model) continue;
+        seen.add(model.id);
+        checkFrom(cells(row)[6]!, model, undefined, wrong);
+      }
+    }
+    expect(seen.size).toBe(modelById.size);
+    expect(wrong).toEqual([]);
+  });
+
+  it('for every "from" price and route on the model Markdown pages', async () => {
+    const wrong: string[] = [];
+    let routesSeen = 0;
+    for (const series of modelSeries) {
+      const text = await markdown(`/${series.id}.md`);
+      for (const section of text.split('\n### ').slice(1)) {
+        const model = modelById.get(/\(`([^`]+)`\)/.exec(section)?.[1] ?? '');
+        if (!model) continue;
+        const from = section.split('\n').find((line) => line.startsWith('- **Lowest'));
+        checkFrom(from!, model, undefined, wrong);
+        for (const row of section.split('\n')) {
+          const route = routesOf(model).find(({ id }) => row.startsWith(`| \`${id}\` |`));
+          if (!route) continue;
+          routesSeen += 1;
+          // "1K medium image-edit: ≈$0.08 / image; …"
+          for (const item of cells(row)[6]!.split(' · ')[0]!.split('; ')) {
+            const shown = parsePrice(item);
+            if (!shown?.approximate || shown.unit === 'MP') continue;
+            const words = item.includes(': ') ? item.split(': ')[0]!.split(' ') : [];
+            const named = route.operations.filter((operation) => words.includes(operation));
+            const quality = words.find((word) => ['low', 'medium', 'high', 'auto'].includes(word));
+            const resolution = route.resolutions.find((entry) => words.includes(entry)) ?? '';
+            const costs = (named.length ? named : route.operations).flatMap((operation) => {
+              const cost = estimate(route, operation, resolution, quality);
+              return cost
+                ? [cost / (shown.unit === 'sec' ? clipSeconds(route)(operation) : 1)]
+                : [];
+            });
+            const slack = printed(shown.usdMicros) + shown.usdMicros * (PRICE_TOLERANCE - 1);
+            if (costs.some((cost) => Math.abs(cost - shown.usdMicros) > slack))
+              wrong.push(`${route.id}: "${item}", estimates ${costs.join(', ')}`);
+          }
+        }
+      }
+    }
+    expect(routesSeen).toBeGreaterThan(200);
+    expect(wrong).toEqual([]);
+  });
+
   it('for every Cheapest tag and discount in the provider tables', () => {
     const wrong: string[] = [];
     for (const model of priced) {
@@ -205,6 +371,8 @@ describe('advertised prices agree with the live estimate', () => {
             const cohort = { model, operation, resolution, quality };
             const costs = quotes(cohort);
             const own = costs.find(({ route }) => route.id === routeId)?.cost;
+            if (!own && adapterOf.get(routeId))
+              wrong.push(`${describeCohort(cohort)}: ${routeId} refuses this setting`);
             const lowest = Math.min(...costs.map(({ cost }) => cost));
             if (own && own > lowest * PRICE_TOLERANCE)
               wrong.push(`${describeCohort(cohort)}: ${routeId} is not the cheapest`);
@@ -221,7 +389,11 @@ describe('advertised prices agree with the live estimate', () => {
           };
           const costs = quotes(cohort);
           const own = costs.find(({ route }) => route.id === routeId)?.cost;
-          if (!own) continue;
+          if (!own) {
+            if (adapterOf.get(routeId))
+              wrong.push(`${describeCohort(cohort)}: ${routeId} refuses this setting`);
+            continue;
+          }
           const allowed = percentOff(own, Math.max(...costs.map(({ cost }) => cost)));
           if (percent > allowed + POINT)
             wrong.push(`${describeCohort(cohort)}: ${routeId} ${percent}% off, not ${allowed}%`);
@@ -308,41 +480,15 @@ describe('an estimate that no bill has confirmed', () => {
   });
 
   it('is not the "highest" price on the home page, in the docs or in the Playground', async () => {
-    // Next keeps JSX, so compile the three components in memory.
-    const { outputFiles } = await build({
-      stdin: {
-        contents: `
-          export { HomePriceComparison } from './apps/web/app/home-price-comparison';
-          export { PriceLab } from './apps/web/app/docs/price-lab';
-          export { PlaygroundPricing } from './apps/web/app/playground-pricing';
-        `,
-        resolveDir: resolve(import.meta.dirname, '..'),
-        loader: 'tsx',
-      },
-      bundle: true,
-      platform: 'node',
-      format: 'cjs',
-      write: false,
-      jsx: 'automatic',
-      external: ['react', 'react-dom', 'react/jsx-runtime', 'next/*'],
-      loader: { '.css': 'empty', '.module.css': 'empty' },
-      alias: {
-        '@opengen/web-edition/client': resolve(
-          import.meta.dirname,
-          '../apps/web/app/edition-client-oss.ts',
-        ),
-      },
-    });
-    const compiled = { exports: {} };
-    new Function('require', 'module', 'exports', outputFiles[0]!.text)(
-      createRequire(import.meta.url),
-      compiled,
-      compiled.exports,
-    );
-    const { HomePriceComparison, PriceLab, PlaygroundPricing } =
-      compiled.exports as typeof import('../apps/web/app/home-price-comparison') &
+    const { HomePriceComparison, PriceLab, PlaygroundPricing } = await compile<
+      typeof import('../apps/web/app/home-price-comparison') &
         typeof import('../apps/web/app/docs/price-lab') &
-        typeof import('../apps/web/app/playground-pricing');
+        typeof import('../apps/web/app/playground-pricing')
+    >(`
+      export { HomePriceComparison } from './apps/web/app/home-price-comparison';
+      export { PriceLab } from './apps/web/app/docs/price-lab';
+      export { PlaygroundPricing } from './apps/web/app/playground-pricing';
+    `);
     const id = 'openai/gpt-image-2.6-flare';
     const model = catalog.models.find((entry) => entry.id === id)!;
     const pages = {

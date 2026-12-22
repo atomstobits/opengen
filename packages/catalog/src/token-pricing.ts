@@ -49,7 +49,8 @@ export interface ManagedQuoteOptions {
    * `'reservation'` (default) adds conservative headroom (`+1s` clip padding, max duration / 4K
    * ceilings when unmeasured) for admission holds. `'settlement'` uses unpadded measured durations
    * and fails closed (`null`) when required measurements are absent so verified-delivery fallback
-   * never bills hold headroom or unmeasured ceilings.
+   * never bills hold headroom or unmeasured ceilings. If a supplier lists two token rates, it uses
+   * the higher one, because the supplier may have billed that.
    */
   settlementMode?: 'reservation' | 'settlement';
 }
@@ -2282,13 +2283,18 @@ function seedanceVideoBoundedQuote(
   const normalTotalSeconds = normalOutputDuration + normalInputSeconds;
   const normalFrames = 24 * normalTotalSeconds;
   const normalTokens = Math.ceil((normalPixels * normalFrames) / 1024);
-  const billedNano = billedNanoPerToken ?? nanoPerToken;
+  const billedNano =
+    options?.settlementMode === 'settlement' ? nanoPerToken : (billedNanoPerToken ?? nanoPerToken);
   const normalNanoUsd = BigInt(normalTokens) * billedNano;
   const normalMicros = nanoToMicrosCeil(normalNanoUsd);
   if (normalMicros === null) return null;
   const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
   const perMillionUsd = (Number(billedNano) / 1_000).toFixed(2);
+  const higherRateNotice =
+    nanoPerToken > billedNano
+      ? ` fal’s page also lists $${(Number(nanoPerToken) / 1_000).toFixed(2)}/1M, so the final charge can be higher, up to the hold.`
+      : '';
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
   const providerLabel = isAtlasCloud ? 'Atlas Cloud' : isFal ? 'fal' : isPika ? 'Pika' : 'ModelArk';
   return {
@@ -2318,7 +2324,7 @@ function seedanceVideoBoundedQuote(
               note: `Token-billed ModelArk Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
             },
     notices: [
-      `Estimated token cost (~${normalTokens} ${normalizedRes} 24fps video tokens for ${normalTotalSeconds}s${hasVideoInput ? ` combined output (${normalOutputDuration}s) + input video (${normalInputSeconds}s)` : ''} at $${perMillionUsd}/1M ${providerLabel} tokens); settled against reported usage on completion.`,
+      `Estimated token cost (~${normalTokens} ${normalizedRes} 24fps video tokens for ${normalTotalSeconds}s${hasVideoInput ? ` combined output (${normalOutputDuration}s) + input video (${normalInputSeconds}s)` : ''} at $${perMillionUsd}/1M ${providerLabel} tokens); settled against reported usage on completion.${higherRateNotice}`,
     ],
   };
 }

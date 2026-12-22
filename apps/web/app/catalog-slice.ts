@@ -1,7 +1,7 @@
 import { listCollections, seriesHref } from '@media-router/catalog';
 import type { Catalog, CatalogCollectionSummary, Model, Route } from '@media-router/contracts';
 import { buildCatalogModelEntries, describeEndpointRegions } from './model-groups';
-import { withExpectedCosts } from './expected-costs';
+import { withExpectedCosts } from '@media-router/catalog/expected-costs';
 import { formatDisclosedRegion, isDisclosedRegion, regionNames } from './route-identity';
 import { summarizeVariantCardPricing, type CardPricingSummary } from './route-pricing-comparison';
 

@@ -13,7 +13,7 @@ import { homePriceInput, priceSampleId, type SampleSettings } from './home-price
 import type { GenerateInput, Operation } from '@media-router/contracts';
 import type { PlaygroundPromptPrefill } from './playground-prefill';
 import { formatDeploymentLabel, formatDisclosedRegion } from './route-identity';
-import { withExpectedCosts } from './expected-costs';
+import { withExpectedCosts } from '@media-router/catalog/expected-costs';
 import { preferredDisplayQuality, resolveDisplayedRouteRate } from './route-pricing-comparison';
 
 // Preserve the featured ordering when browsing, then include every other model

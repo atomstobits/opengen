@@ -110,8 +110,9 @@ export function playgroundRoute(
   return best.rate;
 }
 
-// Compare published unit prices only within one exact input. An estimate
-// can include other costs, and the largest spread may use a different size.
+// Compare published unit prices only within one exact input, and never claim more than our estimates
+// for that input show. An estimate can include other costs, and the largest spread may use a
+// different size.
 export function savings(
   model: HomeModel,
   presets = model.presets,
@@ -122,11 +123,15 @@ export function savings(
     for (const [i, cost] of preset.quotes) {
       const low = model.rates[i]!;
       if (!low.list || low.list <= 0 || (routeId && low.id !== routeId)) continue;
-      for (const [j] of preset.quotes) {
+      for (const [j, otherCost] of preset.quotes) {
         const high = model.rates[j]!;
         if (low.unconfirmed || high.unconfirmed) continue;
         if (low.provider === high.provider || !high.list || high.list <= low.list) continue;
-        const percent = percentOff(low.list, high.list);
+        const listed = percentOff(low.list, high.list);
+        const percent =
+          cost !== null && otherCost !== null
+            ? Math.min(listed, percentOff(cost, otherCost))
+            : listed;
         const listOnly = cost === null;
         if (!percent || (best && (best.listOnly === listOnly ? best.percent >= percent : listOnly)))
           continue;

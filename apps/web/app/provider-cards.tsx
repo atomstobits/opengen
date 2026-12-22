@@ -2,7 +2,7 @@ import { catalog, getModel, getModelProvider, seriesHref } from '@media-router/c
 import type { ModelSeries } from '@media-router/contracts';
 import { ProviderIcon } from './brand-icons';
 import { CardPricing } from './card-pricing';
-import { withExpectedCosts } from './expected-costs';
+import { withExpectedCosts } from '@media-router/catalog/expected-costs';
 import { summarizeSeriesCardPricing } from './route-pricing-comparison';
 import { Icon } from './ui';
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { catalog, estimateGenerationPricing, planGeneration as quote } from '@media-router/catalog';
 import type { GenerateInput } from '@media-router/contracts';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
+import { listedPriceFallbackQuote } from '../packages/engine/src/opaque-tariff.js';
 import { createOpenAIAdapter, observedOpenAICostMicros } from '../packages/engine/src/openai.js';
 import { createGoogleImageAdapter } from '../packages/engine/src/google.js';
 import { createGoogleVideoAdapter } from '../packages/engine/src/google-video.js';
@@ -880,5 +881,17 @@ describe('Normal-case estimates vs internal conservative reservations', () => {
     // fal's own example: $0.2419 for every second of 720p video.
     expect(plan.candidates[0]!.estimatedCostMicros! / 5).toBeCloseTo(241_920, -2);
     expect(plan.reservationMicros!).toBeGreaterThanOrEqual(5 * 302_400);
+    // fal's page lists both rates, so the estimate says that the bill can be higher.
+    expect(plan.candidates[0]!.notices.join(' ')).toContain('also lists $14.00/1M');
+    // With no bill from fal, charge the dearer rate: fal may have billed it.
+    const route = catalog.routes.find(({ id }) => id === routeId)!;
+    expect(
+      listedPriceFallbackQuote(route, {
+        modelId: route.modelId,
+        operation: 'text-to-video',
+        routeId,
+        input: { prompt: 'Ceramic mug.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+      }),
+    ).toEqual({ kind: 'listed-quote', amountMicros: 5 * 302_400 });
   });
 });

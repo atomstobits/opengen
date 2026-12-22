@@ -5,7 +5,7 @@ import {
   homePriceModels,
   resolvePriceSample,
 } from '../apps/web/app/home-price-data';
-import { withExpectedCosts } from '../apps/web/app/expected-costs';
+import { withExpectedCosts } from '@media-router/catalog/expected-costs';
 import { searchModels } from '../apps/web/app/comparison-search';
 import { homePriceInput, priceSampleId } from '../apps/web/app/home-price-input';
 import { resolveDisplayedRouteRate } from '../apps/web/app/route-pricing-comparison';

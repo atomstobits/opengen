@@ -7,6 +7,7 @@ import {
 } from '@media-router/catalog';
 import { generationRequests } from '@media-router/docs/generation-request';
 import { seriesPriceModels } from '../apps/web/app/home-price-data';
+import { percentOff } from '../apps/web/app/price-discount';
 import {
   cheapest,
   generationLimit,
@@ -137,6 +138,15 @@ describe('series quick estimates', () => {
     expect(seriesEstimates([listOnly]).lowest).toBeUndefined();
     expect(seriesEstimates([listOnly]).biggest).toBeUndefined();
   });
+  it('claims a saving only on a sample whose own estimates show as much', () => {
+    // At 100 characters Runway bills its minimum and costs more than Pika, whatever the list rates.
+    const [eleven] = seriesPriceModels(['elevenlabs/eleven-v4']);
+    expect(savings(eleven!)).toMatchObject({
+      low: { provider: 'runway' },
+      percent: 40,
+      preset: { characters: 1_000 },
+    });
+  });
   it('compares real managed samples across the catalog and preserves per-second speech units', () => {
     for (const series of modelSeries) {
       const models = seriesPriceModels(series.modelIds);
@@ -157,6 +167,12 @@ describe('series quick estimates', () => {
         );
         const diff = savings(model);
         if (diff) {
+          const cost = (rate: typeof diff.low) =>
+            diff.preset.quotes.find(([i]) => model.rates[i] === rate)![1];
+          if (cost(diff.low) !== null && cost(diff.high) !== null)
+            expect(diff.percent, `${model.id}: saving`).toBeLessThanOrEqual(
+              percentOff(cost(diff.low), cost(diff.high)),
+            );
           expect(diff.high.provider).not.toBe(diff.low.provider);
           expect(diff.high.list!).toBeGreaterThan(diff.low.list!);
           expect(diff.preset.quotes.map(([i]) => model.rates[i])).toEqual(

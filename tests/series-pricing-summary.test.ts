@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalog, getSeries, getSeriesDetail, modelSeries } from '@media-router/catalog';
 import { buildModelConnectGuide, getDocBySlug } from '@media-router/docs';
 import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
-import { withExpectedCosts } from '../apps/web/app/expected-costs';
+import { withExpectedCosts } from '@media-router/catalog/expected-costs';
 import { summarizeSeriesCardPricing } from '../apps/web/app/route-pricing-comparison';
 import { seriesMetadata, seriesPageTitle, seriesReviewDate } from '../apps/web/app/seo';
 import {

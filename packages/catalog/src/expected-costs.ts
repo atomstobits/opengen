@@ -1,17 +1,20 @@
-import { catalog, estimateAwaitsFirstBill, planGeneration } from '@media-router/catalog';
 import {
   generationRequestDefaults,
   getGenerationDefinition,
   parseGenerationRequest,
 } from '@media-router/contracts/generation';
-import { expectedRateUnitsForModality } from '@media-router/catalog/rate-units';
-import type { GenerateInput, Operation, Route } from '@media-router/contracts';
+import type { GenerateInput, Operation, Rate, Route } from '@media-router/contracts';
+import { sortOperations } from '@media-router/contracts/route-helpers';
+import { catalog } from './data';
 import {
   expectedCostKey,
   operationResolutions,
   resolveDisplayedRouteRate,
   type PricedRoute,
-} from './route-pricing-comparison';
+} from './displayed-price';
+import { planGeneration } from './index';
+import { expectedRateUnitsForModality } from './rate-units';
+import { estimateAwaitsFirstBill } from './token-pricing';
 
 const CLIP_SECONDS = 5;
 const IMAGE = { url: 'https://media.example.com/reference.png' };
@@ -87,6 +90,32 @@ export function standardUnitCost(
   return null;
 }
 
+/**
+ * One listed rate as a page should print it: an approximate one at our estimate. Names the
+ * operation when the estimate differs between the operations the rate covers.
+ */
+export function rateAtEstimate<
+  T extends Pick<Rate, 'resolution' | 'operation' | 'unit' | 'usdMicros'> & {
+    quality?: string;
+    approximate?: boolean;
+  },
+>(route: Route, rate: T): T {
+  const modality = models.get(route.modelId)?.modality;
+  if (!rate.approximate || rate.unit === 'megapixel' || !route.adapter || modality === 'audio')
+    return rate;
+  const costs = sortOperations(rate.operation ? [rate.operation] : route.operations).flatMap(
+    (operation) => {
+      const usdMicros = standardUnitCost(route, operation, rate.resolution, rate.quality);
+      return usdMicros ? [{ operation, usdMicros }] : [];
+    },
+  );
+  const [first] = costs;
+  if (!first) return rate;
+  return costs.some(({ usdMicros }) => usdMicros !== first.usdMicros)
+    ? { ...rate, ...first }
+    : { ...rate, usdMicros: first.usdMicros };
+}
+
 const cache = new WeakMap<Route, PricedRoute>();
 
 /**
@@ -104,7 +133,9 @@ export function withExpectedCosts(routes: readonly Route[]): PricedRoute[] {
     const expectedCosts: Record<string, number> = {};
     const units = expectedRateUnitsForModality(model.modality);
     for (const operation of route.operations) {
-      for (const resolution of operationResolutions(route, operation, units)) {
+      const resolutions = operationResolutions(route, operation, units);
+      // An operation can have one price and no resolution to choose.
+      for (const resolution of resolutions.length ? resolutions : ['']) {
         const shown = resolveDisplayedRouteRate(route, resolution, model.modality, operation);
         if (!shown) continue;
         const cost = standardUnitCost(route, operation, resolution, shown.quality);
