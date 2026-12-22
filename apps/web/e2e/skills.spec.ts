@@ -157,6 +157,126 @@ test.describe('Reverse Video', () => {
     expect(new Set(workspaces)).toEqual(new Set(['ws-1/scope-ws-1', 'ws-2/scope-ws-2']));
   });
 
+  // Measure desktop and narrow-window layouts independently. Resizing during
+  // a measurement can put the shift inside the browser's recent-input window.
+  for (const [width, height, url] of [
+    [878, 955, '/skills/reverse-video'],
+    [439, 478, '/skills'],
+  ] as const) {
+    test(
+      'keeps the handoff stable across delayed sign-in and grant refresh at ' + width + 'px',
+      async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        if (width === 878) await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await page.route('https://media.opengen.dev/**', (r) => r.abort());
+        let signedIn = false;
+        let connected = false;
+        let release!: () => void;
+        const pending = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route('**/api/session', (r) =>
+          r.fulfill({
+            json: signedIn
+              ? {
+                  authenticated: true,
+                  oidcEnabled: true,
+                  workspaceId: 'ws-check',
+                  recoveryScope: 'scope-check',
+                  scopes: ['read', 'generate'],
+                  role: 'member',
+                }
+              : { authenticated: false, oidcEnabled: true },
+          }),
+        );
+        await page.route('**/api/balance', (r) =>
+          r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+        );
+        await page.route('**/api/oauth/grants', async (r) => {
+          await pending;
+          await r.fulfill({
+            json: {
+              data: connected
+                ? [
+                    {
+                      client_name: 'Claude Code',
+                      scopes: ['read', 'generate'],
+                      revoked_at: null,
+                      expires_at: new Date(Date.now() + 600000).toISOString(),
+                    },
+                  ]
+                : [],
+            },
+          });
+        });
+        await page.goto(url);
+        const panel = page.locator('#handoff');
+        await expect(panel.getByRole('button', { name: 'Copy MCP prompt' })).toBeEnabled();
+        await page.evaluate(() => document.fonts.ready);
+        await panel.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+        const positions = () =>
+          page.evaluate(() =>
+            ['#handoff > button', '#handoff > details', '#workflow'].map((selector) =>
+              Math.round(
+                document.querySelector(selector)!.getBoundingClientRect().top + window.scrollY,
+              ),
+            ),
+          );
+        const before = await positions();
+        if (width === 439) {
+          expect(await panel.evaluate((el) => getComputedStyle(el).transitionDuration)).toBe('0s');
+        }
+        const measure = await page.evaluateHandle(() => {
+          let score = 0;
+          function count(entries: PerformanceEntry[]) {
+            for (const entry of entries as Array<
+              PerformanceEntry & { hadRecentInput: boolean; value: number }
+            >) {
+              if (!entry.hadRecentInput) score += entry.value;
+            }
+          }
+          const observer = new PerformanceObserver((list) => count(list.getEntries()));
+          observer.observe({ type: 'layout-shift' });
+          return () => {
+            count(observer.takeRecords());
+            observer.disconnect();
+            return score;
+          };
+        });
+        const check = async (state: string) => {
+          await expect(panel).toHaveAttribute('data-state', state);
+          await page.evaluate(
+            () =>
+              new Promise<void>((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+              ),
+          );
+          expect(await positions(), state).toEqual(before);
+        };
+        try {
+          signedIn = true;
+          const checking = page.waitForRequest('**/api/oauth/grants');
+          await page.evaluate(() =>
+            window.dispatchEvent(new CustomEvent('opengen:session-changed')),
+          );
+          await checking;
+          await check('checking');
+        } finally {
+          release();
+        }
+        await check('setup');
+        connected = true;
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await check('authorized');
+        signedIn = false;
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('opengen:session-changed')));
+        await check('guest');
+        expect(await measure.evaluate((finish) => finish())).toBeLessThan(0.05);
+        await measure.dispose();
+      },
+    );
+  }
+
   test('honors reduced motion and returns from the watch page with a public example ID', async ({
     page,
   }) => {
