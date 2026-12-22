@@ -1,0 +1,35 @@
+.sources,
+.icons {
+  display: flex;
+  align-items: center;
+}
+.sources {
+  gap: 12px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  margin-top: 8px;
+  font: 500 12px/1.45 var(--sans);
+  color: var(--subtle);
+}
+.icons {
+  gap: 10px;
+  color: var(--ink);
+}
+.icons svg {
+  display: block;
+}
+.direct {
+  padding-left: 12px;
+  border-left: 1px solid var(--control-line);
+}
+@media (max-width: 400px) {
+  .sources {
+    gap: 8px;
+  }
+  .icons {
+    gap: 8px;
+  }
+  .direct {
+    padding-left: 8px;
+  }
+}

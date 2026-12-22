@@ -221,6 +221,7 @@
   padding: 4px;
 }
 .switch button {
+  text-wrap: balance;
   flex: 1;
   min-height: 35px;
   font-size: 14px;
@@ -1013,7 +1014,7 @@
   color: var(--subtle);
   border: 1px solid var(--control-line);
   border-radius: 10px;
-  padding: 5px 5px 5px 13px;
+  padding: 5px 5px 5px 11px;
 }
 .linkBar:focus-within {
   border-color: var(--focus-ring);
@@ -1081,6 +1082,12 @@
   .heroActions {
     gap: 8px;
   }
+  .linkBar button {
+    padding-inline: 10px;
+  }
+  .linkBar input::placeholder {
+    font-size: 14px;
+  }
   .linkBar button,
   .linkBar input {
     min-height: 36px;
@@ -1097,6 +1104,9 @@
   .heroActions .join,
   .heroActions .start {
     font-size: 13px;
+  }
+  .linkBar {
+    gap: 6px;
   }
   .dock .join span svg {
     display: none;

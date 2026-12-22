@@ -7,7 +7,14 @@ const key = 'opengen:skills:remix:v1';
 const lifetime = 20 * 60 * 1000;
 type Edits = Pick<
   Draft,
-  'sourceMode' | 'sourceUrl' | 'brief' | 'localFileHint' | 'workMode' | 'aspectRatio'
+  | 'sourceMode'
+  | 'sourceUrl'
+  | 'brief'
+  | 'localFileHint'
+  | 'workMode'
+  | 'aspectRatio'
+  | 'reuseAudio'
+  | 'reuseVisuals'
 >;
 
 export function saveRemix(storage: Storage, page: SkillsPath, draft: Draft) {
@@ -19,6 +26,8 @@ export function saveRemix(storage: Storage, page: SkillsPath, draft: Draft) {
     workMode: draft.workMode,
     brief: draft.brief,
     aspectRatio: draft.aspectRatio,
+    reuseAudio: draft.reuseAudio === true,
+    reuseVisuals: draft.reuseVisuals === true,
   };
   storage.setItem(key, JSON.stringify({ id, page, edits, created: Date.now() }));
   return id;
@@ -52,5 +61,14 @@ export function takeRemix(storage: Storage, page: SkillsPath, id: string | null)
     return null;
   // Never take spend limits, rendering options or authorization from browser storage.
   const { sourceMode, sourceUrl, localFileHint, workMode, brief, aspectRatio } = edits;
-  return { sourceMode, sourceUrl, localFileHint, workMode, brief, aspectRatio };
+  return {
+    sourceMode,
+    sourceUrl,
+    localFileHint,
+    workMode,
+    brief,
+    aspectRatio,
+    reuseAudio: edits.reuseAudio === true,
+    reuseVisuals: edits.reuseVisuals === true,
+  };
 }

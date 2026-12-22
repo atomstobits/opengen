@@ -62,6 +62,25 @@ test.describe('Reverse Video', () => {
     );
     await page.goto('/skills');
     const quick = page.getByLabel('Video link for remix');
+    await expect(quick).toHaveAttribute('placeholder', 'Paste a social link');
+    const editor = page.getByLabel('Source video URL');
+    await expect(editor).toHaveAttribute('placeholder', 'Social post or video URL');
+    for (const field of [quick, editor]) {
+      await expect(field).toHaveAccessibleDescription(/TikTok, Instagram, YouTube, X or LinkedIn/);
+      const row = page.locator('#' + (await field.getAttribute('aria-describedby')));
+      await expect(row.locator('svg title')).toHaveText([
+        'TikTok',
+        'Instagram',
+        'YouTube',
+        'X',
+        'LinkedIn',
+      ]);
+      await expect(row).toContainText('MP4, MOV or WebM');
+    }
+    await quick.fill('https://www.instagram.com/reel/fixture/');
+    await quick.press('Enter');
+    await expect(editor).toHaveValue('https://www.instagram.com/reel/fixture/');
+    await expect(page.locator('#composer')).toContainText('Instagram URL');
     await quick.fill('http://fixture.invalid/private');
     await quick.press('Enter');
     await expect(page.locator('#quick-error')).toContainText('HTTPS');
@@ -123,6 +142,7 @@ test.describe('Reverse Video', () => {
         await expect(direction).not.toHaveValue('');
         await direction.fill('private-edit');
         await page.getByRole('button', { name: 'Match the original' }).click();
+        await page.getByLabel('Reuse all audio').check();
         const cta = mobile
           ? page.locator('#handoff').getByRole('link', { name: /Sign up to connect/ })
           : page.locator('.header-auth-signup');
@@ -130,6 +150,8 @@ test.describe('Reverse Video', () => {
         await expect(page.locator('#handoff')).toHaveAttribute('data-state', 'setup');
         await expect(page.locator('#handoff')).toBeInViewport();
         await expect(direction).toHaveValue('private-edit');
+        await expect(page.getByLabel('Reuse all audio')).toBeChecked();
+        await expect(page.getByLabel('Reuse all visuals')).not.toBeChecked();
         await expect(page.getByRole('button', { name: 'Match the original' })).toHaveAttribute(
           'aria-pressed',
           'true',

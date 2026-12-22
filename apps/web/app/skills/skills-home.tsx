@@ -17,6 +17,7 @@ import {
   detectSourceUrlPlatform,
   type ReverseVideoBriefState as Draft,
 } from './skill-catalog-ui';
+import { SocialVideoSources } from './social-video-sources';
 import { ReverseVideoExamples } from './reverse-video-examples';
 import { agents, useAgentAccess, type State } from './agent-access';
 import { composerPath, validUrl, type SkillsPath } from './example-paths';
@@ -24,7 +25,7 @@ import s from './skills-home.module.css';
 
 const Tools = lazy(() => import('./skill-tools').then((m) => ({ default: m.SkillTools })));
 const options = [
-  ['url', 'Video link'],
+  ['url', 'Social or video link'],
   ['attachment', 'Chat attachment'],
   ['local', 'Local file'],
 ] as const;
@@ -199,7 +200,9 @@ export function SkillsHome({
   }
   async function copy() {
     if (draft.sourceMode === 'url' && !validUrl(draft.sourceUrl)) {
-      setError('Add a public HTTPS link, choose an example or attach a clip in your chat.');
+      setError(
+        'Add a public HTTPS link to a video or social post, choose an example or attach a clip in your chat.',
+      );
       go();
       return;
     }
@@ -287,7 +290,10 @@ export function SkillsHome({
       draft.sourceUrl ||
       draft.localFileHint ||
       draft.sourceMode !== 'url' ||
-      draft.workMode !== 'remix'
+      draft.workMode !== 'remix' ||
+      draft.aspectRatio !== 'match' ||
+      draft.reuseVisuals ||
+      draft.reuseAudio
     );
     if (hasEdits) {
       try {
@@ -401,22 +407,23 @@ export function SkillsHome({
                 <input
                   type="url"
                   inputMode="url"
-                  aria-label="Video link for remix"
-                  placeholder="Paste a video link"
+                  aria-label="Social post or video link for remix"
+                  placeholder="Paste a social link"
                   autoComplete="off"
                   ref={quickSource}
                   value={draft.sourceMode === 'url' ? draft.sourceUrl : ''}
                   aria-invalid={linkError}
-                  aria-describedby={linkError ? 'quick-error' : undefined}
+                  aria-describedby={linkError ? 'quick-error' : 'quick-sources'}
                   onChange={(e) => change({ sourceMode: 'url', sourceUrl: e.target.value })}
                 />
                 <button type="submit" disabled={!hydrated}>
                   Next <Icon name="arrow" size={16} />
                 </button>
               </form>
+              <SocialVideoSources id="quick-sources" />
               {linkError && (
                 <p id="quick-error" className={s.error} role="alert">
-                  Enter a public HTTPS video link.
+                  Use an HTTPS link to a public video or social post.
                 </p>
               )}
             </div>
@@ -497,18 +504,17 @@ export function SkillsHome({
                   <input
                     type="url"
                     ref={source}
-                    aria-label="Source video URL"
+                    aria-label="Source video URL or social post link"
                     autoComplete="off"
-                    placeholder="Paste a video link"
+                    placeholder="Social post or video URL"
+                    aria-describedby="reference-sources"
                     value={draft.sourceUrl}
                     onChange={(e) => change({ sourceUrl: e.target.value })}
                   />
-                  <p className={s.hint}>
-                    {loaded
-                      ? 'Example · ' + loaded
-                      : (detected?.label ??
-                        'TikTok, Instagram, YouTube, X, LinkedIn or a public MP4/MOV link.')}
-                  </p>
+                  <SocialVideoSources id="reference-sources" />
+                  {(loaded || detected) && (
+                    <p className={s.hint}>{loaded ? 'Example · ' + loaded : detected?.label}</p>
+                  )}
                 </>
               ) : draft.sourceMode === 'local' ? (
                 <>
