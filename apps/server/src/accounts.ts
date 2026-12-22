@@ -707,8 +707,8 @@ export async function registerAccounts(
 
       coreAuth.get('/auth/login', async (request, reply) => {
         reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
+        // Other keys are ignored: chat apps and ad networks add their own to shared links.
         const query = (request.query ?? {}) as Record<string, unknown>;
-        if (Object.keys(query).some((key) => key !== 'returnTo')) throw coreLoginInvalid();
         let returnTo: string | null = null;
         if ('returnTo' in query) {
           if (typeof query.returnTo !== 'string') throw coreLoginInvalid();

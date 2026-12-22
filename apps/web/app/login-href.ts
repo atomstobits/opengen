@@ -37,7 +37,7 @@ export function safeReturnToPath(candidate: string | null | undefined): string |
 /**
  * Builds a sign-in href preserving a safe same-origin `returnTo` query parameter when appropriate.
  * Leaves non-default login URLs (e.g. `/oauth/login?request=...`) untouched, and avoids echoing
- * `/`, `/start`, `/app`, or `/app#start` when auto-deriving from the current browser URL so sign-in lands on `/app`.
+ * `/` (also prerendered as `/index`), `/start`, `/app`, or `/app#start` when auto-deriving from the current browser URL so sign-in lands on `/app`.
  */
 export function buildLoginHref(options?: {
   loginUrl?: string;
@@ -59,9 +59,20 @@ export function buildLoginHref(options?: {
     const safe = safeReturnToPath(raw);
     if (safe) {
       const pathname = safe.split(/[?#]/)[0]!;
-      if (pathname !== '/' && pathname !== '/start' && safe !== '/app' && safe !== '/app#start')
+      if (!['/', '/index', '/start'].includes(pathname) && safe !== '/app' && safe !== '/app#start')
         candidate = safe;
     }
   }
   return candidate ? `/auth/login?returnTo=${encodeURIComponent(candidate)}` : '/auth/login';
+}
+
+/** Adds a page's campaign tags to a sign-in link, so the gateway can tell where the visit came from. */
+export function withCampaignTags(href: '/auth/login', search: string): string {
+  const from = new URLSearchParams(search);
+  const tags = new URLSearchParams();
+  for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'ref']) {
+    const value = from.get(key);
+    if (value) tags.set(key, value);
+  }
+  return tags.size ? `${href}?${tags}` : href;
 }

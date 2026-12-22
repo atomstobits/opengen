@@ -1422,7 +1422,9 @@ export function HomeOverview() {
         createElement(
           'p',
           null,
-          'Catalogued offerings are documented, not live-verification claims. Generation requires an installed gateway, matching provider credentials and a supported executable route. Estimates are not guaranteed final charges; use a spending ceiling and retain the job ID.',
+          webEdition.features.billing
+            ? 'Not always. A listing shows what a provider documents, not that OpenGen has tested it. On opengen.dev there is nothing to install: run a cost estimate to see which routes can take your request, then generate with prepaid credit or your own provider key. Estimates are not guaranteed final charges; set a spending limit and keep the job ID.'
+            : 'Catalogued offerings are documented, not live-verification claims. Generation requires an installed gateway, matching provider credentials and a supported executable route. Estimates are not guaranteed final charges; use a spending ceiling and retain the job ID.',
         ),
       ),
     ),
