@@ -8,6 +8,7 @@ import {
   type CatalogSearchFilters,
 } from '../packages/catalog/src/index';
 import { buildApp } from '../apps/server/src/app';
+import { startingRates } from '../apps/server/src/starting-prices';
 
 // An assistant has to read every reply. These limits are bytes on the wire, including the text
 // copy. If a change needs more room, shorten the reply or add a filter before raising a limit.
@@ -108,21 +109,13 @@ describe('MCP reply size', () => {
     }
   });
 
-  /** Every rate someone can buy on a route, fixed or published, at a resolution it offers. */
-  const listed = (route: ReturnType<typeof listRoutePricing>[number]) =>
-    [...route.rates, ...(route.publishedPricing?.outputRates ?? [])].filter(
-      (rate) =>
-        !rate.resolution ||
-        !route.resolutions.length ||
-        route.resolutions.some(
-          (offered) => offered.toLowerCase() === rate.resolution!.toLowerCase(),
-        ),
-    );
-  /** The lowest published rate per unit for one operation, straight from the catalog. */
-  function lowestRates(modelId: string, operation: CatalogSearchFilters['operation']) {
+  type Priced = ReturnType<typeof listRoutePricing>[number];
+  type PricedOperation = (typeof operations)[number];
+  /** The lowest price per unit for one operation. model-search-prices.test.ts checks the amounts. */
+  function lowestRates(modelId: string, operation: PricedOperation) {
     const lowest: Record<string, number> = {};
     for (const route of listRoutePricing({ modelId, operation }))
-      for (const rate of listed(route))
+      for (const rate of startingRates(route, operation))
         lowest[rate.unit] = Math.min(lowest[rate.unit] ?? Infinity, rate.usdMicros);
     return lowest;
   }
@@ -140,8 +133,8 @@ describe('MCP reply size', () => {
   });
 
   it('prices the operation the search is about, not a cheaper one the model also has', async () => {
-    const searches: Array<[object, CatalogSearchFilters['operation']]> = [
-      ...operations.map((operation): [object, typeof operation] => [{ operation }, operation]),
+    const searches: Array<[object, PricedOperation]> = [
+      ...operations.map((operation): [object, PricedOperation] => [{ operation }, operation]),
       [{ collection: 'image-editing' }, 'image-edit'],
       [{ collection: 'text-to-video' }, 'text-to-video'],
       [{ collection: 'image-to-video' }, 'image-to-video'],
@@ -201,9 +194,11 @@ describe('MCP reply size', () => {
         const routes = (operation: string) =>
           listRoutePricing({
             modelId: model.id,
-            operation: operation as (typeof operations)[number],
+            operation: operation as PricedOperation,
             ...scope,
           });
+        const listed = (route: Priced, operation: string) =>
+          startingRates(route, operation as PricedOperation);
         for (const price of model.startingPrices) {
           const covered = price.operations ?? model.operations;
           if (about) for (const operation of covered) expect(about, label).toContain(operation);
@@ -211,7 +206,7 @@ describe('MCP reply size', () => {
           for (const operation of covered) {
             const route = routes(operation).find((entry) => entry.routeId === price.routeId);
             expect(route, `${label} ${operation}`).toBeDefined();
-            expect(listed(route!), `${label} ${operation}`).toContainEqual(
+            expect(listed(route!, operation), `${label} ${operation}`).toContainEqual(
               expect.objectContaining({
                 usdMicros: price.usdMicros,
                 unit: price.unit,
@@ -231,7 +226,7 @@ describe('MCP reply size', () => {
           );
         }
         const missing = searched.filter((operation) =>
-          routes(operation).some((route) => !listed(route).length),
+          routes(operation).some((route) => !listed(route, operation).length),
         );
         expect((model.unlistedPrices ?? []).toSorted(), label).toEqual(missing.toSorted());
         if (missing.length) {

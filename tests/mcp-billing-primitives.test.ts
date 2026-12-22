@@ -207,7 +207,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
         },
       });
       const instructions = String(init.result?.instructions ?? '');
-      expect(instructions).toContain('ALWAYS call that top-up tool directly');
+      expect(instructions).toContain('call the tool named in topUpTool');
       expect(instructions).toContain('raw /billing');
 
       const toolsRes = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
@@ -215,6 +215,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       const balanceTool = tools.find((t) => t.name === 'balance');
       expect(balanceTool?.description).toContain('topUpTool');
       expect(balanceTool?.description).toContain('/billing');
+      expect(balanceTool?.description).toContain('billingUrl only when no topUpTool');
       const uploadTool = tools.find((t) => t.name === 'upload_asset');
       expect(uploadTool?.description).toContain('ONLY for local/shell agents');
       expect(uploadTool?.description).toContain('NOT hosted Claude Desktop/Mobile');
