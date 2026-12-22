@@ -223,7 +223,7 @@
   margin-left: auto;
 }
 
-/* Two horizontally auto-scrolling rows with tight 6px gutters and strict 9:16 / 1:1 video frames */
+/* Keep a common row height while preserving each pair's framing. */
 .masonryRows {
   --tile-h: 224px;
   --tile-gap: 6px;
@@ -344,6 +344,16 @@
 .tileSplitGrid[data-aspect='1:1'] .tileHalf {
   width: var(--tile-h);
   aspect-ratio: 1 / 1;
+}
+
+/* Reserve room above and below the landscape pair for attribution and actions. */
+.tileSplitGrid[data-aspect='16:9'] .tileHalf {
+  width: min(calc(var(--tile-h) * 1.18), 45vw);
+  aspect-ratio: auto;
+}
+.masonryCard[data-aspect='16:9'] .tilePoster,
+.masonryCard[data-aspect='16:9'] [data-comparison-preview] video {
+  object-fit: contain;
 }
 
 .tilePoster {
@@ -610,6 +620,23 @@
   align-items: stretch;
 }
 
+/* Let the two landscape videos share the full dialog width. */
+.compareDialogStage[data-aspect='16:9'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 961px) {
+  .compareDialogStage[data-aspect='16:9'] .breakdownColumn {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    border-left: none;
+  }
+  .compareDialogStage[data-aspect='16:9'] .modalBriefBox {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-content: start;
+  }
+}
+
 .cinemaColumn {
   display: flex;
   flex-direction: column;
@@ -638,8 +665,13 @@
   gap: 8px;
 }
 
-.videoCompareGrid[data-aspect='1:1'] {
+.videoCompareGrid[data-aspect='1:1'],
+.videoCompareGrid[data-aspect='16:9'] {
   align-content: center;
+}
+
+.videoCompareGrid[data-aspect='16:9'] .videoPane {
+  max-width: none;
 }
 
 .videoCompareGrid[data-aspect='1:1'] .videoPane {
@@ -738,6 +770,10 @@
 
 .videoFrame[data-aspect='1:1'] {
   aspect-ratio: 1 / 1;
+}
+
+.videoFrame[data-aspect='16:9'] {
+  aspect-ratio: 16 / 9;
 }
 
 .videoEl {

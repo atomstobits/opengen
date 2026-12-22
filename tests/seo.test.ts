@@ -45,6 +45,7 @@ import {
   seriesStructuredData,
   siteOrigin,
   siteStructuredData,
+  sitemapEntries,
   sitemapPaths,
 } from '../apps/web/app/seo';
 import { webEdition } from '@opengen/web-edition';
@@ -52,7 +53,7 @@ import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
 import sitemap, { dynamic as sitemapDynamic } from '../apps/web/app/sitemap';
 import robots from '../apps/web/app/robots';
 import { GET as llms, dynamic as llmsDynamic } from '../apps/web/app/llms.txt/route';
-import { getCuratedExamplesSync } from '../apps/web/app/example-library';
+import { exampleSlug, getCuratedExamplesSync } from '../apps/web/app/example-library';
 import { GET as feedGet, dynamic as feedDynamic } from '../apps/web/app/feed.xml/route';
 import {
   buildFeedEntries,
@@ -68,7 +69,7 @@ import {
 } from '../apps/web/app/home-discovery';
 import { buildDocPageJsonLd, extractHowToStepsFromBlocks } from '../apps/web/app/docs/docs-jsonld';
 import { groupRoutesByProvider } from '../apps/web/app/provider-order';
-import { DOC_PAGES, getGuideBySlug } from '@media-router/docs';
+import { DOC_PAGES, getDocBySlug, getGuideBySlug } from '@media-router/docs';
 import { agentClients, buildClientSetupTitle } from '../apps/web/app/docs/clients/clients';
 import { listPublishedMcpSkills } from '../apps/web/app/skills/skill-catalog-ui';
 
@@ -385,9 +386,17 @@ describe('public canonical identity', () => {
       sitemap: 'https://opengen.dev/sitemap.xml',
       host: 'https://opengen.dev',
     });
-    expect(productionRobots.rules).not.toMatchObject({
-      disallow: expect.arrayContaining(['/app/', '/v1/models', '/v1/routes', '/v1/pricing']),
-    });
+    const { disallow } = productionRobots.rules as { disallow: string[] };
+    const blocked = (path: string) =>
+      disallow.some((rule) =>
+        rule.endsWith('$') ? path === rule.slice(0, -1) : path.startsWith(rule),
+      );
+    // Google makes few visits, so signed-in screens linked from every page must not use them up.
+    for (const path of ['/app', '/app/keys', '/app/providers', '/billing', '/feedback'])
+      expect(blocked(path), `robots.txt must block ${path}`).toBe(true);
+    // Every page we ask search engines to index has to stay open, whatever gets added later.
+    for (const path of [...sitemapPaths(), '/apple-icon.png', '/v1/models', '/v1/pricing'])
+      expect(blocked(path), `robots.txt must not block ${path}`).toBe(false);
     const publicPage = pageMetadata({ title: 'OpenGen', description: 'Public catalog', path: '/' });
     const operationalPage = pageMetadata({
       title: 'OpenGen',
@@ -412,6 +421,47 @@ describe('public canonical identity', () => {
       rules: { userAgent: '*', disallow: '/' },
       sitemap: 'https://opengen.dev/sitemap.xml',
     });
+  });
+});
+
+describe('search engine discovery', () => {
+  it('dates a sitemap page only when that page has a date of its own', () => {
+    const entries = new Map(sitemapEntries().map((entry) => [entry.path, entry.lastModified]));
+    // These took the newest date found anywhere in the docs, so they looked changed every day.
+    for (const path of [
+      '/about',
+      '/contact',
+      '/docs',
+      '/docs/api',
+      '/skills',
+      '/skills/reverse-video',
+    ]) {
+      expect(entries.has(path), path).toBe(true);
+      expect(entries.get(path), path).toBeUndefined();
+    }
+    expect(entries.get('/docs/mcp')).toBe(getDocBySlug('mcp')!.frontmatter.reviewedAt);
+    expect(entries.get('/models')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // An example is dated by its own publication, not by its model's last price check.
+    const examples = getCuratedExamplesSync();
+    expect(examples.length).toBeGreaterThan(0);
+    for (const example of examples)
+      expect(entries.get(`/examples/${exampleSlug(example)}`), example.id).toBe(
+        example.publishedAt,
+      );
+    expect(entries.get('/examples')).toBe(
+      examples
+        .flatMap((example) => example.publishedAt ?? [])
+        .toSorted()
+        .at(-1),
+    );
+  });
+
+  it('links every assistant setup guide from the home page', () => {
+    const overview = renderToStaticMarkup(createElement(HomeOverview));
+    for (const client of agentClients)
+      expect(overview).toContain(
+        `<a href="/docs/clients/${client.slug}">${client.name.replaceAll('&', '&amp;')}</a>`,
+      );
   });
 });
 
@@ -847,13 +897,13 @@ describe('crawler discovery', () => {
   it('renders optional edition-supplied llms.txt sections and series editorial guides cleanly', async () => {
     const mutableEdition = webEdition as unknown as {
       extraLlmsSections?: unknown;
-      getSeriesEditorialGuide?: unknown;
+      getSeriesEditorialGuides?: unknown;
     };
     const origSections = mutableEdition.extraLlmsSections;
-    const origGuide = mutableEdition.getSeriesEditorialGuide;
+    const origGuide = mutableEdition.getSeriesEditorialGuides;
     try {
       expect(origSections).toEqual([]);
-      expect(webEdition.getSeriesEditorialGuide?.('bytedance/seedance-2.5')).toBeNull();
+      expect(webEdition.getSeriesEditorialGuides?.('bytedance/seedance-2.5')).toEqual([]);
 
       mutableEdition.extraLlmsSections = [
         {
@@ -867,10 +917,13 @@ describe('crawler discovery', () => {
           ],
         },
       ];
-      mutableEdition.getSeriesEditorialGuide = (seriesId: string) =>
+      mutableEdition.getSeriesEditorialGuides = (seriesId: string) =>
         seriesId === 'bytedance/seedance-2.5'
-          ? { label: 'Seedance 2.5 pricing comparison', href: '/guides/seedance-2-5' }
-          : null;
+          ? [
+              { label: 'Seedance 2.5 pricing comparison', href: '/guides/seedance-2-5' },
+              { label: 'Seedance 2.5 Flash pricing', href: '/guides/seedance-2-5-flash' },
+            ]
+          : [];
 
       const llmsText = await llms().text();
       expect(llmsText).toContain('## Edition comparison guides');
@@ -881,11 +934,11 @@ describe('crawler discovery', () => {
       const seedance = getSeries('bytedance/seedance-2.5')!;
       const seriesMd = renderSeriesMarkdown(seedance, 'https://opengen.dev');
       expect(seriesMd).toContain(
-        '- **Pricing Comparison Guide:** [Seedance 2.5 pricing comparison](https://opengen.dev/guides/seedance-2-5)',
+        '- **Pricing Comparison Guides:** [Seedance 2.5 pricing comparison](https://opengen.dev/guides/seedance-2-5), [Seedance 2.5 Flash pricing](https://opengen.dev/guides/seedance-2-5-flash)',
       );
     } finally {
       mutableEdition.extraLlmsSections = origSections;
-      mutableEdition.getSeriesEditorialGuide = origGuide;
+      mutableEdition.getSeriesEditorialGuides = origGuide;
     }
   });
 

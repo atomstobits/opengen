@@ -182,6 +182,40 @@ describe('private governance protocol registration', () => {
     expect(keys.updateKey).toHaveBeenCalledTimes(2);
   });
 
+  it('forwards a future or removed key expiry and refuses anything else before mutation', async () => {
+    const { app, keys } = await fixture();
+    const later = new Date(Date.now() + 90 * 86_400_000).toISOString();
+    for (const expiresAt of [later, null]) {
+      expect(
+        callSchema.safeParse({ operationId: 'keys.update', input: { id, expiresAt } }).success,
+      ).toBe(true);
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/v1/keys/${id}`,
+        payload: { expiresAt },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(keys.updateKey.mock.calls.at(-1)?.[2]).toEqual({ expiresAt });
+    }
+    for (const expiresAt of [
+      new Date(Date.now() - 1000).toISOString(),
+      '2099-01-01',
+      'never',
+      '',
+      4_070_908_800_000,
+    ])
+      expect(
+        (
+          await app.inject({
+            method: 'PATCH',
+            url: `/v1/keys/${id}`,
+            payload: { name: 'Changed', expiresAt },
+          })
+        ).statusCode,
+      ).toBe(400);
+    expect(keys.updateKey).toHaveBeenCalledTimes(2);
+  });
+
   it('forwards one versioned rotation and rejects malformed versions without a second mutation', async () => {
     const { app, keys } = await fixture();
     const response = await app.inject({

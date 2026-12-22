@@ -30,7 +30,7 @@ export const webEdition: WebEdition = {
   extraSitemapEntries: () => [],
   extraLlmsCoreLinks: () => [],
   extraLlmsSections: [],
-  getSeriesEditorialGuide: () => null,
+  getSeriesEditorialGuides: () => [],
   getSkillExamplesSync: () => [],
   readLegalPresentation: () => DEFAULT_LEGAL_PRESENTATION,
   getHeroComparisonsSafe: () => [],

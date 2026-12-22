@@ -2410,8 +2410,8 @@ select option {
 }
 .footer-grid {
   display: grid;
-  grid-template-columns: minmax(210px, 1.45fr) repeat(4, minmax(110px, 1fr));
-  gap: 28px 32px;
+  grid-template-columns: minmax(150px, 1.45fr) repeat(5, minmax(0, 1fr));
+  gap: 28px 24px;
   align-items: start;
 }
 .footer-brand {

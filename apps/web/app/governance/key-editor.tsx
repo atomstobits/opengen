@@ -1,7 +1,14 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { governanceName, microsToUsdInput, usdInputToMicros } from './form-values';
+import { isTimestampExpired } from '../dashboard/dialog-focus';
+import {
+  governanceName,
+  keyExpiryFromForm,
+  microsToUsdInput,
+  usdInputToMicros,
+  type KeyExpiryChoice,
+} from './form-values';
 import styles from './governance.module.css';
 
 export interface GovernanceKey {
@@ -10,6 +17,8 @@ export interface GovernanceKey {
   secretVersion: number;
   monthlyCapMicros: number | null;
   revokedAt: string | null;
+  /** Null means the key never expires. */
+  expiresAt: string | null;
   /** Null means that attribution cutover has not established cap coverage. */
   coverage: { since: string; legacyUsageUnknown: boolean } | null;
   month: { utcMonth: string; settledMicros: number; heldMicros: number } | null;
@@ -20,13 +29,15 @@ export interface GovernanceContext {
   identityId: string;
   permissions: readonly string[];
 }
+export interface KeyChanges {
+  name: string;
+  monthlyCapMicros: number | null;
+  /** Present only when a new expiry was chosen. */
+  expiresAt?: string;
+}
 export interface KeyGovernanceEditorProps extends GovernanceContext {
   apiKey: GovernanceKey;
-  updateKey: (
-    workspaceId: string,
-    id: string,
-    changes: { name: string; monthlyCapMicros: number | null },
-  ) => Promise<void>;
+  updateKey: (workspaceId: string, id: string, changes: KeyChanges) => Promise<void>;
   rotateKey: (
     workspaceId: string,
     id: string,
@@ -59,6 +70,8 @@ function KeyEditor({
 }: KeyGovernanceEditorProps) {
   const [name, setName] = useState(apiKey.name);
   const [cap, setCap] = useState(microsToUsdInput(apiKey.monthlyCapMicros));
+  const [expiry, setExpiry] = useState<KeyExpiryChoice>('keep');
+  const [customExpiry, setCustomExpiry] = useState('');
   const [busy, setBusy] = useState<'save' | 'rotate' | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -68,6 +81,7 @@ function KeyEditor({
   latestVersion.current = apiKey.secretVersion;
   const [rotationUncertain, setRotationUncertain] = useState(false);
   const canWrite = permissions.includes('keys:write') && !apiKey.revokedAt;
+  const expired = isTimestampExpired(apiKey.expiresAt, Date.now());
   useEffect(() => {
     setVersion(apiKey.secretVersion);
     setRotation((current) => (current?.secretVersion === apiKey.secretVersion ? current : null));
@@ -76,14 +90,18 @@ function KeyEditor({
 
   async function save() {
     if (!canWrite || busy) return;
-    let changes: { name: string; monthlyCapMicros: number | null };
+    let changes: KeyChanges;
     try {
+      const expiresAt = keyExpiryFromForm(expiry, customExpiry, Date.now());
       changes = {
         name: governanceName(name),
         monthlyCapMicros: usdInputToMicros(cap),
+        ...(expiresAt ? { expiresAt } : {}),
       };
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Check the key name and monthly cap.');
+      setError(
+        cause instanceof Error ? cause.message : 'Check the key name, monthly cap and expiry.',
+      );
       return;
     }
     setBusy('save');
@@ -91,6 +109,8 @@ function KeyEditor({
     setNotice('');
     try {
       await updateKey(workspaceId, apiKey.id, changes);
+      setExpiry('keep');
+      setCustomExpiry('');
       setNotice('Key settings saved. Existing usage and holds still count toward its monthly cap.');
     } catch {
       // Callback failures may contain upstream bodies. Keep private server diagnostics out of UI.
@@ -205,7 +225,42 @@ function KeyEditor({
               aria-describedby={`cap-note-${apiKey.id}`}
             />
           </label>
+          <label>
+            Key expiry
+            <select
+              value={expiry}
+              disabled={!canWrite || Boolean(busy) || expired}
+              onChange={(event) => setExpiry(event.target.value as KeyExpiryChoice)}
+              aria-describedby={expired ? `expiry-note-${apiKey.id}` : undefined}
+            >
+              <option value="keep">
+                {apiKey.expiresAt
+                  ? `${expired ? 'Expired' : 'Keep'} ${new Date(apiKey.expiresAt).toLocaleString()}`
+                  : 'Keep no expiry'}
+              </option>
+              <option value="30">In 30 days</option>
+              <option value="90">In 90 days</option>
+              <option value="custom">Choose a date and time</option>
+            </select>
+          </label>
+          {expiry === 'custom' && (
+            <label>
+              Expiry date <span className="optional">your local time</span>
+              <input
+                required
+                type="datetime-local"
+                value={customExpiry}
+                disabled={!canWrite || Boolean(busy)}
+                onChange={(event) => setCustomExpiry(event.target.value)}
+              />
+            </label>
+          )}
         </div>
+        {expired && !apiKey.revokedAt && (
+          <p className={styles.note} id={`expiry-note-${apiKey.id}`}>
+            An expired key can’t be extended or rotated. Create a new key instead.
+          </p>
+        )}
         <p className={styles.note} id={`cap-note-${apiKey.id}`}>
           Gross customer debit plus held exposure, grouped by the UTC admission month. Credits and
           top-ups do not reset use. Unknown charges stay held. BYOK provider charges are outside

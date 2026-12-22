@@ -64,6 +64,7 @@ import {
 import { boundedManagedRouteQuote } from './managed-pricing';
 import { expectedRateUnitsForModality, listRoutePricing, validateCatalogPricing } from './pricing';
 import {
+  collectionOperations,
   getCollection,
   getCollectionDetail,
   listCollections,
@@ -291,6 +292,59 @@ function profileAcceptsRole(profile: GenerationDefinition, role: string) {
   return true;
 }
 
+/** What one model can do that fits the search, before asking which provider offers it. */
+function searchedProfiles(model: Model, filters: CatalogSearchFilters): GenerationDefinition[] {
+  // Match roles within the requested operation.
+  return generationOperations
+    .flatMap((operation) => {
+      const definition = getGenerationDefinition(model.id, operation);
+      return definition ? [definition] : [];
+    })
+    .filter(
+      (profile) =>
+        (!filters.operation || profile.operation === filters.operation) &&
+        (!filters.capability || profile.capabilities.audioTasks?.includes(filters.capability)) &&
+        (!filters.inputRole || profileAcceptsRole(profile, filters.inputRole)),
+    );
+}
+
+/** The searched profiles that a route offers, with provider and region matched on that same route. */
+function matchingProfiles(model: Model, filters: CatalogSearchFilters): GenerationDefinition[] {
+  const profiles = searchedProfiles(model, filters);
+  return filters.providerId || filters.region || filters.capability
+    ? profiles.filter((profile) =>
+        catalog.routes.some((route) => {
+          if (
+            route.modelId !== model.id ||
+            route.status === 'retired' ||
+            (filters.capability === 'custom-voice-id' && route.adapter !== 'xai') ||
+            !route.operations.includes(profile.operation)
+          )
+            return false;
+          const deployment = catalog.deployments.find((d) => d.id === route.deploymentId);
+          return (
+            !!deployment &&
+            (!filters.providerId || filters.providerId === deployment.providerId) &&
+            (!filters.region || filters.region === deployment.endpointRegion)
+          );
+        }),
+      )
+    : profiles;
+}
+
+/**
+ * The operations a search is about for one model. Provider and region do not narrow this: when they
+ * offer none of these operations, the answer is "no route", not the price of some other operation.
+ */
+export function searchedOperations(model: Model, filters: CatalogSearchFilters = {}): Operation[] {
+  const operations = searchedProfiles(model, filters).map((profile) => profile.operation);
+  if (!filters.collection) return operations;
+  const about = collectionOperations(filters.collection, model.id);
+  const both = operations.filter((operation) => about.includes(operation));
+  // An explicit filter, such as operation, wins over the collection.
+  return both.length ? both : operations;
+}
+
 export function searchCatalog(query = '', filters: CatalogSearchFilters = {}) {
   const term = query.trim().toLocaleLowerCase();
   const normalized = (value: string) => value.toLocaleLowerCase().replace(/[-_.]/g, ' ');
@@ -304,38 +358,7 @@ export function searchCatalog(query = '', filters: CatalogSearchFilters = {}) {
     if (collectionModelIds && !collectionModelIds.has(model.id)) return false;
     if (filters.modality && model.modality !== filters.modality) return false;
     if (filters.familyId && model.familyId !== filters.familyId) return false;
-    // Match roles within the requested operation, and provider/region on that same route.
-    const profiles = generationOperations
-      .flatMap((operation) => {
-        const definition = getGenerationDefinition(model.id, operation);
-        return definition ? [definition] : [];
-      })
-      .filter(
-        (profile) =>
-          (!filters.operation || profile.operation === filters.operation) &&
-          (!filters.capability || profile.capabilities.audioTasks?.includes(filters.capability)) &&
-          (!filters.inputRole || profileAcceptsRole(profile, filters.inputRole)),
-      );
-    const eligible =
-      filters.providerId || filters.region || filters.capability
-        ? profiles.filter((profile) =>
-            catalog.routes.some((route) => {
-              if (
-                route.modelId !== model.id ||
-                route.status === 'retired' ||
-                (filters.capability === 'custom-voice-id' && route.adapter !== 'xai') ||
-                !route.operations.includes(profile.operation)
-              )
-                return false;
-              const deployment = catalog.deployments.find((d) => d.id === route.deploymentId);
-              return (
-                !!deployment &&
-                (!filters.providerId || filters.providerId === deployment.providerId) &&
-                (!filters.region || filters.region === deployment.endpointRegion)
-              );
-            }),
-          )
-        : profiles;
+    const eligible = matchingProfiles(model, filters);
     if (!eligible.length) return false;
     const searchable = [
       model.id,

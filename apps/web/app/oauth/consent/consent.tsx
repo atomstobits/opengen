@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { mcpConnectionIdleDays, mcpConnectionMaximumDays } from '@media-router/contracts';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { trackClientEvent } from '../../edition-analytics';
 import { GatewayAccess } from '../../gateway-access';
@@ -354,7 +355,9 @@ export function McpConsent({
                 ))}
               </fieldset>
               <p className={styles.note}>
-                Workspace budgets and regional restrictions still apply.
+                Workspace budgets and regional restrictions still apply. This connection ends after{' '}
+                {mcpConnectionIdleDays} days without use, and at the latest{' '}
+                {mcpConnectionMaximumDays} days from now.
               </p>
               <label className={styles.confirmation}>
                 <input

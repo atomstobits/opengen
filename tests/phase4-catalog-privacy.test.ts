@@ -361,11 +361,16 @@ describe('WS 4.1 — Curated Collections API & UI', () => {
         name: 'find_models',
         arguments: { collection: 'text-to-speech' },
       });
-      expect(mcpGet.structuredContent).toMatchObject({
-        slug: detailBody.slug,
-        name: detailBody.name,
-        routes: detailBody.routes,
-      });
+      // REST keeps the full collection. MCP names the same models and leaves details to get_model.
+      const mcpBody = mcpGet.structuredContent as {
+        collection: { slug: string; name: string };
+        models: Array<{ id: string }>;
+      };
+      expect(mcpBody.collection).toMatchObject({ slug: detailBody.slug, name: detailBody.name });
+      expect(mcpBody.models.map((model) => model.id).sort()).toEqual(
+        detailBody.models.map((model: { id: string }) => model.id).sort(),
+      );
+      expect(mcpGet.structuredContent).not.toHaveProperty('routes');
     } finally {
       await mcp.close();
     }

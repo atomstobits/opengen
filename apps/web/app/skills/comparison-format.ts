@@ -61,12 +61,3 @@ export function sharedExampleDuration(example: SkillShowcaseExample): number {
       : 0;
   return Math.max(sourceDur, replicaDur);
 }
-
-/**
- * Showcase tiles and modal panes display strictly at `9:16` or `1:1` matching the original video.
- */
-export function normalizeDisplayAspect(
-  aspect: SkillShowcaseExample['source']['aspectRatio'],
-): '9:16' | '1:1' {
-  return aspect === '9:16' ? '9:16' : '1:1';
-}

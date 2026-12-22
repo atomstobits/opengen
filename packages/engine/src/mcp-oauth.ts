@@ -1,6 +1,10 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import type { RoutingPolicy } from '@media-router/contracts';
+import {
+  mcpConnectionIdleDays,
+  mcpConnectionMaximumDays,
+  type RoutingPolicy,
+} from '@media-router/contracts';
 import { type AccountStore, type Principal, tokenHash } from './accounts.js';
 import { isIP } from 'node:net';
 import { intersectRoutingPolicies } from './routing-governance.js';
@@ -506,7 +510,7 @@ export class McpOAuthStore {
         code = opaque('og_code_');
       await client.query(
         `INSERT INTO mr_mcp_oauth_grants(id,client_id,workspace_id,membership_id,membership_epoch,source_key_id,scopes,policy_snapshot,max_cost_micros,resource,expires_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+interval '30 days')`,
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+$11::int*interval '24 hours')`,
         [
           grantId,
           request.client_id,
@@ -518,6 +522,7 @@ export class McpOAuthStore {
           authority.policy ? JSON.stringify(authority.policy) : null,
           authority.maxCostMicros ?? null,
           request.resource,
+          mcpConnectionIdleDays,
         ],
       );
       await client.query(
@@ -593,6 +598,17 @@ export class McpOAuthStore {
       ...(policy ? { policy } : {}),
       ...(amounts.length ? { maxCostMicros: Math.min(...amounts) } : {}),
     };
+  }
+  /** Call only once a refresh has passed every check, with the grant row locked. */
+  private async renew(client: PoolClient, grant: GrantRow) {
+    grant.expires_at = (
+      await client.query<{ expires_at: Date }>(
+        `UPDATE mr_mcp_oauth_grants SET expires_at=GREATEST(expires_at,
+           LEAST(now()+$2::int*interval '24 hours',created_at+$3::int*interval '24 hours'))
+         WHERE id=$1 RETURNING expires_at`,
+        [grant.id, mcpConnectionIdleDays, mcpConnectionMaximumDays],
+      )
+    ).rows[0]!.expires_at;
   }
   private async mint(client: PoolClient, grant: GrantRow) {
     if (!(await this.authority(client, grant))) throw invalid();
@@ -722,6 +738,7 @@ export class McpOAuthStore {
           JSON.stringify(requested),
         ]);
       }
+      await this.renew(client, grant);
       const tokens = await this.mint(client, grant);
       await client.query('UPDATE mr_mcp_oauth_refresh SET consumed_at=now() WHERE token_hash=$1', [
         tokenHash(input.refreshToken),
@@ -761,7 +778,9 @@ export class McpOAuthStore {
     const admin = actor.scopes.includes('keys:write');
     return (
       await this.pool.query(
-        `SELECT g.id,g.scopes,g.resource,g.created_at,g.expires_at,g.revoked_at,c.name AS client_name FROM mr_mcp_oauth_grants g JOIN mr_mcp_oauth_clients c ON c.id=g.client_id WHERE g.workspace_id=$1 AND g.resource = ANY($4::text[]) AND ($2::boolean OR g.membership_id=$3::uuid OR g.source_key_id=$5::uuid) ORDER BY g.created_at DESC LIMIT 100`,
+        // A connection approved with an API key stops working when that key does. Live connections
+        // come first: one in use can be older than any number of ended ones and must stay revocable.
+        `SELECT g.id,g.scopes,g.resource,g.created_at,LEAST(g.expires_at,k.expires_at) AS expires_at,COALESCE(k.expires_at<=g.expires_at,false) AS ends_with_key,g.revoked_at,c.name AS client_name FROM mr_mcp_oauth_grants g JOIN mr_mcp_oauth_clients c ON c.id=g.client_id LEFT JOIN mr_api_keys k ON k.id=g.source_key_id WHERE g.workspace_id=$1 AND g.resource = ANY($4::text[]) AND ($2::boolean OR g.membership_id=$3::uuid OR g.source_key_id=$5::uuid) ORDER BY (g.revoked_at IS NULL AND g.expires_at>now() AND (k.expires_at IS NULL OR k.expires_at>now())) DESC, g.created_at DESC LIMIT 100`,
         [
           actor.workspaceId,
           admin,
