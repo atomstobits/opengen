@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalog, getSeries, getSeriesDetail, modelSeries } from '@media-router/catalog';
 import { buildModelConnectGuide, getDocBySlug } from '@media-router/docs';
 import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
+import { withExpectedCosts } from '../apps/web/app/expected-costs';
 import { summarizeSeriesCardPricing } from '../apps/web/app/route-pricing-comparison';
 import { seriesMetadata, seriesPageTitle, seriesReviewDate } from '../apps/web/app/seo';
 import {
@@ -27,7 +28,10 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     for (const series of modelSeries) {
       const detail = getSeriesDetail(series.id)!;
       const summary = buildSeriesPricingSummary(series);
-      const cardPricing = summarizeSeriesCardPricing(detail.models, catalog);
+      const cardPricing = summarizeSeriesCardPricing(detail.models, {
+        ...catalog,
+        routes: withExpectedCosts(detail.routes),
+      });
       const metadata = seriesMetadata(series);
       const title = String(metadata.title);
       const description = String(metadata.description);
@@ -148,23 +152,23 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const seedance = getSeries('bytedance/seedance-2.5')!;
     const seedanceSummary = buildSeriesPricingSummary(seedance);
     expect(seriesMetadata(seedance).title).toBe(
-      'Seedance 2.5 API & MCP Pricing: ≈$0.07/s, Up to 53% Off | OpenGen',
+      'Seedance 2.5 API & MCP Pricing: ≈$0.07/s, Up to 50% Off | OpenGen',
     );
     expect(seriesMetadata(seedance).description).toContain(
       'Compare ByteDance Seedance 2.5 video API & MCP pricing from ≈$0.07/s',
     );
-    expect(seriesMetadata(seedance).description).toContain('up to 53% off');
+    expect(seriesMetadata(seedance).description).toContain('up to 50% off');
     expect(seedanceSummary.multiProviderSavings).toMatchObject({
-      maxPercentOff: 53,
+      maxPercentOff: 50,
       isExact: false,
-      label: 'Up to 53% off',
+      label: 'Up to 50% off',
     });
     expect(seedanceSummary.costPer1kColumnHeader).toBe('Cost per 1,000 sec');
     expect(seedanceSummary.rows[0]).toMatchObject({
       providerId: 'byteplus',
       official: true,
       unitPriceLabel: '≈$0.07 / sec',
-      costPer1kLabel: '≈$70.00',
+      costPer1kLabel: '≈$67.20',
       regionLabel: 'SG',
       isLowestForVariant: true,
     });
@@ -172,22 +176,22 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       providerId: 'pika',
       official: false,
       unitPriceLabel: '≈$0.07 / sec',
-      costPer1kLabel: '≈$70.00',
+      costPer1kLabel: '≈$67.20',
       isLowestForVariant: true,
     });
-    expect(seedanceSummary.proseSentences.join(' ')).toContain('up to 53%');
-    expect(seedanceSummary.proseSentences.join(' ')).toContain('≈$70.00 per 1,000 sec');
+    expect(seedanceSummary.proseSentences.join(' ')).toContain('up to 50%');
+    expect(seedanceSummary.proseSentences.join(' ')).toContain('≈$67.20 per 1,000 sec');
 
-    // Single-variant image led by Atlas Cloud Developer ($0.0175/img -> $0.02/img, up to 63% off at 4K).
+    // Single-variant image led by Atlas Cloud Developer ($0.0175/img -> $0.02/img, up to 66% off at 4K).
     const nano = getSeries('google/nano-banana-2.1')!;
     const nanoSummary = buildSeriesPricingSummary(nano);
     expect(seriesMetadata(nano).title).toBe(
       'Nano Banana 2.1 API & MCP Pricing: From $0.02/img | OpenGen',
     );
     expect(nanoSummary.multiProviderSavings).toMatchObject({
-      maxPercentOff: 63,
+      maxPercentOff: 66,
       isExact: false,
-      label: 'Up to 63% off',
+      label: 'Up to 66% off',
     });
     expect(nanoSummary.costPer1kColumnHeader).toBe('Cost per 1,000 images');
     const nanoLowest = nanoSummary.rows.filter((r) => r.isLowestForVariant);

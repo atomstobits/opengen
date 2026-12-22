@@ -10,6 +10,7 @@ import {
 } from '@media-router/catalog';
 import type { Model } from '@media-router/contracts';
 import { CopyForAgentButton } from '../agent-copy-button';
+import { withExpectedCosts } from '../expected-costs';
 import { formatRouteUnitPrice, summarizeVariantCardPricing } from '../route-pricing-comparison';
 import { ProviderIcon } from '../brand-icons';
 import { AppLink, Icon } from '../ui';
@@ -76,7 +77,11 @@ function getPriceLabel(entry: BaseSearchEntry): string | null {
   if (cachedPriceLabels.has(entry.model.id)) {
     return cachedPriceLabels.get(entry.model.id) ?? null;
   }
-  const pricing = summarizeVariantCardPricing(entry.model, entry.routes, catalog);
+  const pricing = summarizeVariantCardPricing(
+    entry.model,
+    withExpectedCosts(entry.routes),
+    catalog,
+  );
   const label = pricing.lowest
     ? formatRouteUnitPrice(
         pricing.lowest.usdMicros,

@@ -27,13 +27,13 @@ test('company pages expose every owned variant through its canonical series', as
     seedance25Card.locator('.provider-icon-tile img[src="/provider-icons/bytedance.svg"]'),
   ).toHaveCount(1);
   await expect(seedance25Card.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.07\s*\/ sec/);
-  await expect(seedance25Card.getByTestId('card-savings')).toHaveText('Up to 53% off');
+  await expect(seedance25Card.getByTestId('card-savings')).toHaveText('Up to 50% off');
   const seedream5ProCard = page.locator('[data-series-id="bytedance/seedream-5.0-pro"]');
   await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(/From\s*\$0\.04\s*\/ image/);
   await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 47% off');
   const seedance10Card = page.locator('[data-series-id="bytedance/seedance-1.0"]');
   await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*\$0\.009\s*\/ sec/);
-  await expect(seedance10Card.getByTestId('card-savings')).toHaveText('Up to 20% off');
+  await expect(seedance10Card.getByTestId('card-savings')).toHaveText('Up to 17% off');
   for (const [name, href] of [
     ['Seedance 2.6', '/bytedance/seedance-2.6?variant=bytedance%2Fseedance-2.6'],
     ['Seedance 2.5', '/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5'],
@@ -94,9 +94,9 @@ test('company pages expose every owned variant through its canonical series', as
       '[data-route-id="fal-undisclosed/bytedance-seedance-2.5"] .price-details summary',
     ),
   ).toHaveText([
-    /480p\s*≈\$0\.22\s*\/ sec/,
-    /720p\s*≈\$0\.47\s*\/ sec/,
-    /1080p\s*≈\$1\.16\s*\/ sec/,
+    /480p\s*≈\$0\.21\s*\/ sec/,
+    /720p\s*≈\$0\.46\s*\/ sec/,
+    /1080p\s*≈\$1\.14\s*\/ sec/,
   ]);
   await expect(prices.locator('.unknown-price')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'ByteDance', exact: true }).first()).toHaveAttribute(
@@ -423,7 +423,7 @@ test.describe('phone series pages', () => {
     await expect(page.getByTestId('series-card')).toHaveCount(12);
     const seedance25Card = page.locator('[data-series-id="bytedance/seedance-2.5"]');
     await expect(seedance25Card.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.07\s*\/ sec/);
-    await expect(seedance25Card.getByTestId('card-savings')).toHaveText('Up to 53% off');
+    await expect(seedance25Card.getByTestId('card-savings')).toHaveText('Up to 50% off');
     const seedream5ProCard = page.locator('[data-series-id="bytedance/seedream-5.0-pro"]');
     await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(
       /From\s*\$0\.04\s*\/ image/,
@@ -431,7 +431,7 @@ test.describe('phone series pages', () => {
     await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 47% off');
     const seedance10Card = page.locator('[data-series-id="bytedance/seedance-1.0"]');
     await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*\$0\.009\s*\/ sec/);
-    await expect(seedance10Card.getByTestId('card-savings')).toHaveText('Up to 20% off');
+    await expect(seedance10Card.getByTestId('card-savings')).toHaveText('Up to 17% off');
     const companyOverflow = await page.evaluate(() => ({
       page: document.documentElement.scrollWidth,
       viewport: innerWidth,
@@ -620,7 +620,7 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   );
   const falRow = seedance.locator('tr[data-route-id="fal-undisclosed/bytedance-seedance-2.5"]');
   await expect(byteplus.locator('.cheapest-trigger')).toContainText('Cheapest');
-  await expect(byteplus.locator('.cheapest-trigger')).toContainText('53% off');
+  await expect(byteplus.locator('.cheapest-trigger')).toContainText('50% off');
   await expect(replicate.locator('.cheapest-trigger')).toHaveCount(0);
   await expect(falRow.locator('.cheapest-trigger')).toHaveCount(0);
 
@@ -629,11 +629,10 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   await byteplus.locator('.cheapest-trigger').hover();
   await expect(byteplusTooltip).toBeVisible();
   await expect(byteplusTooltip).toContainText('480p · Text to video');
-  await expect(byteplusTooltip).toContainText('vs fal (≈$0.22 / sec)');
-  await expect(byteplusTooltip).toContainText('53% off');
+  await expect(byteplusTooltip).toContainText('vs fal (≈$0.21 / sec)');
+  await expect(byteplusTooltip).toContainText('50% off');
   await expect(byteplusTooltip).toContainText('720p · Text to video');
-  await expect(byteplusTooltip).toContainText('vs fal (≈$0.47 / sec)');
-  await expect(byteplusTooltip).toContainText('51% off');
+  await expect(byteplusTooltip).toContainText('vs fal (≈$0.46 / sec)');
   // Clicking after hover pins the tooltip open instead of immediately collapsing it; a second click closes it.
   await byteplus.locator('.cheapest-trigger').click();
   await expect(byteplusTooltip).toBeVisible();
@@ -923,7 +922,7 @@ test('series pricing links, MCP instructions and route prompts use the selected 
   await expect(sidebar.locator('a[aria-current="location"]')).toHaveCount(1);
   await expect(sidebar.getByRole('group', { name: 'Variants' }).getByRole('link')).toHaveCount(2);
   await expect(sidebar).toContainText('$0.27');
-  await expect(sidebar).toContainText('53% off at 480p');
+  await expect(sidebar).toContainText('50% off at 480p');
   await sidebar.getByRole('link', { name: /MCP & API/ }).click();
   await expect(sidebar.locator('a[aria-current="location"]')).toContainText('MCP & API');
   await sidebar.getByRole('link', { name: /Variant pricing/ }).click();
@@ -1140,13 +1139,13 @@ test('series pages surface headline price in hero, lead straight into variant ta
 }) => {
   await page.goto('/bytedance/seedance-2.5');
   await expect(page).toHaveTitle(
-    'Seedance 2.5 API & MCP Pricing: ≈$0.07/s, Up to 53% Off | OpenGen',
+    'Seedance 2.5 API & MCP Pricing: ≈$0.07/s, Up to 50% Off | OpenGen',
   );
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
   const heroPrice = page.getByTestId('series-hero-price');
   await expect(heroPrice).toBeVisible();
   await expect(heroPrice).toContainText('From $0.27 per clip');
-  await expect(heroPrice).toContainText('Save up to 53%');
+  await expect(heroPrice).toContainText('Save up to 50%');
 
   // Verify the main column leads directly with Providers & variants (no duplicate summary block above it).
   const firstChildId = await page
@@ -1157,7 +1156,7 @@ test('series pages surface headline price in hero, lead straight into variant ta
   // Extractable pricing summary prose stays in SSR HTML under #about.
   const aboutPricing = page.getByTestId('series-about-pricing-summary');
   await expect(aboutPricing).toContainText('≈$0.07 / sec');
-  await expect(aboutPricing).toContainText('≈$70.00 per 1,000 sec');
+  await expect(aboutPricing).toContainText('≈$67.20 per 1,000 sec');
 
   // Verify zero horizontal page overflow at 390px mobile width on multi-region Alibaba Wan 3.0.
   await page.setViewportSize({ width: 390, height: 844 });

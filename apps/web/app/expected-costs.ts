@@ -1,0 +1,121 @@
+import { catalog, planGeneration } from '@media-router/catalog';
+import {
+  generationRequestDefaults,
+  getGenerationDefinition,
+  parseGenerationRequest,
+} from '@media-router/contracts/generation';
+import { expectedRateUnitsForModality } from '@media-router/catalog/rate-units';
+import type { GenerateInput, Operation, Route } from '@media-router/contracts';
+import {
+  expectedCostKey,
+  operationResolutions,
+  resolveDisplayedRouteRate,
+  type PricedRoute,
+} from './route-pricing-comparison';
+
+const CLIP_SECONDS = 5;
+const IMAGE = { url: 'https://media.example.com/reference.png' };
+const VIDEO = { url: 'https://media.example.com/source.mp4' };
+const models = new Map(catalog.models.map((model) => [model.id, model]));
+
+/**
+ * The one request every price claim on a page is checked against: a short prompt, one image or
+ * one clip, and only the input media the operation cannot run without.
+ */
+export function standardRequest(
+  route: Route,
+  operation: Operation,
+  resolution: string,
+  quality?: string,
+  aspectRatio?: string,
+): GenerateInput | null {
+  const definition = getGenerationDefinition(route.modelId, operation);
+  if (!definition) return null;
+  const { capabilities, commonArguments, modelSpecificArguments } = definition;
+  const accepts = new Set<string>([...commonArguments, ...modelSpecificArguments]);
+  const input: Record<string, unknown> = { ...generationRequestDefaults(definition) };
+  if (accepts.has('prompt') && (definition.promptRequired || operation !== 'image-upscale'))
+    input.prompt = 'A blue ceramic mug on a wooden table.';
+  if (resolution && accepts.has('resolution')) input.resolution = resolution;
+  if (quality && accepts.has('quality')) input.quality = quality;
+  if (aspectRatio) {
+    if (!accepts.has('aspectRatio')) return null;
+    input.aspectRatio = aspectRatio;
+  }
+  if (capabilities.duration && accepts.has('duration')) {
+    const { minimum, maximum } = capabilities.duration;
+    input.duration = Math.min(Math.max(CLIP_SECONDS, minimum), maximum);
+    // Some routes take the length from the source video and reject a duration.
+    if (route.operationCapabilities?.[operation]?.durations?.length === 0) delete input.duration;
+  }
+  if (operation === 'video-edit' || operation === 'video-extend') input.sourceVideo = VIDEO;
+  else if (operation === 'image-to-video' && capabilities.frames.first) input.firstFrame = IMAGE;
+  else if (!operation.startsWith('text-to-')) input.references = [{ type: 'image', asset: IMAGE }];
+  return {
+    modelId: route.modelId,
+    operation,
+    routeId: route.id,
+    billing: 'managed',
+    input,
+  } as GenerateInput;
+}
+
+/** The managed estimate for the standard request, per image or per output second. */
+export function standardUnitCost(
+  route: Route,
+  operation: Operation,
+  resolution: string,
+  quality?: string,
+): number | null {
+  // GPT Image serves 4K only in widescreen, and some routes cannot follow the source's shape.
+  for (const aspectRatio of [undefined, '16:9']) {
+    const request = standardRequest(route, operation, resolution, quality, aspectRatio);
+    if (!request) continue;
+    try {
+      const cost = planGeneration(parseGenerationRequest(request), {
+        executableRouteIds: [route.id],
+        inputMedia: { sourceVideoDurationSeconds: CLIP_SECONDS },
+      }).candidates.find(({ routeId }) => routeId === route.id)?.estimatedCostMicros;
+      if (!cost) continue;
+      const { duration } = request.input as { duration?: unknown };
+      const seconds = typeof duration === 'number' ? duration : CLIP_SECONDS;
+      return models.get(route.modelId)?.modality === 'video' ? Math.round(cost / seconds) : cost;
+    } catch {
+      // The route does not run this shape.
+    }
+  }
+  return null;
+}
+
+const cache = new WeakMap<Route, PricedRoute>();
+
+/**
+ * Attaches the live estimate to catalog routes, so a page's "from" price, "% off" and cheapest
+ * supplier follow what a customer is quoted.
+ * Audio is left out, because its estimate is a ceiling for an unknown length.
+ */
+export function withExpectedCosts(routes: readonly Route[]): PricedRoute[] {
+  return routes.map((route) => {
+    const cached = cache.get(route);
+    if (cached) return cached;
+    const model = models.get(route.modelId);
+    if (!model || model.modality === 'audio' || !route.adapter || !knownRoutes.has(route))
+      return route;
+    const expectedCosts: Record<string, number> = {};
+    const units = expectedRateUnitsForModality(model.modality);
+    for (const operation of route.operations) {
+      for (const resolution of operationResolutions(route, operation, units)) {
+        const shown = resolveDisplayedRouteRate(route, resolution, model.modality, operation);
+        if (!shown) continue;
+        const cost = standardUnitCost(route, operation, resolution, shown.quality);
+        if (cost) expectedCosts[expectedCostKey(operation, resolution, shown.quality)] = cost;
+      }
+    }
+    const priced = { ...route, expectedCosts };
+    cache.set(route, priced);
+    return priced;
+  });
+}
+
+// Synthetic or already priced routes keep the figures they came with.
+const knownRoutes = new WeakSet<Route>(catalog.routes);

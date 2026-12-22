@@ -13,6 +13,7 @@ import { homePriceInput, priceSampleId, type SampleSettings } from './home-price
 import type { GenerateInput, Operation } from '@media-router/contracts';
 import type { PlaygroundPromptPrefill } from './playground-prefill';
 import { formatDeploymentLabel, formatDisclosedRegion } from './route-identity';
+import { withExpectedCosts } from './expected-costs';
 import { preferredDisplayQuality, resolveDisplayedRouteRate } from './route-pricing-comparison';
 
 // Preserve the featured ordering when browsing, then include every other model
@@ -66,6 +67,8 @@ export interface SearchModel {
 export interface HomeRate {
   id: string;
   provider: string;
+  /** Model pages only: lets a running offer find its route. */
+  deployment?: string;
   label: string;
   official: boolean;
   list: number | null;
@@ -276,6 +279,9 @@ function buildSampleModels(
       )
       .map((r) => r.id);
     if ((series || !audio) && executableRouteIds.length === 0) continue;
+    const pricedRoutes = new Map(
+      withExpectedCosts(catalog.routes.filter((r) => r.modelId === id)).map((r) => [r.id, r]),
+    );
     const presets: HomePreset[] = [];
     const rates: HomeRate[] = [];
     // Send rate metadata once per route and resolution, even for multiple text lengths.
@@ -290,7 +296,7 @@ function buildSampleModels(
       );
       const quotes: HomePreset['quotes'] = [];
       for (const candidate of plan.candidates) {
-        const route = routes.get(candidate.routeId);
+        const route = pricedRoutes.get(candidate.routeId);
         if (!route || !route.operations.includes(operation) || candidate.issues?.length) continue;
         const display = resolveDisplayedRouteRate(route, resolution, model.modality, operation);
         // For variable-duration audio, compare published units. The planner's
@@ -322,6 +328,7 @@ function buildSampleModels(
         rates.push({
           id: route.id,
           provider: candidate.providerId,
+          ...(series ? { deployment: route.deploymentId } : {}),
           label: region ? provider + ' · ' + region : provider,
           official: model.authorProviderIds.includes(candidate.providerId),
           list:

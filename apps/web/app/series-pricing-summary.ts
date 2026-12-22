@@ -14,11 +14,15 @@ import { formatUsdPrice } from './format-usd';
 import { formatDisclosedRegion } from './route-identity';
 import {
   formatRouteUnitPrice,
+  headlineRate,
   resolveDisplayedRouteRate,
+  savingHolds,
   summarizeSeriesCardPricing,
   type CardPricingSummary,
+  type DisplayedRouteRate,
   type PublishedQuality,
 } from './route-pricing-comparison';
+import { withExpectedCosts } from './expected-costs';
 
 const SERIES_TITLE_MAX_CHARS = 65;
 const SERIES_DESCRIPTION_MAX_CHARS = 165;
@@ -300,7 +304,7 @@ function computeMultiProviderSavings(
           {
             unit: Rate['unit'];
             quality?: PublishedQuality;
-            entries: Array<{ providerId: string; usdMicros: number }>;
+            entries: Array<{ providerId: string; usdMicros: number; resolved: DisplayedRouteRate }>;
           }
         >();
 
@@ -317,7 +321,11 @@ function computeMultiProviderSavings(
           }
           const cohortKey = `${resolved.rate.unit}:${resolved.quality ?? ''}`;
           const bucket = cohortsByUnitQuality.get(cohortKey);
-          const entry = { providerId: deployment.providerId, usdMicros: resolved.rate.usdMicros };
+          const entry = {
+            providerId: deployment.providerId,
+            usdMicros: resolved.rate.usdMicros,
+            resolved,
+          };
           if (bucket) bucket.entries.push(entry);
           else {
             cohortsByUnitQuality.set(cohortKey, {
@@ -343,6 +351,7 @@ function computeMultiProviderSavings(
             for (const expensive of entries) {
               if (cheap.providerId === expensive.providerId) continue;
               if (expensive.usdMicros <= cheap.usdMicros) continue;
+              if (!savingHolds(cheap.resolved, expensive.resolved)) continue;
               const ratio = (expensive.usdMicros - cheap.usdMicros) / expensive.usdMicros;
               if (
                 ratio > cohortBestRatio ||
@@ -455,8 +464,8 @@ export function buildSeriesPricingSummary(
         return model ? [model] : [];
       });
   const modelById = new Map(models.map((model, index) => [model.id, { model, index }]));
-  const routes = (
-    detail ? detail.routes : catalogData.routes.filter((route) => modelById.has(route.modelId))
+  const routes = withExpectedCosts(
+    detail ? detail.routes : catalogData.routes.filter((route) => modelById.has(route.modelId)),
   ).filter((route) => route.status !== 'retired');
 
   const routesByModelId = new Map<string, Route[]>();
@@ -524,7 +533,8 @@ export function buildSeriesPricingSummary(
         ) {
           continue;
         }
-        if (resolved.approximate) hasApproximateRates = true;
+        const headline = headlineRate(resolved);
+        if (headline.approximate) hasApproximateRates = true;
         bucket.candidates.push({
           modelId: model.id,
           modelName: model.name,
@@ -534,8 +544,7 @@ export function buildSeriesPricingSummary(
           resolution: resolved.rate.resolution,
           ...(resolved.quality ? { quality: resolved.quality } : {}),
           unit: resolved.rate.unit,
-          usdMicros: resolved.rate.usdMicros,
-          approximate: resolved.approximate,
+          ...headline,
           qualified: resolved.qualified,
         });
       }
@@ -868,7 +877,7 @@ function buildProseSentences({
 
   // Sentence 3: endpoint region transparency and primary-source pricing boundaries.
   const approxSentence = hasApproximateRates
-    ? ' Figures marked ≈ are provider-documented estimates rather than guaranteed final charges.'
+    ? ' Figures marked ≈ are estimates for a standard request, not guaranteed final charges.'
     : '';
   const location = allDisclosedRegions.length
     ? `Endpoint regions include ${allDisclosedRegions.join(', ')}. Endpoint location does not establish data residency. `

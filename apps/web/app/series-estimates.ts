@@ -1,3 +1,8 @@
+import {
+  applyWebPromotionDiscountMicros,
+  type WebRoutePromotionPreview,
+  type WebRoutePromotionTarget,
+} from './edition-contract';
 import { percentOff } from './price-discount';
 import type { HomeModel, HomePreset, HomeRate } from './home-price-data';
 import { homePriceInput, priceSampleId } from './home-price-input';
@@ -65,6 +70,44 @@ export function cheapest(model: HomeModel, presets = model.presets): Estimate | 
     best = { model, preset, rate: model.rates[first[0]]!, cost: first[1] };
   }
   return best;
+}
+
+/**
+ * The route a Playground link should open for these settings: the cheapest one after any running
+ * offer. A route the visitor picked over a cheaper one is kept.
+ */
+export function playgroundRoute(
+  { model, preset, rate, cost }: Estimate,
+  matchOffer?: (target: WebRoutePromotionTarget) => WebRoutePromotionPreview | null,
+): HomeRate {
+  if (!matchOffer || cost !== preset.quotes[0]?.[1]) return rate;
+  const offered = ({ id, provider, deployment, official }: HomeRate, list: number) => {
+    const offer = deployment
+      ? matchOffer({
+          routeId: id,
+          modelId: model.id,
+          deploymentId: deployment,
+          providerId: provider,
+          modality:
+            model.unit === 'image'
+              ? 'image'
+              : model.operation === 'text-to-video'
+                ? 'video'
+                : 'audio',
+          operation: model.operation,
+          official,
+        })
+      : null;
+    return offer ? applyWebPromotionDiscountMicros(list, offer) : list;
+  };
+  let best = { rate, cost: offered(rate, cost) };
+  for (const [index, list] of preset.quotes) {
+    if (list === null) continue;
+    const next = model.rates[index]!;
+    const price = offered(next, list);
+    if (price < best.cost) best = { rate: next, cost: price };
+  }
+  return best.rate;
 }
 
 // Compare published unit prices only within one exact input. An estimate

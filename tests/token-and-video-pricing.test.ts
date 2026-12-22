@@ -832,4 +832,60 @@ describe('Normal-case estimates vs internal conservative reservations', () => {
     expect(gpt26Medium.candidates[0]!.estimatedCostMicros).toBeGreaterThanOrEqual(43_470);
     expect(gpt26Medium.candidates[0]!.estimatedCostMicros).toBeLessThan(50_000);
   });
+
+  // Atlas Cloud's own "pre-run reservation ceilings" for one 1024x1024 image, from the price rows on
+  // https://www.atlascloud.ai/pricing/models (2026-12-22): 8,000 text-output tokens at $6.50/1M plus
+  // the image tokens. The bill then settles down to the tokens the model reports, and OpenAI bills
+  // no text output for these models, so the ceiling belongs in the hold and not in the estimate.
+  it.each([
+    ['openai/gpt-image-2.5-flare', 'low', 196, 55_822],
+    ['openai/gpt-image-2.5-flare', 'medium', 439, 86_242],
+    ['openai/gpt-image-2.5-sunburst', 'medium', 439, 86_242],
+    ['openai/gpt-image-2.6-flare', 'low', 823, 55_822],
+    ['openai/gpt-image-2.6-flare', 'medium', 1_449, 86_242],
+    ['openai/gpt-image-2.6-sunburst', 'medium', 1_449, 86_242],
+  ] as const)(
+    'estimates Atlas Cloud %s at %s quality from image tokens and holds its published ceiling',
+    (modelId, quality, imageTokens, atlasCeilingMicros) => {
+      const routeId = `atlascloud-undisclosed/${modelId.replace('/', '-')}`;
+      const quoteFor = (count: number) =>
+        quote(
+          {
+            modelId,
+            operation: 'text-to-image',
+            routeId,
+            input: { prompt: 'Ceramic mug.', resolution: '1K', quality, count },
+          },
+          { executableRouteIds: [routeId] },
+        );
+      const one = quoteFor(1);
+      const imageMicros = imageTokens * 19.5;
+      const estimate = one.candidates[0]!.estimatedCostMicros!;
+      expect(estimate).toBeGreaterThanOrEqual(imageMicros);
+      // Only the short prompt is added to the image tokens.
+      expect(estimate - imageMicros).toBeLessThan(100);
+      expect(one.reservationMicros!).toBeGreaterThanOrEqual(atlasCeilingMicros);
+      // Atlas Cloud reserves the text-output ceiling once per image.
+      const two = quoteFor(2);
+      expect(two.reservationMicros! - one.reservationMicros!).toBeGreaterThanOrEqual(
+        atlasCeilingMicros,
+      );
+    },
+  );
+
+  it('estimates fal Seedance 2.0 Fast at its billed rate and holds the dearer table rate', () => {
+    const routeId = 'fal-undisclosed/bytedance-seedance-2.0-fast';
+    const plan = quote(
+      {
+        modelId: 'bytedance/seedance-2.0-fast',
+        operation: 'text-to-video',
+        routeId,
+        input: { prompt: 'Ceramic mug.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+      },
+      { executableRouteIds: [routeId] },
+    );
+    // fal's own example: $0.2419 for every second of 720p video.
+    expect(plan.candidates[0]!.estimatedCostMicros! / 5).toBeCloseTo(241_920, -2);
+    expect(plan.reservationMicros!).toBeGreaterThanOrEqual(5 * 302_400);
+  });
 });

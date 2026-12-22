@@ -10,11 +10,16 @@ import { seriesPriceModels } from '../apps/web/app/home-price-data';
 import {
   cheapest,
   generationLimit,
+  playgroundRoute,
   requestFor,
   seriesEstimates,
   savings,
   unitLabel,
 } from '../apps/web/app/series-estimates';
+import type {
+  WebRoutePromotionPreview,
+  WebRoutePromotionTarget,
+} from '../apps/web/app/edition-contract';
 import {
   writePlaygroundPrefill,
   consumePlaygroundPrefill,
@@ -164,4 +169,41 @@ describe('series quick estimates', () => {
       seriesPriceModels(['qwen/image-2.1', 'bria/remove-background', 'clarity/clarity-upscaler']),
     ).toEqual([]);
   }, 20000);
+});
+
+describe('playground links', () => {
+  const [model] = seriesPriceModels(['kling/kling-image-4.0']);
+  const start = cheapest(model!)!;
+  const halfOffOfficial = ({ official }: WebRoutePromotionTarget) =>
+    official
+      ? ({
+          promotionId: 'half-off',
+          kind: 'percent-discount',
+          badgeLabel: '50% OFF',
+          detailLabel: '',
+          discountPercent: 50,
+          discountBps: 5_000,
+          coversFullCost: false,
+        } satisfies WebRoutePromotionPreview)
+      : null;
+
+  it('open the cheapest route, and follow a running offer to another one', () => {
+    expect(start.rate.provider).toBe('atlascloud');
+    // A gateway without offers, or one whose offer changes nothing, keeps the cheapest list price.
+    expect(playgroundRoute(start)).toBe(start.rate);
+    expect(playgroundRoute(start, () => null)).toBe(start.rate);
+    expect(playgroundRoute(start, halfOffOfficial).id).toBe(
+      'kling-ap-southeast-1/kling-kling-image-4.0',
+    );
+  });
+
+  it('keep a route the visitor chose over a cheaper one', () => {
+    const [index, cost] = start.preset.quotes.find(([, price]) => price && price > start.cost)!;
+    const chosen = { ...start, rate: model!.rates[index]!, cost: cost! };
+    expect(
+      playgroundRoute(chosen, ({ providerId }) =>
+        providerId === 'atlascloud' ? halfOffOfficial({ official: true } as never) : null,
+      ),
+    ).toBe(chosen.rate);
+  });
 });

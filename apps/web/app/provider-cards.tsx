@@ -2,6 +2,7 @@ import { catalog, getModel, getModelProvider, seriesHref } from '@media-router/c
 import type { ModelSeries } from '@media-router/contracts';
 import { ProviderIcon } from './brand-icons';
 import { CardPricing } from './card-pricing';
+import { withExpectedCosts } from './expected-costs';
 import { summarizeSeriesCardPricing } from './route-pricing-comparison';
 import { Icon } from './ui';
 
@@ -19,11 +20,13 @@ export function SeriesCards({
           const model = getModel(id);
           return model ? [model] : [];
         });
-        const routeCount = catalog.routes.filter((route) =>
-          item.modelIds.includes(route.modelId),
-        ).length;
+        const routes = catalog.routes.filter((route) => item.modelIds.includes(route.modelId));
+        const routeCount = routes.length;
         const owner = getModelProvider(item.providerId);
-        const pricing = summarizeSeriesCardPricing(models, catalog);
+        const pricing = summarizeSeriesCardPricing(models, {
+          ...catalog,
+          routes: withExpectedCosts(routes),
+        });
         return (
           <article
             className="series-card"

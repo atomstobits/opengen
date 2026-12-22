@@ -1496,8 +1496,9 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       expect.objectContaining({ code: 'incompatible_combination', field: 'input.aspectRatio' }),
     );
 
-    // 1b2. GPT Image 2.5 Sunburst fallback settlement includes the $6.50/1M x 8,192 reasoning component
-    //      per image (53,248 micros/image) while remaining <= reservationMicros.
+    // 1b2. GPT Image 2.5 Sunburst fallback settlement charges the image tokens only (196 low-quality
+    //      tokens at $19.50/1M = 3,822 micros/image). The $6.50/1M x 8,192 text-output ceiling
+    //      (53,248 micros/image) stays in the hold.
     const sunburstRoute = findRoute('atlascloud-undisclosed/openai-gpt-image-2.5-sunburst');
     const sunburstDep = deploymentsById.get(sunburstRoute.deploymentId)!;
     const sunburst1Req = parseGenerationRequest({
@@ -1509,8 +1510,9 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     });
     const sunburst1Plan = planGeneration(sunburst1Req, { executableRouteIds: [sunburstRoute.id] });
     const sunburst1Fallback = listedPriceFallbackQuote(sunburstRoute, sunburst1Req, sunburstDep);
-    expect(sunburst1Fallback?.amountMicros).toBeGreaterThan(53_248);
-    expect(sunburst1Fallback?.amountMicros).toBeLessThanOrEqual(sunburst1Plan.reservationMicros!);
+    expect(sunburst1Fallback?.amountMicros).toBeGreaterThanOrEqual(3_822);
+    expect(sunburst1Fallback?.amountMicros).toBeLessThan(4_000);
+    expect(sunburst1Plan.reservationMicros!).toBeGreaterThan(53_248);
     const sunburst2Req = parseGenerationRequest({
       modelId: 'openai/gpt-image-2.5-sunburst',
       operation: 'text-to-image',
@@ -1520,8 +1522,9 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     });
     const sunburst2Plan = planGeneration(sunburst2Req, { executableRouteIds: [sunburstRoute.id] });
     const sunburst2Fallback = listedPriceFallbackQuote(sunburstRoute, sunburst2Req, sunburstDep);
-    expect(sunburst2Fallback?.amountMicros).toBeGreaterThan(2 * 53_248);
-    expect(sunburst2Fallback?.amountMicros).toBeLessThanOrEqual(sunburst2Plan.reservationMicros!);
+    expect(sunburst2Fallback?.amountMicros).toBeGreaterThanOrEqual(2 * 3_822);
+    expect(sunburst2Fallback?.amountMicros).toBeLessThan(8_000);
+    expect(sunburst2Plan.reservationMicros!).toBeGreaterThan(2 * 53_248);
 
     // 1b3. Seedance 2.5 video-edit exposes durations: [] on all 3 routes (standard, US, Flash),
     //      rejects explicit duration on video-edit, and fails closed on listedPriceFallbackQuote

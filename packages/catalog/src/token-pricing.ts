@@ -128,6 +128,10 @@ const OPENAI_IMAGE_INPUT_TOKEN_CEILING = 4_096;
 const OPENAI_IMAGE_INPUT_TOKEN_TYPICAL = 512;
 // fal GPT Image endpoints document $10/1M text output tokens in addition to image output tokens.
 const FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING = 1_024;
+// Atlas Cloud reserves up to 8,000 text-output tokens per GPT Image 2.5/2.6 image before a run, then
+// charges the tokens the model reports (https://www.atlascloud.ai/pricing/models, 2026-12-22). OpenAI
+// bills no text output for these models, so this belongs in the hold and never in the estimate.
+const ATLAS_GPT_TEXT_OUTPUT_TOKEN_CEILING = 8_192;
 
 const googleImageRatios = new Set([
   '1:1',
@@ -544,7 +548,14 @@ function falSeedanceSpec(
   resolution: '480p' | '720p' | '1080p' | '4k',
   hasVideoInput: boolean,
   deploymentId?: string,
-): { nanoPerToken: bigint; maxDuration: number; minDuration: number; is1x: boolean } | null {
+): {
+  nanoPerToken: bigint;
+  /** The billed rate, when the hold uses a higher one. */
+  billedNanoPerToken?: bigint;
+  maxDuration: number;
+  minDuration: number;
+  is1x: boolean;
+} | null {
   if (deploymentId === 'fal-seedance-us-account-enabled') {
     if (modelId !== 'bytedance/seedance-2.0' || (resolution !== '480p' && resolution !== '720p'))
       return null;
@@ -593,10 +604,15 @@ function falSeedanceSpec(
     }
     case 'bytedance/seedance-2.0-fast': {
       if (resolution !== '480p' && resolution !== '720p') return null;
-      // Conservatively reserve against the higher editorial-table $0.014/1k (0.6x = $0.0084/1k with video)
-      // so reservations never under-reserve even if fal bills at $0.014 rather than $0.0112; FAL_BILLING_KEY settles exact.
-      const nano = hasVideoInput ? 8_400n : 14_000n;
-      return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
+      // fal's billing field and its $0.2419/s worked example both charge $0.0112/1k (0.6x with video).
+      // Hold for the $0.014/1k in an editorial table on the same page; FAL_BILLING_KEY settles exact.
+      return {
+        nanoPerToken: hasVideoInput ? 8_400n : 14_000n,
+        billedNanoPerToken: hasVideoInput ? 6_720n : 11_200n,
+        maxDuration: 15,
+        minDuration: 4,
+        is1x: false,
+      };
     }
     case 'bytedance/seedance-2.0-mini': {
       if (resolution !== '480p' && resolution !== '720p') return null;
@@ -978,13 +994,15 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const inputImageTokens = imageInputs * OPENAI_IMAGE_INPUT_TOKEN_CEILING;
   const outputTokens = count * perImageOutputTokens;
   const falTextOutNano = isFal ? BigInt(FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING) * 10_000n : 0n;
-  const atlasReasoningNano =
-    isAtlasCloud && route.modelId !== 'openai/gpt-image-2' ? BigInt(count) * 8_192n * 6_500n : 0n;
+  const atlasTextOutNano =
+    isAtlasCloud && route.modelId !== 'openai/gpt-image-2'
+      ? BigInt(count * ATLAS_GPT_TEXT_OUTPUT_TOKEN_CEILING) * 6_500n
+      : 0n;
   // Standard rates per 1M tokens:
   // Direct/fal: $5 text input, $8 image input, $30 image output (+ $10 text out on fal).
   // Pika 2.5: $4.75 text input, $7.60 image input, $28.50 image output.
   // Pika GPT Image 2: $3.75 text / $22.50 out on t2i; $5.00 text / $8.00 image / $30.00 out on edit.
-  // Atlas Cloud: GPT Image 2 ($5/$8/$30 std, $2.50/$4/$15 dev); GPT Image 2.5/2.6 ($3.25/$5.20/$19.50 + $6.50 reasoning).
+  // Atlas Cloud: GPT Image 2 ($5/$8/$30 std, $2.50/$4/$15 dev); GPT Image 2.5/2.6 ($3.25/$5.20/$19.50 + $6.50 text out, hold only).
   const textInNano = isAtlasCloud
     ? route.modelId === 'openai/gpt-image-2'
       ? route.deploymentId === 'atlascloud-developer-undisclosed'
@@ -1027,7 +1045,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
     BigInt(inputImageTokens) * imageInNano +
     BigInt(outputTokens) * imageOutNano +
     falTextOutNano +
-    atlasReasoningNano;
+    atlasTextOutNano;
   let reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
   if (reservationMicros === null) return null;
   if (isFal) {
@@ -1041,8 +1059,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const normalNanoUsd =
     BigInt(normalPromptTokens) * textInNano +
     BigInt(normalInputImageTokens) * imageInNano +
-    BigInt(normalOutputTokens) * imageOutNano +
-    atlasReasoningNano;
+    BigInt(normalOutputTokens) * imageOutNano;
   let normalMicros = nanoToMicrosCeil(normalNanoUsd);
   if (normalMicros === null) return null;
   if (isFal) {
@@ -1074,7 +1091,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
           : `Token-billed ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
     },
     notices: [
-      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output${atlasReasoningNano > 0n ? ` + ${count * 8_192} reasoning/text-output ($6.50/1M)` : ''} tokens at standard ${isAtlasCloud ? 'Atlas Cloud GPT Image' : isPika ? 'Pika GPT Image' : isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against ${isAtlasCloud ? 'agreed published/bounded tariff' : isPika ? 'authoritative Pika billing.charge_micro_usd' : 'exact reported usage'} on completion.`,
+      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output tokens at standard ${isAtlasCloud ? 'Atlas Cloud GPT Image' : isPika ? 'Pika GPT Image' : isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against ${isAtlasCloud ? 'agreed published/bounded tariff' : isPika ? 'authoritative Pika billing.charge_micro_usd' : 'exact reported usage'} on completion.${atlasTextOutNano > 0n ? ` The hold also covers up to ${count * ATLAS_GPT_TEXT_OUTPUT_TOKEN_CEILING} text-output tokens at $6.50/1M.` : ''}`,
     ],
   };
 }
@@ -2096,6 +2113,7 @@ function seedanceVideoBoundedQuote(
 
   let nanoPerToken: bigint | null;
   let withVideoNanoPerToken: bigint | null = null;
+  let billedNanoPerToken: bigint | undefined;
   let maxDuration: number;
   let minDuration: number;
   let is1x: boolean;
@@ -2145,7 +2163,7 @@ function seedanceVideoBoundedQuote(
   } else {
     const spec = falSeedanceSpec(route.modelId, normalizedRes, hasVideoInput, route.deploymentId);
     if (!spec) return null;
-    nanoPerToken = spec.nanoPerToken;
+    ({ nanoPerToken, billedNanoPerToken } = spec);
     maxDuration = spec.maxDuration;
     minDuration = spec.minDuration;
     is1x = spec.is1x;
@@ -2258,12 +2276,13 @@ function seedanceVideoBoundedQuote(
   const normalTotalSeconds = normalOutputDuration + normalInputSeconds;
   const normalFrames = 24 * normalTotalSeconds;
   const normalTokens = Math.ceil((normalPixels * normalFrames) / 1024);
-  const normalNanoUsd = BigInt(normalTokens) * nanoPerToken;
+  const billedNano = billedNanoPerToken ?? nanoPerToken;
+  const normalNanoUsd = BigInt(normalTokens) * billedNano;
   const normalMicros = nanoToMicrosCeil(normalNanoUsd);
   if (normalMicros === null) return null;
   const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
-  const perMillionUsd = (Number(nanoPerToken) / 1_000).toFixed(2);
+  const perMillionUsd = (Number(billedNano) / 1_000).toFixed(2);
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
   const providerLabel = isAtlasCloud ? 'Atlas Cloud' : isFal ? 'fal' : isPika ? 'Pika' : 'ModelArk';
   return {

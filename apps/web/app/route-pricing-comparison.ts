@@ -22,17 +22,31 @@ export function preferredDisplayQuality(modelId: string): PublishedQuality | und
   return undefined;
 }
 
+/** A catalog route with its live estimates attached (see `withExpectedCosts`). */
+export type PricedRoute = Route & { expectedCosts?: Readonly<Record<string, number>> };
+
+export function expectedCostKey(
+  operation: Operation,
+  resolution: string,
+  quality?: PublishedQuality,
+): string {
+  return [operation, resolution.toLowerCase(), quality ?? ''].join('|');
+}
+
 export interface DisplayedRouteRate {
   rate: Rate;
   source: Route['pricingSource'];
   qualified: boolean;
   approximate: boolean;
   quality?: PublishedQuality;
+  /** The live estimate per unit for a standard request, input media included. */
+  expectedMicros?: number;
 }
 
 /**
  * Resolves the single rate displayed for a route at a given resolution and optional operation lens.
  * Shared by ProviderPrice and cheapest-route comparison so highlights always match visible prices.
+ * On priced routes an approximate rate is our own estimate, not the supplier's partial equivalent.
  */
 export function resolveDisplayedRouteRate(
   route: Route,
@@ -76,16 +90,64 @@ export function resolveDisplayedRouteRate(
     (preferredQuality
       ? eligiblePublished.find((rate) => rate.quality === preferredQuality)
       : undefined) ?? eligiblePublished[0];
-  const rate = qualifiedRate ?? publishedRate;
+  let rate: Rate | undefined = qualifiedRate ?? publishedRate;
   if (!rate) return null;
   const quality = qualifiedRate ? preferredQuality : publishedRate?.quality;
+  const { expectedCosts } = route as PricedRoute;
+  const pricedOperations = expectedCosts
+    ? sortOperations(
+        rate.operation
+          ? [rate.operation]
+          : effectiveOperation
+            ? [effectiveOperation]
+            : route.operations,
+      ).filter((operation) => expectedCosts[expectedCostKey(operation, resolution, quality)])
+    : [];
+  const costs = pricedOperations.map(
+    (operation) => expectedCosts![expectedCostKey(operation, resolution, quality)]!,
+  );
+  const expectedMicros = rate.unit === 'megapixel' ? undefined : costs[0];
+  if (expectedMicros && !qualifiedRate && publishedRate?.approximate)
+    rate = {
+      ...rate,
+      // Prices under a cent print every digit, so round those up to a hundredth of a cent.
+      usdMicros: expectedMicros < 10_000 ? Math.ceil(expectedMicros / 100) * 100 : expectedMicros,
+      ...(costs.some((cost) => cost !== expectedMicros) ? { operation: pricedOperations[0] } : {}),
+      note: [
+        `Our estimate for a standard request${rate.unit === 'output-second' ? ', per second of a 5-second clip' : ' with a short prompt'}.`,
+        rate.note,
+      ]
+        .filter(Boolean)
+        .join(' '),
+    };
   return {
     rate,
     source: qualifiedRate ? pricingSource : (published?.source ?? pricingSource),
     qualified: Boolean(qualifiedRate),
     approximate: !qualifiedRate && Boolean(publishedRate?.approximate),
     ...(quality ? { quality } : {}),
+    ...(expectedMicros ? { expectedMicros } : {}),
   };
+}
+
+/**
+ * The lowest price a page may lead with. A per-second or per-image rate that leaves out the
+ * input media the operation needs is raised to the estimate, so no "from" price is out of reach.
+ */
+export function headlineRate({ rate, approximate, expectedMicros = 0 }: DisplayedRouteRate) {
+  return expectedMicros > rate.usdMicros
+    ? { usdMicros: expectedMicros, approximate: true }
+    : { usdMicros: rate.usdMicros, approximate };
+}
+
+/** False when the estimates for the same request show a smaller saving than the two rates do. */
+export function savingHolds(low: DisplayedRouteRate, high: DisplayedRouteRate): boolean {
+  if (!low.expectedMicros || !high.expectedMicros) return true;
+  // Both sides are rounded to a whole percent.
+  return (
+    percentOff(low.rate.usdMicros, high.rate.usdMicros) <=
+    percentOff(low.expectedMicros, high.expectedMicros) + 1
+  );
 }
 
 export interface CheapestComparisonEntry {
@@ -227,11 +289,21 @@ export function computeRoutePriceComparisons(
         const maxMicros = Math.max(...priced.map((entry) => entry.resolved.rate.usdMicros));
         if (maxMicros <= minMicros) continue;
 
-        const cheapestEntries = priced.filter(
-          (entry) => entry.resolved.rate.usdMicros === minMicros,
-        );
         const expensiveEntries = priced.filter(
           (entry) => entry.resolved.rate.usdMicros === maxMicros,
+        );
+        const holds = (low: DisplayedRouteRate) =>
+          expensiveEntries.some((high) => savingHolds(low, high.resolved));
+        const cheapestEntries = priced.filter(
+          ({ resolved: low }) =>
+            low.rate.usdMicros === minMicros &&
+            holds(low) &&
+            priced.every(
+              ({ resolved: other }) =>
+                !low.expectedMicros ||
+                !other.expectedMicros ||
+                low.expectedMicros <= other.expectedMicros,
+            ),
         );
         const mostExpensiveRouteIds = expensiveEntries.map((entry) => entry.route.id);
         const mostExpensiveLabels = [
@@ -248,7 +320,7 @@ export function computeRoutePriceComparisons(
 
         for (const { route, resolved } of priced) {
           const percent = percentOff(resolved.rate.usdMicros, maxMicros);
-          if (!percent) continue;
+          if (!percent || !holds(resolved)) continue;
           const list = discounts.get(route.id) ?? [];
           list.push({
             operation,
@@ -489,7 +561,7 @@ function isBetterCardSavings(candidate: CardSavingsSummary, current: CardSavings
   return candidate.modelId.localeCompare(current.modelId) < 0;
 }
 
-function operationResolutions(
+export function operationResolutions(
   route: Route,
   operation: Operation,
   allowedUnits: readonly Rate['unit'][],
@@ -556,8 +628,7 @@ export function summarizeVariantCardPricing(
           resolution: resolved.rate.resolution,
           ...(resolved.quality ? { quality: resolved.quality } : {}),
           unit: resolved.rate.unit,
-          usdMicros: resolved.rate.usdMicros,
-          approximate: resolved.approximate,
+          ...headlineRate(resolved),
           qualified: resolved.qualified,
         });
       }
