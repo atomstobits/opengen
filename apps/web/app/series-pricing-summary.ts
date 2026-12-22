@@ -834,8 +834,10 @@ function buildProseSentences({
     // Only the hosted site has offers. This text is cached while they start and stop, so it
     // never gives an offer price.
     const offerNote = webEdition.features.billing ? ' A running offer can lower it.' : '';
+    // A price marked ≈ is our estimate for one standard request, not a supplier's list price.
+    const priceKind = lowest.approximate ? 'an estimated' : 'a list price of';
     sentences.push(
-      `${datePrefix}${seriesName} API pricing starts at a list price of ${lowest.unitPriceLabel} (${lowest.costPer1kLabel} ${costPer1kProseUnit}${tierQualifier})${providerClause}, ${coverageClause}.${offerNote}`,
+      `${datePrefix}${seriesName} API pricing starts at ${priceKind} ${lowest.unitPriceLabel} (${lowest.costPer1kLabel} ${costPer1kProseUnit}${tierQualifier})${providerClause}, ${coverageClause}.${offerNote}`,
     );
   } else {
     const providerWord = providerCount === 1 ? 'serving provider' : 'serving providers';

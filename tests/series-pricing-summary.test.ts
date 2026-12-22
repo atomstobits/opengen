@@ -767,7 +767,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     }
   });
 
-  it('calls the starting price a list price, and says offers can lower it where there are any', () => {
+  it('calls a starting price a list price only when it is one, and says offers can lower it where there are any', () => {
     const edition = webEdition as { features: typeof webEdition.features };
     const original = edition.features;
     const offer = ' A running offer can lower it.';
@@ -776,9 +776,11 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
         edition.features = { ...original, billing: false };
         const { lowest, proseSentences } = buildSeriesPricingSummary(series);
         const [selfHosted, ...comparison] = proseSentences;
+        const kind = lowest!.approximate ? 'an estimated' : 'a list price of';
         expect(selfHosted, series.id).toContain(
-          `${series.name} API pricing starts at a list price of ${lowest!.unitPriceLabel} (`,
+          `${series.name} API pricing starts at ${kind} ${lowest!.unitPriceLabel} (`,
         );
+        expect(lowest!.unitPriceLabel.includes('≈'), series.id).toBe(lowest!.approximate);
         expect(selfHosted, series.id).not.toContain('offer');
 
         edition.features = { ...original, billing: true };
