@@ -159,7 +159,7 @@ const GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND = 1_000;
 const GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND_TYPICAL = 32;
 const GOOGLE_GROUNDING_FEE_NANO_USD = 35_000_000n; // $0.035 per grounded request
 
-const PRICING_AUDIT_DATE = '2026-12-15';
+const PRICING_AUDIT_DATE = '2026-12-22';
 
 interface GoogleImagePricingSpec {
   inputNano: bigint;
@@ -544,21 +544,21 @@ function falSeedanceSpec(
   switch (modelId) {
     case 'bytedance/seedance-2.6': {
       if (resolution === '480p') return null;
-      // Live fal Seedance 2.6 token tariff (2026-12-18):
-      // $0.0226/1k (720p), $0.0248/1k (1080p), $0.0100/1k (4K);
-      // with video input: $0.0136/1k (720p), $0.0148/1k (1080p), $0.0062/1k (4K).
+      // Live fal Seedance 2.6 token tariff (2026-12-22):
+      // $0.0234/1k (720p), $0.0256/1k (1080p), $0.0104/1k (4K);
+      // with video input: $0.0140/1k (720p), $0.0154/1k (1080p), $0.0064/1k (4K).
       const nano =
         resolution === '4k'
           ? hasVideoInput
-            ? 6_200n
-            : 10_000n
+            ? 6_400n
+            : 10_400n
           : resolution === '1080p'
             ? hasVideoInput
-              ? 14_800n
-              : 24_800n
+              ? 15_400n
+              : 25_600n
             : hasVideoInput
-              ? 13_600n
-              : 22_600n;
+              ? 14_000n
+              : 23_400n;
       return { nanoPerToken: nano, maxDuration: 30, minDuration: 4, is1x: false };
     }
     case 'bytedance/seedance-2.5': {
@@ -1055,7 +1055,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
     reservationMicros,
     source: {
       url,
-      checkedAt: isAtlasCloud ? '2026-12-16' : PRICING_AUDIT_DATE,
+      checkedAt: PRICING_AUDIT_DATE,
       note: isAtlasCloud
         ? `Token-billed Atlas Cloud ${input.operation} ($${(Number(textInNano) / 1000).toFixed(2)}/1M text input, $${(Number(imageInNano) / 1000).toFixed(2)}/1M image input, $${(Number(imageOutNano) / 1000).toFixed(2)}/1M image output).`
         : isPika

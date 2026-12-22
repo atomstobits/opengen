@@ -1950,15 +1950,15 @@ export const atlasCloudRoutes: Route[] = [
       'image-upscale': {
         resolutions: ['2K', '4K', '8K'],
         publishedPricing: tariff(
-          'Image upscale (-50% off official, incl. 1 input image): $0.02584 (2K), $0.05734 (4K), $0.17084 (8K).',
+          'Image upscale (-25% off official, incl. 1 input image): $0.03876 (2K), $0.08601 (4K), $0.25626 (8K).',
           atlasCloudPricingUrl,
           ['Direct upsampling via google/nano-banana-3/upscale.'],
           fixedRates(
             'image',
             [
-              ['2K', 25_840],
-              ['4K', 57_340],
-              ['8K', 170_840],
+              ['2K', 38_760],
+              ['4K', 86_010],
+              ['8K', 256_260],
             ],
             { operation: 'image-upscale' },
           ),
@@ -1969,53 +1969,53 @@ export const atlasCloudRoutes: Route[] = [
       ...fixedRates(
         'image',
         [
-          ['1K', 24_500],
-          ['2K', 32_500],
-          ['4K', 64_000],
-          ['8K', 177_500],
+          ['1K', 36_750],
+          ['2K', 48_750],
+          ['4K', 96_000],
+          ['8K', 266_250],
         ],
         { operation: 'text-to-image' },
       ),
       ...fixedRates(
         'image',
         [
-          ['2K', 25_840],
-          ['4K', 57_340],
-          ['8K', 170_840],
+          ['2K', 38_760],
+          ['4K', 86_010],
+          ['8K', 256_260],
         ],
         { operation: 'image-upscale' },
       ),
     ],
     publishedPricing: tariff(
-      'Per image (-50% off official): t2i $0.0245 (1K), $0.0325 (2K), $0.064 (4K), $0.1775 (8K); upscale $0.02584 (2K), $0.05734 (4K), $0.17084 (8K).',
+      'Per image (-25% off official): t2i $0.03675 (1K), $0.04875 (2K), $0.096 (4K), $0.26625 (8K); upscale $0.03876 (2K), $0.08601 (4K), $0.25626 (8K).',
       atlasCloudPricingUrl,
       [
-        'Web search grounding adds $0.007/request; image-edit adds $0.00084 per reference image ($0.0084 per reference document via reference-to-image).',
+        'Web search grounding adds $0.0105/request; image-edit adds $0.00126 per reference image ($0.0126 per reference document via reference-to-image).',
       ],
       [
         ...fixedRates(
           'image',
           [
-            ['1K', 24_500],
-            ['2K', 32_500],
-            ['4K', 64_000],
-            ['8K', 177_500],
+            ['1K', 36_750],
+            ['2K', 48_750],
+            ['4K', 96_000],
+            ['8K', 266_250],
           ],
           { operation: 'text-to-image' },
         ),
         ...fixedRates(
           'image',
           [
-            ['2K', 25_840],
-            ['4K', 57_340],
-            ['8K', 170_840],
+            ['2K', 38_760],
+            ['4K', 86_010],
+            ['8K', 256_260],
           ],
           { operation: 'image-upscale' },
         ),
       ],
     ),
     pricingNote:
-      'Published Atlas Cloud Nano Banana 3 tariff (-50%): $0.0245/$0.0325/$0.064/$0.1775 (1K–8K t2i), +$0.007 web grounding, +$0.00084/ref image, $0.02584/$0.05734/$0.17084 (2K–8K upscale).',
+      'Published Atlas Cloud Nano Banana 3 tariff (-25%): $0.03675/$0.04875/$0.096/$0.26625 (1K–8K t2i), +$0.0105 web grounding, +$0.00126/ref image, $0.03876/$0.08601/$0.25626 (2K–8K upscale).',
     sourceNote:
       'Documented Atlas Cloud Nano Banana 3 async endpoints (text-to-image, edit, reference-to-image, upscale). Live execution remains unverified.',
   }),

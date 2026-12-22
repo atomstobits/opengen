@@ -180,7 +180,7 @@ describe('Seedance 2.6 catalog, series, schema, and route validation', () => {
       }
       expect(route.operations).toEqual(ALL_OPS);
       expect(route.resolutions).toEqual(['720p', '1080p', '4K']);
-      expect(route.publishedPricing?.source.checkedAt).toBe('2026-12-18');
+      expect(route.publishedPricing?.source.checkedAt).toBe('2026-12-22');
       expect(routeDurationsForOperation(route, 'video-edit')).toEqual([]);
       expect(routeDurationsForOperation(route, 'video-extend').length).toBeGreaterThan(0);
       if (route.adapter === 'runway') {
@@ -397,7 +397,7 @@ describe('Seedance 2.6 managed billing quotes & reservations across all 4 provid
     const runway = getRouteAndDeployment(RUNWAY_ROUTE).route;
 
     // 5s 16:9 720p (108,000 tokens):
-    // Pika $11.30/1M = $1.2204, BytePlus $11.70/1M = $1.2636, Runway 5*32=$1.60, fal $22.60/1M = $2.4408
+    // Pika $11.30/1M = $1.2204, BytePlus $11.70/1M = $1.2636, Runway 5*32=$1.60, fal $23.40/1M = $2.5272
     const baseReq: GenerateInput = {
       modelId: MODEL_ID,
       operation: 'text-to-video',
@@ -405,10 +405,10 @@ describe('Seedance 2.6 managed billing quotes & reservations across all 4 provid
     };
     expect(boundedTokenEstimate(pika, baseReq)?.estimatedCostMicros).toBe(1_220_400);
     expect(boundedTokenEstimate(bp, baseReq)?.estimatedCostMicros).toBe(1_263_600);
-    expect(boundedTokenEstimate(fal, baseReq)?.estimatedCostMicros).toBe(2_440_800);
+    expect(boundedTokenEstimate(fal, baseReq)?.estimatedCostMicros).toBe(2_527_200);
 
     // 5s 16:9 4K (3840*2160*24*5/1024 = 972,000 tokens):
-    // Pika $5.00/1M = $4.86, BytePlus $5.20/1M = $5.0544, Runway 5*117=$5.85, fal $10.00/1M = $9.72
+    // Pika $5.00/1M = $4.86, BytePlus $5.20/1M = $5.0544, Runway 5*117=$5.85, fal $10.40/1M = $10.1088
     const req4k: GenerateInput = {
       modelId: MODEL_ID,
       operation: 'text-to-video',
@@ -416,7 +416,7 @@ describe('Seedance 2.6 managed billing quotes & reservations across all 4 provid
     };
     expect(boundedTokenEstimate(pika, req4k)?.estimatedCostMicros).toBe(4_860_000);
     expect(boundedTokenEstimate(bp, req4k)?.estimatedCostMicros).toBe(5_054_400);
-    expect(boundedTokenEstimate(fal, req4k)?.estimatedCostMicros).toBe(9_720_000);
+    expect(boundedTokenEstimate(fal, req4k)?.estimatedCostMicros).toBe(10_108_800);
 
     // Runway 4s 720p = 4*32 = 128 credits ($1.28) exact minimum (reservationMicros omitted when identical)
     const rw4s720 = boundedManagedRouteQuote(runway, {

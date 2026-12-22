@@ -734,15 +734,17 @@ export function opaquePublishedTariffQuote(
         const rawDraftOut = options?.inputMedia?.draftOutputDurationSeconds;
         if (typeof rawDraftOut !== 'number' || !Number.isFinite(rawDraftOut) || rawDraftOut <= 0)
           return null;
+        const rate = publishedRateForRoute(route, input.operation, '1080p');
+        if (!rate || rate.unit !== 'output-second') return null;
         const seconds = Math.min(45, Math.max(3, Math.round(rawDraftOut)));
         return {
           routeId: route.id,
           operation: input.operation,
           resolution: '1080p',
           unit: 'output-second',
-          unitRateMicros: 197_000,
+          unitRateMicros: rate.usdMicros,
           quantity: seconds,
-          amountMicros: 197_000 * seconds,
+          amountMicros: rate.usdMicros * seconds,
         };
       }
       const res = (args.resolution ?? '1080p').toLowerCase();
@@ -759,7 +761,9 @@ export function opaquePublishedTariffQuote(
           return null;
         seconds = Math.min(45, Math.max(3, Math.round(rawDelivered)));
       }
-      const unitRateMicros = res === '480p' ? 49_000 : 197_000;
+      const rate = publishedRateForRoute(route, input.operation, res);
+      if (!rate || rate.unit !== 'output-second') return null;
+      const unitRateMicros = rate.usdMicros;
       return {
         routeId: route.id,
         operation: input.operation,

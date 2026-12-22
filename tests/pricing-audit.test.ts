@@ -378,7 +378,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         new Response(
           '| Model | Input Video | Unit | Price (480p) | Price (720p) | Price (1080p) | Price (4K) |\n' +
             '| --- | --- | --- | --- | --- | --- | --- |\n' +
-            '| Kling 4.5 Preview | No Input Video | Per second | ~~0.42~~ 0.31 Units (~~$0.066~~ $0.049) /s | - | ~~1.57~~ 1.26 Units (~~$0.246~~ $0.197) /s | - |\n' +
+            '| Kling 4.5 Preview | No Input Video | Per second | 0.42 Units ($0.066) /s | - | 1.57 Units ($0.246) /s | - |\n' +
             '| Kling 4.0 | No Input Video | Per second | - | 1.0 Unit ($0.157) /s | 1.9 Units ($0.299) /s | 3.5 Units ($0.549) /s |\n' +
             '| Kling 4.0 Flash | No Input Video | Per second | - | 0.6 Units ($0.094) /s | - | - |',
           { status: 200, headers: { 'content-type': 'text/markdown' } },
@@ -406,7 +406,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         new Response(
           '| Model | Input Video | Unit | Price (480p) | Price (720p) | Price (1080p) | Price (4K) |\n' +
             '| --- | --- | --- | --- | --- | --- | --- |\n' +
-            '| Kling 4.5 Preview | No Input Video | Per second | ~~0.42~~ 0.31 Units (~~$0.066~~ $0.049) /s | - | ~~1.57~~ 1.26 Units (~~$0.246~~ $0.197) /s | - |\n' +
+            '| Kling 4.5 Preview | No Input Video | Per second | 0.42 Units ($0.066) /s | - | 1.57 Units ($0.246) /s | - |\n' +
             '| Kling 4.0 | No Input Video | Per second | - | 1.0 Unit ($0.157) /s | 1.5 Units ($0.235) /s | - |\n' +
             '| Kling 4.0 Flash | No Input Video | Per second | - | 0.6 Units ($0.094) /s | - | - |',
           { status: 200, headers: { 'content-type': 'text/markdown' } },
@@ -2718,12 +2718,15 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
 
     // 22. fal "With a video input" prose extracts 720p / 1080p / 4K with-video rates cleanly and audits Seedance 2.6
     const falSeedance26Prose =
-      'Your request will cost $0.0226 per 1,000 tokens for 720p, $0.0248 per 1,000 tokens for 1080p and $0.0100 per 1,000 tokens for 4K video. With a video input, it costs $0.0136 per 1,000 tokens for 720p, $0.0148 for 1080p and $0.0062 for 4K.';
+      'Your request will cost $0.0234 per 1,000 tokens for 720p, $0.0256 per 1,000 tokens for 1080p and $0.0104 per 1,000 tokens for 4K video. With a video input, it costs $0.0140 per 1,000 tokens for 720p, $0.0154 for 1080p and $0.0064 for 4K.';
     expect(extractDenominatedTokenRates(falSeedance26Prose)).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ component: 'video:720p:with-video', usdPerMillion: 13.6 }),
-        expect.objectContaining({ component: 'video:1080p:with-video', usdPerMillion: 14.8 }),
-        expect.objectContaining({ component: 'video:4k:with-video', usdPerMillion: 6.2 }),
+        expect.objectContaining({ component: 'video:720p:no-video', usdPerMillion: 23.4 }),
+        expect.objectContaining({ component: 'video:1080p:no-video', usdPerMillion: 25.6 }),
+        expect.objectContaining({ component: 'video:4k:no-video', usdPerMillion: 10.4 }),
+        expect.objectContaining({ component: 'video:720p:with-video', usdPerMillion: 14.0 }),
+        expect.objectContaining({ component: 'video:1080p:with-video', usdPerMillion: 15.4 }),
+        expect.objectContaining({ component: 'video:4k:with-video', usdPerMillion: 6.4 }),
       ]),
     );
 
@@ -2787,5 +2790,185 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       '1080p': 72,
       '4k': 117,
     });
+  });
+
+  it('audits trailing-period 4K token summaries, leading-tier token clauses, fal output-at-tier prose, fal stem-separation pricing, and 2026-12-22 managed quotes', async () => {
+    // 1. Trailing-period "at 4K." in fal Seedance 2.6 summary must be audited (catches 4k no-video drift)
+    const falSeedance26Route = catalog.routes.find(
+      (r) => r.id === 'fal-undisclosed/bytedance-seedance-2.6',
+    )!;
+    const fal26Drifted4kProse =
+      'Your request will cost $0.0234 per 1,000 tokens for 720p, $0.0256 per 1,000 tokens for 1080p and $0.0120 per 1,000 tokens for 4K video. With a video input, it costs $0.0140 per 1,000 tokens for 720p, $0.0154 for 1080p and $0.0064 for 4K.';
+    const fal26Drift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falSeedance26Route] },
+      providers: ['fal'],
+      fetchImpl: async () => {
+        const chunk =
+          `140:T${Buffer.byteLength(fal26Drifted4kProse, 'utf8').toString(16)},${fal26Drifted4kProse}\n` +
+          '5:["$","div",null,{"pricingInfoOverride":"$140","deprecated":false,"removed":false,"status":"public"}]';
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(chunk)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(fal26Drift.summary.driftedRoutes).toBe(1);
+    expect(fal26Drift.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'token-rate-drift',
+        tier: '4k (no video input)',
+        catalogValue: '$10.4/1M',
+        liveValue: '$12/1M',
+      }),
+    );
+
+    // 2. Leading resolution-tier clauses ("At 480p, 720p and 1080p, ... At 4K, the corresponding rates are approximately ...")
+    const seedance20RefProse =
+      'Your request is priced per 1,000 video tokens. At 480p, 720p and 1080p, the rate is $0.014 without video references or $0.0086016 with video references. At 4K, the corresponding rates are approximately $0.008 and $0.0048.';
+    expect(extractDenominatedTokenRates(seedance20RefProse)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ component: 'video:480p:no-video', usdPerMillion: 14 }),
+        expect.objectContaining({ component: 'video:720p:no-video', usdPerMillion: 14 }),
+        expect.objectContaining({ component: 'video:1080p:no-video', usdPerMillion: 14 }),
+        expect.objectContaining({
+          component: 'video:480p:with-video',
+          usdPerMillion: expect.closeTo(8.6016, 6),
+        }),
+        expect.objectContaining({ component: 'video:4k:no-video', usdPerMillion: 8 }),
+        expect.objectContaining({ component: 'video:4k:with-video', usdPerMillion: 4.8 }),
+      ]),
+    );
+
+    // 3. fal prose "$0.066 per second of output at 480p (Draft Mode) and $0.246 per second at 1080p"
+    expect(
+      extractResolutionRatesFromProse(
+        'Your request will cost $0.066 per second of output at 480p (Draft Mode) and $0.246 per second at 1080p.',
+      ),
+    ).toEqual({
+      '480p': 66_000,
+      '1080p': 246_000,
+    });
+
+    // 4. fal per-audio-minute per-stem verification (clean match, rate drift, and fail-closed unit/prose check)
+    const falSeedAudioRoute = catalog.routes.find(
+      (r) => r.id === 'fal-undisclosed/bytedance-seed-audio-1.5',
+    )!;
+    const stemOnlyRoute = {
+      ...falSeedAudioRoute,
+      operations: ['audio-separation' as const],
+      rates: [],
+      upstreamEndpoints: {
+        'audio-separation': 'bytedance/seed-audio-1.5/stem-separation',
+      },
+    };
+    const makeFalStemHtml = (unit: string, price: number, override: string) => {
+      const payload = JSON.stringify({
+        publicEndpointBilling: {
+          price,
+          billing_unit: unit,
+        },
+        pricingInfoOverride: override,
+        deprecated: false,
+        removed: false,
+        status: 'public',
+      });
+      return new Response(
+        `<script>self.__next_f.push([1,${JSON.stringify(`5:["$","div",null,${payload}]`)}])</script>`,
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      );
+    };
+    const stemClean = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [stemOnlyRoute] },
+      providers: ['fal'],
+      fetchImpl: async () =>
+        makeFalStemHtml(
+          'minutes',
+          0.05,
+          'Your request will cost $0.05 per minute of audio for each stem returned.',
+        ),
+    });
+    expect(stemClean.summary.driftCount).toBe(0);
+    expect(stemClean.summary.errorRoutes).toBe(0);
+
+    const stemDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [stemOnlyRoute] },
+      providers: ['fal'],
+      fetchImpl: async () =>
+        makeFalStemHtml(
+          'minutes',
+          0.08,
+          'Your request will cost $0.08 per minute of audio for each stem returned.',
+        ),
+    });
+    expect(stemDrift.summary.driftedRoutes).toBe(1);
+    expect(stemDrift.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'rate-drift',
+        operation: 'audio-separation',
+        tier: 'per audio minute per stem',
+        catalogValue: '$0.05/min/stem',
+        liveValue: '$0.08/min/stem',
+      }),
+    );
+
+    const stemBadUnit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [stemOnlyRoute] },
+      providers: ['fal'],
+      fetchImpl: async () =>
+        makeFalStemHtml('seconds', 0.05, 'Your request will cost $0.05 per second.'),
+    });
+    expect(stemBadUnit.summary.errorRoutes).toBe(1);
+    expect(stemBadUnit.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'parse-error',
+        operation: 'audio-separation',
+      }),
+    );
+
+    // 5. Verified 2026-12-22 managed quotes: Pika Kling 4.0 (-20% list), fal H3 Max Turbo R2V, Atlas Cloud Nano Banana 3 (-25%)
+    const pikaKling40Quote = quote(
+      parseGenerationRequest({
+        modelId: 'kling/kling-4.0',
+        routeId: 'pika-undisclosed/kling-kling-4.0',
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: { prompt: 'Ocean tide', resolution: '720p', duration: 5 },
+      }),
+      { executableRouteIds: ['pika-undisclosed/kling-kling-4.0'] },
+    );
+    expect(pikaKling40Quote.reservationMicros).toBe(628_000); // 5 * $0.1256
+
+    const pikaKling40OmniQuote = quote(
+      parseGenerationRequest({
+        modelId: 'kling/kling-4.0',
+        routeId: 'pika-undisclosed/kling-kling-4.0',
+        operation: 'reference-to-video',
+        billing: 'managed',
+        input: {
+          prompt: 'Warm lantern glow',
+          resolution: '1080p',
+          duration: 5,
+          references: [{ type: 'video', asset: { url: 'https://example.com/in.mp4' } }],
+        },
+      }),
+      {
+        executableRouteIds: ['pika-undisclosed/kling-kling-4.0'],
+        inputMedia: { referenceVideoDurationsSeconds: [6] },
+      },
+    );
+    // 5s output + 7s bounded video-input ceiling (6s + 1s container padding) = 12s * $0.1128 = $1.3536
+    expect(pikaKling40OmniQuote.reservationMicros).toBe(1_353_600);
+
+    const nb3Quote = quote(
+      parseGenerationRequest({
+        modelId: 'google/nano-banana-3',
+        routeId: 'atlascloud-undisclosed/google-nano-banana-3',
+        operation: 'text-to-image',
+        billing: 'managed',
+        input: { prompt: 'Studio ceramic bowl', resolution: '4K' },
+      }),
+      { executableRouteIds: ['atlascloud-undisclosed/google-nano-banana-3'] },
+    );
+    expect(nb3Quote.reservationMicros).toBe(96_000);
   });
 });

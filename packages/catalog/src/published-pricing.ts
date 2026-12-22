@@ -3,7 +3,7 @@ import { canonicalModelId, type Rate, type Route } from '@media-router/contracts
 type PublishedPricing = NonNullable<Route['publishedPricing']>;
 type PublishedOutputRate = NonNullable<PublishedPricing['outputRates']>[number];
 type PublishedQuality = NonNullable<PublishedOutputRate['quality']>;
-const pricingAuditDate = '2026-12-15';
+const pricingAuditDate = '2026-12-22';
 const elevenLabsPricing = 'https://elevenlabs.io/pricing/api';
 const regionUnknown = 'No region-specific tariff or inference/storage residency was verified.';
 const tariff = (
@@ -40,7 +40,7 @@ const nanoBanana3CheckedAt = pricingAuditDate;
 const ttsCatalogCheckedAt = pricingAuditDate;
 const seedAudioCheckedAt = pricingAuditDate;
 const elevenLabsCheckedAt = pricingAuditDate;
-const museVideoCheckedAt = '2026-12-16';
+const museVideoCheckedAt = pricingAuditDate;
 const metaPricingUrl = 'https://dev.meta.ai/docs/pricing-rate-limits';
 const outputRates = (unit: Rate['unit'], amounts: [string, number][], note?: string): Rate[] =>
   amounts.map(([resolution, usdMicros]) => ({
@@ -308,17 +308,17 @@ const falSeedanceMini = tariff(
 );
 
 const falSeedance26 = tariff(
-  '$0.0226 per 1,000 video tokens at 720p; $0.0248 at 1080p; $0.0100 at 4K (with video input: $0.0136 / $0.0148 / $0.0062).',
+  '$0.0234 per 1,000 video tokens at 720p; $0.0256 at 1080p; $0.0104 at 4K (with video input: $0.0140 / $0.0154 / $0.0064).',
   'https://fal.ai/models/bytedance/seedance-2.6/text-to-video',
   [
-    'With video inputs, the request bills $0.0136 per 1,000 tokens at 720p, $0.0148 at 1080p, and $0.0062 at 4K across combined input and output video duration.',
-    'Nominal 16:9 24fps token-formula equivalents without video input are $0.4882/s (720p), $1.2053/s (1080p), and $1.9440/s (4K); exact billing follows actual frame dimensions and token usage.',
+    'With video inputs, the request bills $0.0140 per 1,000 tokens at 720p, $0.0154 at 1080p, and $0.0064 at 4K across combined input and output video duration.',
+    'Nominal 16:9 24fps token-formula equivalents without video input are $0.5054/s (720p), $1.2442/s (1080p), and $2.0218/s (4K); exact billing follows actual frame dimensions and token usage.',
   ],
-  '2026-12-18',
+  pricingAuditDate,
   approxVideoRates([
-    ['720p', 488_160],
-    ['1080p', 1_205_280],
-    ['4K', 1_944_000],
+    ['720p', 505_440],
+    ['1080p', 1_244_160],
+    ['4K', 2_021_760],
   ]),
 );
 
@@ -446,7 +446,7 @@ const published: Record<string, PublishedPricing> = {
       'Managed billing settles exact reported completion_tokens (using an internal conservative hold ceiling for wallet protection).',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
-    '2026-12-18',
+    pricingAuditDate,
     approxVideoRates(
       [
         ['720p', 252_720],
@@ -870,10 +870,10 @@ const published: Record<string, PublishedPricing> = {
   ),
   // Kling AI first-party Singapore API (api-singapore.klingai.com)
   'kling-ap-southeast-1|kling/kling-4.5-preview': regionalTariff(
-    'Balance USD limited-time offer: $0.049 / second at 480p (Draft Mode, 0.31 Units/s); $0.197 / second at 1080p direct or draft-to-video (1.25 Units/s).',
+    'Balance USD list price: $0.066 / second at 480p (Draft Mode, 0.42 Units/s); $0.246 / second at 1080p direct or draft-to-video (1.57 Units/s).',
     klingPricing,
     [
-      'Limited-time promotional Balance USD rates apply ($0.049/s at 480p, $0.197/s at 1080p); published standard list prices are $0.066/s (0.42 Units/s) at 480p and $0.246/s (1.57 Units/s) at 1080p.',
+      'Published Balance USD list prices apply ($0.066/s at 480p, 0.42 Units/s; $0.246/s at 1080p, 1.57 Units/s).',
       'Draft Mode bills two independent steps: 480p draft generation at the 480p rate and optional 1080p draft-to-video conversion (within 14 days) at the 1080p rate.',
       'Singapore API endpoint (api-singapore.klingai.com); processing and storage residency commitments remain unqualified.',
     ],
@@ -881,10 +881,10 @@ const published: Record<string, PublishedPricing> = {
     outputRates(
       'output-second',
       [
-        ['480p', 49_000],
-        ['1080p', 197_000],
+        ['480p', 66_000],
+        ['1080p', 246_000],
       ],
-      'Balance USD limited-time offer output-second rate (0.31 / 1.25 Units/s; list prices $0.066 / $0.246 per second). Draft-to-video finalization bills at the 1080p rate.',
+      'Balance USD list output-second rate (0.42 / 1.57 Units/s). Draft-to-video finalization bills at the 1080p rate.',
     ),
   ),
   'kling-ap-southeast-1|kling/kling-4.0': regionalTariff(
@@ -1593,18 +1593,18 @@ const published: Record<string, PublishedPricing> = {
     ]),
   ),
   'fal-undisclosed|minimax/h3-max-turbo/reference-to-video': tariff(
-    'Output video: $0.025 / second at 480p; $0.04 at 768p; $0.08 at 1080p (+$0.024 / 1,000 reference tokens above 4,096).',
+    'Output video: $0.05 / second at 480p; $0.08 at 768p; $0.16 at 1080p (+$0.02 / 1,000 reference tokens above 4,096).',
     'https://fal.ai/models/minimax/h3-max-turbo/reference-to-video',
     [
-      'Includes 4,096 reference tokens per request; additional reference tokens cost $0.024 per 1,000 tokens.',
+      'Includes 4,096 reference tokens per request; additional reference tokens cost $0.02 per 1,000 tokens.',
     ],
     pricingAuditDate,
     outputRates(
       'output-second',
       [
-        ['480p', 25_000],
-        ['768p', 40_000],
-        ['1080p', 80_000],
+        ['480p', 50_000],
+        ['768p', 80_000],
+        ['1080p', 160_000],
       ],
       'Output-video component before reference-token charges beyond 4,096 tokens.',
     ),
@@ -1656,20 +1656,20 @@ const published: Record<string, PublishedPricing> = {
     ),
   ),
   'fal-undisclosed|kling/kling-4.5-preview': tariff(
-    'Output video: $0.049 / second at 480p (Draft Mode); $0.197 / second at 1080p (direct or draft-to-video conversion).',
+    'Output video: $0.066 / second at 480p (Draft Mode); $0.246 / second at 1080p (direct or draft-to-video conversion).',
     'https://fal.ai/models/kling/v4.5-preview/text-to-video',
     [
-      'Generating a 480p draft bills $0.049/s; converting that draft to 1080p via kling/v4.5-preview/draft-to-video within 14 days bills separately at $0.197/s.',
+      'Generating a 480p draft bills $0.066/s; converting that draft to 1080p via kling/v4.5-preview/draft-to-video within 14 days bills separately at $0.246/s.',
       'Native synchronized audio is always included at no separate add-on charge.',
     ],
     pricingAuditDate,
     outputRates(
       'output-second',
       [
-        ['480p', 49_000],
-        ['1080p', 197_000],
+        ['480p', 66_000],
+        ['1080p', 246_000],
       ],
-      'Output-second rate for text-to-video and image-to-video; draft-to-video finalization bills $0.197/s at 1080p.',
+      'Output-second rate for text-to-video and image-to-video; draft-to-video finalization bills $0.246/s at 1080p.',
     ),
   ),
   'fal-undisclosed|kling/kling-4.0': tariff(
@@ -1771,7 +1771,7 @@ const published: Record<string, PublishedPricing> = {
       'Text-to-video, image-to-video, and reference-to-video bill $0.088 per generated second at 720p (4–30s); native audio, reference images (up to 20), and reference audio clips (up to 5) incur no additional charge.',
       'Video-to-video (video-edit) and video-extension (video-extend) also bill $0.088 per second of input video processed (up to 30s total), reserved conservatively under managed billing and settled against authoritative Pika billing.charge_micro_usd.',
     ],
-    '2026-12-17',
+    pricingAuditDate,
     outputRates('output-second', [['720p', 88_000]]),
   ),
   'fal-undisclosed|alibaba/happy-horse-1.1': tariff(
@@ -1999,7 +1999,7 @@ const published: Record<string, PublishedPricing> = {
       'Billed from actual video output token consumption (width × height × 24 × duration ÷ 1,024); reference-to-video, video-edit, and video-extend with video input use the reduced per-token rate across combined video tokens (480p and Draft mode are not supported).',
       'Managed billing settles against authoritative Pika billing.charge_micro_usd (using an internal conservative token hold ceiling for wallet protection).',
     ],
-    '2026-12-18',
+    pricingAuditDate,
     approxVideoRates(
       [
         ['720p', 244_080],
@@ -2016,7 +2016,7 @@ const published: Record<string, PublishedPricing> = {
       'Billed from actual video output token consumption (width × height × 24 × duration ÷ 1,024); reference-to-video, video-edit, and video-extend with video input use the reduced per-token rate across combined video tokens.',
       'Managed billing settles against authoritative Pika billing.charge_micro_usd (using an internal conservative token hold ceiling for wallet protection).',
     ],
-    '2026-12-14',
+    pricingAuditDate,
     approxVideoRates(
       [
         ['480p', 102_720],
@@ -2033,7 +2033,7 @@ const published: Record<string, PublishedPricing> = {
       'Billed from actual video output token consumption (width × height × 24 × duration ÷ 1,024); reference-to-video, video-edit, and video-extend with video input bill $4.30 per 1M combined video tokens.',
       'Managed billing settles against authoritative Pika billing.charge_micro_usd (using an internal conservative token hold ceiling for wallet protection).',
     ],
-    '2026-12-14',
+    pricingAuditDate,
     approxVideoRates(
       [
         ['480p', 70_000],
@@ -2171,36 +2171,36 @@ const published: Record<string, PublishedPricing> = {
     ),
   ),
   'pika-undisclosed|kling/kling-4.5-preview': tariff(
-    'Output video: $0.049 / second at 480p (Draft Mode); $0.197 / second at 1080p (direct or draft-to-video conversion).',
+    'Output video: $0.066 / second at 480p (Draft Mode); $0.246 / second at 1080p (direct or draft-to-video conversion).',
     'https://dev.pika.art/models/kling/kling-4.5-preview/text-to-video',
     [
-      'Generating a 480p draft bills $0.049/s; finalizing that draft to 1080p via kling/kling-4.5-preview/draft-to-video within 14 days bills separately at $0.197/s.',
+      'Generating a 480p draft bills $0.066/s; finalizing that draft to 1080p via kling/kling-4.5-preview/draft-to-video within 14 days bills separately at $0.246/s.',
       'Billed on the output duration reported by Kling; native synchronized audio is included.',
     ],
     pricingAuditDate,
     outputRates(
       'output-second',
       [
-        ['480p', 49_000],
-        ['1080p', 197_000],
+        ['480p', 66_000],
+        ['1080p', 246_000],
       ],
-      'Output-second rate for text-to-video and image-to-video; draft-to-video finalization bills $0.197/s at 1080p.',
+      'Output-second rate for text-to-video and image-to-video; draft-to-video finalization bills $0.246/s at 1080p.',
     ),
   ),
   'pika-undisclosed|kling/kling-4.0': tariff(
-    'Without video input: $0.157 / second at 720p; $0.235 at 1080p (omni video input: $0.094 / $0.141).',
+    'Without video input: $0.1256 / second at 720p; $0.188 at 1080p (omni video input: $0.0752 / $0.1128).',
     'https://dev.pika.art/models/kling/kling-4.0/text-to-video',
     [
-      'Omni-video requests with video input charge $0.094/$0.141 per second across input and output billing rules.',
+      'Omni-video requests with video input charge $0.0752/$0.1128 per second across input and output billing rules.',
     ],
-    recheckedAt,
+    pricingAuditDate,
     outputRates(
       'output-second',
       [
-        ['720p', 157_000],
-        ['1080p', 235_000],
+        ['720p', 125_600],
+        ['1080p', 188_000],
       ],
-      'Output rate without video input; omni-video with video input bills $0.094/$0.141 per second.',
+      'Output rate without video input; omni-video with video input bills $0.0752/$0.1128 per second.',
     ),
   ),
   'pika-undisclosed|minimax/h3': tariff(
@@ -2744,7 +2744,7 @@ const published: Record<string, PublishedPricing> = {
       'Runway credits equal $0.01 USD (32 / 72 / 117 credits per second at 720p / 1080p / 4K; 128-credit minimum per generation; no draft mode).',
       'Input or reference videos add $0.16 / $0.36 / $0.61 per input second by target resolution (combined video capped at 30 seconds); reference images and audio are free. Video-edit and video-extend derive 720p or 1080p from the source video without 4K.',
     ],
-    '2026-12-18',
+    pricingAuditDate,
     outputRates(
       'output-second',
       [
@@ -2762,7 +2762,7 @@ const published: Record<string, PublishedPricing> = {
       'Runway credits equal $0.01 USD (20 / 30 / 68 / 110 credits per second; 80-credit minimum per task).',
       'Input or reference videos add $0.10 / $0.15 / $0.34 / $0.57 per input second by target resolution (combined video capped at 30 seconds); reference images and audio are free.',
     ],
-    '2026-12-14',
+    pricingAuditDate,
     outputRates(
       'output-second',
       [
@@ -2780,7 +2780,7 @@ const published: Record<string, PublishedPricing> = {
       'Runway credits equal $0.01 USD (13 / 20 credits per second; 52-credit minimum per generation).',
       'Input or reference videos add $0.07 / $0.10 per input second at 480p / 720p (combined video capped at 30 seconds); reference images and audio are free.',
     ],
-    '2026-12-14',
+    pricingAuditDate,
     outputRates(
       'output-second',
       [
