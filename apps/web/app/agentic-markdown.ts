@@ -473,6 +473,7 @@ export function resolveLegacyRedirect(pathname: string): string | null {
 export function resolveMarkdownRoute(
   pathname: string,
   searchParams?: URLSearchParams,
+  snapshot?: readonly SkillShowcaseExample[],
 ): MarkdownRouteMatch | null {
   if (!pathname.startsWith('/') || pathname.startsWith('//')) return null;
   if (pathname === '/') {
@@ -540,7 +541,7 @@ export function resolveMarkdownRoute(
       return {
         explicitMd,
         canonicalPath: '/skills',
-        render: () => renderSkillsHubMarkdown(),
+        render: () => renderSkillsHubMarkdown(undefined, snapshot),
       };
     }
     if (
@@ -612,7 +613,7 @@ export function resolveMarkdownRoute(
         return {
           explicitMd,
           canonicalPath: `/skills/${skill.slug}`,
-          render: () => renderSkillDetailMarkdown(skill),
+          render: () => renderSkillDetailMarkdown(skill, undefined, snapshot),
         };
       }
       return null;
@@ -696,7 +697,7 @@ export function resolveMarkdownRoute(
     segments[1] === 'reverse-video' &&
     segments[2] === 'examples'
   ) {
-    const items = publishedExamples();
+    const items = publishedExamples('reverse-video', snapshot);
     const example = segments.length === 4 ? items.find((item) => item.id === segments[3]) : null;
     if (!items.length || (segments.length === 4 && !example)) return null;
     const base = siteOrigin();
@@ -2153,10 +2154,13 @@ function latestSkillDate(baseDate: string, examples: readonly SkillShowcaseExamp
   return latest;
 }
 
-export function renderSkillsHubMarkdown(origin?: string): string {
+export function renderSkillsHubMarkdown(
+  origin?: string,
+  snapshot?: readonly SkillShowcaseExample[],
+): string {
   const base = normalizeOrigin(origin);
   const skills = listPublishedMcpSkills();
-  const examples = skills.flatMap((skill) => publishedExamples(skill.slug));
+  const examples = skills.flatMap((skill) => publishedExamples(skill.slug, snapshot));
   const updatedAt = latestSkillDate(SKILLS_HUB_SEO.reviewedAt, examples);
   const skillLines = skills
     .map(
@@ -2213,9 +2217,13 @@ ${faqBlocks}
 `;
 }
 
-export function renderSkillDetailMarkdown(skill: McpSkillCatalogCard, origin?: string): string {
+export function renderSkillDetailMarkdown(
+  skill: McpSkillCatalogCard,
+  origin?: string,
+  snapshot?: readonly SkillShowcaseExample[],
+): string {
   const base = normalizeOrigin(origin);
-  const examples = publishedExamples(skill.slug);
+  const examples = publishedExamples(skill.slug, snapshot);
   const updatedAt = latestSkillDate(skill.reviewedAt, examples);
   const steps = buildReverseVideoPipelineSteps(DEFAULT_REVERSE_VIDEO_BRIEF);
   const pipelineRows = steps

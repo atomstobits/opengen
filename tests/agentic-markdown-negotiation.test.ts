@@ -1394,7 +1394,7 @@ describe('Agentic Markdown URL hygiene (no backtick-terminated URLs)', () => {
     const surfaces: Array<[string, string]> = [
       ['/llms.txt', await llmsGet().text()],
       ['/docs/llms.txt', await docsLlmsGet().text()],
-      ['/llms-full.txt', await llmsFullGet().text()],
+      ['/llms-full.txt', await (await llmsFullGet()).text()],
       ['/skill.md', await skillMdGet().text()],
       ['renderClientsHubMarkdown', renderClientsHubMarkdown('https://opengen.dev')],
       ['GET / (Accept: text/markdown)', await homeMdRes.text()],

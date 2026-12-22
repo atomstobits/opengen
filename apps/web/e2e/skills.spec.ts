@@ -202,7 +202,15 @@ test.describe('Reverse Video', () => {
     );
     await page.goto('/skills');
     await page.locator('#examples article:not([aria-hidden]) button').first().click();
-    const remix = page.getByRole('button', { name: /Remix this example/ });
+    const viewer = page.getByRole('dialog');
+    const name = await viewer.getAttribute('aria-label');
+    await expect(viewer.getByRole('button', { name: 'Copy brief' })).toBeVisible();
+    await expect(viewer.getByRole('button', { name: 'Play both', exact: true })).toBeVisible();
+    await viewer.getByRole('button', { name: 'Next example' }).click();
+    await expect(viewer).not.toHaveAttribute('aria-label', name!);
+    await viewer.getByRole('button', { name: 'Previous example' }).click();
+    await expect(viewer).toHaveAttribute('aria-label', name!);
+    const remix = page.getByRole('button', { name: /Use in Reverse Video/ });
     await expect(remix).toBeInViewport({ ratio: 1 });
     await remix.click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -489,7 +497,19 @@ for (const phone of [false, true]) {
     });
     test('starts visible loops after load and advances both tracks together', async ({ page }) => {
       // Keep this test local. No CDN or provider requests are needed to play the staged loops.
-      await page.route('https://media.opengen.dev/**', (r) => r.abort());
+      await page.route('https://media.opengen.dev/**', async (r) => {
+        // Exercise the production CDN filenames using the local reviewed loop fixtures.
+        const match = /^\/skills\/reverse-video\/(v\d+)\/([a-z0-9-]+)\/preview\.mp4$/.exec(
+          new URL(r.request().url()).pathname,
+        );
+        if (!match) return r.abort();
+        const url = new URL(
+          '/curated-examples/skill-' + match[1] + '-' + match[2] + '.mp4',
+          page.url(),
+        );
+        const response = await page.request.get(url.href);
+        await r.fulfill({ response });
+      });
       const rows = page.locator('[data-reel-row]');
       await page.goto('/skills');
       const positions = () => rows.evaluateAll((nodes) => nodes.map((node) => node.scrollLeft));

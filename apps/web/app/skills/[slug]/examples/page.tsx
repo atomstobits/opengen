@@ -1,4 +1,4 @@
-import { publishedExamples } from '../../published-examples';
+import { publishedExamples, skillSnapshot } from '../../published-examples';
 import { notFound } from 'next/navigation';
 import { canonicalUrl, JsonLd, pageMetadata } from '../../../seo';
 import { SiteHeader, Footer, Icon } from '../../../ui';
@@ -6,6 +6,7 @@ import { SkillGallery } from '../../skill-rail';
 import { galleryPath, watchPath } from '../../example-paths';
 import g from '../../skill-rail.module.css';
 
+export const revalidate = 300;
 export function generateStaticParams() {
   return publishedExamples().length ? [{ slug: 'reverse-video' }] : [];
 }
@@ -19,7 +20,7 @@ export const metadata = pageMetadata({
 });
 export default async function ExamplesPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const examples = publishedExamples();
+  const examples = publishedExamples(slug, await skillSnapshot());
   if (slug !== 'reverse-video' || !examples.length) notFound();
   return (
     <>

@@ -1,3 +1,6 @@
+import { webEdition } from '@opengen/web-edition';
+import { markdownResponse } from './app/markdown-response';
+import { galleryPaths } from './app/skills/publication';
 import { playgroundDestination } from './app/playground/targets';
 import { NextResponse, type NextRequest } from 'next/server';
 import {
@@ -85,31 +88,6 @@ function disallowRobotsResponse(method: string): NextResponse {
     return new NextResponse(null, { status: 200, headers });
   }
   return new NextResponse(body, { status: 200, headers });
-}
-
-function markdownResponse(
-  body: string,
-  method: string,
-  status: number,
-  cacheControl: string,
-  options?: { canonicalPath?: string; noindex?: boolean },
-): NextResponse {
-  const headers = new Headers({
-    'Content-Type': 'text/markdown; charset=utf-8',
-    Vary: 'Accept',
-    'Cache-Control': cacheControl,
-  });
-  if (options?.canonicalPath) {
-    headers.set('Link', `<${canonicalUrl(options.canonicalPath)}>; rel="canonical"`);
-  }
-  if (options?.noindex) {
-    headers.set('X-Robots-Tag', 'noindex, follow');
-  }
-  if (method === 'HEAD') {
-    headers.set('Content-Length', String(new TextEncoder().encode(body).byteLength));
-    return new NextResponse(null, { status, headers });
-  }
-  return new NextResponse(body, { status, headers });
 }
 
 function respondFromMarkdownRoute(
@@ -221,6 +199,26 @@ export function proxy(request: NextRequest): NextResponse {
 
   const isFilteredModelsQuery =
     (pathname === '/models' || pathname === '/models/') && searchParams.size > 0;
+
+  if (webEdition.loadSkillExamples && galleryPaths.test(pathname)) {
+    if (wantsMarkdown || pathname.endsWith('.md')) {
+      const target = request.nextUrl.clone();
+      target.pathname = '/api/skill-markdown';
+      target.search = '';
+      target.searchParams.set('path', pathname);
+      return finalize(NextResponse.rewrite(target));
+    }
+    // Dynamic examples may have been published after this deployment.
+    const response = NextResponse.next();
+    appendVaryToken(response.headers, 'Accept');
+    response.headers.set(
+      'Link',
+      '<' +
+        canonicalUrl(pathname.replace(/\/$/, '') + '.md') +
+        '>; rel="alternate"; type="text/markdown"',
+    );
+    return finalize(response);
+  }
 
   const markdownMatch = resolveMarkdownRoute(pathname, searchParams);
 

@@ -1266,7 +1266,7 @@ export interface SitemapEntry {
  * only from its own content. Google ignores a sitemap's dates once it finds they are not accurate,
  * so a page without a date of its own is listed without one.
  */
-export function sitemapEntries(): SitemapEntry[] {
+export function sitemapEntries(snapshot?: readonly SkillShowcaseExample[]): SitemapEntry[] {
   const latestCatalogDate = latestIsoDate(modelSeries.map((series) => seriesReviewDate(series)));
   const curatedExamples = getCuratedExamplesSync();
   const latestExampleDate = latestIsoDate(
@@ -1276,7 +1276,7 @@ export function sitemapEntries(): SitemapEntry[] {
   const skillPages: SitemapEntry[] = [];
   const allSkillExampleDates: (string | undefined)[] = [];
   for (const slug of featureSkillSlugs) {
-    const skillExamples = publishedExamples(slug);
+    const skillExamples = publishedExamples(slug, snapshot);
     const dates = skillExamples.map((example) => normalizeIsoDateOnly(example.publishedAt));
     allSkillExampleDates.push(...dates);
     if (slug === 'reverse-video' && skillExamples.length) {

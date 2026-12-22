@@ -252,10 +252,23 @@ export function SeriesExamples({
       {open && (
         <ExampleDialog
           example={open}
+          step={
+            examples.length > 1
+              ? (d) => {
+                  const index = examples.findIndex((item) => item.id === open.id);
+                  setOpen(examples[(index + d + examples.length) % examples.length]);
+                }
+              : undefined
+          }
           autoPlay={open.kind === 'audio'}
           media={
             open.kind === 'video' ? (
-              <PlaygroundVideo src={open.src} poster={open.thumbnail} label={open.title} />
+              <PlaygroundVideo
+                key={open.id}
+                src={open.src}
+                poster={open.thumbnail}
+                label={open.title}
+              />
             ) : undefined
           }
           modelName={names.get(open.modelId) ?? open.modelId}

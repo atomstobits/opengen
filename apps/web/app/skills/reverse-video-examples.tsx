@@ -229,14 +229,14 @@ function ComparisonMasonryTile({
                 className={styles.hubUse}
                 href={composerPath(ex.id)}
                 tabIndex={isClone ? -1 : 0}
-                aria-label={'Remix ' + ex.title}
+                aria-label={'Use example · ' + ex.title}
                 onClick={(ev) => {
                   if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
                   ev.preventDefault();
                   onUseBrief(ex);
                 }}
               >
-                Remix <span aria-hidden="true">→</span>
+                Use <span aria-hidden="true">example →</span>
               </a>
             </>
           ) : (

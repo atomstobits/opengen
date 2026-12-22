@@ -211,6 +211,14 @@ export function PlaygroundExampleDialog({
       example={example}
       modelName={model.name}
       close={close}
+      step={
+        examples.length > 1 && examples.some((item) => item.id === example.id)
+          ? (d) => {
+              const i = examples.findIndex((item) => item.id === example.id);
+              preview(examples[(i + d + examples.length) % examples.length]!);
+            }
+          : undefined
+      }
       media={
         example.kind === 'video' ? (
           <PlaygroundVideo
