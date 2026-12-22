@@ -3,8 +3,9 @@ import { canonicalUrl, sitemapEntries } from './seo';
 
 export const dynamic = 'force-dynamic';
 
-export default function sitemap(): MetadataRoute.Sitemap {
-  return sitemapEntries().map(({ path, lastModified }) => ({
+import { skillSnapshot } from './skills/published-examples';
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  return sitemapEntries(await skillSnapshot()).map(({ path, lastModified }) => ({
     url: canonicalUrl(path),
     ...(lastModified ? { lastModified } : {}),
   }));

@@ -468,7 +468,7 @@ describe('/docs/llms.txt, /llms-full.txt, /llms.txt, and unified sitemap & SEO',
     }
     expect(docsLlmsText).not.toContain('/agents');
 
-    const fullLlms = llmsFullGet();
+    const fullLlms = await llmsFullGet();
     expect(fullLlms.status).toBe(200);
     expect(fullLlms.headers.get('content-type')).toBe('text/plain; charset=utf-8');
     expect(fullLlms.headers.get('cache-control')).toBe('public, max-age=300');
@@ -494,7 +494,7 @@ describe('/docs/llms.txt, /llms-full.txt, /llms.txt, and unified sitemap & SEO',
     expect(withoutSharedAgentEntry).not.toContain('https://opengen.dev/guides/image-to-video');
   });
 
-  it('builds a deduplicated unified sitemap with truthful lastModified dates and updated SEO JSON-LD', () => {
+  it('builds a deduplicated unified sitemap with truthful lastModified dates and updated SEO JSON-LD', async () => {
     const paths = sitemapPaths();
     expect(new Set(paths).size).toBe(paths.length);
     expect(paths).toEqual(
@@ -520,7 +520,7 @@ describe('/docs/llms.txt, /llms-full.txt, /llms.txt, and unified sitemap & SEO',
     expect(paths).not.toContain('/playground');
     expect(paths).not.toContain('/refunds');
 
-    const entries = sitemap();
+    const entries = await sitemap();
     expect(entries).toHaveLength(paths.length);
     const gptImage2Entry = entries.find((e) => e.url === 'https://opengen.dev/openai/gpt-image-2');
     expect(gptImage2Entry?.lastModified).toBe(seriesReviewDate(getSeries('openai/gpt-image-2')!));

@@ -6,7 +6,13 @@ import { usePreviewMotion, useVisible } from './comparison-preview';
 import { platform, modeLabel } from './example-paths';
 import g from './skill-rail.module.css';
 
-export function ExamplePlayer({ example: e }: { example: Example }) {
+export function ExamplePlayer({
+  example: e,
+  embedded = false,
+}: {
+  example: Example;
+  embedded?: boolean;
+}) {
   const frame = useRef<HTMLDivElement>(null);
   const visible = useVisible(frame);
   const { ready: loaded, autoplay } = usePreviewMotion();
@@ -14,6 +20,9 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
   const a = useRef<HTMLVideoElement>(null),
     b = useRef<HTMLVideoElement>(null);
   const pair = useRef<SyncedVideoPairController | null>(null);
+  const source = e.media.originalVideoUrl,
+    result = e.media.replicaVideoUrl;
+  const fallbackDuration = Math.max(e.source.durationSeconds, e.media.replicaDurationSeconds ?? 0);
   const [playing, setPlaying] = useState(false),
     [time, setTime] = useState(0);
   const [duration, setDuration] = useState(
@@ -25,7 +34,7 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
   useEffect(() => {
     const control = attachSyncedVideoPair(a.current!, b.current!, {
       waitForBothReady: true,
-      fallbackDuration: Math.max(e.source.durationSeconds, e.media.replicaDurationSeconds ?? 0),
+      fallbackDuration,
       onPlayingChange: setPlaying,
       onTimeChange: setTime,
       onDurationChange: setDuration,
@@ -43,13 +52,18 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
       control.dispose();
       document.removeEventListener('visibilitychange', pause);
     };
-  }, [e]);
+  }, [source, result, fallbackDuration]);
   useEffect(() => {
     if (!visible || !loaded || !autoplay) pair.current?.pause();
     else if (!manual.current) pair.current?.start();
-  }, [e, visible, loaded, autoplay]);
+  }, [source, result, fallbackDuration, visible, loaded, autoplay]);
   return (
-    <section aria-label="Video comparison" className={g.cinema}>
+    <section
+      aria-label="Video comparison"
+      data-embedded={embedded}
+      data-layout={e.source.aspectRatio}
+      className={g.cinema}
+    >
       <div ref={frame} className={g.frame} data-aspect={e.source.aspectRatio}>
         <figure>
           <video
@@ -80,6 +94,7 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
       </div>
       <div className={g.transport}>
         <button
+          type="button"
           disabled={!ready}
           onClick={() => {
             manual.current = true;
@@ -88,6 +103,18 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
           }}
         >
           {playing ? 'Pause both' : 'Play both'}
+        </button>
+        <button
+          type="button"
+          className={g.replay}
+          aria-label="Replay both videos"
+          disabled={!ready}
+          onClick={() => {
+            manual.current = true;
+            pair.current?.replay();
+          }}
+        >
+          ↻
         </button>
         <input
           type="range"
@@ -108,7 +135,7 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
         >
           <option value="mute">Muted</option>
           <option value="original">Original</option>
-          <option value="result">Result</option>
+          <option value="result">OpenGen</option>
         </select>
       </div>
       {error && <p role="status">{error}</p>}

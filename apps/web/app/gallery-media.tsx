@@ -12,7 +12,9 @@ import {
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import { ModelIcon } from './brand-icons';
 import type { GalleryExample } from './example-slug';
-import { CopyButton, Icon } from './ui';
+import { Icon } from './ui';
+import { ExampleViewer, ExampleText } from './example-viewer';
+import design from './example-viewer.module.css';
 import styles from './gallery-media.module.css';
 
 function Waveform({ peaks }: { peaks?: string }) {
@@ -156,6 +158,7 @@ export function ExampleDialog({
   modelName,
   children,
   close,
+  step,
   picker,
   media,
   autoPlay,
@@ -164,67 +167,38 @@ export function ExampleDialog({
   modelName: string;
   children: ReactNode;
   close: () => void;
+  step?: (direction: -1 | 1) => void;
   picker?: ReactNode;
   media?: ReactNode;
   autoPlay?: boolean;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
   const speech = example.kind === 'audio';
   return (
-    <dialog
-      ref={ref}
-      className={styles.dialog}
-      aria-label={example.title}
-      onClick={(event) => {
-        if (event.target === ref.current) close();
-      }}
-      onCancel={close}
-      onKeyDown={(event) => event.stopPropagation()}
+    <ExampleViewer
+      title={example.title}
+      close={close}
+      step={step}
+      identity={
+        <>
+          <ModelIcon modelId={example.modelId} size={16} />
+          {modelName} · {operationLabel(example.operation)}
+        </>
+      }
+      actions={children}
     >
-      <div>
-        <header>
-          <div>
-            <div className={styles.identity}>
-              <ModelIcon modelId={example.modelId} size={16} />
-              {modelName} · {operationLabel(example.operation)}
-            </div>
-            <h2>{example.title}</h2>
-          </div>
-          <button type="button" aria-label="Close example" onClick={close}>
-            <Icon name="close" />
-          </button>
-        </header>
-        <div className={styles.view}>
-          {media ?? <ExampleMedia example={example} autoPlay={autoPlay} />}
-        </div>
-        {picker}
-        <div className={styles.actions}>
-          <span>{example.settings}</span>
-          {example.prompt && (
-            <CopyButton
-              key={example.id}
-              text={example.prompt}
-              label={speech ? 'Copy script' : 'Copy prompt'}
-            />
-          )}
-          {children}
-        </div>
-        {example.prompt && (
-          <p key={example.id} className={styles.prompt} tabIndex={0}>
-            {example.prompt}
-          </p>
-        )}
+      <div className={styles.view}>
+        {media ?? <ExampleMedia example={example} autoPlay={autoPlay} />}
+      </div>
+      {picker}
+      <div className={design.details}>
+        <span>{example.settings}</span>
         {example.source && (
-          <a href={example.source.url} className={styles.credit} target="_blank" rel="noreferrer">
+          <a href={example.source.url} target="_blank" rel="noreferrer">
             Source · {example.source.label} <Icon name="external" size={13} />
           </a>
         )}
       </div>
-    </dialog>
+      {example.prompt && <ExampleText text={example.prompt} kind={speech ? 'script' : 'prompt'} />}
+    </ExampleViewer>
   );
 }

@@ -721,7 +721,9 @@ describe('Layer 2: /examples hub, /examples/[slug] detail pages, and discovery s
     expect(ossPaths).toContain('/examples');
     expect(ossPaths).toContain(`/examples/${firstOssSlug}`);
     expect(
-      sitemap().some((entry) => entry.url === `https://opengen.dev/examples/${firstOssSlug}`),
+      (await sitemap()).some(
+        (entry) => entry.url === `https://opengen.dev/examples/${firstOssSlug}`,
+      ),
     ).toBe(true);
 
     withEditionExamples(SYNTHETIC_CURATED_EXAMPLES, () => {

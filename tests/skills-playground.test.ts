@@ -322,7 +322,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(docsLlmsText).toContain('https://opengen.dev/skills.md');
     expect(docsLlmsText).toContain('https://opengen.dev/skills/reverse-video.md');
 
-    const llmsFullText = await llmsFullGet().text();
+    const llmsFullText = await (await llmsFullGet()).text();
     expect(llmsFullText).toContain('# OpenGen MCP Skills Playground');
     expect(llmsFullText).toContain('# Reverse Video — OpenGen MCP Skill');
     expect(llmsFullText).toContain('## 6-Step MCP Execution Pipeline');
@@ -543,6 +543,24 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
       );
 
       const watch = watchPath(sample.id);
+      // A database snapshot, including an empty one, supersedes build-time entries.
+      expect(sitemapEntries([]).some((entry) => entry.path === watch)).toBe(false);
+      expect(resolveMarkdownRoute(watch + '.md', undefined, [])).toBeNull();
+      const created = { ...sample, id: 'published-after-deploy', title: 'New gallery title' };
+      expect(
+        resolveMarkdownRoute(watchPath(created.id) + '.md', undefined, [created])?.render?.(),
+      ).toContain(created.title);
+      expect(resolveMarkdownRoute('/skills.md', undefined, [created])?.render?.()).toContain(
+        created.title,
+      );
+      expect(
+        resolveMarkdownRoute('/skills/reverse-video.md', undefined, [created])?.render?.(),
+      ).not.toContain(sample.title);
+      expect(sitemapEntries([created])).toContainEqual({
+        path: watchPath(created.id),
+        lastModified: '2026-12-28',
+      });
+
       for (const page of [galleryPath, watch]) {
         expect(entries).toContainEqual({ path: page, lastModified: '2026-12-28' });
         const md = proxy(makeRequest(page + '.md', 'text/html'));

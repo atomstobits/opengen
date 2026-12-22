@@ -4,6 +4,8 @@ import { canonicalUrl, pageMetadata } from '../../seo';
 import { findPublishedMcpSkill } from '../skill-catalog-ui';
 import { SkillsLanding } from '../skills-landing';
 
+export const revalidate = 300;
+
 export function generateStaticParams() {
   return featureSkillSlugs.map((slug) => ({ slug }));
 }

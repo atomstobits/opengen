@@ -119,7 +119,7 @@ export function SkillGallery({ examples }: { examples: readonly Example[] }) {
                     fetchPriority={i === 0 ? 'high' : 'low'}
                     decoding="async"
                   />
-                  <b>OpenGen {modeLabel(ex).toLowerCase()}</b>
+                  <b>OpenGen · {modeLabel(ex)}</b>
                 </span>
                 {loaded && autoplay && !active && <ComparisonPreview example={ex} />}
                 <i>

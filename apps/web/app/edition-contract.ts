@@ -241,6 +241,7 @@ export interface WebEditionLlmsSection {
 }
 
 export interface WebEditionClient {
+  readonly SkillPublisher?: ComponentType;
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
   readonly extraFooterLinks?: readonly WebEditionFooterLink[];
@@ -353,6 +354,7 @@ export interface WebEdition {
    * Synchronous curated side-by-side showcase examples for an MCP skill slug (e.g. `'reverse-video'`).
    * Rendered above the brief composer and emitted into JSON-LD, Markdown twins, and sitemap freshness.
    */
+  readonly loadSkillExamples?: () => Promise<readonly SkillShowcaseExample[]>;
   readonly getSkillExamplesSync?: (skillSlug: string) => readonly SkillShowcaseExample[];
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;

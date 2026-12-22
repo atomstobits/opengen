@@ -777,7 +777,7 @@ describe('truthful server-rendered evidence', () => {
 });
 
 describe('crawler discovery', () => {
-  it('lists canonical public paths once and excludes operational URLs', () => {
+  it('lists canonical public paths once and excludes operational URLs', async () => {
     const paths = sitemapPaths();
     expect(new Set(paths).size).toBe(paths.length);
     expect(paths.length).toBeGreaterThanOrEqual(80);
@@ -812,7 +812,9 @@ describe('crawler discovery', () => {
       paths.every((path) => !path.includes('?') && !path.includes('#') && !path.startsWith('/api')),
     ).toBe(true);
     expect(sitemapDynamic).toBe('force-dynamic');
-    expect(sitemap().every((item) => item.url.startsWith('https://opengen.dev/'))).toBe(true);
+    expect((await sitemap()).every((item) => item.url.startsWith('https://opengen.dev/'))).toBe(
+      true,
+    );
     expect(paths).not.toContain('/playground');
   });
 
