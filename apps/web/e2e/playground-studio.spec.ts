@@ -388,6 +388,21 @@ test('configured URLs keep recording permissions, validate pins and only deliver
   }
 });
 
+test('links to a chosen model are rendered without the web server calling itself', async ({
+  request,
+}) => {
+  for (const link of [
+    '/playground?model=minimax%2Fh3-max',
+    '/playground?model=minimax%2Fh3-max&route=fal-undisclosed%2Fminimax-h3-max',
+  ]) {
+    const response = await request.get(link);
+    expect(response.status()).toBe(200);
+    // A full address here means Next fetched the page from itself over HTTP. That extra request
+    // fails with a 500 whenever its kept-open connection is closing.
+    expect(response.headers()['x-middleware-rewrite']).toMatch(/^\/playground\/selection/);
+  }
+});
+
 test('changing routes clears a hidden watermark only on incompatible pins', async ({ page }) => {
   await page.goto('/playground?model=bytedance%2Fseedance-2.6&operation=text-to-video');
   await page.locator('textarea[name="prompt"]').fill('A blue kite');
