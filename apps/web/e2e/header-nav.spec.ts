@@ -628,15 +628,23 @@ test('refreshes remaining credit via bounded visible-page polling without sessio
   await page.clock.runFor(15_500);
   await expect(balancePill).toContainText('$8.40');
 
-  // Polling stops after the bounded idle cap (20 unchanged ticks) instead of running forever.
-  for (let i = 0; i < 20; i++) {
-    const expected = balanceCalls + 1;
+  // Polling stops after the bounded idle cap (20 unchanged polls) instead of running forever.
+  // A tick is skipped while the previous reply is still being handled, so count polls, not ticks.
+  const callsBeforeIdle = balanceCalls;
+  await expect
+    .poll(
+      async () => {
+        await page.clock.runFor(15_000);
+        return balanceCalls - callsBeforeIdle;
+      },
+      { intervals: [50], timeout: 20_000 },
+    )
+    .toBeGreaterThanOrEqual(20);
+  for (let i = 0; i < 4; i++) {
     await page.clock.runFor(15_000);
-    await expect.poll(() => balanceCalls).toBe(expected);
+    await page.waitForTimeout(50);
   }
-  const callsAtCap = balanceCalls;
-  await page.clock.runFor(60_000);
-  expect(balanceCalls).toBe(callsAtCap);
+  expect(balanceCalls - callsBeforeIdle).toBe(20);
 });
 
 test('supports keyboard navigation and focus restoration for the account menu', async ({
