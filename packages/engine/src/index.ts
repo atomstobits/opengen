@@ -583,6 +583,7 @@ export interface EngineOptions {
     input: GenerateInput,
     options: {
       executableRouteIds: string[];
+      refusalReasons?: ReadonlyMap<string, string>;
       deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
       metrics?: RouteMetrics[];
       inputMedia?: InputMediaHints;
@@ -2658,16 +2659,26 @@ export class Engine {
     input?: GenerateInput,
     adapters = this.adapters,
     previousUpstreamId?: string,
+    refusalReasons?: Map<string, string>,
   ): string[] {
-    return this.configuredRouteIds(input, adapters, previousUpstreamId);
+    return this.configuredRouteIds(
+      input,
+      adapters,
+      previousUpstreamId,
+      input,
+      false,
+      refusalReasons,
+    );
   }
 
+  /** Collects into `refusalReasons` why a configured adapter turned the request down. */
   private configuredRouteIds(
     input?: GenerateInput,
     adapters = this.adapters,
     previousUpstreamId?: string,
     scopeInput = input,
     firstFrameVerified = false,
+    refusalReasons?: Map<string, string>,
   ): string[] {
     if (!this.providerExecutionEnabled) return [];
     if (!this.injectedAdapters && !/^[a-f0-9]{64}$/i.test(this.vaultKey ?? '')) return [];
@@ -2692,21 +2703,14 @@ export class Engine {
           (value) => value.id === route.deploymentId,
         );
         const adapter = adapters.find((value) => value.id === route.adapter);
-        return (
-          deployment &&
-          adapter &&
-          adapter.isConfigured(route, deployment) &&
-          (!input ||
-            ((!adapter.supportedOperations ||
-              adapter.supportedOperations.includes(input.operation)) &&
-              (!adapter.preflight ||
-                adapter.preflight({
-                  input,
-                  route,
-                  deployment,
-                  previousUpstreamId,
-                }) === null)))
-        );
+        if (!deployment || !adapter?.isConfigured(route, deployment)) return false;
+        if (!input) return true;
+        if (adapter.supportedOperations && !adapter.supportedOperations.includes(input.operation))
+          return false;
+        const refusal =
+          adapter.preflight?.({ input, route, deployment, previousUpstreamId }) ?? null;
+        if (refusal !== null) refusalReasons?.set(route.id, refusal);
+        return refusal === null;
       })
       .map((route) => route.id);
   }
@@ -2733,6 +2737,7 @@ export class Engine {
     workspaceId: string,
     input: GenerateInput,
     scopeInput = input,
+    refusalReasons?: Map<string, string>,
   ): Promise<string[]> {
     if (!this.providerExecutionEnabled) return [];
     if (
@@ -2822,6 +2827,7 @@ export class Engine {
             previousUpstreamId,
             scopeInput,
             firstFrameVerified,
+            refusalReasons,
           ),
     );
     if (input.billing !== 'byok') {
@@ -2834,20 +2840,22 @@ export class Engine {
     );
     for (const deployment of deployments) {
       const adapters = await this.deploymentAdapters(workspaceId, deployment, input.billing);
+      // One provider key can fit several deployments; only the connected one counts.
+      const onDeployment = (id: string) =>
+        this.catalog.routes.some(
+          (route) => route.id === id && route.deploymentId === deployment.id,
+        );
+      const refusals = new Map<string, string>();
       for (const id of this.configuredRouteIds(
         input,
         adapters,
         previousUpstreamId,
         scopeInput,
         firstFrameVerified,
-      )) {
-        if (
-          this.catalog.routes.some(
-            (route) => route.id === id && route.deploymentId === deployment.id,
-          )
-        )
-          ids.add(id);
-      }
+        refusals,
+      ))
+        if (onDeployment(id)) ids.add(id);
+      for (const [id, reason] of refusals) if (onDeployment(id)) refusalReasons?.set(id, reason);
     }
     return draftPinnedRouteId ? [...ids].filter((id) => id === draftPinnedRouteId) : [...ids];
   }
@@ -3418,6 +3426,7 @@ export class Engine {
     input: GenerateInput,
     options: {
       executableRouteIds: string[];
+      refusalReasons?: ReadonlyMap<string, string>;
       deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
       metrics?: RouteMetrics[];
       scopeInput?: GenerateInput;
@@ -3450,6 +3459,7 @@ export class Engine {
       return this.planRequest(request, {
         ...planOptions,
         executableRouteIds: planOptions?.executableRouteIds ?? [],
+        ...(options.refusalReasons ? { refusalReasons: options.refusalReasons } : {}),
         ...(deprioritizedRouteIds ? { deprioritizedRouteIds } : {}),
         ...(inputMedia ? { inputMedia } : {}),
       });
@@ -3489,6 +3499,7 @@ export class Engine {
     input: GenerateInput,
     options: {
       executableRouteIds?: string[];
+      refusalReasons?: ReadonlyMap<string, string>;
       deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
       metrics?: RouteMetrics[];
       scopeInput?: GenerateInput;
@@ -3520,11 +3531,14 @@ export class Engine {
     });
 
     const billingMode: 'managed' | 'byok' = parsed.billing === 'byok' ? 'byok' : 'managed';
+    const refusalReasons = new Map<string, string>();
 
     if (!principal) {
       const preflightInput = await placeholderForPreflight(parsed);
       const executableRouteIds =
-        billingMode === 'byok' ? [] : this.getExecutableRouteIds(preflightInput);
+        billingMode === 'byok'
+          ? []
+          : this.getExecutableRouteIds(preflightInput, this.adapters, undefined, refusalReasons);
       const deprioritizedRouteIds =
         billingMode === 'byok'
           ? new Set<string>()
@@ -3535,6 +3549,7 @@ export class Engine {
           : undefined;
       let plan = this.planGeneration(parsed, {
         executableRouteIds,
+        refusalReasons,
         ...(deprioritizedRouteIds.size ? { deprioritizedRouteIds } : {}),
         ...(metrics ? { metrics } : {}),
         scopeInput: parsed,
@@ -3605,7 +3620,12 @@ export class Engine {
 
     const preflightInput = await placeholderForPreflight(effectiveInput);
     const executableRouteIds = policyAllowed
-      ? await this.executableForWorkspace(principal.workspaceId, preflightInput, effectiveInput)
+      ? await this.executableForWorkspace(
+          principal.workspaceId,
+          preflightInput,
+          effectiveInput,
+          refusalReasons,
+        )
       : [];
     const metrics =
       effectiveInput.routing?.preference && effectiveInput.routing.preference !== 'cost'
@@ -3649,6 +3669,7 @@ export class Engine {
         : await this.activeDeprioritizedManagedRouteIds(this.pool, principal.workspaceId);
     let plan = this.planGeneration(effectiveInput, {
       executableRouteIds: estimateExecutableRouteIds,
+      refusalReasons,
       ...(deprioritizedRouteIds.size ? { deprioritizedRouteIds } : {}),
       ...(metrics ? { metrics } : {}),
       scopeInput: effectiveInput,
@@ -4682,12 +4703,22 @@ export class Engine {
       const constrained = constrainGovernedInput(this.catalog, principal.policy, input);
       if (principal.maxCostMicros !== undefined)
         constrained.maxCostMicros = principal.maxCostMicros;
-      const executableRouteIds = await this.executableForWorkspace(workspaceId, constrained);
+      const refusalReasons = new Map<string, string>();
+      const executableRouteIds = await this.executableForWorkspace(
+        workspaceId,
+        constrained,
+        constrained,
+        refusalReasons,
+      );
       const metrics =
         constrained.routing?.preference && constrained.routing.preference !== 'cost'
           ? await this.routeMetrics(constrained)
           : undefined;
-      const routePlan = this.planRequest(constrained, { executableRouteIds, metrics });
+      const routePlan = this.planRequest(constrained, {
+        executableRouteIds,
+        refusalReasons,
+        metrics,
+      });
       const candidate = routePlan.candidates.find((entry) => entry.routeId === route.id);
       if (
         routePlan.selectedRouteId !== route.id ||
