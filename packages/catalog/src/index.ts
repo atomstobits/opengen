@@ -1040,6 +1040,8 @@ export function planGeneration(
   input: GenerateInput,
   options: {
     executableRouteIds?: string[];
+    /** Why a configured adapter cannot run this exact request, by canonical route ID. */
+    refusalReasons?: ReadonlyMap<string, string>;
     deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
     metrics?: RouteMetrics[];
     inputMedia?: InputMediaHints;
@@ -1256,6 +1258,7 @@ export function planGeneration(
       const estimateExceedsBudget =
         estimate !== null && input.maxCostMicros !== undefined && estimate > input.maxCostMicros;
       const configured = executableIds.has(route.id) && route.adapter !== null;
+      const refusal = configured ? undefined : options.refusalReasons?.get(route.id);
       const directBilling = input.billing === 'byok';
       const unboundedDirectBilling = directBilling && input.maxCostMicros === undefined;
       const executable =
@@ -1265,15 +1268,17 @@ export function planGeneration(
         withinBudget;
       const reason = inputIssues.length
         ? inputIssues[0]!.message
-        : estimate === null && !unboundedDirectBilling
-          ? 'Request price is not qualified; comparison only.'
-          : !withinBudget
-            ? estimateExceedsBudget
-              ? estimateOverBudget
-              : holdOverBudget
-            : !configured
-              ? 'No qualified adapter and regional credentials are configured.'
-              : null;
+        : refusal !== undefined
+          ? refusal
+          : estimate === null && !unboundedDirectBilling
+            ? 'Request price is not qualified; comparison only.'
+            : !withinBudget
+              ? estimateExceedsBudget
+                ? estimateOverBudget
+                : holdOverBudget
+              : !configured
+                ? 'No qualified adapter and regional credentials are configured.'
+                : null;
       return {
         routeId: route.id,
         deploymentId: deployment.id,
