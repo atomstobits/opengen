@@ -73,6 +73,8 @@ export interface HomeRate {
   official: boolean;
   list: number | null;
   approximate: boolean;
+  /** Show this price, but leave it out of savings. */
+  unconfirmed?: true;
   source: string;
   checked: string;
 }
@@ -336,6 +338,7 @@ function buildSampleModels(
               ? display.rate.usdMicros
               : null,
           approximate: display?.approximate ?? false,
+          ...(route.unconfirmed ? { unconfirmed: true } : {}),
           source: source.url,
           checked: source.checkedAt,
         });

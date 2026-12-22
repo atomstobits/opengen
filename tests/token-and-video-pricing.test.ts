@@ -833,43 +833,36 @@ describe('Normal-case estimates vs internal conservative reservations', () => {
     expect(gpt26Medium.candidates[0]!.estimatedCostMicros).toBeLessThan(50_000);
   });
 
-  // Atlas Cloud's own "pre-run reservation ceilings" for one 1024x1024 image, from the price rows on
-  // https://www.atlascloud.ai/pricing/models (2026-12-22): 8,000 text-output tokens at $6.50/1M plus
-  // the image tokens. The bill then settles down to the tokens the model reports, and OpenAI bills
-  // no text output for these models, so the ceiling belongs in the hold and not in the estimate.
+  // Atlas Cloud says it reserves 8,000 text-output tokens at $6.50/1M per image and settles to the
+  // tokens used (https://www.atlascloud.ai/pricing/models, 2026-12-22). Nobody has seen such a bill,
+  // so the estimate counts them until one shows they are not charged.
   it.each([
-    ['openai/gpt-image-2.5-flare', 'low', 196, 55_822],
-    ['openai/gpt-image-2.5-flare', 'medium', 439, 86_242],
-    ['openai/gpt-image-2.5-sunburst', 'medium', 439, 86_242],
-    ['openai/gpt-image-2.6-flare', 'low', 823, 55_822],
-    ['openai/gpt-image-2.6-flare', 'medium', 1_449, 86_242],
-    ['openai/gpt-image-2.6-sunburst', 'medium', 1_449, 86_242],
+    ['openai/gpt-image-2.5-flare', 'low', 196],
+    ['openai/gpt-image-2.5-flare', 'medium', 439],
+    ['openai/gpt-image-2.5-sunburst', 'medium', 439],
+    ['openai/gpt-image-2.6-flare', 'low', 823],
+    ['openai/gpt-image-2.6-flare', 'medium', 1_449],
+    ['openai/gpt-image-2.6-sunburst', 'medium', 1_449],
   ] as const)(
-    'estimates Atlas Cloud %s at %s quality from image tokens and holds its published ceiling',
-    (modelId, quality, imageTokens, atlasCeilingMicros) => {
+    'counts text output in the Atlas Cloud estimate for %s at %s quality',
+    (modelId, quality, imageTokens) => {
       const routeId = `atlascloud-undisclosed/${modelId.replace('/', '-')}`;
-      const quoteFor = (count: number) =>
-        quote(
-          {
-            modelId,
-            operation: 'text-to-image',
-            routeId,
-            input: { prompt: 'Ceramic mug.', resolution: '1K', quality, count },
-          },
-          { executableRouteIds: [routeId] },
-        );
-      const one = quoteFor(1);
-      const imageMicros = imageTokens * 19.5;
-      const estimate = one.candidates[0]!.estimatedCostMicros!;
-      expect(estimate).toBeGreaterThanOrEqual(imageMicros);
-      // Only the short prompt is added to the image tokens.
-      expect(estimate - imageMicros).toBeLessThan(100);
-      expect(one.reservationMicros!).toBeGreaterThanOrEqual(atlasCeilingMicros);
-      // Atlas Cloud reserves the text-output ceiling once per image.
-      const two = quoteFor(2);
-      expect(two.reservationMicros! - one.reservationMicros!).toBeGreaterThanOrEqual(
-        atlasCeilingMicros,
+      const plan = quote(
+        {
+          modelId,
+          operation: 'text-to-image',
+          routeId,
+          input: { prompt: 'Ceramic mug.', resolution: '1K', quality },
+        },
+        { executableRouteIds: [routeId] },
       );
+      const tokenMicros = imageTokens * 19.5 + 8_192 * 6.5;
+      const estimate = plan.candidates[0]!.estimatedCostMicros!;
+      expect(estimate).toBeGreaterThanOrEqual(tokenMicros);
+      // Only the short prompt is added.
+      expect(estimate - tokenMicros).toBeLessThan(100);
+      expect(plan.reservationMicros!).toBeGreaterThanOrEqual(estimate);
+      expect(plan.candidates[0]!.notices.join(' ')).toContain('may be lower');
     },
   );
 

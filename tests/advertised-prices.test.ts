@@ -1,6 +1,12 @@
+import { build } from 'esbuild';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   catalog,
+  estimateAwaitsFirstBill,
   estimateGenerationPricing,
   getSeriesDetail,
   modelSeries,
@@ -11,7 +17,11 @@ import {
   sliceCatalogForModels,
 } from '../apps/web/app/catalog-slice';
 import { standardRequest } from '../apps/web/app/expected-costs';
-import { seriesPriceModels } from '../apps/web/app/home-price-data';
+import {
+  comparisonDirectory,
+  docsPriceModels,
+  seriesPriceModels,
+} from '../apps/web/app/home-price-data';
 import { percentOff } from '../apps/web/app/price-discount';
 import {
   computeRoutePriceComparisons,
@@ -233,5 +243,136 @@ describe('advertised prices agree with the live estimate', () => {
       }
     }
     expect(wrong).toEqual([]);
+  });
+});
+
+// Nobody has seen Atlas Cloud's bill for these models, and it may be lower than the estimate. So
+// pages show the estimate, but never call it the cheapest or measure a saving against it.
+describe('an estimate that no bill has confirmed', () => {
+  const atlas = catalog.routes.filter(estimateAwaitsFirstBill);
+  const models = priced.filter(({ id }) => atlas.some((route) => route.modelId === id));
+
+  it('covers the routes whose own note says the bill may be lower', () => {
+    expect(models.map(({ id }) => id).sort()).toEqual([
+      'openai/gpt-image-2.5-flare',
+      'openai/gpt-image-2.5-sunburst',
+      'openai/gpt-image-2.6-flare',
+      'openai/gpt-image-2.6-sunburst',
+    ]);
+    for (const { id, publishedPricing } of atlas) {
+      expect(publishedPricing?.conditions.join(' '), id).toContain('may be lower');
+      // Atlas Cloud's "-35%" is on its holds, not on a bill.
+      expect(JSON.stringify(publishedPricing), id).not.toContain('% off');
+    }
+  });
+
+  it('is shown at the estimate, and left out of every comparison on the model pages', () => {
+    for (const model of models) {
+      const { id } = atlas.find((route) => route.modelId === model.id)!;
+      const slice = sliceCatalogForModels(catalog, [model], routesOf(model));
+      for (const operation of ['text-to-image', 'image-edit'] as const) {
+        const shown = resolveDisplayedRouteRate(
+          slice.routes.find((route) => route.id === id)!,
+          '1K',
+          'image',
+          operation,
+        );
+        expect(shown?.rate.usdMicros).toBe(
+          estimate(
+            atlas.find((route) => route.id === id)!,
+            operation,
+            '1K',
+            'medium',
+          ),
+        );
+      }
+      const { highlights, discounts } = computeRoutePriceComparisons(slice.routes, model, slice);
+      expect(highlights.has(id)).toBe(false);
+      expect(discounts.has(id)).toBe(false);
+      const compared = [...highlights.values()].flatMap(({ comparisons }) => comparisons);
+      expect(compared.length).toBeGreaterThan(0);
+      expect(compared.flatMap((entry) => entry.mostExpensiveRouteIds)).not.toContain(id);
+      for (const { low, high } of seriesEstimates(seriesPriceModels([model.id])).discounts.values())
+        expect([low.id, high.id]).not.toContain(id);
+    }
+    const [flare25, flare26] = ['openai/gpt-image-2.5', 'openai/gpt-image-2.6'].map((id) =>
+      buildSeriesPricingSummary(modelSeries.find((series) => series.id === id)!),
+    );
+    expect(flare25!.lowest?.providerNames).toEqual(['Pika']);
+    expect(flare26!.lowest?.providerNames).toEqual(['OpenAI']);
+    // Pika against Replicate. OpenAI and fal charge the same for 2.6, so there is no saving to name.
+    expect(flare25!.multiProviderSavings?.maxPercentOff).toBe(73);
+    expect(flare26!.multiProviderSavings).toBeNull();
+    // A difference under 1% is not worth a sentence, least of all with 16 decimals.
+    expect(flare26!.proseSentences.join(' ')).not.toMatch(/vary by|\d%/);
+  });
+
+  it('is not the "highest" price on the home page, in the docs or in the Playground', async () => {
+    // Next keeps JSX, so compile the three components in memory.
+    const { outputFiles } = await build({
+      stdin: {
+        contents: `
+          export { HomePriceComparison } from './apps/web/app/home-price-comparison';
+          export { PriceLab } from './apps/web/app/docs/price-lab';
+          export { PlaygroundPricing } from './apps/web/app/playground-pricing';
+        `,
+        resolveDir: resolve(import.meta.dirname, '..'),
+        loader: 'tsx',
+      },
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      write: false,
+      jsx: 'automatic',
+      external: ['react', 'react-dom', 'react/jsx-runtime', 'next/*'],
+      loader: { '.css': 'empty', '.module.css': 'empty' },
+      alias: {
+        '@opengen/web-edition/client': resolve(
+          import.meta.dirname,
+          '../apps/web/app/edition-client-oss.ts',
+        ),
+      },
+    });
+    const compiled = { exports: {} };
+    new Function('require', 'module', 'exports', outputFiles[0]!.text)(
+      createRequire(import.meta.url),
+      compiled,
+      compiled.exports,
+    );
+    const { HomePriceComparison, PriceLab, PlaygroundPricing } =
+      compiled.exports as typeof import('../apps/web/app/home-price-comparison') &
+        typeof import('../apps/web/app/docs/price-lab') &
+        typeof import('../apps/web/app/playground-pricing');
+    const id = 'openai/gpt-image-2.6-flare';
+    const model = catalog.models.find((entry) => entry.id === id)!;
+    const pages = {
+      home: createElement(HomePriceComparison, {
+        directory: comparisonDirectory().filter((entry) => entry.id === id),
+      }),
+      docs: createElement(PriceLab, { models: docsPriceModels([id]) }),
+      playground: createElement(PlaygroundPricing, {
+        catalog,
+        model,
+        routes: routesOf(model),
+        draft: {
+          modelId: id,
+          operation: 'text-to-image',
+          input: { prompt: 'Ceramic mug.', resolution: '1K', quality: 'medium' },
+        },
+        job: null,
+        readiness: 'Ready',
+        mobileStatus: 'Ready',
+        busy: false,
+        canGenerate: true,
+        onGenerate: () => {},
+        error: '',
+      }),
+    };
+    for (const [name, page] of Object.entries(pages)) {
+      const html = renderToStaticMarkup(page);
+      expect(html, name).toContain('Atlas Cloud');
+      // OpenAI and fal differ by less than 1%.
+      expect(html.match(/(?<!&lt;)\b\d+% off/g), name).toBeNull();
+    }
   });
 });

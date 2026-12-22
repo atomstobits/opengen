@@ -128,10 +128,18 @@ const OPENAI_IMAGE_INPUT_TOKEN_CEILING = 4_096;
 const OPENAI_IMAGE_INPUT_TOKEN_TYPICAL = 512;
 // fal GPT Image endpoints document $10/1M text output tokens in addition to image output tokens.
 const FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING = 1_024;
-// Atlas Cloud reserves up to 8,000 text-output tokens per GPT Image 2.5/2.6 image before a run, then
-// charges the tokens the model reports (https://www.atlascloud.ai/pricing/models, 2026-12-22). OpenAI
-// bills no text output for these models, so this belongs in the hold and never in the estimate.
-const ATLAS_GPT_TEXT_OUTPUT_TOKEN_CEILING = 8_192;
+
+/**
+ * True for Atlas Cloud's GPT Image 2.5 and 2.6. Our estimate counts text output there that the
+ * final bill may leave out, and nobody has seen such a bill. Until then, show the estimate but
+ * claim no saving with it.
+ */
+export function estimateAwaitsFirstBill({
+  deploymentId,
+  modelId,
+}: Pick<Route, 'deploymentId' | 'modelId'>): boolean {
+  return deploymentId === 'atlascloud-undisclosed' && /^openai\/gpt-image-2\.[56]-/.test(modelId);
+}
 
 const googleImageRatios = new Set([
   '1:1',
@@ -994,15 +1002,12 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const inputImageTokens = imageInputs * OPENAI_IMAGE_INPUT_TOKEN_CEILING;
   const outputTokens = count * perImageOutputTokens;
   const falTextOutNano = isFal ? BigInt(FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING) * 10_000n : 0n;
-  const atlasTextOutNano =
-    isAtlasCloud && route.modelId !== 'openai/gpt-image-2'
-      ? BigInt(count * ATLAS_GPT_TEXT_OUTPUT_TOKEN_CEILING) * 6_500n
-      : 0n;
+  const atlasReasoningNano = estimateAwaitsFirstBill(route) ? BigInt(count) * 8_192n * 6_500n : 0n;
   // Standard rates per 1M tokens:
   // Direct/fal: $5 text input, $8 image input, $30 image output (+ $10 text out on fal).
   // Pika 2.5: $4.75 text input, $7.60 image input, $28.50 image output.
   // Pika GPT Image 2: $3.75 text / $22.50 out on t2i; $5.00 text / $8.00 image / $30.00 out on edit.
-  // Atlas Cloud: GPT Image 2 ($5/$8/$30 std, $2.50/$4/$15 dev); GPT Image 2.5/2.6 ($3.25/$5.20/$19.50 + $6.50 text out, hold only).
+  // Atlas Cloud: GPT Image 2 ($5/$8/$30 std, $2.50/$4/$15 dev); GPT Image 2.5/2.6 ($3.25/$5.20/$19.50 + $6.50 reasoning).
   const textInNano = isAtlasCloud
     ? route.modelId === 'openai/gpt-image-2'
       ? route.deploymentId === 'atlascloud-developer-undisclosed'
@@ -1045,7 +1050,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
     BigInt(inputImageTokens) * imageInNano +
     BigInt(outputTokens) * imageOutNano +
     falTextOutNano +
-    atlasTextOutNano;
+    atlasReasoningNano;
   let reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
   if (reservationMicros === null) return null;
   if (isFal) {
@@ -1059,7 +1064,8 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const normalNanoUsd =
     BigInt(normalPromptTokens) * textInNano +
     BigInt(normalInputImageTokens) * imageInNano +
-    BigInt(normalOutputTokens) * imageOutNano;
+    BigInt(normalOutputTokens) * imageOutNano +
+    atlasReasoningNano;
   let normalMicros = nanoToMicrosCeil(normalNanoUsd);
   if (normalMicros === null) return null;
   if (isFal) {
@@ -1091,7 +1097,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
           : `Token-billed ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
     },
     notices: [
-      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output tokens at standard ${isAtlasCloud ? 'Atlas Cloud GPT Image' : isPika ? 'Pika GPT Image' : isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against ${isAtlasCloud ? 'agreed published/bounded tariff' : isPika ? 'authoritative Pika billing.charge_micro_usd' : 'exact reported usage'} on completion.${atlasTextOutNano > 0n ? ` The hold also covers up to ${count * ATLAS_GPT_TEXT_OUTPUT_TOKEN_CEILING} text-output tokens at $6.50/1M.` : ''}`,
+      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output${atlasReasoningNano > 0n ? ` + ${count * 8_192} reasoning/text-output ($6.50/1M)` : ''} tokens at standard ${isAtlasCloud ? 'Atlas Cloud GPT Image' : isPika ? 'Pika GPT Image' : isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against ${isAtlasCloud ? 'agreed published/bounded tariff' : isPika ? 'authoritative Pika billing.charge_micro_usd' : 'exact reported usage'} on completion.${atlasReasoningNano > 0n ? ' No final Atlas Cloud bill for this model has been seen yet; it may be lower.' : ''}`,
     ],
   };
 }

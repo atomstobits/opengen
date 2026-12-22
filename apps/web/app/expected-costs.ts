@@ -1,4 +1,4 @@
-import { catalog, planGeneration } from '@media-router/catalog';
+import { catalog, estimateAwaitsFirstBill, planGeneration } from '@media-router/catalog';
 import {
   generationRequestDefaults,
   getGenerationDefinition,
@@ -111,7 +111,11 @@ export function withExpectedCosts(routes: readonly Route[]): PricedRoute[] {
         if (cost) expectedCosts[expectedCostKey(operation, resolution, shown.quality)] = cost;
       }
     }
-    const priced = { ...route, expectedCosts };
+    const priced: PricedRoute = {
+      ...route,
+      expectedCosts,
+      ...(estimateAwaitsFirstBill(route) ? { unconfirmed: true } : {}),
+    };
     cache.set(route, priced);
     return priced;
   });

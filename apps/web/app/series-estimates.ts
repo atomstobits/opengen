@@ -124,6 +124,7 @@ export function savings(
       if (!low.list || low.list <= 0 || (routeId && low.id !== routeId)) continue;
       for (const [j] of preset.quotes) {
         const high = model.rates[j]!;
+        if (low.unconfirmed || high.unconfirmed) continue;
         if (low.provider === high.provider || !high.list || high.list <= low.list) continue;
         const percent = percentOff(low.list, high.list);
         const listOnly = cost === null;

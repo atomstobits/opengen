@@ -59,10 +59,12 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
   const rate = rates.find((r) => r.id === pin) ?? cheapest;
   const listOnly = rate.estimate === null;
   // Compare like-for-like totals for this preset, never a hold against a unit rate.
-  const estimates = rates.flatMap((r) => (r.estimate === null ? [] : [r.estimate]));
+  const estimates = rates.flatMap((r) =>
+    r.estimate === null || r.unconfirmed ? [] : [r.estimate],
+  );
   const highest = estimates.at(-1);
   const difference = highest != null && rate.estimate !== null ? highest - rate.estimate : 0;
-  const savings = percentOff(rate.estimate, highest);
+  const savings = rate.unconfirmed ? 0 : percentOff(rate.estimate, highest);
   const request = JSON.stringify(
     { modelId, operation, routeId: rate.id, billing: 'managed', input },
     null,
@@ -232,7 +234,7 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
               </button>
             </div>
             {rates.map((r) => {
-              const off = percentOff(r.estimate, highest);
+              const off = r.unconfirmed ? 0 : percentOff(r.estimate, highest);
               const amount =
                 r.estimate === null
                   ? 'List only'
@@ -327,6 +329,7 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
             highest != null &&
             highest > cheapest.estimate &&
             rate.estimate !== null &&
+            !rate.unconfirmed &&
             !perSecond && (
               <div className={styles.delta}>
                 {rate.estimate === cheapest.estimate ? (

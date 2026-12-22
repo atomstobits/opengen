@@ -20,6 +20,7 @@ import {
   summarizeSeriesCardPricing,
   type CardPricingSummary,
   type DisplayedRouteRate,
+  type PricedRoute,
   type PublishedQuality,
 } from './route-pricing-comparison';
 import { withExpectedCosts } from './expected-costs';
@@ -310,7 +311,7 @@ function computeMultiProviderSavings(
 
         for (const route of activeRoutes) {
           const deployment = deploymentsById.get(route.deploymentId);
-          if (!deployment) continue;
+          if (!deployment || (route as PricedRoute).unconfirmed) continue;
           const resolved = resolveDisplayedRouteRate(route, resolution, model.modality, operation);
           if (
             !resolved ||
@@ -837,7 +838,7 @@ function buildProseSentences({
   }
 
   // Sentence 2: same-variant price spread / savings or provider-alignment note.
-  if (savings) {
+  if (savings && savings.maxPercentOff >= 1) {
     const comp = savings.bestComparison;
     const tierText = formatTierText(comp.resolution, comp.quality);
     const scopeText =

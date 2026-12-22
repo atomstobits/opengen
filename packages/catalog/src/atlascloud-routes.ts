@@ -186,7 +186,7 @@ function gptImageRoute(options: {
   textIn: string;
   imageIn: string;
   imageOut: string;
-  textOut?: string;
+  reasoningNote?: string;
   lowMicros: readonly [number, number, number];
   mediumMicros: readonly [number, number, number];
   highMicros?: readonly [number, number, number];
@@ -194,7 +194,7 @@ function gptImageRoute(options: {
 }): Route {
   const t2i = `${options.upstreamBase}/text-to-image`;
   const edit = `${options.upstreamBase}/edit`;
-  const noteSuffix = `at ${options.imageOut}/1M image output tokens on Atlas Cloud (${options.tierLabel}); prompt and reference image tokens add cost.`;
+  const noteSuffix = `at ${options.imageOut}/1M image output tokens on Atlas Cloud (${options.tierLabel}); prompt, reasoning, and reference image tokens add cost.`;
   const pubRates: PublishedOutputRate[] = [
     ...approxRates(
       'image',
@@ -239,13 +239,13 @@ function gptImageRoute(options: {
     resolutions: ['1K', '2K', '4K'],
     rates: [],
     publishedPricing: tariff(
-      `Token-billed (${options.tierLabel}): ${options.textIn}/1M text input; ${options.imageIn}/1M image input; ${options.imageOut}/1M image output${options.textOut ? `; ${options.textOut}/1M text output` : ''}.`,
+      `Token-billed (${options.tierLabel}): ${options.textIn}/1M text input; ${options.imageIn}/1M image input; ${options.imageOut}/1M image output${options.reasoningNote ? `; ${options.reasoningNote}` : ''}.`,
       atlasCloudPricingUrl,
       [
         'Atlas Cloud bills image token usage per size, quality, prompt length, and reference images; managed quotes reserve a conservative upper bound.',
-        ...(options.textOut
+        ...(options.reasoningNote
           ? [
-              'The per-image prices on Atlas Cloud’s own page are holds that include 8,000 text output tokens. The bill settles to the tokens the model reports.',
+              'Our estimate counts 8,192 text output tokens per image ($0.053), like the holds on Atlas Cloud’s own page. We have not seen a final Atlas Cloud bill for this model yet, and it may be lower.',
             ]
           : []),
         'Live execution and billing reconciliation remain unverified.',
@@ -1619,11 +1619,11 @@ export const atlasCloudRoutes: Route[] = [
     modelId: 'openai/gpt-image-2.6-sunburst',
     upstreamBase: 'openai/gpt-image-2.6-sunburst',
     providerModelName: 'GPT Image 2.6 Sunburst',
-    tierLabel: '-35% off official',
+    tierLabel: 'pre-run hold rate',
     textIn: '$3.25',
     imageIn: '$5.20',
     imageOut: '$19.50',
-    textOut: '$6.50',
+    reasoningNote: '$6.50/1M text/reasoning output',
     lowMicros: [16_100, 32_500, 30_400],
     mediumMicros: [28_300, 57_400, 55_700],
     family: '2.6',
@@ -1633,11 +1633,11 @@ export const atlasCloudRoutes: Route[] = [
     modelId: 'openai/gpt-image-2.6-flare',
     upstreamBase: 'openai/gpt-image-2.6-flare',
     providerModelName: 'GPT Image 2.6 Flare',
-    tierLabel: '-35% off official',
+    tierLabel: 'pre-run hold rate',
     textIn: '$3.25',
     imageIn: '$5.20',
     imageOut: '$19.50',
-    textOut: '$6.50',
+    reasoningNote: '$6.50/1M text/reasoning output',
     lowMicros: [16_100, 32_500, 30_400],
     mediumMicros: [28_300, 57_400, 55_700],
     family: '2.6',
@@ -1647,11 +1647,11 @@ export const atlasCloudRoutes: Route[] = [
     modelId: 'openai/gpt-image-2.5-sunburst',
     upstreamBase: 'openai/gpt-image-2.5-sunburst',
     providerModelName: 'GPT Image 2.5 Sunburst',
-    tierLabel: '-35% off official',
+    tierLabel: 'pre-run hold rate',
     textIn: '$3.25',
     imageIn: '$5.20',
     imageOut: '$19.50',
-    textOut: '$6.50',
+    reasoningNote: '$6.50/1M text/reasoning output',
     lowMicros: [3_800, 7_700, 7_200],
     mediumMicros: [8_600, 17_400, 16_900],
     highMicros: [34_200, 69_600, 65_100],
@@ -1662,11 +1662,11 @@ export const atlasCloudRoutes: Route[] = [
     modelId: 'openai/gpt-image-2.5-flare',
     upstreamBase: 'openai/gpt-image-2.5-flare',
     providerModelName: 'GPT Image 2.5 Flare',
-    tierLabel: '-35% off official',
+    tierLabel: 'pre-run hold rate',
     textIn: '$3.25',
     imageIn: '$5.20',
     imageOut: '$19.50',
-    textOut: '$6.50',
+    reasoningNote: '$6.50/1M text/reasoning output',
     lowMicros: [3_800, 7_700, 7_200],
     mediumMicros: [8_600, 17_400, 16_900],
     highMicros: [34_200, 69_600, 65_100],

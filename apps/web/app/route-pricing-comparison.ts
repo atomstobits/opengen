@@ -23,7 +23,11 @@ export function preferredDisplayQuality(modelId: string): PublishedQuality | und
 }
 
 /** A catalog route with its live estimates attached (see `withExpectedCosts`). */
-export type PricedRoute = Route & { expectedCosts?: Readonly<Record<string, number>> };
+export type PricedRoute = Route & {
+  expectedCosts?: Readonly<Record<string, number>>;
+  /** Show this route's price, but leave it out of "Cheapest" and "% off". */
+  unconfirmed?: true;
+};
 
 export function expectedCostKey(
   operation: Operation,
@@ -264,6 +268,7 @@ export function computeRoutePriceComparisons(
         }
       >();
       for (const route of activeRoutes) {
+        if ((route as PricedRoute).unconfirmed) continue;
         const resolved = resolveDisplayedRouteRate(route, resolution, model.modality, operation);
         if (
           !resolved ||
