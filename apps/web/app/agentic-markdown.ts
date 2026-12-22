@@ -52,6 +52,7 @@ import { buildBaselineEndpoints } from './docs/api/baseline';
 import {
   AGENT_EVIDENCE_DATE,
   AGENT_REVIEW_DATE,
+  UNTESTED_APPS_NOTE,
   agentClients,
   agentSetupPrompt,
   findAgentClient,
@@ -1106,6 +1107,8 @@ ${publicSetupPrompt(base)}
 | --- | --- | --- | --- | --- |
 ${matrixRows}
 
+${UNTESTED_APPS_NOTE}
+
 ## Individual Client Setup Guides
 
 ${agentClients
@@ -1180,7 +1183,7 @@ export function renderClientDetailMarkdown(client: AgentClient, origin?: string)
 
   lines.push('', '## Verification Evidence & Cautions', '');
   if (client.verification) {
-    lines.push(`**Recorded evidence (${reviewedAt}):** ${client.verification.detailEvidence}`, '');
+    lines.push(`**Recorded evidence:** ${client.verification.detailEvidence}`, '');
   }
   lines.push(
     `**Important boundaries:** ${client.caution}`,

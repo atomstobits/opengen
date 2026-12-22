@@ -10,7 +10,17 @@ import {
   renderClientPageMarkdown,
   renderClientsHubMarkdown,
 } from '../apps/web/app/docs/clients/client-markdown';
-import { agentClients, findAgentClient } from '../apps/web/app/docs/clients/clients';
+import {
+  AGENT_EVIDENCE_DATE,
+  AGENT_REVIEW_DATE,
+  agentClients,
+  findAgentClient,
+} from '../apps/web/app/docs/clients/clients';
+import {
+  renderClientDetailMarkdown,
+  renderClientsIndexMarkdown,
+} from '../apps/web/app/agentic-markdown';
+import { buildDocsSearchIndex } from '../apps/web/app/docs/docs-search-index';
 
 const origins = ['https://opengen.dev', 'https://gateway.example:8443'];
 
@@ -115,6 +125,66 @@ describe('connect actions', () => {
         if (action.copy) expect(page, action.name).toContain(action.copy.text);
       }
     }
+  });
+
+  it('says to keep other servers wherever it hands over a whole settings file', () => {
+    // Pasted over an existing file, this would remove every other server.
+    for (const action of connectActions('https://opengen.dev')) {
+      if (!action.copy?.text.includes('mcpServers')) continue;
+      const words = [...(action.steps ?? []), action.then].join(' ');
+      expect(words, action.name).toMatch(/opengen entry/);
+      expect(words, action.name).toMatch(/keep your other servers/);
+    }
+  });
+
+  it('dates no live test with the day the instructions were read', () => {
+    for (const client of agentClients) {
+      const page = renderClientDetailMarkdown(client, 'https://opengen.dev');
+      const evidence = page.split('\n').find((line) => line.startsWith('**Recorded evidence'));
+      expect(Boolean(evidence), client.name).toBe(Boolean(client.verification));
+      expect(evidence ?? '', client.name).not.toContain(AGENT_REVIEW_DATE);
+    }
+    expect(AGENT_EVIDENCE_DATE < AGENT_REVIEW_DATE).toBe(true);
+  });
+
+  it('says which listed apps nobody has tested', () => {
+    for (const hub of [
+      renderClientsIndexMarkdown('https://opengen.dev'),
+      renderClientsHubMarkdown('https://opengen.dev'),
+    ])
+      expect(hub).toMatch(/Apps without a row here .* have not been tested\./);
+  });
+
+  it('points above or below to something that is there', () => {
+    for (const client of agentClients) {
+      for (const page of [
+        renderClientDetailMarkdown(client, 'https://opengen.dev'),
+        renderClientPageMarkdown(client, 'https://opengen.dev'),
+      ]) {
+        const steps = page.indexOf('## Setup Steps');
+        const code = (text: string) => text.includes('```');
+        const words = client.steps.join(' ');
+        const after = page.slice(steps);
+        if (/\bbelow\b/.test(words)) expect(code(after), client.name).toBe(true);
+        const button = words.match(/Select (Add to \w+(?: Desktop)?) above/i)?.[1];
+        if (button) expect(page.slice(0, steps), client.name).toContain(`${button}: `);
+      }
+    }
+  });
+
+  it('lists the steps of a guide once', () => {
+    for (const client of agentClients) {
+      const page = renderClientPageMarkdown(client, 'https://opengen.dev');
+      expect(page.match(/^1\. /gm), client.name).toHaveLength(1);
+    }
+  });
+
+  it('is found when someone searches the docs for their app', () => {
+    const hub = buildDocsSearchIndex().find((item) => item.path === '/docs/clients')!;
+    const text = [hub.title, hub.summary, ...hub.keywords].join(' ').toLowerCase();
+    for (const { name } of connectActions('https://opengen.dev'))
+      expect(text, name).toContain(name.toLowerCase());
+    for (const name of ['vscode', 'windsurf', 'jetbrains']) expect(text).toContain(name);
   });
 
   it('keeps the public MCP guide on the same commands', () => {

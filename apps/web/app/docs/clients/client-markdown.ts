@@ -3,12 +3,14 @@ import { publicSetupPrompt } from '../../agent-setup-prompt';
 import {
   actionsForGuide,
   connectActions,
+  mcpAddress,
   otherAppAction,
   renderConnectActionsMarkdown,
 } from './connect-actions';
 import {
   AGENT_EVIDENCE_DATE,
   AGENT_REVIEW_DATE,
+  UNTESTED_APPS_NOTE,
   agentClients,
   agentSetupPrompt,
   type AgentClient,
@@ -57,6 +59,8 @@ export function renderClientsHubMarkdown(origin: string): string {
         `| ${client.name} | ${client.kind} | ${client.approach} | ${client.verification?.cardLabel ?? 'Client verification pending'} | ${cleanOrigin}/docs/clients/${client.slug}.md |`,
     ),
     '',
+    UNTESTED_APPS_NOTE,
+    '',
     `Remote MCP endpoint: ${cleanOrigin}/mcp (full 21 tools, OAuth) · ${cleanOrigin}/mcp/readonly (4 public zero-auth tools when unauthenticated; all 11 read-only tools with read auth).`,
   ];
   return lines.join('\n');
@@ -95,8 +99,13 @@ export function renderClientPageMarkdown(client: AgentClient, origin: string): s
     '',
   ];
 
-  if (!client.publicDiscoveryOnly && client.slug !== 'cli') {
-    lines.push('## Remote MCP Endpoint', '', '```text', `${cleanOrigin}/mcp`, '```', '');
+  const address = mcpAddress(cleanOrigin);
+  if (
+    !client.publicDiscoveryOnly &&
+    client.slug !== 'cli' &&
+    !actions.some((action) => action.copy?.text === address)
+  ) {
+    lines.push('## Remote MCP Endpoint', '', '```text', address, '```', '');
   }
 
   if (snippet && !actions.some((action) => action.copy?.text === snippet.code)) {

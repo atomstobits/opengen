@@ -1,4 +1,4 @@
-import { AgentIcon } from '../../brand-icons';
+import { AgentIcon, agentIconSrc } from '../../brand-icons';
 import { CopyButton } from '../../ui';
 import type { ConnectAction } from './connect-actions';
 import styles from './connect-cards.module.css';
@@ -45,15 +45,17 @@ export function ConnectBody({ action }: { action: ConnectAction }) {
 }
 
 function Name({ action }: { action: ConnectAction }) {
+  const slug = action.guide ?? action.name;
   return (
     <>
-      <span className={styles.icon} aria-hidden="true">
-        <AgentIcon
-          slug={action.guide ?? action.name}
-          fallback={action.name.slice(0, 2)}
-          size={22}
-        />
-      </span>
+      {/* CSS draws the letters: as text they would read "VSVS Code" in the page source. */}
+      {agentIconSrc(slug) ? (
+        <span className={styles.icon} aria-hidden="true">
+          <AgentIcon slug={slug} size={22} />
+        </span>
+      ) : (
+        <span className={styles.icon} aria-hidden="true" data-letters={action.name.slice(0, 2)} />
+      )}
       {action.name}
     </>
   );
@@ -75,14 +77,21 @@ function GuideLink({ action }: { action: ConnectAction }) {
   return null;
 }
 
-export function ConnectCard({ action }: { action: ConnectAction }) {
+export function ConnectCard({
+  action,
+  onGuide = false,
+}: {
+  action: ConnectAction;
+  onGuide?: boolean;
+}) {
+  const Heading = onGuide ? 'h2' : 'h3';
   return (
     <article className={styles.card} data-connect={action.name}>
-      <h3 className={styles.name}>
+      <Heading className={styles.name}>
         <Name action={action} />
-      </h3>
+      </Heading>
       <ConnectBody action={action} />
-      <GuideLink action={action} />
+      {!onGuide && <GuideLink action={action} />}
     </article>
   );
 }

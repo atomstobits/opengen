@@ -4,6 +4,8 @@ import { CONNECT_REVIEW_DATE, connectCommand, mcpAddress, mcpServersJson } from 
 export const AGENT_REVIEW_DATE = CONNECT_REVIEW_DATE;
 /** Latest live client interoperability evidence recorded on /docs/clients. */
 export const AGENT_EVIDENCE_DATE = '2026-11-30';
+/** Goes under every table of tested clients. */
+export const UNTESTED_APPS_NOTE = `Apps without a row here follow their maker’s instructions, read on ${AGENT_REVIEW_DATE}, and have not been tested.`;
 export type AgentClient = {
   slug: string;
   name: string;
@@ -118,7 +120,7 @@ export const agentClients: AgentClient[] = [
     approach: 'Streamable HTTP MCP or OpenGen CLI',
     steps: [
       'Select Add to Cursor above and confirm. To do it by hand, open Cursor’s Customize page, or review a change to your chosen mcp.json.',
-      'By hand, add the URL-only entry below and keep your other servers. Let Cursor initiate OAuth rather than adding a bearer header.',
+      'By hand, add the URL-only entry above and keep your other servers. Let Cursor initiate OAuth rather than adding a bearer header.',
       'Review the selected OpenGen workspace and permissions in your browser; then check that catalog tools are available.',
     ],
     caution:
@@ -239,7 +241,7 @@ export const agentClients: AgentClient[] = [
     summary: 'Register the remote OAuth MCP server with the Hermes CLI or config.yaml.',
     approach: 'HTTP MCP with OAuth or OpenGen CLI',
     steps: [
-      'Run the Hermes CLI command above, or select Add to Hermes Desktop in the desktop app (or merge the mcp_servers entry into Hermes config.yaml without replacing other configuration).',
+      'Run the Hermes CLI command above, or select Add to Hermes Desktop above, confirm in the app and select Authorize. You can also merge the mcp_servers entry into Hermes config.yaml without replacing other configuration.',
       'Complete OpenGen’s browser sign-in and workspace consent when prompted, or run hermes mcp login opengen from a fresh terminal.',
       'Check connection and tool discovery with hermes mcp test opengen before allowing generation. Remote or headless sessions may need a different callback arrangement.',
     ],
@@ -327,7 +329,7 @@ export const agentClients: AgentClient[] = [
       'Check whether your Instinct workspace can use a remote MCP server, starting with public model discovery.',
     approach: 'Read-only MCP compatibility check',
     steps: [
-      'Ask Instinct whether it supports a custom remote MCP server in your workspace. If it does, use the read-only URL below.',
+      'Ask Instinct whether it supports a custom remote MCP server in your workspace. If it does, use the read-only URL above.',
       'Ask it to call find_models and list two video models. This check needs no account credentials and creates no generation.',
       'If the connector is unavailable, open OpenGen Playground to create media. For an authenticated MCP connection, choose a client with verified OAuth support from the client directory.',
     ],
@@ -348,8 +350,8 @@ export const agentClients: AgentClient[] = [
       'Add OpenGen as a custom Remote HTTPS MCP connector in Grok Bot or the Grok Build CLI.',
     approach: 'Custom Remote HTTPS MCP (OAuth DCR)',
     steps: [
-      'In Grok Bot, open Connect apps, scroll to the bottom and select Add a custom connector.',
-      'Enter OpenGen as the Name, choose Remote HTTPS as the Type and enter https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL) as the Server URL. Leave the HTTP headers and Client ID empty to use OAuth dynamic client registration, then select Add plugin.',
+      'In the Grok Bot desktop app, open Connect apps, scroll to the bottom and select Add a custom connector.',
+      'Enter OpenGen as the Name, choose Remote HTTPS as the Type and enter https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL) as the Server URL. Leave the HTTP headers and Client ID empty to use OAuth dynamic client registration, then select Add plugin. On the web version we tested on 2026-11-30, select Add MCP Server instead, leave Headers blank and select Add MCP.',
       'If the app shows Needs auth, select Authenticate. Complete OpenGen browser sign-in and workspace consent, verify OpenGen appears Connected with the expected MCP tools, and check balance and get_model before approving a bounded generation.',
     ],
     caution:

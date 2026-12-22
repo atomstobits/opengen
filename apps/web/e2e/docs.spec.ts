@@ -1309,6 +1309,15 @@ test('opening the MCP address in a browser leads to a connect button or command 
 
   // Every assistant, open or closed, ends in something to press or copy that names an MCP address.
   const cards = page.locator('[data-connect]');
+  // The source must read "VS Code", not the icon's letters and then the name.
+  expect(
+    await cards.evaluateAll((els) =>
+      els.filter(
+        (el) =>
+          el.querySelector('h3, summary')?.textContent?.trim() !== el.getAttribute('data-connect'),
+      ),
+    ),
+  ).toEqual([]);
   expect(await cards.count()).toBeGreaterThan(20);
   for (const card of await cards.all()) {
     const name = await card.getAttribute('data-connect');
@@ -1327,4 +1336,10 @@ test('opening the MCP address in a browser leads to a connect button or command 
   const assistant = await page.request.get(address, { headers: { accept: 'text/event-stream' } });
   expect(assistant.status()).toBe(405);
   expect(await assistant.json()).toEqual({ error: 'Use Streamable HTTP POST /mcp.' });
+
+  // A guide with two ways to connect must not link to itself or skip a heading level.
+  await page.goto('/docs/clients/grok-bot');
+  await expect(page.locator('main [data-connect]')).toHaveCount(2);
+  await expect(page.locator('main [data-connect] h2')).toHaveText(['Grok Bot', 'Grok Build CLI']);
+  await expect(page.locator('main [data-connect] a[href="/docs/clients/grok-bot"]')).toHaveCount(0);
 });

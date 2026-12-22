@@ -111,7 +111,7 @@ export function connectActions(origin: string): ConnectAction[] {
         adds: true,
       },
       copy: settings,
-      then: 'Confirm in Cursor, then approve access in your browser. The button also works in Grok Build, Cursor’s new name. If nothing opens, paste the settings into ~/.cursor/mcp.json.',
+      then: 'Confirm in Cursor, then approve access in your browser. The button also works in Grok Build, Cursor’s new name. If nothing opens, add the opengen entry to ~/.cursor/mcp.json and keep your other servers.',
     },
     {
       name: 'VS Code',
@@ -122,8 +122,8 @@ export function connectActions(origin: string): ConnectAction[] {
         href: `vscode:mcp/install?${encode(vscode)}`,
         adds: true,
       },
-      copy: { label: 'Copy command', text: `code --add-mcp '${vscode}'` },
-      then: 'Select Install, then approve access when the sign-in page opens. Needs GitHub Copilot and VS Code 1.101 or later. If nothing opens, run the command.',
+      copy: address,
+      then: 'Select Install, then approve access when the sign-in page opens. Needs GitHub Copilot and VS Code 1.101 or later. If nothing opens, run MCP: Add Server from the Command Palette, choose HTTP and paste the address.',
     },
     {
       name: 'Grok',
@@ -140,7 +140,7 @@ export function connectActions(origin: string): ConnectAction[] {
       place: 'app',
       copy: address,
       steps: [
-        'Open Connect apps, then Add a custom connector.',
+        'In the Grok Bot desktop app, open Connect apps, then Add a custom connector.',
         'Name it OpenGen, choose Remote HTTPS and paste the address. Leave the other fields empty.',
         'Select Add plugin, then Authenticate.',
       ],
@@ -156,7 +156,7 @@ export function connectActions(origin: string): ConnectAction[] {
         adds: true,
       },
       copy: settings,
-      then: 'Confirm in LM Studio, then approve access in your browser. Needs LM Studio 0.4.10 or later.',
+      then: 'Confirm in LM Studio, then approve access in your browser. Needs LM Studio 0.4.10 or later. If nothing opens, choose Install, then Edit mcp.json in the Program tab. Add the opengen entry and keep your other servers.',
     },
     {
       name: 'Goose',
@@ -168,7 +168,7 @@ export function connectActions(origin: string): ConnectAction[] {
         adds: true,
       },
       copy: address,
-      then: 'Confirm in Goose Desktop, approve access in your browser, then start a new chat.',
+      then: 'Confirm in Goose Desktop, then start a new chat. Approve access when your browser opens.',
     },
     {
       name: 'Zed',
@@ -190,9 +190,9 @@ export function connectActions(origin: string): ConnectAction[] {
       steps: [
         'Open Settings, then AI, then Air, then MCP Servers, and select Edit MCPs.',
         'Add the opengen entry, keep your other servers and save.',
-        'Select Sign in beside opengen.',
+        'Back in Settings, reload the list and select OK. Then select Sign in beside opengen.',
       ],
-      then: 'Approve access in your browser, then start a new session. The older AI Assistant plugin can’t sign in to OpenGen, so use Air.',
+      then: 'Approve access in your browser, then start a new session. Air comes with 2026.3 IDEs. On 2026.2, install it from the JetBrains Marketplace. Android Studio doesn’t have it. The older AI Assistant plugin can’t sign in to OpenGen.',
     },
     {
       name: 'Devin Desktop (formerly Windsurf)',
@@ -248,7 +248,7 @@ export function connectActions(origin: string): ConnectAction[] {
         adds: true,
       },
       copy: command('hermes'),
-      then: 'Approve access in your browser, then start a new session.',
+      then: 'In Hermes Desktop, confirm, then select Authorize. The command opens the sign-in page itself. Approve access in your browser, then start a new session.',
     },
     {
       name: 'OpenCode',
@@ -283,7 +283,7 @@ export function connectActions(origin: string): ConnectAction[] {
       docs: 'https://antigravity.google/docs/mcp',
       place: 'terminal',
       copy: command('antigravity'),
-      then: 'Start agy, type /mcp, select opengen and choose Authenticate. The Antigravity app and IDE share this setup.',
+      then: 'Start agy, type /mcp, select opengen and choose Authenticate. Approve access in your browser, copy the code it shows and paste it into the terminal. The Antigravity app and IDE share this setup.',
     },
     {
       name: 'Gemini CLI',
@@ -324,8 +324,13 @@ export function otherAppAction(origin: string): ConnectAction {
   };
 }
 
+/** A guide lists every step itself, so its button or command only points there. */
 export function actionsForGuide(slug: string, origin: string): ConnectAction[] {
-  return connectActions(origin).filter((action) => action.guide === slug);
+  return connectActions(origin)
+    .filter((action) => action.guide === slug)
+    .map((action) =>
+      action.steps ? { ...action, steps: undefined, then: 'Then follow the steps below.' } : action,
+    );
 }
 
 /** The same buttons and commands for an assistant reading the page as Markdown. */

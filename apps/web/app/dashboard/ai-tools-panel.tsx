@@ -7,6 +7,7 @@ import {
   universalAgentSetupPrompt,
   type AgentClient,
 } from '../docs/clients/clients';
+import { actionsForGuide } from '../docs/clients/connect-actions';
 import { AgentIcon } from '../brand-icons';
 import { usePublicOrigin } from '../public-origin';
 import { AppLink, CopyButton, Icon } from '../ui';
@@ -411,6 +412,18 @@ function AiToolsContent({
             </div>
 
             <div className={styles.modalBody}>
+              {actionsForGuide(activeClient.slug, origin).map(
+                ({ name, link }) =>
+                  link && (
+                    <a
+                      key={name}
+                      className={`button button-sm ${link.adds ? 'button-dark' : 'button-outline'}`}
+                      href={link.href}
+                    >
+                      {link.label} ↗
+                    </a>
+                  ),
+              )}
               {activePrompt && (
                 <div className={styles.promptModalCard} data-testid="agent-modal-prompt">
                   <div className={styles.snippetHead}>

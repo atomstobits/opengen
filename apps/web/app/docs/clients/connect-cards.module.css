@@ -69,6 +69,9 @@ summary.name:hover {
   background: var(--canvas);
   font: 500 13px/1 var(--mono);
 }
+.icon[data-letters]::before {
+  content: attr(data-letters);
+}
 .button {
   width: 100%;
   margin-top: 18px;

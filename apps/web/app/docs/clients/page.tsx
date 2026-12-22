@@ -5,7 +5,12 @@ import { AgentPromptBox } from '../agent-prompt-box';
 import { buildCollectionPageJsonLd } from '../docs-jsonld';
 import { DocsShell } from '../docs-shell';
 import { buildClientsHubAgentPrompt, renderClientsHubMarkdown } from './client-markdown';
-import { AGENT_EVIDENCE_DATE, AGENT_REVIEW_DATE, agentClients } from './clients';
+import {
+  AGENT_EVIDENCE_DATE,
+  AGENT_REVIEW_DATE,
+  UNTESTED_APPS_NOTE,
+  agentClients,
+} from './clients';
 import { connectActions, otherAppAction } from './connect-actions';
 import { ConnectCard, ConnectDetails } from './connect-cards';
 import connect from './connect-cards.module.css';
@@ -247,8 +252,7 @@ export default function DocsClientsPage() {
             <p className={styles.finePrint}>
               The OpenGen protocol fixtures cover PKCE/state, workspace consent, permission
               boundaries, token rotation/revocation and private profiles. They do not certify any
-              third-party client. Apps without a row here follow their maker’s instructions, read on{' '}
-              {AGENT_REVIEW_DATE}, and have not been tested.
+              third-party client. {UNTESTED_APPS_NOTE}
             </p>
           </section>
         </main>

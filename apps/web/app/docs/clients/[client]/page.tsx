@@ -14,7 +14,7 @@ import {
   buildClientSetupTitle,
   findAgentClient,
 } from '../clients';
-import { actionsForGuide } from '../connect-actions';
+import { actionsForGuide, mcpAddress } from '../connect-actions';
 import { ConnectBody, ConnectCard } from '../connect-cards';
 import connect from '../connect-cards.module.css';
 import styles from '../setup.module.css';
@@ -50,6 +50,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
   const actions = actionsForGuide(client.slug, origin);
   const snippet = client.snippet?.(origin);
   const repeatsAction = actions.some((action) => action.copy?.text === snippet?.code);
+  const copiesAddress = actions.some((action) => action.copy?.text === mcpAddress(origin));
   const secondarySnippet = client.secondarySnippet?.(origin);
   const bindingCommand = ['cursor', 'claude-code'].includes(client.slug)
     ? `opengen bind preview --client ${client.slug} --config "$PWD/${client.slug === 'cursor' ? '.cursor/mcp.json' : '.mcp.json'}" --url ${origin}`
@@ -110,7 +111,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
                   <ConnectBody action={actions[0]!} />
                 </div>
               ) : (
-                actions.map((action) => <ConnectCard key={action.name} action={action} />)
+                actions.map((action) => <ConnectCard key={action.name} action={action} onGuide />)
               )}
             </div>
             <div className={styles.actions}>
@@ -137,7 +138,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
                   <li key={step}>{step}</li>
                 ))}
               </ol>
-              {!client.publicDiscoveryOnly && client.slug !== 'cli' && (
+              {!client.publicDiscoveryOnly && client.slug !== 'cli' && !copiesAddress && (
                 <div className={styles.codeBlock}>
                   <span>Endpoint format · use your configured gateway</span>
                   <div>
