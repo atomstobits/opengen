@@ -50,7 +50,7 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
   }, [e, visible, loaded, autoplay]);
   return (
     <section aria-label="Video comparison" className={g.cinema}>
-      <div ref={frame} className={g.frame} data-tall={e.source.aspectRatio === '9:16'}>
+      <div ref={frame} className={g.frame} data-aspect={e.source.aspectRatio}>
         <figure>
           <video
             playsInline

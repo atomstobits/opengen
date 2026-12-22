@@ -117,6 +117,13 @@
   height: 100%;
   object-fit: cover;
 }
+.preview[data-aspect='16:9'] img,
+.preview[data-aspect='16:9'] [data-comparison-preview] video {
+  object-fit: contain;
+}
+.preview[data-aspect='16:9'] > span:not([data-comparison-preview]) {
+  background: var(--surface-code);
+}
 .preview b,
 .frame figcaption {
   z-index: 1;
@@ -387,8 +394,15 @@
   min-width: 0;
   background: var(--surface-code);
 }
-.frame[data-tall='true'] figure {
+.frame[data-aspect='9:16'] figure {
   aspect-ratio: 9/16;
+}
+.frame[data-aspect='16:9'] figure {
+  aspect-ratio: 16 / 9;
+  margin-top: 36px;
+}
+.frame[data-aspect='16:9'] figcaption {
+  top: -29px;
 }
 .frame video {
   width: 100%;
@@ -454,7 +468,7 @@
   .cinema {
     position: static;
   }
-  .frame[data-tall='true'] figure {
+  .frame[data-aspect='9:16'] figure {
     max-height: 52vh;
     width: 100%;
   }

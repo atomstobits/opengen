@@ -678,29 +678,28 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(html).toContain('data-duration-seconds="10"');
     expect(html).not.toMatch(/<video[^>]*\bloop\b/);
 
-    // Display aspect normalizes non-9:16 sources (1:1 or 16:9) strictly to 1:1,
-    // and direct-URL sources omit any platform span or Source suffix while retaining Original.
-    const squareHtml = renderToStaticMarkup(
+    // Keep landscape framing for both halves, including direct URLs with no platform label.
+    const wideHtml = renderToStaticMarkup(
       createElement(ReverseVideoExamples, {
         examples: [
           {
             ...sampleExamples[0]!,
-            id: 'square-sample',
+            id: 'wide-sample',
             source: { ...sampleExamples[0]!.source, platform: 'direct', aspectRatio: '16:9' },
           },
         ],
         onUseBrief: () => {},
       }),
     );
-    expect(squareHtml).toContain('data-aspect="1:1"');
-    expect(squareHtml).not.toContain('data-aspect="16:9"');
-    expect(squareHtml).toContain('data-platform="direct"');
-    expect(squareHtml).toContain('>Original<');
-    expect(squareHtml).toContain(
+    expect(wideHtml).toContain('data-aspect="16:9"');
+    expect(wideHtml).not.toContain('data-aspect="1:1"');
+    expect(wideHtml).toContain('data-platform="direct"');
+    expect(wideHtml).toContain('>Original<');
+    expect(wideHtml).toContain(
       'Inspect side-by-side comparison · Original · Baroque Perfume Replica',
     );
-    expect(squareHtml).not.toContain('tileHalfPlatform');
-    expect(squareHtml).not.toContain('>Source<');
+    expect(wideHtml).not.toContain('tileHalfPlatform');
+    expect(wideHtml).not.toContain('>Source<');
   });
 
   it('keeps both comparison videos synced across unequal durations when either replica or original finishes first', async () => {
