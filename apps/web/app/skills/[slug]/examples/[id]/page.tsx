@@ -46,9 +46,10 @@ export default async function WatchPage({ params }: Props) {
   const metric = sourceMetric(ex);
   const url = canonicalUrl(watchPath(ex.id));
   const markup = skillExampleVideoStructuredData(ex, url);
-  const others = publishedExamples(ex.skillSlug, await skillSnapshot()).filter(
-    (x) => x.id !== ex.id,
-  );
+  // Bound the related briefs before serializing the client component.
+  const others = publishedExamples(ex.skillSlug, await skillSnapshot())
+    .filter((x) => x.id !== ex.id)
+    .slice(0, 6);
   return (
     <>
       <SiteHeader active="skills" skillLanding />

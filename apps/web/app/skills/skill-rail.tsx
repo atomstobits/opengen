@@ -164,9 +164,7 @@ export function SkillWatch({
     <>
       <ExamplePlayer example={example} suspended={suspended} />
       {children}
-      {!!others.length && (
-        <SkillGallery examples={others.slice(0, 6)} related onViewerChange={setSuspended} />
-      )}
+      {!!others.length && <SkillGallery examples={others} related onViewerChange={setSuspended} />}
     </>
   );
 }
