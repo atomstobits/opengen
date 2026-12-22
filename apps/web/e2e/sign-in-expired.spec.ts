@@ -34,6 +34,12 @@ async function signedIn(page: Page) {
   return gateway;
 }
 
+/** Text typed before the page has loaded the session is lost, so wait for it. */
+async function openPlayground(page: Page) {
+  await page.goto(playground);
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+}
+
 const generate = (page: Page) => page.getByRole('button', { name: 'Generate', exact: true });
 const promptField = (page: Page) => page.locator('textarea[name="prompt"]').first();
 /** The alert is drawn twice: in the panel, and in the bar that phones see. */
@@ -43,7 +49,7 @@ test('Playground: a sign-in that ran out before Generate says so and keeps the d
   page,
 }) => {
   const gateway = await signedIn(page);
-  await page.goto(playground);
+  await openPlayground(page);
   await promptField(page).fill(privatePrompt);
   await expect(generate(page)).toBeEnabled();
 
@@ -64,7 +70,7 @@ test('Playground: a sign-in that ran out before Generate says so and keeps the d
 
 test('Playground: a refused request never shows the text for API callers', async ({ page }) => {
   const gateway = await signedIn(page);
-  await page.goto(playground);
+  await openPlayground(page);
   await promptField(page).fill(privatePrompt);
   await generate(page).click();
   await expect(alert(page)).toHaveText(expired);
