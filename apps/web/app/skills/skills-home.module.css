@@ -701,13 +701,15 @@
   color: var(--subtle);
 }
 .heroActions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
   max-width: 462px;
   gap: 10px;
   margin: 0;
 }
 .heroActions .join,
 .heroActions .start {
-  min-height: 53px;
+  min-height: 50px;
   font-size: 15px;
   gap: 7px;
 }
@@ -759,7 +761,7 @@
   min-height: 25px;
 }
 .guestPanel .join {
-  flex: 0 0 152px;
+  flex: 0 0 195px;
   font-size: 14px;
   min-height: 50px;
 }
@@ -823,7 +825,7 @@
     padding: 20px;
   }
   .guestPanel .join {
-    flex-basis: 130px;
+    flex-basis: 166px;
   }
   .clientMarks {
     gap: 7px;
@@ -873,7 +875,7 @@
     font-size: 29px;
   }
   .guestPanel .join {
-    flex: 0 0 155px;
+    flex: 0 0 165px;
   }
 }
 @media (max-width: 600px) {
@@ -996,6 +998,108 @@
     block-size: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+
+.quickEntry {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.linkBar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--raised);
+  color: var(--subtle);
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  padding: 5px 5px 5px 13px;
+}
+.linkBar:focus-within {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+.linkBar input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  font-size: 16px;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.linkBar input::placeholder {
+  color: var(--subtle);
+  opacity: 1;
+}
+.linkBar input:focus-visible {
+  outline: none;
+}
+.linkBar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 6px;
+  background: var(--panel-stat);
+  color: var(--on-light);
+  padding: 0 15px;
+  font-size: 14px;
+  font-weight: 650;
+  min-height: 38px;
+}
+.linkBar button:hover {
+  filter: brightness(1.07);
+}
+.heroActions .start {
+  color: var(--ink);
+}
+.heroActions .join span,
+.dock .join span,
+.guestPanel .join span {
+  gap: 6px;
+}
+.copy.secondaryCopy {
+  color: var(--panel-stat);
+  background: transparent;
+  border: 1px solid var(--control-line);
+}
+.copy.secondaryCopy:hover {
+  background: var(--raised);
+}
+@media (max-width: 1200px) {
+  .heroActions .start,
+  .heroActions .join {
+    font-size: 13.5px;
+    gap: 4px;
+  }
+  .guestPanel .join {
+    font-size: 13px;
+  }
+}
+@media (max-width: 600px) {
+  .heroActions {
+    gap: 8px;
+  }
+  .linkBar button,
+  .linkBar input {
+    min-height: 36px;
+    height: 36px;
+  }
+  .dock .join {
+    font-size: 13px;
+  }
+  .guestPanel .join span svg {
+    display: none;
+  }
+}
+@media (max-width: 370px) {
+  .heroActions .join,
+  .heroActions .start {
+    font-size: 13px;
+  }
+  .dock .join span svg {
+    display: none;
   }
 }
 

@@ -544,6 +544,7 @@ export function SiteHeader({
   active,
   overlay = false,
   skillLanding = false,
+  skillAuth,
 }: {
   docsSearch?: React.ReactNode;
   active?:
@@ -558,6 +559,10 @@ export function SiteHeader({
     | 'pricing';
   overlay?: boolean;
   skillLanding?: boolean;
+  skillAuth?: {
+    href: string;
+    onClick: React.MouseEventHandler<HTMLAnchorElement>;
+  };
 }) {
   const showBilling = webEditionClient.features.billing;
   const showPricing = webEditionClient.features.pricingPage;
@@ -582,7 +587,10 @@ export function SiteHeader({
   const balance = headerSession?.balance ?? null;
   const balanceStatus = headerSession?.balanceStatus ?? 'idle';
   const oidcDisabled = Boolean(session && !session.oidcEnabled);
-  const signInHref = oidcDisabled ? '/app' : buildLoginHref({ currentLocation: pathname ?? '/' });
+  const remixAuth = oidcDisabled ? undefined : skillAuth;
+  const signInHref = oidcDisabled
+    ? '/app'
+    : (remixAuth?.href ?? buildLoginHref({ currentLocation: pathname ?? '/' }));
   const getApiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
   const accountDisplay = resolveAccountDisplay(session);
   const workspaceLabel = accountDisplay.headerLabel;
@@ -1007,20 +1015,26 @@ export function SiteHeader({
               <div className="header-auth-capsule" data-testid="header-auth-capsule">
                 <a
                   className="header-auth-signup"
-                  href={getApiKeyHref}
-                  aria-label="Get free API key — Sign up"
-                  rel={getApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+                  href={remixAuth?.href ?? getApiKeyHref}
+                  onClick={remixAuth?.onClick}
+                  aria-label={remixAuth ? 'Sign up to remix' : 'Get free API key — Sign up'}
+                  rel={
+                    remixAuth || getApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined
+                  }
                 >
-                  <span className="header-auth-perk" aria-hidden="true">
-                    <Icon name="key" size={12} />
-                    <span className="header-auth-perk-full">Get free API key</span>
-                    <span className="header-auth-perk-short">Free API key</span>
-                  </span>
+                  {!remixAuth && (
+                    <span className="header-auth-perk" aria-hidden="true">
+                      <Icon name="key" size={12} />
+                      <span className="header-auth-perk-full">Get free API key</span>
+                      <span className="header-auth-perk-short">Free API key</span>
+                    </span>
+                  )}
                   <span className="header-auth-signup-pill">Sign up</span>
                 </a>
                 <span className="header-auth-divider" aria-hidden="true" />
                 <a
                   className="header-auth-signin"
+                  onClick={remixAuth?.onClick}
                   href={signInHref}
                   rel={signInHref.startsWith('/auth/login') ? 'nofollow' : undefined}
                 >
@@ -1094,7 +1108,10 @@ export function SiteHeader({
                     <a
                       href={signInHref}
                       rel={signInHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-                      onClick={closeMobileNav}
+                      onClick={(event) => {
+                        closeMobileNav();
+                        remixAuth?.onClick(event);
+                      }}
                     >
                       Sign in
                     </a>
