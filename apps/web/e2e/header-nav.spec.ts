@@ -821,6 +821,26 @@ test('redirects legacy /start to /auth/login when signed out with configured sig
   await expect(page.getByRole('heading', { name: 'Welcome to OpenGen' })).toBeVisible();
 });
 
+test('takes a guessed sign-up address to sign-in without adding to its address', async ({
+  page,
+}) => {
+  await page.route('**/api/session', (route) =>
+    route.fulfill({ json: buildSession({ authenticated: false, oidcEnabled: true }) }),
+  );
+  // A gateway that is not updated yet refuses a sign-in address with tags.
+  await page.route('**/auth/login*', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><body><h1>Welcome to OpenGen</h1></body></html>',
+    }),
+  );
+
+  await page.goto('/signup?utm_source=chatgpt.com&ref=docs&gclid=x');
+  await expect(page).toHaveURL(/\/auth\/login$/);
+  await expect(page.getByRole('heading', { name: 'Welcome to OpenGen' })).toBeVisible();
+});
+
 test('brand logo opens Dashboard on / when signed in and expired session cookie falls back to hero', async ({
   page,
   baseURL,

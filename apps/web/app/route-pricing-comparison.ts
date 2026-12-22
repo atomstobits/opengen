@@ -1,91 +1,43 @@
 import { expectedRateUnitsForModality } from '@media-router/catalog/rate-units';
 import {
-  operationLabel,
-  routePricingSourceForOperation,
-  routePublishedPricingForOperation,
-  routeResolutionsForOperation,
-  sortOperations,
-} from '@media-router/contracts/route-helpers';
+  compareResolution,
+  displayedPrices,
+  isBetterLowestPrice,
+  lowestPrice,
+  operationResolutions,
+  resolveDisplayedRouteRate,
+  type DisplayedPrice,
+  type DisplayedRouteRate,
+  type PricedRoute,
+  type PublishedQuality,
+} from '@media-router/catalog/displayed-price';
+import { operationLabel, sortOperations } from '@media-router/contracts/route-helpers';
 import type { Catalog, Model, Operation, Rate, Route } from '@media-router/contracts';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 import { formatUsdPrice } from './format-usd';
 import { discountLabel, percentOff } from './price-discount';
 
-export type PublishedOutputRate = NonNullable<
-  NonNullable<Route['publishedPricing']>['outputRates']
->[number];
-export type PublishedQuality = NonNullable<PublishedOutputRate['quality']>;
+export {
+  headlineRate,
+  preferredDisplayQuality,
+  resolveDisplayedRouteRate,
+} from '@media-router/catalog/displayed-price';
+export type {
+  DisplayedPrice as CardLowestPrice,
+  DisplayedRouteRate,
+  PricedRoute,
+  PublishedOutputRate,
+  PublishedQuality,
+} from '@media-router/catalog/displayed-price';
 
-export function preferredDisplayQuality(modelId: string): PublishedQuality | undefined {
-  if (modelId.startsWith('openai/gpt-image-')) return 'medium';
-  if (modelId === 'xai/grok-imagine-image-2.0') return 'low';
-  return undefined;
-}
-
-export interface DisplayedRouteRate {
-  rate: Rate;
-  source: Route['pricingSource'];
-  qualified: boolean;
-  approximate: boolean;
-  quality?: PublishedQuality;
-}
-
-/**
- * Resolves the single rate displayed for a route at a given resolution and optional operation lens.
- * Shared by ProviderPrice and cheapest-route comparison so highlights always match visible prices.
- */
-export function resolveDisplayedRouteRate(
-  route: Route,
-  resolution: string,
-  modality: Model['modality'],
-  selectedOperation?: Operation,
-): DisplayedRouteRate | null {
-  const allowedUnits = expectedRateUnitsForModality(modality);
-  if (selectedOperation && !route.operations.includes(selectedOperation)) return null;
-  const explicitOpResolutions = selectedOperation
-    ? route.operationCapabilities?.[selectedOperation]?.resolutions
-    : undefined;
-  const allowedResolutions = explicitOpResolutions ?? route.resolutions;
-  if (
-    resolution &&
-    allowedResolutions.length > 0 &&
-    !allowedResolutions.some((item) => item.toLowerCase() === resolution.toLowerCase())
-  )
-    return null;
-  if (resolution && explicitOpResolutions !== undefined && explicitOpResolutions.length === 0)
-    return null;
-  const effectiveOperation =
-    selectedOperation ?? (route.operations.length === 1 ? route.operations[0] : undefined);
-  const matches = (rate: Rate) =>
-    allowedUnits.includes(rate.unit) && rate.resolution.toLowerCase() === resolution.toLowerCase();
-  const matchesOperation = (rate: Rate) =>
-    !effectiveOperation || !rate.operation || rate.operation === effectiveOperation;
-  const published = routePublishedPricingForOperation(route, effectiveOperation);
-  const pricingSource = routePricingSourceForOperation(route, effectiveOperation);
-  const preferredQuality = preferredDisplayQuality(route.modelId);
-  const qualifiedRate = route.rates.find((rate) => matches(rate) && matchesOperation(rate));
-  const eligiblePublished = (published?.outputRates ?? []).filter(
-    (rate) =>
-      matches(rate) &&
-      (!rate.operation ||
-        (effectiveOperation
-          ? rate.operation === effectiveOperation
-          : route.operations.includes(rate.operation))),
+/** False when the estimates for the same request show a smaller saving than the two rates do. */
+export function savingHolds(low: DisplayedRouteRate, high: DisplayedRouteRate): boolean {
+  if (!low.expectedMicros || !high.expectedMicros) return true;
+  // Both sides are rounded to a whole percent.
+  return (
+    percentOff(low.rate.usdMicros, high.rate.usdMicros) <=
+    percentOff(low.expectedMicros, high.expectedMicros) + 1
   );
-  const publishedRate =
-    (preferredQuality
-      ? eligiblePublished.find((rate) => rate.quality === preferredQuality)
-      : undefined) ?? eligiblePublished[0];
-  const rate = qualifiedRate ?? publishedRate;
-  if (!rate) return null;
-  const quality = qualifiedRate ? preferredQuality : publishedRate?.quality;
-  return {
-    rate,
-    source: qualifiedRate ? pricingSource : (published?.source ?? pricingSource),
-    qualified: Boolean(qualifiedRate),
-    approximate: !qualifiedRate && Boolean(publishedRate?.approximate),
-    ...(quality ? { quality } : {}),
-  };
 }
 
 export interface CheapestComparisonEntry {
@@ -202,9 +154,11 @@ export function computeRoutePriceComparisons(
         }
       >();
       for (const route of activeRoutes) {
+        if ((route as PricedRoute).unconfirmed) continue;
         const resolved = resolveDisplayedRouteRate(route, resolution, model.modality, operation);
         if (
           !resolved ||
+          resolved.refused ||
           !Number.isSafeInteger(resolved.rate.usdMicros) ||
           resolved.rate.usdMicros <= 0
         )
@@ -227,11 +181,21 @@ export function computeRoutePriceComparisons(
         const maxMicros = Math.max(...priced.map((entry) => entry.resolved.rate.usdMicros));
         if (maxMicros <= minMicros) continue;
 
-        const cheapestEntries = priced.filter(
-          (entry) => entry.resolved.rate.usdMicros === minMicros,
-        );
         const expensiveEntries = priced.filter(
           (entry) => entry.resolved.rate.usdMicros === maxMicros,
+        );
+        const holds = (low: DisplayedRouteRate) =>
+          expensiveEntries.some((high) => savingHolds(low, high.resolved));
+        const cheapestEntries = priced.filter(
+          ({ resolved: low }) =>
+            low.rate.usdMicros === minMicros &&
+            holds(low) &&
+            priced.every(
+              ({ resolved: other }) =>
+                !low.expectedMicros ||
+                !other.expectedMicros ||
+                low.expectedMicros <= other.expectedMicros,
+            ),
         );
         const mostExpensiveRouteIds = expensiveEntries.map((entry) => entry.route.id);
         const mostExpensiveLabels = [
@@ -248,7 +212,7 @@ export function computeRoutePriceComparisons(
 
         for (const { route, resolved } of priced) {
           const percent = percentOff(resolved.rate.usdMicros, maxMicros);
-          if (!percent) continue;
+          if (!percent || !holds(resolved)) continue;
           const list = discounts.get(route.id) ?? [];
           list.push({
             operation,
@@ -404,18 +368,6 @@ export function isDisplayedRateCheapest(
   );
 }
 
-export interface CardLowestPrice {
-  modelId: string;
-  modelName: string;
-  routeId: string;
-  resolution: string;
-  quality?: PublishedQuality;
-  unit: Rate['unit'];
-  usdMicros: number;
-  approximate: boolean;
-  qualified: boolean;
-}
-
 export interface CardSavingsSummary {
   modelId: string;
   modelName: string;
@@ -432,33 +384,8 @@ export interface CardSavingsSummary {
 }
 
 export interface CardPricingSummary {
-  lowest: CardLowestPrice | null;
+  lowest: DisplayedPrice | null;
   savings: CardSavingsSummary | null;
-}
-
-function resolutionRank(resolution: string): number {
-  const kMatch = /^(\d+(?:\.\d+)?)k$/i.exec(resolution.trim());
-  if (kMatch) return Number(kMatch[1]) * 1000;
-  const pMatch = /^(\d+(?:\.\d+)?)p$/i.exec(resolution.trim());
-  if (pMatch) return Number(pMatch[1]);
-  return Number.POSITIVE_INFINITY;
-}
-
-function compareResolution(a: string, b: string): number {
-  const rankDiff = resolutionRank(a) - resolutionRank(b);
-  if (rankDiff !== 0) return rankDiff;
-  return a.localeCompare(b);
-}
-
-function isBetterLowestPrice(candidate: CardLowestPrice, current: CardLowestPrice): boolean {
-  if (candidate.usdMicros !== current.usdMicros) return candidate.usdMicros < current.usdMicros;
-  if (candidate.approximate !== current.approximate) return !candidate.approximate;
-  if (candidate.qualified !== current.qualified) return candidate.qualified;
-  const resDiff = compareResolution(candidate.resolution, current.resolution);
-  if (resDiff !== 0) return resDiff < 0;
-  if (candidate.modelId !== current.modelId)
-    return candidate.modelId.localeCompare(current.modelId) < 0;
-  return candidate.routeId.localeCompare(current.routeId) < 0;
 }
 
 function isBetterComparison(
@@ -489,40 +416,6 @@ function isBetterCardSavings(candidate: CardSavingsSummary, current: CardSavings
   return candidate.modelId.localeCompare(current.modelId) < 0;
 }
 
-function operationResolutions(
-  route: Route,
-  operation: Operation,
-  allowedUnits: readonly Rate['unit'][],
-): string[] {
-  const explicitOpResolutions = route.operationCapabilities?.[operation]?.resolutions;
-  const seen = new Set<string>();
-  const result: string[] = [];
-  const add = (resolution: string, allowEmpty = false) => {
-    const key = resolution.trim().toLowerCase();
-    if ((!key && !allowEmpty) || seen.has(key)) return;
-    seen.add(key);
-    result.push(key ? resolution : '');
-  };
-  if (explicitOpResolutions !== undefined) {
-    for (const resolution of explicitOpResolutions) add(resolution);
-    return result;
-  }
-  const declared = routeResolutionsForOperation(route, operation);
-  if (declared.length) {
-    for (const resolution of declared) add(resolution);
-    return result;
-  }
-  for (const rate of route.rates) {
-    if (allowedUnits.includes(rate.unit) && (!rate.operation || rate.operation === operation))
-      add(rate.resolution, true);
-  }
-  for (const rate of routePublishedPricingForOperation(route, operation)?.outputRates ?? []) {
-    if (allowedUnits.includes(rate.unit) && (!rate.operation || rate.operation === operation))
-      add(rate.resolution, true);
-  }
-  return result;
-}
-
 /**
  * Summarizes the lowest displayed per-output price and maximum same-cohort route savings
  * for one exact model variant. Reuses resolveDisplayedRouteRate and computeCheapestRouteHighlights
@@ -536,40 +429,8 @@ export function summarizeVariantCardPricing(
   const activeRoutes = routes.filter(
     (route) => route.modelId === model.id && route.status !== 'retired',
   );
-  const allowedUnits = expectedRateUnitsForModality(model.modality);
-  const candidates: CardLowestPrice[] = [];
-
-  for (const route of activeRoutes) {
-    for (const operation of route.operations) {
-      for (const resolution of operationResolutions(route, operation, allowedUnits)) {
-        const resolved = resolveDisplayedRouteRate(route, resolution, model.modality, operation);
-        if (
-          !resolved ||
-          !Number.isSafeInteger(resolved.rate.usdMicros) ||
-          resolved.rate.usdMicros <= 0
-        )
-          continue;
-        candidates.push({
-          modelId: model.id,
-          modelName: model.name,
-          routeId: route.id,
-          resolution: resolved.rate.resolution,
-          ...(resolved.quality ? { quality: resolved.quality } : {}),
-          unit: resolved.rate.unit,
-          usdMicros: resolved.rate.usdMicros,
-          approximate: resolved.approximate,
-          qualified: resolved.qualified,
-        });
-      }
-    }
-  }
-  const units = new Set(candidates.map((candidate) => candidate.unit));
-  let lowest: CardLowestPrice | null = null;
-  if (units.size === 1) {
-    for (const candidate of candidates) {
-      if (!lowest || isBetterLowestPrice(candidate, lowest)) lowest = candidate;
-    }
-  }
+  const prices = displayedPrices(model, activeRoutes);
+  const lowest = new Set(prices.map(({ unit }) => unit)).size === 1 ? lowestPrice(prices) : null;
 
   const highlights = computeCheapestRouteHighlights(activeRoutes, model, catalog);
   let bestComparison: CheapestComparisonEntry | null = null;
@@ -624,7 +485,7 @@ export function aggregateCardPricingSummaries(
   const units = new Set(
     summaries.flatMap((summary) => (summary.lowest ? [summary.lowest.unit] : [])),
   );
-  let lowest: CardLowestPrice | null = null;
+  let lowest: DisplayedPrice | null = null;
   if (units.size === 1) {
     for (const summary of summaries) {
       if (summary.lowest && (!lowest || isBetterLowestPrice(summary.lowest, lowest))) {

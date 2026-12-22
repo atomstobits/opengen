@@ -243,6 +243,11 @@ function gptImageRoute(options: {
       atlasCloudPricingUrl,
       [
         'Atlas Cloud bills image token usage per size, quality, prompt length, and reference images; managed quotes reserve a conservative upper bound.',
+        ...(options.reasoningNote
+          ? [
+              'Our estimate counts 8,192 text output tokens per image ($0.053), like the holds on Atlas Cloud’s own page. We have not seen a final Atlas Cloud bill for this model yet, and it may be lower.',
+            ]
+          : []),
         'Live execution and billing reconciliation remain unverified.',
       ],
       pubRates,
@@ -1614,7 +1619,7 @@ export const atlasCloudRoutes: Route[] = [
     modelId: 'openai/gpt-image-2.6-sunburst',
     upstreamBase: 'openai/gpt-image-2.6-sunburst',
     providerModelName: 'GPT Image 2.6 Sunburst',
-    tierLabel: '-35% off official',
+    tierLabel: 'pre-run hold rate',
     textIn: '$3.25',
     imageIn: '$5.20',
     imageOut: '$19.50',
@@ -1628,7 +1633,7 @@ export const atlasCloudRoutes: Route[] = [
     modelId: 'openai/gpt-image-2.6-flare',
     upstreamBase: 'openai/gpt-image-2.6-flare',
     providerModelName: 'GPT Image 2.6 Flare',
-    tierLabel: '-35% off official',
+    tierLabel: 'pre-run hold rate',
     textIn: '$3.25',
     imageIn: '$5.20',
     imageOut: '$19.50',
@@ -1642,7 +1647,7 @@ export const atlasCloudRoutes: Route[] = [
     modelId: 'openai/gpt-image-2.5-sunburst',
     upstreamBase: 'openai/gpt-image-2.5-sunburst',
     providerModelName: 'GPT Image 2.5 Sunburst',
-    tierLabel: '-35% off official',
+    tierLabel: 'pre-run hold rate',
     textIn: '$3.25',
     imageIn: '$5.20',
     imageOut: '$19.50',
@@ -1657,7 +1662,7 @@ export const atlasCloudRoutes: Route[] = [
     modelId: 'openai/gpt-image-2.5-flare',
     upstreamBase: 'openai/gpt-image-2.5-flare',
     providerModelName: 'GPT Image 2.5 Flare',
-    tierLabel: '-35% off official',
+    tierLabel: 'pre-run hold rate',
     textIn: '$3.25',
     imageIn: '$5.20',
     imageOut: '$19.50',

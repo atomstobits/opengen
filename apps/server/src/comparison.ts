@@ -24,6 +24,7 @@ export function registerComparison(
   app: FastifyInstance,
   authenticate: (request: FastifyRequest, scope?: KeyScope) => Promise<Principal>,
   comparison: Partial<ComparisonEngine> | undefined,
+  beforeRefusal?: (error: unknown, request: FastifyRequest, principal: Principal) => Promise<void>,
 ) {
   const requireComparison = () => {
     if (
@@ -47,11 +48,12 @@ export function registerComparison(
         statusCode: 400,
         code: 'idempotency_key_required',
       });
-    const run = await requireComparison().submitComparison(principal, {
-      prompt,
-      routeIds,
-      idempotencyKey: key,
-    });
+    const run = await requireComparison()
+      .submitComparison(principal, { prompt, routeIds, idempotencyKey: key })
+      .catch(async (error: unknown) => {
+        await beforeRefusal?.(error, request, principal);
+        throw error;
+      });
     return reply.code(202).send(run);
   });
   app.get('/v1/comparisons', async (request) => {

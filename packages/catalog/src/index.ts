@@ -85,6 +85,7 @@ export {
   atlasCloudSeedanceTokenRateNano,
   boundedTokenEstimate,
   boundedVideoInputSeconds,
+  estimateAwaitsFirstBill,
   resolveAtlasCloudGptImageSize,
   resolveAtlasCloudMiniMaxImageSize,
   type AtlasCloudGptImageResolvedSize,

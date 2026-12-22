@@ -23,10 +23,17 @@ import {
   withRoutePrivacyDisclosure,
 } from '@media-router/catalog';
 import {
+  displayedPrices,
+  lowestPrice,
+  lowestPriceTier,
+} from '@media-router/catalog/displayed-price';
+import { rateAtEstimate, withExpectedCosts } from '@media-router/catalog/expected-costs';
+import {
   canonicalModelId,
   featureSkillSlugs,
   operationLabel,
   sortOperations,
+  type Model,
   type ModelProvider,
   type ModelSeries,
   type Operation,
@@ -38,6 +45,7 @@ import {
 import { generationOperations } from '@media-router/contracts/generation';
 import {
   DOC_PAGES,
+  PRICE_NOTE,
   buildModelConnectGuide,
   buildOperationGuideLinks,
   buildPreviewModelAgentPrompt,
@@ -862,8 +870,8 @@ function collectPositiveRates(pricing: RoutePricing): Array<{
   return collected;
 }
 
-function formatRoutePricingSummary(pricing: RoutePricing): string {
-  const rates = collectPositiveRates(pricing);
+function formatRoutePricingSummary(route: Route, pricing: RoutePricing): string {
+  const rates = collectPositiveRates(pricing).map((rate) => rateAtEstimate(route, rate));
   if (rates.length === 0) {
     if (pricing.publishedPricing?.summary) {
       return `Unknown (${pricing.publishedPricing.summary})`;
@@ -887,22 +895,15 @@ function formatRoutePricingSummary(pricing: RoutePricing): string {
   return `${formatted.slice(0, 3).join('; ')} (+${formatted.length - 3} more in /v1/pricing)`;
 }
 
-function formatLowestModelPrice(modelId: string): string {
-  const pricingEntries = listRoutePricing({ modelId }, catalog);
-  const allRates = pricingEntries.flatMap((entry) => collectPositiveRates(entry));
-  if (allRates.length === 0) return 'Unknown';
-  const units = new Set(allRates.map((rate) => rate.unit));
-  if (units.size !== 1) return 'Varies by billing unit';
-  let best = allRates[0]!;
-  for (const candidate of allRates.slice(1)) {
-    if (
-      candidate.usdMicros < best.usdMicros ||
-      (candidate.usdMicros === best.usdMicros && !candidate.approximate && best.approximate)
-    ) {
-      best = candidate;
-    }
-  }
-  return `From ${formatRouteUnitPrice(best.usdMicros, best.unit, best.approximate)}`;
+function formatLowestModelPrice(model: Model): string {
+  const routes = catalog.routes.filter((route) => route.modelId === model.id);
+  const prices = displayedPrices(model, withExpectedCosts(routes));
+  const lowest = lowestPrice(prices);
+  if (!lowest) return 'Unknown';
+  if (prices.some((price) => price.unit !== lowest.unit)) return 'Varies by billing unit';
+  const tier = lowestPriceTier(lowest, prices);
+  const price = formatRouteUnitPrice(lowest.usdMicros, lowest.unit, lowest.approximate);
+  return `From ${price}${tier ? ` (${tier})` : ''}`;
 }
 
 function formatPrivacyCell(route: Route): string {
@@ -1307,7 +1308,7 @@ export function renderModelsCatalogMarkdown(origin?: string): string {
       const series = getSeriesForModel(model.id);
       const routes = listRoutePricing({ modelId: model.id }, catalog);
       const ops = sortOperations(routes.flatMap((r) => r.operations));
-      const lowest = formatLowestModelPrice(model.id);
+      const lowest = formatLowestModelPrice(model);
       const seriesLink = series ? `[${escapeMdCell(series.name)}](${base}/${series.id}.md)` : '—';
       return `| \`${model.id}\` | ${escapeMdCell(model.name)} | ${seriesLink} | ${model.modality} | ${escapeMdCell(ops.join(', '))} | ${routes.length} | ${escapeMdCell(lowest)} | ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted'} |`;
     })
@@ -1337,7 +1338,9 @@ ${seriesRows}
 
 ## Exact Model Variants (${catalog.models.length})
 
-| Exact Model ID | Name | Series | Modality | Operations | Routes | Published Pricing | Access |
+${PRICE_NOTE}
+
+| Exact Model ID | Name | Series | Modality | Operations | Routes | Lowest Price | Access |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 ${modelRows}
 ${
@@ -1420,7 +1423,7 @@ export function renderProviderMarkdown(provider: ModelProvider, origin?: string)
       const series = getSeriesForModel(model.id);
       const routes = listRoutePricing({ modelId: model.id }, catalog);
       const ops = sortOperations(routes.flatMap((r) => r.operations));
-      const lowest = formatLowestModelPrice(model.id);
+      const lowest = formatLowestModelPrice(model);
       const seriesLink = series ? `[${escapeMdCell(series.name)}](${base}/${series.id}.md)` : '—';
       return `| \`${model.id}\` | ${escapeMdCell(model.name)} | ${seriesLink} | ${model.modality} | ${escapeMdCell(ops.join(', '))} | ${routes.length} | ${escapeMdCell(lowest)} | ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted'} |`;
     })
@@ -1461,7 +1464,9 @@ ${seriesRows}
 
 ## Exact Model Variants (${models.length})
 
-| Exact Model ID | Name | Series | Modality | Operations | Routes | Published Pricing | Access |
+${PRICE_NOTE}
+
+| Exact Model ID | Name | Series | Modality | Operations | Routes | Lowest Price | Access |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 ${modelRows}
 ${(() => {
@@ -1550,7 +1555,7 @@ export function renderSeriesMarkdownShell(
               ? `live-verified (${verifiedOps.join(', ')}, ${route.liveVerification.checkedAt})`
               : 'live-verified'
             : route.status;
-        const tariff = pricing ? formatRoutePricingSummary(pricing) : 'Unknown';
+        const tariff = pricing ? formatRoutePricingSummary(route, pricing) : 'Unknown';
         const source = pricing?.pricingSource ?? route.source;
         const sourceLink = `[Source (${source.checkedAt})](${source.url})`;
         const privacyCell = formatPrivacyCell(route);
@@ -1581,7 +1586,7 @@ export function renderSeriesMarkdownShell(
         `- **Modality:** ${model.modality}`,
         `- **Access / License:** ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted model'} (${model.license})`,
         `- **Operations:** ${opsLinks || '—'}`,
-        `- **Lowest documented tariff:** ${formatLowestModelPrice(model.id)}`,
+        `- **Lowest price:** ${formatLowestModelPrice(model)}`,
         `- **Single-call API inspection:** [\`GET /v1/models/${model.id}\`](${base}/v1/models/${model.id})`,
         `- **Primary source:** [${model.source.url}](${model.source.url}) (checked ${model.source.checkedAt})`,
         ...(aliasLine ? [aliasLine.trimEnd()] : []),
@@ -1627,7 +1632,7 @@ export function renderSeriesMarkdownShell(
     ].join('\n'),
     priceAnswerSection,
     pricingSection,
-    variantsSection: `## Exact Model Variants (${detail.models.length})\n\n${variantBlocks.join('\n\n')}`,
+    variantsSection: `## Exact Model Variants (${detail.models.length})\n\n${PRICE_NOTE}\n\n${variantBlocks.join('\n\n')}`,
     extraSeriesGuideLinksByKey,
     footerSection:
       '## Evidence & Safety\n\nDocumented catalog routes are not claims of configured credentials or live verification. Unknown prices and measurements stay `Unknown`, never `$0` or 100%. Endpoint region, inference scope, and data residency are distinct concepts. All user generations remain private to the owning workspace.\n',

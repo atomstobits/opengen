@@ -1,6 +1,7 @@
 import { listCollections, seriesHref } from '@media-router/catalog';
 import type { Catalog, CatalogCollectionSummary, Model, Route } from '@media-router/contracts';
 import { buildCatalogModelEntries, describeEndpointRegions } from './model-groups';
+import { withExpectedCosts } from '@media-router/catalog/expected-costs';
 import { formatDisclosedRegion, isDisclosedRegion, regionNames } from './route-identity';
 import { summarizeVariantCardPricing, type CardPricingSummary } from './route-pricing-comparison';
 
@@ -64,7 +65,7 @@ export function sliceCatalogForModels(
     providers,
     deployments,
     models: [...models],
-    routes: [...routes],
+    routes: withExpectedCosts(routes),
   };
 }
 
@@ -90,7 +91,7 @@ function buildRegionBucket(
     disclosedRegions,
     hasGlobal,
     regionText: describeEndpointRegions(matchingRoutes.length, matchingDeployments),
-    pricing: summarizeVariantCardPricing(model, matchingRoutes, sourceCatalog),
+    pricing: summarizeVariantCardPricing(model, withExpectedCosts(matchingRoutes), sourceCatalog),
   };
 }
 

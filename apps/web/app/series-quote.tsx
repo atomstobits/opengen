@@ -24,6 +24,7 @@ import { Field, ModelSelect } from './price-controls';
 import { formatRouteUnitPrice } from './route-pricing-comparison';
 import {
   cheapest,
+  playgroundRoute,
   quoteLabel,
   savings,
   seriesEstimates,
@@ -34,6 +35,7 @@ import {
   type Saving,
 } from './series-estimates';
 import type { HomeModel, HomeRate } from './home-price-data';
+import { webEditionClient } from '@opengen/web-edition/client';
 import styles from './series-quote.module.css';
 
 type SeriesState = ReturnType<typeof seriesEstimates> & {
@@ -166,8 +168,9 @@ export function SeriesPricing({
               </a>
             ))}
             <p>
-              These are published prices for the same variant and settings. Final charges can vary
-              with usage. {diff.listOnly && 'The lower price is listed for comparison only.'}
+              These prices are for the same variant and settings, and ≈ marks an estimate. Final
+              charges can vary with usage.{' '}
+              {diff.listOnly && 'The lower price is listed for comparison only.'}
             </p>
             {!diff.listOnly && (
               <button className={styles.primary} onClick={() => apply(diff)}>
@@ -291,7 +294,8 @@ export function VariantLink({
 }
 
 export function PlaygroundLink({ quote, children }: { quote: Estimate; children: ReactNode }) {
-  const { model, rate, preset } = quote;
+  const { model, preset } = quote;
+  const rate = playgroundRoute(quote, webEditionClient.useRoutePromotionMatcher?.());
   return (
     <a
       className={styles.primary}
@@ -307,6 +311,7 @@ export function PlaygroundLink({ quote, children }: { quote: Estimate; children:
 export function QuickEstimate() {
   const { models, modelId, operation, quote, starts, discounts, lowest, compare, choose } =
     useSeriesQuote();
+  const matchOffer = webEditionClient.useRoutePromotionMatcher?.();
   if (!quote || !lowest || (operation && operation !== quote.model.operation))
     return (
       <section id="estimate" className={styles.card} aria-labelledby="estimate-title">
@@ -330,6 +335,7 @@ export function QuickEstimate() {
       </section>
     );
   const { model, preset, rate } = quote;
+  const linked = playgroundRoute(quote, matchOffer);
   const start = starts.get(modelId)!;
   const matched = savings(model, [preset], rate.id);
   const min = quote.cost === start.cost,
@@ -463,6 +469,11 @@ export function QuickEstimate() {
           MCP &amp; API
         </a>
       </div>
+      {linked.id !== rate.id && (
+        <div className={styles.summary}>
+          The Playground opens {linked.label}, which costs less with the current offer.
+        </div>
+      )}
     </section>
   );
 }
@@ -470,6 +481,7 @@ export function QuickEstimate() {
 export function SeriesMobileStickyBar() {
   const { models, modelId, operation, quote, lowest } = useSeriesQuote();
   const [visible, setVisible] = useState(false);
+  const matchOffer = webEditionClient.useRoutePromotionMatcher?.();
 
   const hasOperationMismatch = Boolean(
     operation && (!quote || operation !== quote.model.operation),
@@ -526,7 +538,8 @@ export function SeriesMobileStickyBar() {
 
   const { model, preset, rate } = active;
   const saving = savings(model, [preset], rate.id);
-  const href = samplePlaygroundHref(model.id, rate.id, model.operation, preset);
+  const { id: routeId } = playgroundRoute(active, matchOffer);
+  const href = samplePlaygroundHref(model.id, routeId, model.operation, preset);
 
   return (
     <div

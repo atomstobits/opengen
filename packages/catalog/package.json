@@ -9,7 +9,9 @@
     "./series-meta": "./src/series-meta.ts",
     "./preview-models": "./src/preview-models.ts",
     "./route-order": "./src/route-order.ts",
-    "./rate-units": "./src/rate-units.ts"
+    "./rate-units": "./src/rate-units.ts",
+    "./displayed-price": "./src/displayed-price.ts",
+    "./expected-costs": "./src/expected-costs.ts"
   },
   "dependencies": {
     "@media-router/contracts": "*"

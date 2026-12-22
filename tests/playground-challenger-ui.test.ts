@@ -65,6 +65,10 @@ await build({
     '@media-router/catalog/series-meta': resolve(ossDir, 'packages/catalog/src/series-meta.ts'),
     '@media-router/catalog/route-order': resolve(ossDir, 'packages/catalog/src/route-order.ts'),
     '@media-router/catalog/rate-units': resolve(ossDir, 'packages/catalog/src/rate-units.ts'),
+    '@media-router/catalog/displayed-price': resolve(
+      ossDir,
+      'packages/catalog/src/displayed-price.ts',
+    ),
     '@opengen/web-edition': resolve(ossDir, 'apps/web/app/edition-oss.ts'),
     '@opengen/web-edition/client': resolve(ossDir, 'apps/web/app/edition-client-oss.ts'),
     '@opengen/web-edition/pages': resolve(ossDir, 'apps/web/app/edition-pages-oss.ts'),

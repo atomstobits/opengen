@@ -82,13 +82,16 @@ import {
 import { resolveTrustedClientIp } from './client-ip.js';
 import {
   collectExtensionMcpInstructions,
+  collectExtensionRouteOffers,
   emitTelemetryEvent,
   enabledExtensionOperations,
   mergeExtensionBalanceExtras,
   mergeExtensionInsufficientBalanceExtras,
   mergeExtensionUploadExtras,
   type ServerExtension,
+  type ServerRouteOffer,
 } from './extensions.js';
+import { startingRates, type StartingRate } from './starting-prices.js';
 import { generationSchema } from './validation.js';
 import {
   mediaDiffSchema,
@@ -124,6 +127,9 @@ interface Context {
   parseInput(input: unknown): GenerateInput;
   requireEngine(): EngineLike;
 }
+
+/** The x-opengen-client header on the calls MCP makes to this server's own REST routes. */
+export const MCP_CLIENT = 'opengen-mcp';
 
 const readOnly = {
   readOnlyHint: true,
@@ -216,26 +222,32 @@ function compactRouteSummary(route: Route & { privacyDisclosure?: PublicPrivacyD
   };
 }
 
-function compactPricingSummary(entry: RoutePricing) {
-  const fixedRates = entry.rates;
-  const outputRates = entry.publishedPricing?.outputRates ?? [];
-  const candidateRates = fixedRates.length ? fixedRates : outputRates;
-  let startingRate: {
-    usdMicros: number;
-    unit: string;
-    resolution?: string;
-    approximate?: true;
-  } | null = null;
-  for (const rate of candidateRates) {
-    if (!startingRate || rate.usdMicros < startingRate.usdMicros) {
-      startingRate = {
-        usdMicros: rate.usdMicros,
-        unit: rate.unit,
-        ...(rate.resolution ? { resolution: rate.resolution } : {}),
-        ...('approximate' in rate && rate.approximate ? { approximate: true as const } : {}),
-      };
-    }
-  }
+/** One price in words, the same in a search and in get_model. */
+function priceText(rate: StartingRate & { operations?: readonly Operation[] }): string {
+  return (
+    `${rate.approximate ? 'about ' : ''}${formatMcpMicros(rate.usdMicros)} per ${rate.unit}` +
+    (rate.resolution ? ` at ${rate.resolution}` : '') +
+    (rate.quality ? `, ${rate.quality} quality` : '') +
+    (rate.discountPercent ? `, ${rate.discountPercent}% off list` : '') +
+    (rate.operations ? ` (${rate.operations.join(', ')})` : '')
+  );
+}
+
+function compactPricingSummary(entry: RoutePricing, offers: readonly ServerRouteOffer[]) {
+  // The prices a search compares, so that get_model never shows another one for the same route.
+  let lowest: (StartingRate & { operations: Operation[] }) | null = null;
+  for (const operation of entry.operations)
+    for (const priced of listRoutePricing({ routeId: entry.routeId, operation }, catalog))
+      for (const rate of startingRates(priced, operation, offers)) {
+        if (!lowest || rate.usdMicros < lowest.usdMicros)
+          lowest = { ...rate, operations: [operation] };
+        else if (
+          rate.usdMicros === lowest.usdMicros &&
+          rate.unit === lowest.unit &&
+          !lowest.operations.includes(operation)
+        )
+          lowest.operations.push(operation);
+      }
   return {
     routeId: entry.routeId,
     modelId: entry.modelId,
@@ -247,11 +259,17 @@ function compactPricingSummary(entry: RoutePricing) {
     status: entry.status,
     operations: entry.operations,
     currency: entry.currency,
-    startingRateMicros: startingRate?.usdMicros ?? null,
-    startingRateUnit: startingRate?.unit ?? null,
-    ...(startingRate?.approximate ? { startingRateApproximate: true as const } : {}),
+    startingRateMicros: lowest?.usdMicros ?? null,
+    startingRateUnit: lowest?.unit ?? null,
+    ...(lowest?.resolution ? { startingRateResolution: lowest.resolution } : {}),
+    ...(lowest?.quality ? { startingRateQuality: lowest.quality } : {}),
+    ...(lowest?.approximate ? { startingRateApproximate: true as const } : {}),
+    ...(lowest?.discountPercent ? { startingRateDiscountPercent: lowest.discountPercent } : {}),
+    ...(lowest && lowest.operations.length < entry.operations.length
+      ? { startingRateOperations: lowest.operations }
+      : {}),
     summary: entry.publishedPricing?.summary ?? null,
-    ...(fixedRates.length ? { rates: fixedRates } : {}),
+    ...(entry.rates.length ? { rates: entry.rates } : {}),
     sourceUrl: entry.pricingSource.url,
     checkedAt: entry.pricingSource.checkedAt,
   };
@@ -263,7 +281,7 @@ const modelSearchNext =
 type ModelSearchFilters = Parameters<typeof searchCatalog>[1] & object;
 
 /**
- * One short row per match: name, operations and the lowest published price. Schemas, routes and
+ * One short row per match: name, operations and the lowest starting price. Schemas, routes and
  * full tariffs stay in get_model, so a broad search never outgrows what an assistant can read.
  *
  * A model can cost several times more for one operation than for another, so a price is always for
@@ -273,6 +291,7 @@ type ModelSearchFilters = Parameters<typeof searchCatalog>[1] & object;
 function compactModelMatches(
   models: ReturnType<typeof searchCatalog>,
   filters: ModelSearchFilters = {},
+  offers: readonly ServerRouteOffer[] = [],
 ) {
   const routesById = new Map(catalog.routes.map((route) => [route.id, route]));
   const pricingFor = (operation?: Operation) => {
@@ -306,15 +325,7 @@ function compactModelMatches(
     // Prices in different units cannot be compared, so keep the lowest of each.
     const lowestByUnit = new Map<
       string,
-      {
-        usdMicros: number;
-        unit: string;
-        operations: Operation[];
-        resolution?: string;
-        approximate?: true;
-        routeId: string;
-        status: string;
-      }
+      StartingRate & { operations: Operation[]; routeId: string; status: string }
     >();
     let routed = false;
     const unlistedPrices: Operation[] = [];
@@ -323,12 +334,7 @@ function compactModelMatches(
       if (!pricing) pricingByOperation.set(operation, (pricing = pricingFor(operation)));
       for (const entry of pricing.get(model.id) ?? []) {
         routed = true;
-        // A route can sell one operation at fewer resolutions than its rate card lists.
-        const offered = entry.resolutions.map((resolution) => resolution.toLowerCase());
-        const rates = [...entry.rates, ...(entry.publishedPricing?.outputRates ?? [])].filter(
-          ({ resolution }) =>
-            !resolution || !offered.length || offered.includes(resolution.toLowerCase()),
-        );
+        const rates = startingRates(entry, operation, offers);
         if (!rates.length && !unlistedPrices.includes(operation)) unlistedPrices.push(operation);
         for (const rate of rates) {
           const current = lowestByUnit.get(rate.unit);
@@ -343,11 +349,8 @@ function compactModelMatches(
             continue;
           }
           lowestByUnit.set(rate.unit, {
-            usdMicros: rate.usdMicros,
-            unit: rate.unit,
+            ...rate,
             operations: [operation],
-            ...(rate.resolution ? { resolution: rate.resolution } : {}),
-            ...('approximate' in rate && rate.approximate ? { approximate: true as const } : {}),
             routeId: entry.routeId,
             status: entry.status,
           });
@@ -367,30 +370,136 @@ function compactModelMatches(
       })),
       // The catalog knows the operation, but no matching route offers it.
       ...(routed ? {} : { noMatchingRoute: true as const }),
-      // A route with no listed price can be the cheapest one. Only an estimate shows it.
+      // A route with no known price can be the cheapest one. Only an exact estimate shows it.
       ...(unlistedPrices.length ? { unlistedPrices } : {}),
     };
   });
 }
 
+// Offers come from the operator, so a reply takes only this much of them.
+const offerNoteLimit = 2;
+const offerNoteBytes = 500;
+const offerModelLimit = 10;
+const longOfferNote =
+  'Some requests on these models may be free. Run estimate_cost with maxCostMicros 0 to check before any payment.';
+
+type FreeOffer = { modelIds: string[]; note: string };
+
+/**
+ * Free offers that cover what a search is about, with the models they cover and the operator's own
+ * words on who gets them. A note that is too long is replaced, because half of it could hide a
+ * condition.
+ */
+function freeOffersFor(
+  offers: readonly ServerRouteOffer[],
+  filters: ModelSearchFilters = {},
+  inspected?: readonly RoutePricing[],
+): FreeOffer[] {
+  if (!offers.some((offer) => offer.freeNote)) return [];
+  const routes =
+    inspected ??
+    listRoutePricing(
+      {
+        ...(filters.providerId ? { providerId: filters.providerId } : {}),
+        ...(filters.region ? { endpointRegion: filters.region } : {}),
+      },
+      catalog,
+    );
+  const searched = new Map(
+    catalog.models.map((model) => [model.id, searchedOperations(model, filters)]),
+  );
+  const modelIdsByNote = new Map<string, Set<string>>();
+  for (const { routeIds, operations, freeNote } of offers) {
+    if (!freeNote) continue;
+    const note = Buffer.byteLength(freeNote) > offerNoteBytes ? longOfferNote : freeNote;
+    for (const route of routes) {
+      const covers = searched
+        .get(route.modelId)
+        ?.some(
+          (operation) =>
+            route.operations.includes(operation) && (operations?.includes(operation) ?? true),
+        );
+      if (!covers || !routeIds.includes(route.routeId)) continue;
+      modelIdsByNote.set(note, (modelIdsByNote.get(note) ?? new Set()).add(route.modelId));
+    }
+  }
+  return [...modelIdsByNote].map(([note, modelIds]) => ({ modelIds: [...modelIds], note }));
+}
+
+/** The offers on these models, cut to what a reply has room for. */
+function offersInReply(free: readonly FreeOffer[], modelIds: ReadonlySet<string>) {
+  return free
+    .map(({ modelIds: covered, note }) => ({
+      covered: covered.filter((id) => modelIds.has(id)),
+      note,
+    }))
+    .filter(({ covered }) => covered.length)
+    .slice(0, offerNoteLimit)
+    .map(({ covered, note }) => ({
+      modelIds: covered.slice(0, offerModelLimit),
+      ...(covered.length > offerModelLimit ? { modelCount: covered.length } : {}),
+      note,
+    }));
+}
+
+/** The offers on the routes that get_model shows, for the operation it was asked about. */
+function offersOnRoutes(
+  offers: readonly ServerRouteOffer[],
+  routes: readonly RoutePricing[],
+  operation?: Operation,
+) {
+  return offersInReply(
+    freeOffersFor(offers, operation ? { operation } : {}, routes),
+    new Set(routes.map((route) => route.modelId)),
+  );
+}
+
+/** Search the catalog. No model has "free" in its name, so that word finds the free offers. */
+function findModels(
+  query: string,
+  filters: ModelSearchFilters,
+  offers: readonly ServerRouteOffer[],
+) {
+  const free = freeOffersFor(offers, filters);
+  let matches = searchCatalog(query, filters);
+  let notes: string[] = [];
+  const rest = query
+    .replace(/(?<![\w-])free(?![\w-])/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!matches.length && rest !== query.replace(/\s+/g, ' ').trim()) {
+    const covered = new Set(free.flatMap((offer) => offer.modelIds));
+    // The other words count when they find a model. Words such as "image generation" find none.
+    matches = searchCatalog(searchCatalog(rest).length ? rest : '', filters).filter((model) =>
+      covered.has(model.id),
+    );
+    // The search asked what is free, so it still says so when the filters leave nothing.
+    if (!matches.length)
+      notes = freeOffersFor(offers)
+        .slice(0, offerNoteLimit)
+        .map((offer) => `Outside this search: ${offer.note}`);
+  }
+  const found = offersInReply(free, new Set(matches.map((model) => model.id)));
+  return { matches, free: found, notes: [...found.map((offer) => offer.note), ...notes] };
+}
+
 function renderModelMatchesText(
   heading: string,
   models: ReturnType<typeof compactModelMatches>,
+  notes: readonly string[] = [],
 ): string {
   if (!models.length)
-    return `# ${heading}\n\nNo models match. Remove a filter or try find_models with listCollections=true.`;
+    return [
+      `# ${heading}`,
+      '',
+      'No models match. Remove a filter or try find_models with listCollections=true.',
+      ...notes,
+    ].join('\n');
   return [
     `# ${heading}`,
     '',
     ...models.map((model) => {
-      const price = model.startingPrices
-        .map(
-          (rate) =>
-            `From ${rate.approximate ? 'about ' : ''}${formatMcpMicros(rate.usdMicros)} per ${rate.unit}` +
-            (rate.resolution ? ` at ${rate.resolution}` : '') +
-            (rate.operations ? ` (${rate.operations.join(', ')})` : ''),
-        )
-        .join(' or ');
+      const price = model.startingPrices.map((rate) => `From ${priceText(rate)}`).join(' or ');
       const summary = model.operations.length
         ? `${model.operations.join(', ')}. ${price || (model.noMatchingRoute ? 'no route for this search' : 'price unknown')}`
         : 'no route available';
@@ -408,6 +517,7 @@ function renderModelMatchesText(
       ].join('; ');
     }),
     '',
+    ...notes,
     `Next: ${modelSearchNext}`,
   ].join('\n');
 }
@@ -436,8 +546,9 @@ function renderCompactModelText(params: {
   pricing: Array<ReturnType<typeof compactPricingSummary>>;
   routes: Array<ReturnType<typeof compactRouteSummary>>;
   resourceHint?: string;
+  notes?: readonly string[];
 }): string {
-  const lines: string[] = [`# ${params.heading}`];
+  const lines: string[] = [`# ${params.heading}`, ...(params.notes ?? [])];
   if (params.models && params.models.length > 1) {
     lines.push(
       `Variants: ${params.models.map((item) => `\`${item.id}\` (${item.modality})`).join(', ')}`,
@@ -468,14 +579,22 @@ function renderCompactModelText(params: {
     }
   }
   if (params.pricing.length > 0) {
-    lines.push('', '## Routes & Published Pricing');
+    lines.push('', '## Routes & Starting Prices');
     const privacyByRoute = new Map(
       params.routes.map((route) => [route.id, route.privacyDisclosure]),
     );
     for (const entry of params.pricing.slice(0, 12)) {
       const priceLabel =
-        entry.startingRateMicros !== null
-          ? `from ${formatMcpMicros(entry.startingRateMicros)}/${entry.startingRateUnit ?? 'unit'}`
+        entry.startingRateMicros !== null && entry.startingRateUnit !== null
+          ? `from ${priceText({
+              usdMicros: entry.startingRateMicros,
+              unit: entry.startingRateUnit,
+              resolution: entry.startingRateResolution,
+              quality: entry.startingRateQuality,
+              approximate: entry.startingRateApproximate,
+              discountPercent: entry.startingRateDiscountPercent,
+              operations: entry.startingRateOperations,
+            })}`
           : entry.summary
             ? entry.summary.slice(0, 120)
             : 'unknown';
@@ -536,8 +655,15 @@ const previewToolMeta = {
   'ui/resourceUri': previewUri,
 };
 
-const fullInstructions =
-  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model (accepts id or modelId; compact by default, pass detail="full" for complete raw JSON Schemas), verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; use recommendedMaxCostMicros (the required hold can exceed estimatedCostMicros) and confirm the route and spend cap before submitting. A request whose estimate_cost returns a selectedRouteId with recommendedMaxCostMicros 0 needs no credit, so offer it even at a $0 balance and submit it with maxCostMicros 0. Otherwise, if balance reports availableMicros === 0 (or generate returns 402 insufficient_balance) and the user is not using BYOK: when a top-up tool (such as topUpTool) is advertised, ALWAYS call that top-up tool directly to generate a direct checkout/handoff link instead of sending the user to a raw /billing page (which hits a sign-in wall inside embedded desktop/mobile browsers); only fall back to billingUrl when no top-up tool is advertised (or configure BYOK keys at /app/providers) before retrying. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models; for slower 1–4 min video models omit waitMs or keep it short). If a generation fails before provider acceptance due to rate limits or upstream quota limits and returns structuredError.alternativeRoute, you may propose switching to that alternative routeId (confirming any updated maxCostMicros) with a fresh idempotencyKey. Each generate call renders one inline preview card (auto-updating in place while running in MCP Apps hosts with serverTools; otherwise check progress with job_get). For input media prefer upload_asset with source="url" (public HTTPS import) or source="job_output" (reuse a prior output), upload_attachment (ChatGPT chat attachments), or any advertised browser upload link tool for hosted chat clients without outbound HTTP PUT access (such as Claude Desktop/Mobile); use source="presign_prepare"+"presign_complete" ONLY in local/shell agents with outbound HTTP PUT access (Cursor, Claude Code, CLI), and keep source="base64" <= 64 KiB as a last resort. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, or recover a generation without spawning extra preview cards, call job_get with id (plus optional waitMs up to 40000 and afterRevision to long-poll with live progress until delivered; follow recommendedWaitMs and typicalDurationSeconds, avoid tight-looping back-to-back, and do NOT call job_cancel while a job is within its typical duration or when cancellable is false) or with idempotencyKey to recover a lost submission response without resubmitting. When the user asks to view, play, or refresh the inline preview card for an existing job ID, call job_preview once with id. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get (or job_preview for the card) with the same ID. Never submit a second generation to resume or recover an existing job.';
+// Some clients cut this text at 2,048 characters, and an operator's own lines come before it. Keep
+// what an assistant must know before it calls anything, and put the rest in each tool's description.
+const fullInstructions = [
+  'Find an exact model with find_models, read its inputs, routes and prices with get_model, and price the request with estimate_cost. search_docs answers workflow questions.',
+  'Before generate, confirm the route, price and maxCostMicros with the user. Use recommendedMaxCostMicros as the cap: the hold can exceed estimatedCostMicros.',
+  'A request whose estimate_cost returns a selectedRouteId with recommendedMaxCostMicros 0 needs no credit, so offer it first and submit it with maxCostMicros 0. Otherwise, when balance reports availableMicros === 0 or generate returns 402 insufficient_balance, and the user has no provider key of their own (BYOK), call the tool named in topUpTool. A raw /billing page asks for sign-in inside app browsers, so use billingUrl only when no topUpTool is given.',
+  'Save one idempotencyKey for each generate call. To wait for a job, call job_get with id. If the reply was lost, call it with the idempotencyKey. Never submit again to resume or recover a job. If a job fails with structuredError.alternativeRoute, you may offer that route: confirm its cap and use a new key.',
+  'Give the user every output link in your reply, even beside a preview card. To add input files, see upload_asset.',
+].join('\n');
 
 function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): string {
   const cleanOrigin = publicUrl?.replace(/\/$/, '');
@@ -1334,9 +1460,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         publicUrl: context.publicUrl,
         signInEnabled: Boolean(context.signInEnabled),
       });
-      const serverInstructions = extensionInstructions
-        ? `${baseInstructions} ${extensionInstructions}`
-        : baseInstructions;
+      const serverInstructions = (
+        mode === 'readonly'
+          ? [baseInstructions, extensionInstructions]
+          : [extensionInstructions, baseInstructions]
+      )
+        .filter(Boolean)
+        .join('\n');
       const server = new McpServer(
         { name: mode === 'readonly' ? 'opengen-readonly' : 'opengen', version: '0.1.4' },
         {
@@ -1825,7 +1955,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 : {}),
               ...(idempotencyKey === undefined ? {} : { 'idempotency-key': idempotencyKey }),
               ...extraHeaders,
-              'x-opengen-client': 'opengen-mcp',
+              'x-opengen-client': MCP_CLIENT,
             },
             ...(payload === undefined ? {} : { payload }),
           });
@@ -1868,12 +1998,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               }
             }
             const workspaceId = errorPrincipal?.workspaceId;
-            const extExtras = mergeExtensionInsufficientBalanceExtras(context.extensions, {
+            const extExtras = await mergeExtensionInsufficientBalanceExtras(context.extensions, {
+              surface: 'mcp',
               publicUrl: context.publicUrl,
               workspaceId,
               principal: errorPrincipal,
             });
-            const { messageSuffix, ...restExtExtras } = extExtras;
+            const { messagePrefix, messageSuffix, ...restExtExtras } = extExtras;
             const coreFallbackExtras =
               context.paymentsAvailable && Object.keys(extExtras).length === 0
                 ? {
@@ -1896,10 +2027,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               typeof errRecord.message === 'string'
                 ? errRecord.message
                 : 'Insufficient available credit.';
-            const enrichedMessage =
-              typeof messageSuffix === 'string' && messageSuffix.trim()
-                ? `${baseMessage} ${messageSuffix.trim()}`
-                : baseMessage;
+            const enrichedMessage = [messagePrefix, baseMessage, messageSuffix]
+              .filter((part) => typeof part === 'string' && part.trim())
+              .join(' ');
             value = {
               ...(body as Record<string, unknown>),
               error: {
@@ -2059,7 +2189,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Find Media Models'),
           description:
-            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-audio (music, ambience, effects and dialogue), text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole/capability to search models. Returns one short row per model with its operations and lowest published price. Call get_model with an id for inputs, routes and privacy facts. Read-only.',
+            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-audio (music, ambience, effects and dialogue), text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole/capability to search models. Returns one short row per model with its operations and lowest starting price, as estimate_cost would give it for a small request at the resolution and quality it names. Call get_model with an id for inputs, routes and privacy facts. Read-only.',
           inputSchema: {
             query: z
               .string()
@@ -2103,7 +2233,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               isError: true,
             };
           }
-          const models = compactModelMatches(searchCatalog(query ?? '', filters), filters);
+          const offers = collectExtensionRouteOffers(context.extensions);
+          const { matches, free, notes } = findModels(query ?? '', filters, offers);
+          const models = compactModelMatches(matches, filters, offers);
           const isUnfiltered = !query?.trim() && !Object.values(filters).some(Boolean);
           return compactResult(
             {
@@ -2120,6 +2252,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   }
                 : {}),
               models,
+              ...(free.length ? { offers: free } : {}),
               ...(isUnfiltered
                 ? {
                     collections: listCollections(catalog).map(({ slug, name, modelCount }) => ({
@@ -2134,6 +2267,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             renderModelMatchesText(
               `${collection ? `${collection.name}: ` : ''}${models.length} ${models.length === 1 ? 'model' : 'models'}`,
               models,
+              notes,
             ),
           );
         },
@@ -2144,7 +2278,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Inspect Model Schema & Pricing'),
           description:
-            'Inspect one exact model, series, or route in a single call. Accepts id (canonical) or modelId (alias). Defaults to detail="compact" (concise input fields, defaults, capabilities, example payload, routes, privacy facts, and single-source starting pricing, about 10 KB for most models); pass detail="full" (or read resource opengen://models/{provider}/{model}) for full raw Draft 2020-12 JSON Schemas and complete publishedPricing matrices. Read-only.',
+            'Inspect one exact model, series, or route in a single call. Accepts id (canonical) or modelId (alias). Defaults to detail="compact" (concise input fields, defaults, capabilities, example payload, routes, privacy facts, and the same starting prices as find_models, about 10 KB for most models); pass detail="full" (or read resource opengen://models/{provider}/{model}) for full raw Draft 2020-12 JSON Schemas and complete publishedPricing matrices. Read-only.',
           inputSchema: {
             id: z
               .string()
@@ -2198,6 +2332,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             };
           }
           const fullDetail = detail === 'full';
+          const offers = collectExtensionRouteOffers(context.extensions);
           const normalizedId = canonicalModelId(id);
           const model = catalog.models.find(
             (item) => item.id === normalizedId || item.aliases.includes(id),
@@ -2243,7 +2378,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             }
             const compactProfiles = profiles.map(compactGenerationProfile);
             const compactRoutes = routes.map(compactRouteSummary);
-            const compactPricing = pricing.map(compactPricingSummary);
+            const compactPricing = pricing.map((entry) => compactPricingSummary(entry, offers));
+            const free = offersOnRoutes(offers, pricing, operation);
             const compactPayload = {
               detail: 'compact' as const,
               model: {
@@ -2262,6 +2398,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               ...(modelSeriesInfo
                 ? { series: { id: modelSeriesInfo.id, name: modelSeriesInfo.name } }
                 : {}),
+              ...(free.length ? { offers: free } : {}),
               routes: compactRoutes,
               pricing: compactPricing,
               fullDetailHint: `Pass detail="full" or read resource opengen://models/${model.id} for complete Draft 2020-12 JSON Schemas and full publishedPricing matrices.`,
@@ -2275,6 +2412,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 pricing: compactPricing,
                 routes: compactRoutes,
                 resourceHint: `opengen://models/${model.id}`,
+                notes: free.map((offer) => offer.note),
               }),
             );
           }
@@ -2340,7 +2478,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               ? compactModels.find((item) => item.id === matchedModel.id)
               : undefined;
             const compactRoutes = routes.map(compactRouteSummary);
-            const compactPricing = pricing.map(compactPricingSummary);
+            const compactPricing = pricing.map((entry) => compactPricingSummary(entry, offers));
+            const free = offersOnRoutes(offers, pricing, operation);
             const compactPayload = {
               detail: 'compact' as const,
               company: {
@@ -2354,6 +2493,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 modelIds: series.series.modelIds,
               },
               ...(matchedCompactModel ? { model: matchedCompactModel } : {}),
+              ...(free.length ? { offers: free } : {}),
               models: compactModels,
               routes: compactRoutes,
               pricing: compactPricing,
@@ -2368,6 +2508,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 profiles: compactModels.flatMap((item) => item.generationProfiles),
                 pricing: compactPricing,
                 routes: compactRoutes,
+                notes: free.map((offer) => offer.note),
               }),
             );
           }
@@ -2413,7 +2554,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             }
             const compactProfiles = profiles.map(compactGenerationProfile);
             const compactRoute = compactRouteSummary(disclosedRoute);
-            const compactPricing = pricing.map(compactPricingSummary);
+            const compactPricing = pricing.map((entry) => compactPricingSummary(entry, offers));
+            const free = offersOnRoutes(offers, pricing, operation);
             const compactPayload = {
               detail: 'compact' as const,
               route: compactRoute,
@@ -2430,6 +2572,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     },
                   }
                 : {}),
+              ...(free.length ? { offers: free } : {}),
               generationProfiles: compactProfiles,
               pricing: compactPricing,
               fullDetailHint: `Pass detail="full" or read resource opengen://models/${route.modelId} for complete Draft 2020-12 JSON Schemas and full publishedPricing matrices.`,
@@ -2443,6 +2586,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 pricing: compactPricing,
                 routes: [compactRoute],
                 resourceHint: `opengen://models/${route.modelId}`,
+                notes: free.map((offer) => offer.note),
               }),
             );
           }
@@ -2611,7 +2755,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Check Workspace Balance'),
             description:
-              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a request that estimate_cost prices at $0. For paid requests, when availableMicros === 0 and a topUpTool is returned, call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Read-only.',
+              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a request that estimate_cost prices at $0: offer it first and submit it with maxCostMicros 0. For paid requests, when availableMicros === 0 and a topUpTool is returned, call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
             inputSchema: {},
           },
           async () => {
@@ -2645,7 +2789,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               typeof rawReserved === 'number' && Number.isFinite(rawReserved)
                 ? rawReserved
                 : undefined;
-            const balanceExtras = mergeExtensionBalanceExtras(context.extensions, {
+            const balanceExtras = await mergeExtensionBalanceExtras(context.extensions, {
               publicUrl: context.publicUrl,
               workspaceId,
               principal: balancePrincipal,
@@ -3129,7 +3273,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               openWorldHint: true,
             }),
             description:
-              'Submit one billable image, video, or audio generation with an explicit idempotencyKey after checking get_model and estimate_cost. Check recommendedMaxCostMicros, not just estimatedCostMicros. A definitive budget_exceeded rejection admits no job to poll. Review any changed cap with the user and use a fresh key for the corrected request. Attaches one live-updating inline MCP App preview card (which auto-refreshes in place while running in compatible hosts). Pass optional waitMs (0–25000, e.g. 20000 for fast images; omit or keep short for 1–4 min video models and follow with headless job_get) to wait in the same call and return signed download URLs immediately when complete. Never submit a second key to resume or recover an existing job.',
+              'Submit one billable image, video, or audio generation with an explicit idempotencyKey after checking get_model and estimate_cost. First confirm the route, price and maxCostMicros with the user. Check recommendedMaxCostMicros, not just estimatedCostMicros. When it is 0 the request needs no credit: submit it with maxCostMicros 0. A definitive budget_exceeded rejection admits no job to poll. Review any changed cap with the user and use a fresh key for the corrected request. Attaches one live-updating inline MCP App preview card (which auto-refreshes in place while running in compatible hosts). Pass optional waitMs (0–25000, e.g. 20000 for fast images; omit or keep short for 1–4 min video models and follow with headless job_get) to wait in the same call and return signed download URLs immediately when complete. Always give the user a clickable Open or Download link for each output (with expiresAt and job ID) in your reply, because a host can hide the card. Never submit a second key to resume or recover an existing job: if the reply was lost, call job_get with the same idempotencyKey. If a job fails before the provider accepts it and returns structuredError.alternativeRoute, you may offer that routeId: confirm its cap with the user and use a fresh idempotencyKey.',
             inputSchema: {
               modelId: z.string().min(1).max(160).describe('Exact model ID.'),
               reverseVideo: generationSchema.shape.reverseVideo.describe(

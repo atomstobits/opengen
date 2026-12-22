@@ -96,9 +96,11 @@ export function PriceLab({
   const { model, preset, rate, cost } = quote;
   const unit = unitLabel(model);
   const sample = estimateExample(origin, quote, pinned || !!preset.pinFirst, lang);
-  const high = preset.quotes.reduce((a, b) => ((b[1] ?? 0) > (a[1] ?? 0) ? b : a));
+  const high = preset.quotes.reduce((a, b) =>
+    !model.rates[b[0]]!.unconfirmed && (b[1] ?? 0) > (a[1] ?? 0) ? b : a,
+  );
   const expensive = model.rates[high[0]]!;
-  const saving = percentOff(cost, high[1]);
+  const saving = rate.unconfirmed ? 0 : percentOff(cost, high[1]);
   const href = model.href.split('?')[0] + '?' + sample.query + '#connect';
   function choose(next: Estimate | undefined, pin = false) {
     if (!next) return;
@@ -200,7 +202,9 @@ export function PriceLab({
                       <small>Lowest</small>
                     ) : null}
                     <strong>
-                      <DiscountBadge percent={percentOff(value, high[1])} />
+                      <DiscountBadge
+                        percent={provider.unconfirmed ? 0 : percentOff(value, high[1])}
+                      />
                       {value === null ? 'List only' : formatUsdMicros(value)}
                     </strong>
                   </button>

@@ -34,7 +34,7 @@ import {
   pricingQuerySchema,
   skillBySlug,
 } from '@media-router/contracts';
-import Fastify from 'fastify';
+import Fastify, { type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import { projectCustomerLedgerEntry, type Principal } from '@media-router/engine';
 import { registerAccounts, type AccountsEngine } from './accounts.js';
@@ -71,7 +71,7 @@ import {
   mapGenerationAssets,
   parseGenerationRequest,
 } from '@media-router/contracts/generation';
-import { registerMcp } from './mcp.js';
+import { MCP_CLIENT, registerMcp } from './mcp.js';
 import { registerMcpAuthorization } from './mcp-authorization.js';
 import { registerPublicHttp } from './public-http.js';
 import { registerRateLimitHeaders } from './rate-limit-headers.js';
@@ -93,6 +93,7 @@ import { registerComparison, type ComparisonEngine } from './comparison.js';
 import {
   composeAuthProviderExtensions,
   emitTelemetryEvent,
+  mergeExtensionInsufficientBalanceExtras,
   type ServerExtension,
 } from './extensions.js';
 
@@ -261,6 +262,7 @@ export async function buildApp(options: AppOptions = {}) {
       name?: string;
       retryAfterSeconds?: number;
       quota?: unknown;
+      freeOffer?: unknown;
       details?: Record<string, unknown>;
     };
     if (
@@ -369,6 +371,7 @@ export async function buildApp(options: AppOptions = {}) {
     reply.status(responseStatus).send({
       error: {
         ...(safeCancelDetails ?? {}),
+        ...(e.freeOffer && typeof e.freeOffer === 'object' ? { freeOffer: e.freeOffer } : {}),
         code: e.code ?? 'invalid_request',
         message:
           responseStatus >= 500 &&
@@ -507,7 +510,20 @@ export async function buildApp(options: AppOptions = {}) {
     return options.engine;
   };
   await registerDoctor(app, { authenticate, requireEngine });
-  registerComparison(app, authenticate, options.engine);
+  /** Lets an extension name a free offer before a refusal for credit asks for money. */
+  const nameFreeOffer = async (error: unknown, request: FastifyRequest, principal: Principal) => {
+    const refusal = error as { code?: string; message: string; freeOffer?: unknown };
+    if (refusal.code !== 'insufficient_balance') return;
+    // MCP calls these routes too, and adds the same extras to its own reply.
+    if (request.headers['x-opengen-client'] === MCP_CLIENT) return;
+    const { messagePrefix, freeOffer } = await mergeExtensionInsufficientBalanceExtras(
+      options.extensions,
+      { surface: 'rest', publicUrl, workspaceId: principal.workspaceId, principal },
+    );
+    if (typeof messagePrefix === 'string') refusal.message = `${messagePrefix} ${refusal.message}`;
+    refusal.freeOffer = freeOffer;
+  };
+  registerComparison(app, authenticate, options.engine, nameFreeOffer);
   const parseInput = (input: unknown): GenerateInput => parseGenerationRequest(input);
   app.get('/openapi.json', async () =>
     openApiDocument({ billing: billingAvailable, extensions: options.extensions, publicUrl }),
@@ -734,7 +750,7 @@ export async function buildApp(options: AppOptions = {}) {
     const surface =
       explicitClient === 'opengen-cli' || explicitClient === 'cli'
         ? 'cli'
-        : explicitClient === 'opengen-mcp' || explicitClient === 'mcp'
+        : explicitClient === MCP_CLIENT || explicitClient === 'mcp'
           ? 'mcp'
           : principal.keyKind === 'browser'
             ? 'web'
@@ -763,6 +779,7 @@ export async function buildApp(options: AppOptions = {}) {
             error_code: cause.code ?? 'insufficient_balance',
           },
         });
+        await nameFreeOffer(error, request, principal);
       }
       throw error;
     }
