@@ -506,17 +506,12 @@ export async function buildApp(options: AppOptions = {}) {
     if (refusal.code !== 'insufficient_balance') return;
     // MCP calls these routes too, and adds the same extras to its own reply.
     if (request.headers['x-opengen-client'] === MCP_CLIENT) return;
-    try {
-      const { messagePrefix, freeOffer } = await mergeExtensionInsufficientBalanceExtras(
-        options.extensions,
-        { surface: 'rest', publicUrl, workspaceId: principal.workspaceId, principal },
-      );
-      if (typeof messagePrefix === 'string')
-        refusal.message = `${messagePrefix} ${refusal.message}`;
-      refusal.freeOffer = freeOffer;
-    } catch {
-      // The refusal must still arrive as it is.
-    }
+    const { messagePrefix, freeOffer } = await mergeExtensionInsufficientBalanceExtras(
+      options.extensions,
+      { surface: 'rest', publicUrl, workspaceId: principal.workspaceId, principal },
+    );
+    if (typeof messagePrefix === 'string') refusal.message = `${messagePrefix} ${refusal.message}`;
+    refusal.freeOffer = freeOffer;
   };
   registerComparison(app, authenticate, options.engine, nameFreeOffer);
   const parseInput = (input: unknown): GenerateInput => parseGenerationRequest(input);

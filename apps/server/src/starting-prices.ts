@@ -133,16 +133,14 @@ export function startingRates(
           approximate: true,
         });
     }
-  const discountBps = Math.max(
-    0,
-    ...offers
-      .filter(
-        (offer) =>
-          offer.routeIds.includes(route.routeId) &&
-          (!offer.operations || offer.operations.includes(operation)),
-      )
-      .map((offer) => offer.discountBps ?? 0),
-  );
+  const discounts = offers
+    .filter(
+      (offer) =>
+        offer.routeIds.includes(route.routeId) &&
+        (!offer.operations || offer.operations.includes(operation)),
+    )
+    .map((offer) => offer.discountBps ?? 0);
+  const discountBps = Math.min(10_000, Math.max(0, ...discounts));
   if (!discountBps) return rates;
   return rates.map((rate) => ({
     ...rate,

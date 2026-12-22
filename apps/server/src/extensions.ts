@@ -286,8 +286,11 @@ export async function mergeExtensionInsufficientBalanceExtras(
   if (!extensions?.length) return {};
   const merged: Record<string, unknown> = {};
   for (const ext of extensions) {
-    const extras = await ext.getInsufficientBalanceExtras?.(ctx);
-    if (extras) Object.assign(merged, extras);
+    try {
+      Object.assign(merged, await ext.getInsufficientBalanceExtras?.(ctx));
+    } catch {
+      // The extras are advice. Without them the refusal must still arrive as it is.
+    }
   }
   return merged;
 }

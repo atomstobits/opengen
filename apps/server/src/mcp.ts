@@ -442,9 +442,16 @@ function findModels(
   const free = freeOffersFor(offers, filters);
   let matches = searchCatalog(query, filters);
   let notes: string[] = [];
-  if (!matches.length && /(?<![\w-])free(?![\w-])/i.test(query)) {
+  const rest = query
+    .replace(/(?<![\w-])free(?![\w-])/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!matches.length && rest !== query.replace(/\s+/g, ' ').trim()) {
     const covered = new Set(free.flatMap((offer) => offer.modelIds));
-    matches = searchCatalog('', filters).filter((model) => covered.has(model.id));
+    // The other words count when they find a model. Words such as "image generation" find none.
+    matches = searchCatalog(searchCatalog(rest).length ? rest : '', filters).filter((model) =>
+      covered.has(model.id),
+    );
     // The search asked what is free, so it still says so when the filters leave nothing.
     if (!matches.length)
       notes = freeOffersFor(offers)

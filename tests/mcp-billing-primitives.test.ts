@@ -314,6 +314,25 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
         payload,
       });
 
+    const refusedOverMcp = async (app: Awaited<ReturnType<typeof start>>) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          authorization,
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'generate', arguments: { idempotencyKey: 'refused-mcp', ...generation } },
+        },
+      });
+      return response.json().result.structuredContent.error;
+    };
+
     it('starts with the free offer over REST, without the tools that only MCP has', async () => {
       const seen: Array<{ surface: string; workspaceId?: string }> = [];
       const app = await start([
@@ -365,25 +384,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
 
         // MCP calls the same route inside the server, so it must not get the advice twice.
         seen.length = 0;
-        const response = await app.inject({
-          method: 'POST',
-          url: '/mcp',
-          headers: {
-            accept: 'application/json',
-            'content-type': 'application/json',
-            authorization,
-          },
-          payload: {
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'tools/call',
-            params: {
-              name: 'generate',
-              arguments: { idempotencyKey: 'refused-mcp', ...generation },
-            },
-          },
-        });
-        expect(response.json().result.structuredContent.error).toMatchObject({
+        expect(await refusedOverMcp(app)).toMatchObject({
           message: `You have 2 free images. ${refusal} Call create_topup_link.`,
           topUpTool: 'create_topup_link',
         });
@@ -393,13 +394,39 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       }
     });
 
-    it('stays as it is over REST when no extension answers, or when one fails', async () => {
-      const failing: ServerExtension = {
-        id: 'test-failing-offer',
-        async getInsufficientBalanceExtras() {
-          throw new Error('lookup failed');
-        },
+    const failing: ServerExtension = {
+      id: 'test-failing-offer',
+      async getInsufficientBalanceExtras() {
+        throw new Error('lookup failed');
+      },
+    };
+
+    it('stays a refusal for credit when one extension fails, with what the others add', async () => {
+      const working: ServerExtension = {
+        id: 'test-free-offer',
+        getInsufficientBalanceExtras: () => ({ messagePrefix: 'You have 2 free images.' }),
       };
+      for (const [extensions, message] of [
+        [[failing], refusal],
+        [[failing, working], `You have 2 free images. ${refusal}`],
+        [[working, failing], `You have 2 free images. ${refusal}`],
+      ] as const) {
+        const app = await start([...extensions]);
+        try {
+          expect(await refusedOverMcp(app)).toMatchObject({
+            code: 'insufficient_balance',
+            message: expect.stringContaining(message),
+          });
+          const response = await post(app, '/v1/generations', generation);
+          expect(response.statusCode).toBe(402);
+          expect(response.json()).toEqual({ error: { code: 'insufficient_balance', message } });
+        } finally {
+          await app.close();
+        }
+      }
+    });
+
+    it('stays as it is over REST when no extension answers, or when one fails', async () => {
       for (const extensions of [[], [{ id: 'test-silent' }], [failing]]) {
         const app = await start(extensions);
         try {

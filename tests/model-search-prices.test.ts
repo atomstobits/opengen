@@ -367,6 +367,41 @@ describe('model search prices', () => {
       },
     );
 
+    it('takes the most a discount can be as 100%', async () => {
+      const generous = await start([
+        {
+          id: 'too-generous',
+          getRouteOffers: () => [{ routeIds: [routeId], discountBps: 12_000 }],
+        },
+      ]);
+      try {
+        const { body } = await search(generous, { query: id, operation: 'text-to-image' });
+        expect(body.models[0]!.startingPrices).toEqual([
+          expect.objectContaining({ usdMicros: 0, discountPercent: 100, routeId }),
+        ]);
+      } finally {
+        await generous.close();
+      }
+    });
+
+    it.each(['free kling', 'kling image free'])(
+      'keeps the other words in a search for "%s"',
+      async (query) => {
+        const { body } = await search(offering, { query });
+        expect(body.models.map((model) => model.id)).toEqual([id]);
+      },
+    );
+
+    it.each(['free gpt-image-2', 'free video', 'Seedance free'])(
+      'lists no other model as the answer to "%s"',
+      async (query) => {
+        const { body, text } = await search(offering, { query });
+        expect(body.models).toEqual([]);
+        expect(body.offers).toBeUndefined();
+        expect(text).toContain(`Outside this search: ${note}`);
+      },
+    );
+
     it('keeps the other filters in a search for a free model', async () => {
       const { body, text } = await search(offering, { query: 'free', modality: 'video' });
       expect(body.models).toEqual([]);
