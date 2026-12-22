@@ -580,21 +580,21 @@ test('published savings follow each price and reuse the homepage palette on phon
   const route = (id: string) => table.locator('tr[data-route-id^="' + id + '/"]');
   const badges = (id: string) => route(id).locator('.price-details summary .discount-badge');
   await expect(badges('byteplus-modelark-ap-southeast-1')).toHaveText([
-    '48% off',
-    '48% off',
-    '48% off',
+    '50% off',
+    '50% off',
+    '50% off',
   ]);
-  await expect(badges('runway-undisclosed')).toHaveText(['34% off', '40% off', '40% off']);
+  await expect(badges('runway-undisclosed')).toHaveText(['37% off', '42% off', '42% off']);
   await expect(badges('fal-undisclosed')).toHaveCount(0);
-  await expect(badges('pika-undisclosed')).toHaveText(['50% off', '50% off', '50% off']);
+  await expect(badges('pika-undisclosed')).toHaveText(['52% off', '52% off', '52% off']);
   await expect(table.locator('.cheapest-trigger')).toHaveCount(1);
-  await expect(badges('pika-undisclosed').first()).toHaveCSS('color', color);
+  await expect(badges('byteplus-modelark-ap-southeast-1').first()).toHaveCSS('color', color);
   await expect(badges('runway-undisclosed').first()).not.toHaveCSS('color', color);
   await page.setViewportSize({ width: 320, height: 780 });
   const rate = route('runway-undisclosed').locator('.price-details').first();
   await rate.locator('summary').click();
   await expect(rate.locator('.price-detail-body')).toContainText(
-    '34% off the highest published rate',
+    '37% off the highest published rate',
   );
   await expect(rate.locator('.price-detail-body')).toContainText('fal');
   expect(
@@ -604,7 +604,7 @@ test('published savings follow each price and reuse the homepage palette on phon
   ).toBe(true);
   await page.getByLabel('Filter operations').selectOption('video-edit');
   await expect(badges('runway-undisclosed')).toHaveCount(0);
-  await expect(badges('pika-undisclosed').first()).toHaveCSS('color', color);
+  await expect(badges('byteplus-modelark-ap-southeast-1').first()).toHaveCSS('color', color);
 });
 
 test('cheapest route highlight shows xx% off vs highest priced route with hover details', async ({

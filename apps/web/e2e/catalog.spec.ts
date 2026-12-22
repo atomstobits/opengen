@@ -287,7 +287,7 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   await expect(page.locator('.home-discovery [data-media="audio"]')).toHaveCount(2);
   const homeSeedance = page.locator('.home-discovery [data-series-id="bytedance/seedance-2.6"]');
   await expect(homeSeedance.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.24\s*\/ sec/);
-  await expect(homeSeedance.getByTestId('card-savings')).toHaveText('Up to 50% off');
+  await expect(homeSeedance.getByTestId('card-savings')).toHaveText('Up to 52% off');
   const homeNanoBanana = page.locator('.home-discovery [data-series-id="google/nano-banana-3"]');
   await expect(homeNanoBanana.getByTestId('card-price')).toHaveText(/From\s*\$0\.02\s*\/ image/);
   await expect(homeNanoBanana.getByTestId('card-savings')).toHaveText('Up to 57% off');

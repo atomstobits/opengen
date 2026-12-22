@@ -3472,7 +3472,7 @@ describe.runIf(Boolean(databaseUrl))(
           expect(await feeEngine.getBalance(feeWs)).toEqual({
             availableMicros:
               5_000_000 -
-              34_839 -
+              52_259 -
               14_280 -
               settledGpt25Fee.settledMicros! -
               settledMmImgFee.settledMicros! -

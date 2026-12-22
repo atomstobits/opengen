@@ -2839,6 +2839,14 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       ]),
     );
 
+    // Successive leading-tier subclauses bind strictly to their own prices without swapping tiers
+    const successiveLeadingProse =
+      'Per 1,000 video tokens. At 720p, the rate is $0.0256 per 1,000 video tokens, and at 1080p, the rate is $0.0234 per 1,000 video tokens.';
+    expect(extractDenominatedTokenRates(successiveLeadingProse)).toEqual([
+      expect.objectContaining({ component: 'video:720p:no-video', usdPerMillion: 25.6 }),
+      expect.objectContaining({ component: 'video:1080p:no-video', usdPerMillion: 23.4 }),
+    ]);
+
     // 3. fal prose "$0.066 per second of output at 480p (Draft Mode) and $0.246 per second at 1080p"
     expect(
       extractResolutionRatesFromProse(
@@ -2919,6 +2927,39 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     });
     expect(stemBadUnit.summary.errorRoutes).toBe(1);
     expect(stemBadUnit.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'parse-error',
+        operation: 'audio-separation',
+      }),
+    );
+
+    // Missing pricingInfoOverride fails closed (minute metadata alone does not confirm per-stem billing)
+    const stemMissingOverride = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [stemOnlyRoute] },
+      providers: ['fal'],
+      fetchImpl: async () => makeFalStemHtml('minutes', 0.05, ''),
+    });
+    expect(stemMissingOverride.summary.errorRoutes).toBe(1);
+    expect(stemMissingOverride.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'parse-error',
+        operation: 'audio-separation',
+      }),
+    );
+
+    // Conflicting billing metadata ($0.05) and per-stem override prose ($0.08) fails closed
+    const stemConflict = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [stemOnlyRoute] },
+      providers: ['fal'],
+      fetchImpl: async () =>
+        makeFalStemHtml(
+          'minutes',
+          0.05,
+          'Your request will cost $0.08 per minute of audio for each stem returned.',
+        ),
+    });
+    expect(stemConflict.summary.errorRoutes).toBe(1);
+    expect(stemConflict.findings).toContainEqual(
       expect.objectContaining({
         kind: 'parse-error',
         operation: 'audio-separation',
