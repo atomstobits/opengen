@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import type { z } from 'zod';
+import type { Operation } from '@media-router/contracts';
 import type { AccountStore, KeyScope, Principal } from '@media-router/engine';
 import type { AccountsEngine } from './accounts.js';
 import type { AppOptions } from './app.js';
@@ -132,6 +133,40 @@ export interface ServerBalanceExtrasContext {
   readonly reservedMicros?: number;
 }
 
+export interface ServerCreditRefusalContext extends ServerBalanceExtrasContext {
+  /**
+   * Who reads the refusal. A REST reply uses only `messagePrefix` and `freeOffer`: advice that names
+   * MCP tools means nothing there.
+   */
+  readonly surface: 'mcp' | 'rest';
+}
+
+/** A request this workspace may still make for free. The caller checks its estimate first. */
+export interface ServerFreeOffer {
+  readonly modelId: string;
+  readonly operation: Operation;
+  readonly routeId: string;
+  /** Null when the server could not find out how many are left. */
+  readonly remainingFreeUnits: number | null;
+}
+
+/**
+ * A standing offer on some catalog routes. It must be true whoever asks: an offer that only some
+ * accounts get goes in `freeNote`, never in a price.
+ */
+export interface ServerRouteOffer {
+  readonly routeIds: readonly string[];
+  /** The operations it covers. Omitted: all of them. */
+  readonly operations?: readonly Operation[];
+  /** Everyone pays the list price less this share (5000 = 50%). */
+  readonly discountBps?: number;
+  /**
+   * Plain sentences on free generations: who gets them and how to check. At most 500 bytes. A reply
+   * shows two notes, and replaces a longer one with a general sentence.
+   */
+  readonly freeNote?: string;
+}
+
 export interface ServerUploadExtrasContext {
   readonly mode: 'full' | 'readonly';
   readonly publicUrl?: string;
@@ -153,6 +188,8 @@ export interface McpInstructionsContext {
   readonly signInEnabled: boolean;
 }
 
+type ServerExtras = Record<string, unknown> | undefined;
+
 export interface ServerExtension {
   readonly id: string;
   readonly authExtension?: AuthProviderExtension;
@@ -162,14 +199,22 @@ export interface ServerExtension {
   readonly billingAvailable?: boolean;
   /** Optional fire-and-forget non-PII product telemetry sink. Never awaited and sync/async errors are ignored. */
   onTelemetryEvent?(event: ServerTelemetryEvent): void | Promise<void>;
-  /** Optional extra instructions appended to MCP server initialize/discover instructions (keeping Open Core boundary clean). */
+  /**
+   * Optional extra MCP server instructions (keeping Open Core boundary clean). They come before
+   * Core's on /mcp, because some clients cut long instructions, and after Core's on /mcp/readonly.
+   */
   getMcpInstructions?(ctx: McpInstructionsContext): string | undefined;
   /** Optional extra fields merged into MCP balance tool output (e.g. hosted top-up tool, billing URL, min top-up, and optional textSummary lead line). */
-  getBalanceExtras?(ctx: ServerBalanceExtrasContext): Record<string, unknown> | undefined;
-  /** Optional extra fields/hint merged into MCP 402 insufficient_balance tool errors (e.g. create_topup_link guidance). */
+  getBalanceExtras?(ctx: ServerBalanceExtrasContext): ServerExtras | Promise<ServerExtras>;
+  /**
+   * Optional extra fields for a 402 insufficient_balance error. MCP merges them all (e.g.
+   * create_topup_link guidance). REST takes only `messagePrefix` and `freeOffer`.
+   */
   getInsufficientBalanceExtras?(
-    ctx: ServerBalanceExtrasContext,
-  ): Record<string, unknown> | undefined;
+    ctx: ServerCreditRefusalContext,
+  ): ServerExtras | Promise<ServerExtras>;
+  /** Optional standing offers, so MCP model search shows the price an estimate would. */
+  getRouteOffers?(): readonly ServerRouteOffer[];
   /** Optional extra upload guidance merged into MCP upload_asset tool description and upload error hints (e.g. interactive browser upload link tool). */
   getUploadExtras?(ctx: ServerUploadExtrasContext): ServerUploadExtras | undefined;
   /** Optional hook to register additional extension-owned MCP tools (e.g. hosted billing links on full /mcp). */
@@ -208,14 +253,14 @@ export function mergeExtensionOpenApiSchemas(
   return merged;
 }
 
-export function mergeExtensionBalanceExtras(
+export async function mergeExtensionBalanceExtras(
   extensions: readonly ServerExtension[] | undefined,
   ctx: ServerBalanceExtrasContext,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   if (!extensions?.length) return {};
   const merged: Record<string, unknown> = {};
   for (const ext of extensions) {
-    const extras = ext.getBalanceExtras?.(ctx);
+    const extras = await ext.getBalanceExtras?.(ctx);
     if (extras) Object.assign(merged, extras);
   }
   return merged;
@@ -234,17 +279,26 @@ export function collectExtensionMcpInstructions(
   return parts.join(' ');
 }
 
-export function mergeExtensionInsufficientBalanceExtras(
+export async function mergeExtensionInsufficientBalanceExtras(
   extensions: readonly ServerExtension[] | undefined,
-  ctx: ServerBalanceExtrasContext,
-): Record<string, unknown> {
+  ctx: ServerCreditRefusalContext,
+): Promise<Record<string, unknown>> {
   if (!extensions?.length) return {};
   const merged: Record<string, unknown> = {};
   for (const ext of extensions) {
-    const extras = ext.getInsufficientBalanceExtras?.(ctx);
-    if (extras) Object.assign(merged, extras);
+    try {
+      Object.assign(merged, await ext.getInsufficientBalanceExtras?.(ctx));
+    } catch {
+      // The extras are advice. Without them the refusal must still arrive as it is.
+    }
   }
   return merged;
+}
+
+export function collectExtensionRouteOffers(
+  extensions: readonly ServerExtension[] | undefined,
+): ServerRouteOffer[] {
+  return (extensions ?? []).flatMap((ext) => ext.getRouteOffers?.() ?? []);
 }
 
 export function mergeExtensionUploadExtras(

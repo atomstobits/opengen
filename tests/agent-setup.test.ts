@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { firstImage, publicSetupPrompt, setupEstimate } from '../apps/web/app/agent-setup-prompt';
 import { estimateGenerationPricing } from '../packages/catalog/src/index';
+import { agentSkill } from '../packages/contracts/src/index';
 import {
   setupClients,
   setupInstruction,
@@ -105,6 +106,31 @@ describe('agent setup', () => {
     });
     expect(workspace.text).toContain('estimate_cost for ' + firstImage.modelId);
     expect(workspace.text).toContain('after I say yes');
+  });
+
+  // Before this, the skill told people to sign up with an emailed code, which gets no free image.
+  it('says which sign-up gets the free images, only where they are offered', async () => {
+    const who = /new accounts opened with Google or GitHub[^.]*emailed code gets none\./;
+    vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
+    expect(await GET().text()).not.toMatch(/emailed code|free Kling/);
+    const skill = agentSkill(origin);
+    expect(skill).toMatch(who);
+    expect(skill).toMatch(/On hosted \[opengen\.dev\][^.]*\.dev\), 2 free Kling Image 4\.0/);
+    expect(skill).not.toContain('sign in with Email OTP');
+
+    vi.resetModules();
+    vi.doMock('@opengen/web-edition', () => ({ webEdition: { features: { billing: true } } }));
+    try {
+      const hosted = await import('../apps/web/app/setup.md/route');
+      const guide = await hosted.GET().text();
+      expect(guide).toMatch(who);
+      // It has to come before the sign-in it is about, and the estimate still decides.
+      expect(guide.indexOf('emailed code')).toBeLessThan(guide.indexOf('## If setup is needed'));
+      expect(guide).toContain('recommendedMaxCostMicros is 0');
+    } finally {
+      vi.doUnmock('@opengen/web-edition');
+      vi.resetModules();
+    }
   });
 
   it.each(setupClients)('keeps the anonymous path uncredentialed for $name', ({ slug: client }) => {

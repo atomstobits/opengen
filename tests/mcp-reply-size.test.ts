@@ -8,6 +8,7 @@ import {
   type CatalogSearchFilters,
 } from '../packages/catalog/src/index';
 import { buildApp } from '../apps/server/src/app';
+import { startingRates } from '../apps/server/src/starting-prices';
 
 // An assistant has to read every reply. These limits are bytes on the wire, including the text
 // copy. If a change needs more room, shorten the reply or add a filter before raising a limit.
@@ -54,8 +55,8 @@ describe('MCP reply size', () => {
   });
   afterAll(async () => app.close());
 
-  async function rpc(method: string, params: object) {
-    const response = await app.inject({
+  async function rpc(method: string, params: object, target = app) {
+    const response = await target.inject({
       url: '/mcp/readonly',
       method: 'POST',
       headers: {
@@ -66,8 +67,12 @@ describe('MCP reply size', () => {
     });
     return { bytes: Buffer.byteLength(response.body), result: response.json().result };
   }
-  async function find(args: object): Promise<Reply> {
-    const { bytes, result } = await rpc('tools/call', { name: 'find_models', arguments: args });
+  async function find(args: object, target = app): Promise<Reply> {
+    const { bytes, result } = await rpc(
+      'tools/call',
+      { name: 'find_models', arguments: args },
+      target,
+    );
     expect(result.isError, JSON.stringify(args)).not.toBe(true);
     return { bytes, text: result.content[0].text, body: result.structuredContent };
   }
@@ -108,21 +113,13 @@ describe('MCP reply size', () => {
     }
   });
 
-  /** Every rate someone can buy on a route, fixed or published, at a resolution it offers. */
-  const listed = (route: ReturnType<typeof listRoutePricing>[number]) =>
-    [...route.rates, ...(route.publishedPricing?.outputRates ?? [])].filter(
-      (rate) =>
-        !rate.resolution ||
-        !route.resolutions.length ||
-        route.resolutions.some(
-          (offered) => offered.toLowerCase() === rate.resolution!.toLowerCase(),
-        ),
-    );
-  /** The lowest published rate per unit for one operation, straight from the catalog. */
-  function lowestRates(modelId: string, operation: CatalogSearchFilters['operation']) {
+  type Priced = ReturnType<typeof listRoutePricing>[number];
+  type PricedOperation = (typeof operations)[number];
+  /** The lowest price per unit for one operation. model-search-prices.test.ts checks the amounts. */
+  function lowestRates(modelId: string, operation: PricedOperation) {
     const lowest: Record<string, number> = {};
     for (const route of listRoutePricing({ modelId, operation }))
-      for (const rate of listed(route))
+      for (const rate of startingRates(route, operation))
         lowest[rate.unit] = Math.min(lowest[rate.unit] ?? Infinity, rate.usdMicros);
     return lowest;
   }
@@ -140,8 +137,8 @@ describe('MCP reply size', () => {
   });
 
   it('prices the operation the search is about, not a cheaper one the model also has', async () => {
-    const searches: Array<[object, CatalogSearchFilters['operation']]> = [
-      ...operations.map((operation): [object, typeof operation] => [{ operation }, operation]),
+    const searches: Array<[object, PricedOperation]> = [
+      ...operations.map((operation): [object, PricedOperation] => [{ operation }, operation]),
       [{ collection: 'image-editing' }, 'image-edit'],
       [{ collection: 'text-to-video' }, 'text-to-video'],
       [{ collection: 'image-to-video' }, 'image-to-video'],
@@ -201,9 +198,11 @@ describe('MCP reply size', () => {
         const routes = (operation: string) =>
           listRoutePricing({
             modelId: model.id,
-            operation: operation as (typeof operations)[number],
+            operation: operation as PricedOperation,
             ...scope,
           });
+        const listed = (route: Priced, operation: string) =>
+          startingRates(route, operation as PricedOperation);
         for (const price of model.startingPrices) {
           const covered = price.operations ?? model.operations;
           if (about) for (const operation of covered) expect(about, label).toContain(operation);
@@ -211,7 +210,7 @@ describe('MCP reply size', () => {
           for (const operation of covered) {
             const route = routes(operation).find((entry) => entry.routeId === price.routeId);
             expect(route, `${label} ${operation}`).toBeDefined();
-            expect(listed(route!), `${label} ${operation}`).toContainEqual(
+            expect(listed(route!, operation), `${label} ${operation}`).toContainEqual(
               expect.objectContaining({
                 usdMicros: price.usdMicros,
                 unit: price.unit,
@@ -231,7 +230,7 @@ describe('MCP reply size', () => {
           );
         }
         const missing = searched.filter((operation) =>
-          routes(operation).some((route) => !listed(route).length),
+          routes(operation).some((route) => !listed(route, operation).length),
         );
         expect((model.unlistedPrices ?? []).toSorted(), label).toEqual(missing.toSorted());
         if (missing.length) {
@@ -291,6 +290,47 @@ describe('MCP reply size', () => {
       reply.body.models.find((model) => model.id === 'bytedance/seedance-2.5')!.startingPrices[0]!;
     expect(price(fal).routeId).toMatch(/^fal-/);
     expect(price(fal).usdMicros).toBeGreaterThanOrEqual(price(all).usdMicros);
+  });
+
+  it.each([
+    { kind: 'too long', terms: 'Long terms. '.repeat(100) },
+    { kind: 'as long as allowed', terms: 'Terms. '.repeat(69) },
+  ])('stays under the limits with 50 offers whose notes are $kind', async ({ kind, terms }) => {
+    const noteOf = (index: number) => `Offer ${index}. ${terms}`;
+    const offering = await buildApp({
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+      extensions: [
+        {
+          id: 'many-offers',
+          getRouteOffers: () =>
+            Array.from({ length: 50 }, (_, index) => ({
+              routeIds: catalog.routes.map((route) => route.id),
+              freeNote: noteOf(index),
+            })),
+        },
+      ],
+    });
+    try {
+      for (const args of [{}, { query: 'free' }, { modality: 'image' }]) {
+        const { bytes, text } = await find(args, offering);
+        expect(bytes, JSON.stringify(args)).toBeLessThan(SEARCH_LIMIT);
+        // A note that is too long is replaced as a whole. Half of it could hide a condition.
+        expect(text).not.toContain('Long terms.');
+        expect(text).toContain(kind === 'too long' ? 'maxCostMicros 0' : noteOf(1));
+        expect(text).not.toContain('Offer 2.');
+      }
+      for (const { id } of catalog.models) {
+        const { bytes } = await rpc(
+          'tools/call',
+          { name: 'get_model', arguments: { id } },
+          offering,
+        );
+        expect(bytes, id).toBeLessThan(toolLimits.get_model!);
+      }
+    } finally {
+      await offering.close();
+    }
   });
 
   it('gives every public tool a size limit and keeps ordinary calls under it', async () => {
