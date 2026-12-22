@@ -1977,3 +1977,111 @@
     width: 11px;
   }
 }
+.tileHeading {
+  margin: 0;
+  min-width: 0;
+  font: inherit;
+}
+.tileHeading .tileTitle {
+  display: block;
+  max-width: 100%;
+}
+.waterfall[data-hub] {
+  columns: 3;
+  column-gap: 6px;
+  container-type: inline-size;
+}
+.waterfall[data-hub] .masonryCard {
+  display: inline-block;
+  width: 100%;
+  break-inside: avoid;
+  vertical-align: top;
+  margin: 0 0 6px;
+}
+.waterfall .tileCoverBtn {
+  width: 100%;
+  display: block;
+  margin: 0;
+}
+.waterfall .tileSplitGrid {
+  width: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.waterfall .tileSplitGrid[data-aspect] .tileHalf {
+  width: 100%;
+  height: auto;
+}
+.waterfall .tileSplitGrid[data-aspect='16:9'] .tileHalf {
+  aspect-ratio: 1.24;
+  min-height: 136px;
+}
+.waterfall .tileSplitGrid[data-aspect='9:16'] .tileHalf {
+  aspect-ratio: 9/16;
+}
+.waterfall[data-hub] .tileOverlay {
+  padding: 26px 10px 9px;
+  background: linear-gradient(transparent, #010c09e8);
+}
+.waterfall[data-hub] .hubFacts {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.waterfall[data-hub] .tileTitle {
+  font-size: 14px;
+  line-height: 1.32;
+}
+.waterfall[data-hub] .tileExpandIcon {
+  bottom: 48px;
+  top: auto;
+}
+.waterfall[data-hub] .masonryTile {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.waterfall[data-hub] .masonryTile:is(:hover, :focus-within) {
+  border-color: var(--panel-stat);
+}
+.waterfall[data-hub][data-count='1'] .masonryCard {
+  max-width: 630px;
+}
+@media (max-width: 1040px) {
+  .waterfall[data-hub] {
+    columns: 2;
+  }
+}
+@media (max-width: 760px) {
+  .waterfall[data-hub] {
+    columns: 1;
+  }
+}
+@media (max-width: 400px) {
+  .waterfall[data-hub] .tileTitle {
+    font-size: 12px;
+  }
+  .waterfall[data-hub] .tileOverlay {
+    padding: 15px 7px 6px;
+  }
+}
+
+.waterfall[data-hub] .hubUse {
+  color: var(--on-light);
+  font-size: 12px;
+  font-weight: 650;
+  gap: 4px;
+}
+.waterfall[data-hub] .hubUse:hover {
+  background: #f2ffc1;
+}
+.waterfall[data-hub] .tileHeading .tileTitle {
+  color: #fff;
+}
+.waterfall[data-hub] .masonryCard[data-aspect='16:9'] .tileHalfPill:has(.originalCount) {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.waterfall[data-hub] .masonryCard[data-aspect='16:9'] .originalCount {
+  margin: 0;
+}
