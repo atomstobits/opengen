@@ -2,6 +2,7 @@
 
 import { webEditionClient } from '@opengen/web-edition/client';
 import { CopyForAgentButton } from '../agent-copy-button';
+import { freeImages } from '../agent-setup-prompt';
 import styles from './onboarding.module.css';
 
 export function FirstSteps({
@@ -57,8 +58,8 @@ export function FirstSteps({
         <p className={styles.funding}>
           {showBilling ? (
             <>
-              New workspaces start with $0 managed credit. Managed creation needs available credit;
-              catalog discovery and model inspection are always free.{' '}
+              New workspaces start with $0 managed credit. {freeImages} Other managed creation needs
+              available credit; catalog discovery and model inspection are always free.{' '}
               <a href="/billing">Credit &amp; billing ↗</a>
             </>
           ) : (

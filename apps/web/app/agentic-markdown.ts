@@ -1175,7 +1175,7 @@ export function renderClientDetailMarkdown(client: AgentClient, origin?: string)
     '```text',
     buildClientAgentPrompt(client).replaceAll('{{ORIGIN}}', base),
     '```',
-    ...(client.publicDiscoveryOnly ? [] : freeImageMarkdown(base)),
+    ...(client.publicDiscoveryOnly ? [] : freeImageMarkdown(base, client)),
     '',
     '## Setup Steps',
     '',

@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { webEdition } from '@opengen/web-edition';
-import { firstImage } from '../apps/web/app/agent-setup-prompt';
+import { cliFreeImage, firstImage, freeImages } from '../apps/web/app/agent-setup-prompt';
 import {
   renderClientDetailMarkdown,
   renderClientsIndexMarkdown,
@@ -21,7 +22,10 @@ import {
 const ORIGIN = 'https://opengen.dev';
 const edition = webEdition as { features: typeof webEdition.features };
 const original = edition.features;
+const { published } = cliFreeImage;
 const connected = agentClients.filter((client) => !client.publicDiscoveryOnly);
+const mcpGuides = connected.filter(({ slug }) => slug !== 'cli');
+const cli = agentClients.find(({ slug }) => slug === 'cli')!;
 
 function host(billing: boolean) {
   edition.features = { ...original, billing };
@@ -29,6 +33,7 @@ function host(billing: boolean) {
 
 afterEach(() => {
   edition.features = original;
+  cliFreeImage.published = published;
 });
 
 /** The text a person or assistant copies out of a page's Markdown. */
@@ -75,7 +80,7 @@ describe('assistant setup pages', () => {
 
   it('start with the free image on the hosted site, only if the estimate is $0', () => {
     host(true);
-    for (const client of connected) {
+    for (const client of mcpGuides) {
       const prompt = firstPrompt(client, ORIGIN);
       expect(prompt, client.name).toContain(firstImage.modelId);
       expect(prompt, client.name).toMatch(/maxCostMicros"?:? ?0/);
@@ -85,17 +90,18 @@ describe('assistant setup pages', () => {
     }
 
     const note = freeImageNote()!;
-    expect(note).toContain('New accounts opened with Google or GitHub');
-    expect(note).toContain('2 free Kling Image 4.0 generations');
-    expect(note).toContain('emailed code get none');
-    expect(note).toContain('official route');
-    expect(note).toContain('estimate must say $0');
+    expect(note).toContain(freeImages);
+    expect(freeImages).toContain('New accounts opened with Google or GitHub');
+    expect(freeImages).toContain('2 free Kling Image 4.0 generations');
+    expect(freeImages).toContain('emailed code get none');
+    expect(freeImages).toContain('official route');
+    expect(freeImages).toContain('Check that the estimate is $0');
     const resolved = note.replaceAll('](/', `](${ORIGIN}/`);
     expect(resolved).toContain(`(${ORIGIN}/billing)`);
     for (const markdown of [
       renderClientsIndexMarkdown(ORIGIN),
       renderClientsHubMarkdown(ORIGIN),
-      ...connected.flatMap((client) => [
+      ...mcpGuides.flatMap((client) => [
         renderClientDetailMarkdown(client, ORIGIN),
         renderClientPageMarkdown(client, ORIGIN),
       ]),
@@ -104,9 +110,33 @@ describe('assistant setup pages', () => {
     }
   });
 
-  it('give the CLI a request it accepts, with a zero spending limit', () => {
+  it('keep the CLI guide on a model that the published CLI knows', () => {
+    host(false);
+    const prompt = firstPrompt(cli, ORIGIN);
     host(true);
-    const cli = agentClients.find(({ slug }) => slug === 'cli')!;
+    cliFreeImage.published = false;
+    expect(prompt).toContain('openai/gpt-image-2');
+    expect(firstPrompt(cli, ORIGIN)).toBe(prompt);
+    expect(clientExample(cli, ORIGIN)).toEqual(cli.secondarySnippet!(ORIGIN));
+
+    const note = freeImageNote(cli)!;
+    expect(note).toContain(freeImages);
+    expect(note).toContain(
+      'You can use them from an [MCP client](/docs/clients) or the [Playground](/playground) today, but not from the CLI yet.',
+    );
+    for (const markdown of [
+      renderClientDetailMarkdown(cli, ORIGIN),
+      renderClientPageMarkdown(cli, ORIGIN),
+    ]) {
+      expect(markdown).toContain(note.replaceAll('](/', `](${ORIGIN}/`));
+      expect(markdown).not.toContain(firstImage.modelId);
+    }
+  });
+
+  it('give the CLI the free image once the version that knows it is published', () => {
+    host(true);
+    cliFreeImage.published = true;
+    expect(freeImageNote(cli)).toBe(freeImageNote());
     const { code } = clientExample(cli, ORIGIN)!;
     const request = JSON.parse(/<<'EOF' > request\.json\n([\s\S]+?)\nEOF/.exec(code)![1]!);
     expect(request).toEqual(firstImage);
@@ -133,4 +163,13 @@ describe('assistant setup pages', () => {
       }
     }
   });
+
+  it.each(['gateway-access.tsx', 'onboarding/journey.tsx'])(
+    'name the free images right after "$0 credit" in %s',
+    (file) => {
+      const source = readFileSync(new URL(`../apps/web/app/${file}`, import.meta.url), 'utf8');
+      expect(source).toMatch(/\$0 (managed )?credit\. \$?\{freeImages\}/);
+      expect(source.split('{freeImages}')).toHaveLength(2);
+    },
+  );
 });

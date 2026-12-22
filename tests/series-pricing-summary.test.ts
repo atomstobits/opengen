@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalog, getSeries, getSeriesDetail, modelSeries } from '@media-router/catalog';
 import { buildModelConnectGuide, getDocBySlug } from '@media-router/docs';
+import { webEdition } from '@opengen/web-edition';
 import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
 import { summarizeSeriesCardPricing } from '../apps/web/app/route-pricing-comparison';
 import { seriesMetadata, seriesPageTitle, seriesReviewDate } from '../apps/web/app/seo';
@@ -759,6 +760,34 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       expect(md.indexOf('## Pricing at a Glance')).toBeLessThan(
         md.indexOf('## Exact Model Variants'),
       );
+    }
+  });
+
+  it('calls the starting price a list price, and says offers can lower it where there are any', () => {
+    const edition = webEdition as { features: typeof webEdition.features };
+    const original = edition.features;
+    const offer = ' A running offer can lower it.';
+    try {
+      for (const series of modelSeries) {
+        edition.features = { ...original, billing: false };
+        const { lowest, proseSentences } = buildSeriesPricingSummary(series);
+        const [selfHosted, ...comparison] = proseSentences;
+        expect(selfHosted, series.id).toContain(
+          `${series.name} API pricing starts at a list price of ${lowest!.unitPriceLabel} (`,
+        );
+        expect(selfHosted, series.id).not.toContain('offer');
+
+        edition.features = { ...original, billing: true };
+        expect(buildSeriesPricingSummary(series).proseSentences, series.id).toEqual([
+          selfHosted + offer,
+          ...comparison,
+        ]);
+        expect(renderSeriesMarkdown(series, 'https://opengen.dev'), series.id).toContain(
+          `## How much does ${series.name} cost?\n\n${selfHosted}${offer}\n`,
+        );
+      }
+    } finally {
+      edition.features = original;
     }
   });
 

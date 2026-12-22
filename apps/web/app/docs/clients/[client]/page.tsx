@@ -16,7 +16,7 @@ import {
   findAgentClient,
 } from '../clients';
 import { actionsForGuide, mcpAddress } from '../connect-actions';
-import { clientExample, firstPrompt, freeImageNote } from '../first-image';
+import { clientExample, firstPrompt, freeImageNote, startsFree } from '../first-image';
 import { ConnectBody, ConnectCard } from '../connect-cards';
 import connect from '../connect-cards.module.css';
 import styles from '../setup.module.css';
@@ -58,7 +58,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
     ? `opengen bind preview --client ${client.slug} --config "$PWD/${client.slug === 'cursor' ? '.cursor/mcp.json' : '.mcp.json'}" --url ${origin}`
     : null;
   const prompt = firstPrompt(client, origin);
-  const imageNote = client.publicDiscoveryOnly ? null : freeImageNote();
+  const imageNote = client.publicDiscoveryOnly ? null : freeImageNote(client);
 
   return (
     <>
@@ -187,7 +187,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
                 data-testid="first-prompt"
               >
                 <span>
-                  {imageNote
+                  {startsFree(client)
                     ? 'Make your first image · check it costs $0'
                     : 'Try your first prompt · discovery is free'}
                 </span>
