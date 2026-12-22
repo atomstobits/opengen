@@ -2561,7 +2561,6 @@ export function Footer() {
         <div className="footer-col">
           <span className="footer-col-title">Developers</span>
           <AppLink href="/docs">Documentation</AppLink>
-          <AppLink href="/docs/clients">Agent clients</AppLink>
           <AppLink href="/docs/api">API explorer</AppLink>
           <AppLink href="/docs/versioning">Versioning &amp; deprecation</AppLink>
           <a href="/docs/llms.txt">docs/llms.txt</a>
@@ -2569,6 +2568,15 @@ export function Footer() {
           <a href="/skill.md">skill.md</a>
           <AppLink href="/docs/guides/self-hosting">Self-host</AppLink>
           {footerLinksFor('developers')}
+        </div>
+        <div className="footer-col">
+          <span className="footer-col-title">Setup guides</span>
+          <AppLink href="/docs/clients/claude">Claude</AppLink>
+          <AppLink href="/docs/clients/claude-code">Claude Code</AppLink>
+          <AppLink href="/docs/clients/chatgpt">ChatGPT</AppLink>
+          <AppLink href="/docs/clients/cursor">Cursor</AppLink>
+          <AppLink href="/docs/clients/codex">Codex</AppLink>
+          <AppLink href="/docs/clients">All assistants</AppLink>
         </div>
         <div className="footer-col">
           <span className="footer-col-title">Workspace</span>

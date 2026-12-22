@@ -693,7 +693,7 @@ test('keeps header links clear of actions across responsive breakpoints for over
   );
   await page.route('**/api/ledger', (route) => route.fulfill({ json: { data: [] } }));
 
-  const widths = [1440, 1151, 1024, 960, 850, 761, 760, 621, 390, 360];
+  const widths = [1440, 1151, 1024, 960, 851, 850, 761, 760, 621, 390, 360];
   for (const signedIn of [false, true]) {
     authenticated = signedIn;
     for (const path of ['/', '/models']) {

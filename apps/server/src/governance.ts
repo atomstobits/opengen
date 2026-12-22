@@ -29,11 +29,20 @@ export const governanceKeyUpdateSchema = z
   .object({
     name: z.string().min(1).max(80).optional(),
     monthlyCapMicros: money.nullable().optional(),
+    expiresAt: z.iso
+      .datetime()
+      .refine((value) => Date.parse(value) > Date.now(), 'Expiry must be in the future')
+      .nullable()
+      .optional(),
   })
   .strict()
-  .refine((value) => value.name !== undefined || value.monthlyCapMicros !== undefined, {
-    message: 'Provide a key name or monthly cap.',
-  });
+  .refine(
+    (value) =>
+      value.name !== undefined ||
+      value.monthlyCapMicros !== undefined ||
+      value.expiresAt !== undefined,
+    { message: 'Provide a key name, monthly cap or expiry.' },
+  );
 export const governanceKeyRotateSchema = z
   .object({ expectedSecretVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) })
   .strict();

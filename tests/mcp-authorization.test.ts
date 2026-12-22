@@ -268,8 +268,11 @@ describe('MCP OAuth protocol boundaries', () => {
 });
 
 describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization', () => {
-  async function fixture() {
-    const engine = createEngine({ databaseUrl: process.env.TEST_DATABASE_URL! });
+  async function fixture(timezone = 'UTC') {
+    const url = new URL(process.env.TEST_DATABASE_URL!);
+    const options = url.searchParams.get('options') ?? '';
+    url.searchParams.set('options', `${options} -c TimeZone=${timezone}`.trim());
+    const engine = createEngine({ databaseUrl: url.href });
     await engine.initialize();
     const store = new McpOAuthStore(engine.pool, engine.accounts, { issuer });
     const subject = randomUUID();
@@ -539,6 +542,248 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
         f.store.refresh({ clientId: f.client.client_id, refreshToken: first.refresh_token }),
       ).rejects.toMatchObject({ code: 'invalid_grant' });
       expect(await f.store.authenticate(second.access_token)).toBeNull();
+    } finally {
+      await f.engine.close();
+    }
+  });
+  const day = 86_400_000;
+  /** Moves a connection's approval and expiry, and its live tokens, relative to now. */
+  async function age(
+    f: Awaited<ReturnType<typeof fixture>>,
+    approvedDaysAgo: number,
+    expiresInDays: number,
+  ) {
+    await f.engine.pool.query(
+      `UPDATE mr_mcp_oauth_grants SET created_at=now()-$2*interval '24 hours',expires_at=now()+$3*interval '24 hours' WHERE workspace_id=$1`,
+      [f.browser.workspaceId, approvedDaysAgo, expiresInDays],
+    );
+    await f.engine.pool.query(
+      `UPDATE mr_mcp_oauth_refresh r SET expires_at=g.expires_at FROM mr_mcp_oauth_grants g WHERE g.id=r.grant_id AND g.workspace_id=$1`,
+      [f.browser.workspaceId],
+    );
+  }
+  async function connection(f: Awaited<ReturnType<typeof fixture>>) {
+    const row = (
+      await f.engine.pool.query(
+        `SELECT g.created_at,g.expires_at,g.revoked_at,
+           (SELECT expires_at FROM mr_mcp_oauth_refresh WHERE grant_id=g.id AND consumed_at IS NULL) AS refresh_expires_at
+         FROM mr_mcp_oauth_grants g WHERE g.workspace_id=$1`,
+        [f.browser.workspaceId],
+      )
+    ).rows[0];
+    return {
+      createdAt: row.created_at.getTime() as number,
+      expiresAt: row.expires_at.getTime() as number,
+      revoked: row.revoked_at !== null,
+      refreshExpiresAt: row.refresh_expires_at?.getTime() as number | undefined,
+    };
+  }
+  const refresh = (f: Awaited<ReturnType<typeof fixture>>, refreshToken: string) =>
+    f.store.refresh({ clientId: f.client.client_id, refreshToken });
+
+  it('renews a connection for 30 days whenever its client refreshes, past the original 30', async () => {
+    const f = await fixture();
+    try {
+      let tokens = await exchange(f, (await consent(f)).code);
+      for (const [approvedDaysAgo, expiresInDays] of [
+        [25, 5],
+        [50, 1],
+        [120, 0.01],
+      ] as const) {
+        await age(f, approvedDaysAgo, expiresInDays);
+        const before = Date.now();
+        tokens = await refresh(f, tokens.refresh_token);
+        const renewed = await connection(f);
+        expect(Math.abs(renewed.expiresAt - (before + 30 * day))).toBeLessThan(60_000);
+        expect(renewed.refreshExpiresAt).toBe(renewed.expiresAt);
+        expect(tokens.expires_in).toBe(3600);
+        expect(await f.store.authenticate(tokens.access_token)).not.toBeNull();
+      }
+    } finally {
+      await f.engine.close();
+    }
+  });
+  it('renews read-only connections the same way', async () => {
+    const f = await fixture();
+    try {
+      const tokens = await exchange(f, (await consent(f)).code);
+      await f.engine.pool.query(
+        'UPDATE mr_mcp_oauth_grants SET resource=$2 WHERE workspace_id=$1',
+        [f.browser.workspaceId, f.store.readonlyResource],
+      );
+      await age(f, 25, 5);
+      const before = Date.now();
+      expect((await refresh(f, tokens.refresh_token)).scope).toBe('read');
+      expect((await connection(f)).expiresAt).toBeGreaterThan(before + 29 * day);
+    } finally {
+      await f.engine.close();
+    }
+  });
+  it('stops renewing 180 days after approval and never lets a token outlive the connection', async () => {
+    // A calendar day is not always 24 hours here, so the limit must not be counted in them.
+    const f = await fixture('America/Los_Angeles');
+    try {
+      let tokens = await exchange(f, (await consent(f)).code);
+      await age(f, 170, 5);
+      tokens = await refresh(f, tokens.refresh_token);
+      let renewed = await connection(f);
+      expect(renewed.expiresAt).toBe(renewed.createdAt + 180 * day);
+
+      await age(f, 180 - 1 / 48, 0.01);
+      tokens = await refresh(f, tokens.refresh_token);
+      renewed = await connection(f);
+      expect(renewed.expiresAt).toBe(renewed.createdAt + 180 * day);
+      const access = await f.store.authenticate(tokens.access_token);
+      expect(Date.parse(access!.authorityExpiresAt!)).toBe(renewed.expiresAt);
+      expect(tokens.expires_in).toBeLessThanOrEqual(1800);
+
+      await age(f, 180.01, -0.01);
+      await expect(refresh(f, tokens.refresh_token)).rejects.toMatchObject({
+        code: 'invalid_grant',
+      });
+      expect((await connection(f)).expiresAt).toBeLessThan(Date.now());
+    } finally {
+      await f.engine.close();
+    }
+  });
+  it('never brings an expiry forward', async () => {
+    const f = await fixture();
+    try {
+      let tokens = await exchange(f, (await consent(f)).code);
+      for (const [approvedDaysAgo, expiresInDays] of [
+        [1, 60],
+        [200, 3],
+      ] as const) {
+        await age(f, approvedDaysAgo, expiresInDays);
+        const { expiresAt } = await connection(f);
+        tokens = await refresh(f, tokens.refresh_token);
+        expect((await connection(f)).expiresAt).toBe(expiresAt);
+      }
+    } finally {
+      await f.engine.close();
+    }
+  });
+  it('does not renew a connection when the refresh is refused', async () => {
+    const f = await fixture();
+    try {
+      const first = await exchange(f, (await consent(f)).code);
+      const { refresh_token: refreshToken } = await refresh(f, first.refresh_token);
+      await age(f, 25, 5);
+      const { expiresAt } = await connection(f);
+      const clientId = f.client.client_id;
+      for (const [input, code] of [
+        [{ clientId: 'another-client', refreshToken }, 'invalid_grant'],
+        [{ clientId, refreshToken, resource: f.store.readonlyResource }, 'invalid_target'],
+        [{ clientId, refreshToken: `og_mcp_r_${'x'.repeat(43)}` }, 'invalid_grant'],
+      ] as const) {
+        await expect(f.store.refresh(input)).rejects.toMatchObject({ code });
+        expect((await connection(f)).expiresAt).toBe(expiresAt);
+      }
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_grants SET scopes='["read"]' WHERE workspace_id=$1`,
+        [f.browser.workspaceId],
+      );
+      await expect(
+        f.store.refresh({ clientId, refreshToken, scope: 'read generate' }),
+      ).rejects.toMatchObject({ code: 'invalid_scope' });
+      expect((await connection(f)).expiresAt).toBe(expiresAt);
+
+      // A removed member keeps nothing, even with an unused refresh token.
+      await f.engine.pool.query(
+        'UPDATE mr_memberships SET removed_at=now() WHERE workspace_id=$1',
+        [f.browser.workspaceId],
+      );
+      await expect(refresh(f, refreshToken)).rejects.toMatchObject({ code: 'invalid_grant' });
+      expect(await connection(f)).toMatchObject({ expiresAt, revoked: false });
+      await f.engine.pool.query('UPDATE mr_memberships SET removed_at=NULL WHERE workspace_id=$1', [
+        f.browser.workspaceId,
+      ]);
+
+      // Replaying a used refresh token still ends the whole connection.
+      await expect(refresh(f, first.refresh_token)).rejects.toMatchObject({
+        code: 'invalid_grant',
+      });
+      expect(await connection(f)).toMatchObject({ expiresAt, revoked: true });
+      await expect(refresh(f, refreshToken)).rejects.toMatchObject({ code: 'invalid_grant' });
+      expect((await connection(f)).expiresAt).toBe(expiresAt);
+    } finally {
+      await f.engine.close();
+    }
+  });
+  it('stays revoked when a revocation and a renewal arrive together', async () => {
+    const f = await fixture();
+    try {
+      let { code } = await consent(f);
+      for (let round = 0; round < 5; round++) {
+        const tokens = await exchange(f, code);
+        const grant = (await f.store.grants(f.browser)).find((row) => !row.revoked_at)!;
+        const [renewed] = await Promise.allSettled([
+          refresh(f, tokens.refresh_token),
+          f.store.revokeGrant(f.browser, grant.id),
+        ]);
+        const latest = renewed.status === 'fulfilled' ? renewed.value : tokens;
+        expect(await f.store.authenticate(latest.access_token)).toBeNull();
+        await expect(refresh(f, latest.refresh_token)).rejects.toMatchObject({
+          code: 'invalid_grant',
+        });
+        ({ code } = await consent(f));
+      }
+    } finally {
+      await f.engine.close();
+    }
+  });
+  it('does not renew a connection whose source key has expired', async () => {
+    const f = await fixture();
+    try {
+      const key = await f.engine.accounts.createKey(f.browser.workspaceId, {
+        name: 'CLI',
+        scopes: ['read', 'generate'],
+      });
+      const actor = (await f.engine.accounts.authenticate(key.token))!;
+      const first = await exchange(f, (await consent(f, actor, actor.workspaceId)).code);
+      await age(f, 25, 5);
+      const second = await refresh(f, first.refresh_token);
+      const { expiresAt } = await connection(f);
+      expect(expiresAt).toBeGreaterThan(Date.now() + 29 * day);
+      await f.engine.pool.query(
+        "UPDATE mr_api_keys SET expires_at=now()-interval '1 minute' WHERE id=$1",
+        [key.id],
+      );
+      expect(await f.store.authenticate(second.access_token)).toBeNull();
+      await expect(refresh(f, second.refresh_token)).rejects.toMatchObject({
+        code: 'invalid_grant',
+      });
+      expect((await connection(f)).expiresAt).toBe(expiresAt);
+    } finally {
+      await f.engine.close();
+    }
+  });
+  it('lists a connection as ending with its API key when the key ends first', async () => {
+    const f = await fixture();
+    try {
+      const key = await f.engine.accounts.createKey(f.browser.workspaceId, {
+        name: 'CLI',
+        scopes: ['read', 'generate'],
+      });
+      const actor = (await f.engine.accounts.authenticate(key.token))!;
+      await exchange(f, (await consent(f, actor, actor.workspaceId)).code);
+      const keyEnds = async (sql: string) => {
+        await f.engine.pool.query(`UPDATE mr_api_keys SET expires_at=${sql} WHERE id=$1`, [key.id]);
+        const listed = await f.store.grants(f.browser);
+        expect(listed).toHaveLength(1);
+        const days = (listed[0]!.expires_at.getTime() - Date.now()) / day;
+        return { days: Math.round(days), ends_with_key: listed[0]!.ends_with_key };
+      };
+      expect(await keyEnds("now()+interval '240 hours'")).toEqual({
+        days: 10,
+        ends_with_key: true,
+      });
+      expect(await keyEnds("now()+interval '2400 hours'")).toEqual({
+        days: 30,
+        ends_with_key: false,
+      });
+      expect(await keyEnds('NULL')).toEqual({ days: 30, ends_with_key: false });
+      expect(await keyEnds("now()-interval '24 hours'")).toEqual({ days: -1, ends_with_key: true });
     } finally {
       await f.engine.close();
     }

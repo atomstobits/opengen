@@ -155,9 +155,13 @@ describe('actionable, compact catalog discovery', () => {
     const client = new Client({ name: 'fixture-discovery', version: '1' });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', app.listeningOrigin)));
-      expect(data(await client.callTool({ name: 'find_models', arguments: filters }))).toEqual({
-        models: expected,
-      });
+      // MCP returns the same matches in the same order, as short rows without the long fields.
+      const found = await client.callTool({ name: 'find_models', arguments: filters });
+      const rows = (found.structuredContent as { models: Array<{ id: string; name: string }> })
+        .models;
+      expect(rows.map(({ id, name }) => ({ id, name }))).toEqual(
+        expected.map(({ id, name }) => ({ id, name })),
+      );
       const tools = (await client.listTools()).tools;
       expect(tools.find((tool) => tool.name === 'quote')).toBeUndefined();
       expect(tools.find((tool) => tool.name === 'call')).toBeUndefined();

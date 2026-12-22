@@ -16,6 +16,7 @@ import {
 import { KeyGovernanceEditor, type GovernanceKey } from '../governance/key-editor';
 import { PolicyGovernanceEditor, type GovernancePolicy } from '../governance/policy-editor';
 import { CreatedKeyDialog } from './created-key-dialog';
+import { connectionExpiry } from './connection-expiry';
 import { isTimestampExpired, useDialogFocus } from './dialog-focus';
 import consoleStyles from './console.module.css';
 import styles from './settings-console.module.css';
@@ -36,6 +37,7 @@ type GovernanceKeyRow = {
   secretVersion: number;
   monthlyCapMicros: number | null;
   revokedAt: string | null;
+  expiresAt: string | null;
   coverageStartedAt?: string | null;
   admissionMonth?: string | null;
   grossDebitMicros?: number | null;
@@ -57,6 +59,7 @@ type OAuthGrant = {
   resource?: string | null;
   created_at: string;
   expires_at: string;
+  ends_with_key?: boolean;
   revoked_at: string | null;
 };
 
@@ -85,7 +88,8 @@ function mapGovernanceKey(row: GovernanceKeyRow): GovernanceKey | null {
     !isAmount(row.secretVersion) ||
     row.secretVersion < 1 ||
     (row.monthlyCapMicros !== null && !isAmount(row.monthlyCapMicros)) ||
-    (row.revokedAt !== null && !isDate(row.revokedAt))
+    (row.revokedAt !== null && !isDate(row.revokedAt)) ||
+    (row.expiresAt != null && !isDate(row.expiresAt))
   ) {
     return null;
   }
@@ -111,6 +115,7 @@ function mapGovernanceKey(row: GovernanceKeyRow): GovernanceKey | null {
     secretVersion: row.secretVersion,
     monthlyCapMicros: row.monthlyCapMicros,
     revokedAt: row.revokedAt,
+    expiresAt: row.expiresAt ?? null,
     coverage,
     month,
   };
@@ -1042,7 +1047,7 @@ function ApiKeysInner({
                             </span>
                             {!isRevoked && (
                               <span className={styles.cellSub}>
-                                {isExpired ? 'Expired' : 'Expires'} {shortDate(grant.expires_at)}
+                                {connectionExpiry(grant, nowMs, shortDate)}
                               </span>
                             )}
                           </div>
@@ -1366,7 +1371,7 @@ function ApiKeysInner({
             <div className={styles.modalHeader}>
               <div>
                 <h2 id="manage-key-title">Manage key</h2>
-                <p>Configure monthly spend caps or rotate this key’s secret.</p>
+                <p>Change this key’s name, monthly cap or expiry, or rotate its secret.</p>
               </div>
               <button
                 type="button"

@@ -757,6 +757,8 @@ describe('Workstreams 2, 3 & 4 — MCP payload compaction, modelId alias, valida
       expect(initRes.statusCode).toBe(200);
       const instructions = initRes.json().result.instructions as string;
       expect(instructions).toContain('availableMicros === 0');
+      // A new workspace has $0 and may still have a free image, so try that before payment.
+      expect(instructions).toMatch(/recommendedMaxCostMicros 0 needs no credit[^.]*\. Otherwise/);
       expect(instructions).toContain('insufficient_balance');
       expect(instructions).toContain('alternativeRoute');
     } finally {

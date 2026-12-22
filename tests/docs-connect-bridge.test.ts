@@ -460,6 +460,8 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     expect(noSignIn).toContain(`${origin}/mcp`);
     expect(noSignIn).toContain(`${origin}/docs/clients`);
     expect(noSignIn).toContain(`${origin}/app/keys`);
+    // A $0 request runs without credit, so neither version may demand credit first.
+    expect(noSignIn).toMatch(/prices at \$0 needs no credit/);
     expect(noSignIn).not.toContain('browser sign-in');
     expect(noSignIn).not.toContain('creates a free workspace');
 
@@ -497,6 +499,7 @@ describe('zero-auth MCP & docs -> account bridge', () => {
         ],
       }),
     );
+    expect(signInWithOAuthStore).toMatch(/prices at \$0 needs no credit/);
     expect(signInWithOAuthStore).toContain(`${origin}/mcp`);
     expect(signInWithOAuthStore).toContain('OAuth 2.1');
     expect(signInWithOAuthStore).toContain('browser sign-in');

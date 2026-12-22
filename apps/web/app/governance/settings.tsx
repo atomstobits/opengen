@@ -24,6 +24,7 @@ type KeyRecord = {
   secretVersion: number;
   monthlyCapMicros: number | null;
   revokedAt: string | null;
+  expiresAt: string | null;
   coverageStartedAt?: string | null;
   admissionMonth?: string | null;
   grossDebitMicros?: number | null;
@@ -42,7 +43,8 @@ function keyRecord(row: KeyRecord): GovernanceKey {
     !amount(row.secretVersion) ||
     row.secretVersion < 1 ||
     (row.monthlyCapMicros !== null && !amount(row.monthlyCapMicros)) ||
-    (row.revokedAt !== null && !date(row.revokedAt))
+    (row.revokedAt !== null && !date(row.revokedAt)) ||
+    (row.expiresAt != null && !date(row.expiresAt))
   )
     throw new Error('Key metadata is unavailable.');
   const coverage =
@@ -67,6 +69,7 @@ function keyRecord(row: KeyRecord): GovernanceKey {
     secretVersion: row.secretVersion,
     monthlyCapMicros: row.monthlyCapMicros,
     revokedAt: row.revokedAt,
+    expiresAt: row.expiresAt ?? null,
     coverage,
     month,
   };
