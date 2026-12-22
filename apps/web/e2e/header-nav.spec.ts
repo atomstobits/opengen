@@ -821,13 +821,14 @@ test('redirects legacy /start to /auth/login when signed out with configured sig
   await expect(page.getByRole('heading', { name: 'Welcome to OpenGen' })).toBeVisible();
 });
 
-test('takes a guessed sign-up address to sign-in and keeps only its campaign tags', async ({
+test('takes a guessed sign-up address to sign-in without adding to its address', async ({
   page,
 }) => {
   await page.route('**/api/session', (route) =>
     route.fulfill({ json: buildSession({ authenticated: false, oidcEnabled: true }) }),
   );
-  await page.route('**/auth/login?*', (route) =>
+  // A gateway that is not updated yet refuses a sign-in address with tags.
+  await page.route('**/auth/login*', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'text/html; charset=utf-8',
@@ -836,7 +837,7 @@ test('takes a guessed sign-up address to sign-in and keeps only its campaign tag
   );
 
   await page.goto('/signup?utm_source=chatgpt.com&ref=docs&gclid=x');
-  await expect(page).toHaveURL(/\/auth\/login\?utm_source=chatgpt\.com&ref=docs$/);
+  await expect(page).toHaveURL(/\/auth\/login$/);
   await expect(page.getByRole('heading', { name: 'Welcome to OpenGen' })).toBeVisible();
 });
 

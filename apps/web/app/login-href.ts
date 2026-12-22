@@ -65,14 +65,3 @@ export function buildLoginHref(options?: {
   }
   return candidate ? `/auth/login?returnTo=${encodeURIComponent(candidate)}` : '/auth/login';
 }
-
-/** Adds a page's campaign tags to a sign-in link, so the gateway can tell where the visit came from. */
-export function withCampaignTags(href: '/auth/login', search: string): string {
-  const from = new URLSearchParams(search);
-  const tags = new URLSearchParams();
-  for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'ref']) {
-    const value = from.get(key);
-    if (value) tags.set(key, value);
-  }
-  return tags.size ? `${href}?${tags}` : href;
-}
