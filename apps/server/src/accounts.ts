@@ -25,6 +25,7 @@ import {
 } from '@media-router/engine';
 import { catalog } from '@media-router/catalog';
 import { createOAuthResource } from './oauth.js';
+import { missingCredentialMessage, rejectedCredentialMessage } from './unauthorized.js';
 import type {
   AuthProviderExtension,
   AuthProvidersSummary,
@@ -79,8 +80,8 @@ export interface AccountsEngine {
   creditWorkspace?(id: string, amount: number, reference: string): Promise<unknown>;
 }
 
-const unauthorized = () =>
-  Object.assign(new Error('A valid OpenGen session or bearer token is required.'), {
+const unauthorized = (message = rejectedCredentialMessage) =>
+  Object.assign(new Error(message), {
     statusCode: 401,
     code: 'unauthorized',
   });
@@ -287,7 +288,9 @@ export async function registerAccounts(
           new Error('Configure database and authentication before enabling private operations.'),
           { statusCode: 503, code: 'authentication_not_configured' },
         );
-      throw unauthorized();
+      throw unauthorized(
+        token || request.cookies?.og_session ? rejectedCredentialMessage : missingCredentialMessage,
+      );
     }
     assertBrowserRecoveryScope(principal, request.headers);
     if (scope && !principal.scopes.includes(scope))

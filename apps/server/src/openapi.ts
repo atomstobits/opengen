@@ -728,7 +728,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
   const errorResponses = Object.fromEntries(
     Object.entries({
       400: 'Invalid or unsupported input.',
-      401: 'Authentication required.',
+      401: 'No valid key or sign-in. The error links to sign-up, API keys and the docs.',
       402: 'Balance or request budget is insufficient.',
       403: 'Scope, origin or workspace policy denied.',
       404: 'Owned resource not found.',
@@ -746,7 +746,12 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                 'Retry-After': { $ref: '#/components/headers/Retry-After' },
                 ...standardRateLimitHeaders,
               }
-            : { ...standardRateLimitHeaders },
+            : status === '401'
+              ? {
+                  'WWW-Authenticate': { $ref: '#/components/headers/WWW-Authenticate' },
+                  ...standardRateLimitHeaders,
+                }
+              : { ...standardRateLimitHeaders },
         content: { 'application/json': { schema: ref('Error') } },
       },
     ]),
@@ -1453,6 +1458,11 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
         'Retry-After': {
           description: 'Seconds to wait before retrying after a 429 Too Many Requests response.',
           schema: { type: 'integer', minimum: 0 },
+        },
+        'WWW-Authenticate': {
+          description:
+            'Sent with every 401. "Bearer" when no key was sent, and Bearer error="invalid_token" when the key sent was not accepted.',
+          schema: { type: 'string' },
         },
         Deprecation: {
           description:
@@ -2242,6 +2252,17 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
               recommendedWaitMs: { ...integer, minimum: 0 },
               cancellable: { type: 'boolean' },
               nextAction: string,
+              signUpUrl: {
+                ...string,
+                description:
+                  'On 401: where to create an account or sign in. Absent on a gateway without sign-in.',
+              },
+              apiKeysUrl: {
+                ...string,
+                description:
+                  'On 401: where to create an API key after signing in. Absent on a gateway without sign-in.',
+              },
+              docsUrl: { ...string, description: 'On 401: how to authenticate.' },
             },
             ['code', 'message'],
           ),

@@ -38,6 +38,7 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { projectCustomerLedgerEntry, type Principal } from '@media-router/engine';
 import { registerAccounts, type AccountsEngine } from './accounts.js';
+import { unauthorizedLinks } from './unauthorized.js';
 import {
   catalog,
   estimateGenerationPricing,
@@ -229,6 +230,7 @@ export async function buildApp(options: AppOptions = {}) {
     bodyLimit: 1_000_000,
   });
   await app.register(cors, { origin: false });
+  let signInEnabled = false;
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof GenerationValidationError) {
       const path = request.url.split('?')[0];
@@ -358,6 +360,12 @@ export async function buildApp(options: AppOptions = {}) {
               : {}),
           }
         : undefined;
+    const refused = responseStatus === 401 && e.code === 'unauthorized';
+    if (refused)
+      reply.header(
+        'WWW-Authenticate',
+        request.headers.authorization === undefined ? 'Bearer' : 'Bearer error="invalid_token"',
+      );
     reply.status(responseStatus).send({
       error: {
         ...(safeCancelDetails ?? {}),
@@ -370,6 +378,7 @@ export async function buildApp(options: AppOptions = {}) {
         ...(responseStatus < 500 && e.quota && typeof e.quota === 'object'
           ? { quota: e.quota }
           : {}),
+        ...(refused ? unauthorizedLinks(publicUrl, signInEnabled, '/docs/authentication') : {}),
       },
     });
   });
@@ -384,6 +393,7 @@ export async function buildApp(options: AppOptions = {}) {
       onTelemetryEvent: emitTelemetry,
     },
   );
+  signInEnabled = oidcEnabled;
   const governancePool = options.engine?.accounts?.pool;
   const billingAvailable = (options.extensions ?? []).some(
     (extension) => extension.billingAvailable === true,
@@ -919,6 +929,7 @@ export async function buildApp(options: AppOptions = {}) {
     billingAvailable,
     oauthEnabled,
     signInEnabled: oidcEnabled && Boolean(options.engine?.mcpOAuth),
+    unauthorizedLinks: unauthorizedLinks(publicUrl, oidcEnabled, '/docs/mcp'),
     publicUrl,
     env: runtimeEnv,
     extensions: options.extensions,
