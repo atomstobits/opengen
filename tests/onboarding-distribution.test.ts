@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { onboardingOutputs } from '../scripts/build-onboarding.mjs';
 import { packageOnboarding } from '../scripts/package-onboarding.mjs';
+import { generationOperations } from '@media-router/contracts/generation';
 import { agentSkill, agentEntry, skillBySlug } from '@media-router/contracts';
 import { getGuideBySlug, renderDocPageMarkdown } from '@media-router/docs';
 import { GET as webSkill } from '../apps/web/app/skill.md/route';
@@ -61,6 +62,11 @@ describe('private checkout-free onboarding release', () => {
     try {
       const skill = await app.inject('/skill.md');
       expect(skill.body).toBe(agentSkill(origin));
+      expect(skill.body).toContain('`capability`');
+      for (const operation of generationOperations) {
+        expect(skill.body).toContain(`[\`${operation}\`](${origin}/docs/guides/${operation}.md)`);
+        expect(getGuideBySlug(operation)).toBeDefined();
+      }
       expect(skill.body.startsWith('---\nname: opengen\ndescription: ')).toBe(true);
       const reverseSkill = await app.inject('/skills/reverse-video/SKILL.md');
       expect(reverseSkill.statusCode).toBe(200);

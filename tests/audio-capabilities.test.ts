@@ -93,6 +93,17 @@ describe('Audio discovery and workflow contracts', () => {
       }
     }
   });
+  it.each(['elevenlabs/eleven-v4', 'elevenlabs/eleven-v4-turbo'])(
+    'applies the Unicode character limit at the %s request envelope',
+    (modelId) => {
+      const parse = (prompt: string) =>
+        parseGenerationRequest({ modelId, operation: 'text-to-speech', input: { prompt } });
+      // Zod counts code points for strings, including supplementary characters.
+      const atLimit = '🎵'.repeat(100_000);
+      expect(parse(atLimit).input.prompt).toBe(atLimit);
+      expect(() => parse(atLimit + 'a')).toThrow();
+    },
+  );
   it('rejects missing or incompatible sources, speakers and language codes', () => {
     for (const operation of [
       'audio-separation',
