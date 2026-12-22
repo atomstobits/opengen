@@ -48,6 +48,9 @@ const signInCommands: Partial<Record<CommandClient, string>> = {
   openclaw: 'openclaw mcp login opengen',
 };
 
+/** Codex opens sign-in during add, so its command has no second line to fall back on. */
+export const CODEX_SIGN_IN_FALLBACK = 'If no sign-in page opens, run codex mcp login opengen.';
+
 export function addServerCommand(client: CommandClient, name: string, url: string): string {
   return addCommands[client](name, url);
 }

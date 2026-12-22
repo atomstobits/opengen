@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { connectActions, otherAppAction } from '../app/docs/clients/connect-actions';
 
 const isOss = process.env.OPENGEN_EDITION === 'oss';
 
@@ -1319,16 +1320,21 @@ test('opening the MCP address in a browser leads to a connect button or command 
     ),
   ).toEqual([]);
   expect(await cards.count()).toBeGreaterThan(20);
+  const { origin } = new URL(claude.searchParams.get('connectorUrl')!);
+  const actions = [...connectActions(origin), otherAppAction(origin)];
   for (const card of await cards.all()) {
     const name = await card.getAttribute('data-connect');
     if (await card.evaluate((el) => el instanceof HTMLDetailsElement))
       await card.locator('summary').click();
     const copy = card.getByRole('button', { name: /^Copy / });
     await expect(copy, name!).toBeVisible();
+    // Clear it first, or a button that does nothing passes on the last card's text.
+    await page.evaluate(() => navigator.clipboard.writeText(''));
     await copy.click();
+    const action = actions.find((item) => item.name === name);
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()), { message: name! })
-      .toMatch(name === 'OpenGen CLI' ? /opengen login$/ : /\/mcp(\/readonly)?\b/);
+      .toBe(action!.copy!.text);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 

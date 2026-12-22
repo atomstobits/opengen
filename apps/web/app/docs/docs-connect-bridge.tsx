@@ -12,7 +12,12 @@ import {
   type AgentPromptBoxProps,
 } from './agent-prompt-box';
 import { agentClients, agentSetupPrompt, findAgentClient } from './clients/clients';
-import { connectCommand, mcpAddress, mcpServersJson } from './clients/connect-actions';
+import {
+  CODEX_SIGN_IN_FALLBACK,
+  connectCommand,
+  mcpAddress,
+  mcpServersJson,
+} from './clients/connect-actions';
 import styles from './docs-connect-bridge.module.css';
 
 export type DocsConnectBridgeVariant = 'mcp' | 'quickstart' | 'authentication';
@@ -72,7 +77,7 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
     code: (origin) => connectCommand('codex', origin),
     hint: (signInEnabled) =>
       signInEnabled
-        ? 'Registers the Streamable HTTP server and opens browser OAuth with read and generate scopes.'
+        ? `Registers the Streamable HTTP server and opens browser OAuth with read and generate scopes. ${CODEX_SIGN_IN_FALLBACK}`
         : 'Browser sign-in is disabled on this gateway — approve consent using a scoped workspace API key (mint one via /app/keys or POST /v1/keys; bootstrap tokens cannot authorize consent).',
   },
   {

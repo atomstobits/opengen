@@ -181,6 +181,10 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     expect(basePrompt).toContain('cannot authorize MCP OAuth consent');
     expect(basePrompt).toContain(`${customOrigin}/docs/guides/self-hosting`);
 
+    // Codex opens sign-in by itself, but not always. Say what to do when it doesn't.
+    expect(getQuickClientOption('codex', customOrigin, true)!.hint).toContain(
+      'run codex mcp login opengen',
+    );
     for (const slug of ['claude', 'claude-code', 'chatgpt', 'codex', 'cursor', 'cli'] as const) {
       const option = getQuickClientOption(slug, customOrigin, false)!;
       expect(option.hint).toContain('disabled');

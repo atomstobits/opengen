@@ -6,6 +6,7 @@ import {
 } from './agent-setup-prompt';
 import { agentClients, findAgentClient } from './docs/clients/clients';
 import {
+  CODEX_SIGN_IN_FALLBACK,
   addServerCommand,
   connectCommand,
   mcpServersJson,
@@ -72,7 +73,7 @@ function manual(origin: string, client: string, workspace: boolean): Instruction
     case 'codex':
       return terminal(
         'codex',
-        `${workspace ? 'If no sign-in page opens, run codex mcp login opengen. ' : ''}Run codex mcp get ${name}, start a fresh task and use Verify.`,
+        `${workspace ? `${CODEX_SIGN_IN_FALLBACK} ` : ''}Run codex mcp get ${name}, start a fresh task and use Verify.`,
       );
     case 'claude-code':
       return terminal(

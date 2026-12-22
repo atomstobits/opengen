@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  CODEX_SIGN_IN_FALLBACK,
   connectActions,
   connectCommand,
   mcpServersJson,
@@ -177,6 +178,20 @@ describe('connect actions', () => {
       const page = renderClientPageMarkdown(client, 'https://opengen.dev');
       expect(page.match(/^1\. /gm), client.name).toHaveLength(1);
     }
+  });
+
+  it('says how to sign in to Codex wherever its command can be copied', () => {
+    // Three screens hand out this command. Two of them once left the fallback out.
+    for (const file of [
+      'agent-setup-content.ts',
+      'docs/docs-connect-bridge.tsx',
+      'skills/skills-playground.tsx',
+    ])
+      expect(
+        readFileSync(new URL(`../apps/web/app/${file}`, import.meta.url), 'utf8'),
+        file,
+      ).toContain('${CODEX_SIGN_IN_FALLBACK}');
+    expect(CODEX_SIGN_IN_FALLBACK).toContain('codex mcp login opengen');
   });
 
   it('gives OpenCode 2 its settings under mcp.servers', () => {

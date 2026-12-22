@@ -4,7 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { McpIcon } from '../brand-icons';
 import type { SkillShowcaseExample } from '../edition-contract';
 import { WorkflowPanel, useSampleQuote, useSkillCopy } from './skill-tools';
-import { connectCommand, mcpAddress, mcpServersJson } from '../docs/clients/connect-actions';
+import {
+  CODEX_SIGN_IN_FALLBACK,
+  connectCommand,
+  mcpAddress,
+  mcpServersJson,
+} from '../docs/clients/connect-actions';
 import { reverseVideoSharePath } from '../share-links';
 import { usePublicOrigin } from '../public-origin';
 import { AppLink, Footer, Icon, SiteHeader } from '../ui';
@@ -68,7 +73,7 @@ const MCP_CLIENT_OPTIONS: readonly McpClientOption[] = [
     label: 'Codex',
     docSlug: 'codex',
     code: (origin) => connectCommand('codex', origin),
-    hint: 'Connects Streamable HTTP MCP with read and generate scopes.',
+    hint: `Connects Streamable HTTP MCP with read and generate scopes. ${CODEX_SIGN_IN_FALLBACK}`,
   },
   {
     id: 'cli-skill',
