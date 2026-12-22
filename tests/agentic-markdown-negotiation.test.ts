@@ -35,7 +35,7 @@ import { GET as llmsGet } from '../apps/web/app/llms.txt/route';
 import { GET as privacyMdGet } from '../apps/web/app/privacy.md/route';
 import { GET as skillMdGet } from '../apps/web/app/skill.md/route';
 import { GET as termsMdGet } from '../apps/web/app/terms.md/route';
-import { homeStructuredData, siteStructuredData } from '../apps/web/app/seo';
+import { homeStructuredData, sitemapEntries, siteStructuredData } from '../apps/web/app/seo';
 
 const WEB_APP_DIR = resolve(process.cwd(), 'apps/web/app');
 
@@ -745,6 +745,26 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
       expect(response.headers.get('location')).toBeNull();
       expect(await response.text()).toContain('https://opengen.dev/skills/reverse-video');
     }
+  });
+
+  it('sends guessed sign-up and sign-in addresses to /start for now, with their tags and out of search', async () => {
+    const query = '?utm_source=chatgpt.com&ref=docs&gclid=x';
+    for (const alias of ['/signup', '/sign-up', '/register', '/login', '/signin', '/sign-in']) {
+      for (const path of [alias, alias + '/']) {
+        for (const method of ['GET', 'HEAD']) {
+          for (const accept of ['text/html', 'text/markdown']) {
+            const res = proxy(makeRequest(path + query, accept, method));
+            expect(res.status, path).toBe(307);
+            expect(res.headers.get('location')).toBe('https://opengen.dev/start' + query);
+            expect(res.headers.get('x-robots-tag')).toBe('noindex');
+          }
+        }
+      }
+      expect(isPassThrough(proxy(makeRequest(alias, 'text/html', 'POST')))).toBe(true);
+    }
+    expect(isPassThrough(proxy(makeRequest('/start' + query, 'text/html')))).toBe(true);
+    expect(proxy(makeRequest('/signups', 'text/markdown')).status).toBe(404);
+    expect(sitemapEntries().map((entry) => entry.path)).not.toContain('/signup');
   });
 
   it('permanently redirects duplicate /index homepage path to / without affecting /, /index.md, or /index.rsc', async () => {

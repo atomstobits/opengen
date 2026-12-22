@@ -1401,7 +1401,8 @@ export function HomeHero({
           MCP &amp; API. <span className="hero-hl hero-hl--payg">Pay as you go.</span>
         </h1>
         <p>
-          Compare official providers and aggregators. <span>Free to start, no subscription.</span>
+          One API key for Seedance, Kling, GPT Image, Nano Banana and more.{' '}
+          <span>Free to start, no subscription.</span>
         </p>
         {showSignupIngress && (
           <div className="hero-cta-row">

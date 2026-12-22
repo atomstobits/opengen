@@ -114,6 +114,61 @@ describe('native authorization configuration', () => {
     }
   });
 
+  it('opens sign-in links that a chat app or ad network added tags to, and stays strict on its own keys', async () => {
+    const app = Fastify();
+    const requestId = `og_req_${'n'.repeat(43)}`;
+    const store = {
+      pendingAuthorization: async (id: string) => (id === requestId ? { requestId } : null),
+    } as unknown as McpOAuthStore;
+    const accounts = await registerAccounts(app, {
+      engine: { accounts: {} as AccountStore, mcpOAuth: store },
+      publicUrl: issuer,
+      env: {
+        NODE_ENV: 'test',
+        OIDC_ISSUER: 'https://identity.example',
+        OIDC_CLIENT_ID: 'client-fixture',
+        OIDC_CLIENT_SECRET: 'server-only-fixture',
+        MR_SESSION_SECRET: 'a'.repeat(32),
+      },
+    });
+    await registerMcpAuthorization(app, {
+      ...accounts,
+      store,
+      publicUrl: issuer,
+      signInEnabled: true,
+    });
+    try {
+      const open = async (url: string) => {
+        const { statusCode, headers } = await app.inject({ url });
+        return [statusCode, headers.location];
+      };
+      for (const url of [
+        '/auth/login?utm_source=chatgpt.com&gclid=x',
+        '/auth/login?returnTo=%2Fmodels&ref=docs',
+      ])
+        expect(await open(url), url).toEqual([302, 'https://identity.example/authorize']);
+      for (const url of [
+        '/auth/login?returnTo=%2Fmodels&returnTo=%2Fbilling',
+        '/auth/login?returnTo=https%3A%2F%2Fattacker.example&utm_source=chatgpt.com',
+      ])
+        expect((await open(url))[0], url).toBe(401);
+
+      const approval = `/oauth/login?request=${requestId}`;
+      expect(await open(`${approval}&utm_source=chatgpt.com`)).toEqual([
+        302,
+        `${issuer}/auth/login`,
+      ]);
+      for (const url of [
+        `${approval}&request=${requestId}`,
+        '/oauth/login?utm_source=chatgpt.com',
+        '/oauth/login?request=unknown&utm_source=chatgpt.com',
+      ])
+        expect((await open(url))[0], url).toBe(400);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('rejects malformed explicit credentials instead of silently using a cookie payer', async () => {
     const app = Fastify();
     const payer: Principal = {
