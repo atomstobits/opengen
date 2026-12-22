@@ -111,7 +111,9 @@ test.describe('agent setup flow', () => {
     await panel.getByRole('button', { name: 'Set up MCP' }).click();
     await expect(field).toHaveValue(/^codex mcp add opengen-prices --url .*\/mcp\/readonly$/);
     await panel.getByRole('button', { name: /Connect workspace/ }).click();
-    await expect(field).toHaveValue(/codex mcp login opengen/);
+    // Codex signs in as part of adding the server, so the login command is only the fallback.
+    await expect(field).toHaveValue(/^codex mcp add opengen --url .*\/mcp$/);
+    await expect(panel).toContainText('codex mcp login opengen');
     await client.selectOption('instinct');
     await expect(panel.getByRole('button', { name: /Compare prices/ })).toHaveAttribute(
       'aria-pressed',

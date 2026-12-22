@@ -28,7 +28,7 @@ export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: b
   const revision = useRef(0);
   const { mode, step, client } = choice;
   const workspace = mode === 'workspace';
-  const cli = client === 'pi' || client === 'cli';
+  const cli = client === 'cli';
   const api = step === 'api';
   const { title, text, next, action } = setupInstruction(origin, choice);
   const stepNames = {

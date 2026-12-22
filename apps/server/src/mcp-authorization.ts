@@ -232,6 +232,13 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       return protocolError(error, reply);
     },
   };
+  // RFC 7591 section 2: an assistant may ask for more than we offer. It is told what it got in the
+  // reply, so only a list with nothing we support is refused.
+  const offered = (supported: string[]) =>
+    z
+      .array(z.string())
+      .refine((asked) => !asked.length || asked.some((value) => supported.includes(value)))
+      .optional();
   app.post(
     '/oauth/register',
     protocolBody,
@@ -241,8 +248,8 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
           client_name: z.string().max(120).optional(),
           redirect_uris: z.array(z.string().max(2048)).min(1).max(10),
           token_endpoint_auth_method: z.literal('none').optional(),
-          grant_types: z.array(z.enum(['authorization_code', 'refresh_token'])).optional(),
-          response_types: z.array(z.literal('code')).optional(),
+          grant_types: offered(['authorization_code', 'refresh_token']),
+          response_types: offered(['code']),
         })
         .safeParse(request.body);
       if (!parsed.success) {
@@ -254,9 +261,9 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
             : field === 'token_endpoint_auth_method'
               ? 'Only public PKCE clients (token_endpoint_auth_method: "none") are supported.'
               : field === 'grant_types'
-                ? 'grant_types may only include "authorization_code" and "refresh_token".'
+                ? 'grant_types must include "authorization_code" or "refresh_token".'
                 : field === 'response_types'
-                  ? 'response_types may only include "code".'
+                  ? 'response_types must include "code".'
                   : field === 'client_name'
                     ? 'client_name must be a string up to 120 characters.'
                     : 'Registration body must be JSON with redirect_uris (1–10 HTTPS or loopback URIs) and public PKCE metadata (token_endpoint_auth_method: "none").';

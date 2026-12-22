@@ -49,13 +49,12 @@ When you want to generate media, upload private assets, or check workspace balan
 - **Local coding agents ([Claude Code](/docs/clients/claude-code), [Codex](/docs/clients/codex), [Cursor](/docs/clients/cursor), [Hermes](/docs/clients/hermes), [Muse](/docs/clients/muse)):** Register {{ORIGIN}}/mcp and run the client's OAuth login (when browser sign-in is disabled on a self-hosted gateway, configure OIDC first or approve consent / authenticate using a scoped workspace API key minted via `POST /v1/keys` — or set `OPENGEN_API_KEY` for the CLI):
 
 ```bash tab="Claude Code"
-claude mcp add --transport http opengen "{{ORIGIN}}/mcp"
+claude mcp add --transport http --scope user opengen {{ORIGIN}}/mcp
 claude mcp login opengen
 ```
 
 ```bash tab="Codex"
-codex mcp add opengen --url "{{ORIGIN}}/mcp"
-codex mcp login opengen --scopes read,generate --oauth-client-registration dcr
+codex mcp add opengen --url {{ORIGIN}}/mcp
 ```
 
 ```json tab="Cursor"

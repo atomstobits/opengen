@@ -31,6 +31,21 @@ export function mcpMethodNotAllowedResponse(options: { head?: boolean; vary?: bo
   );
 }
 
+/**
+ * A person who opens the connection address wants to connect, so show them how. Temporary and
+ * never stored, because assistants use the same address and must keep their 405.
+ */
+export function connectPageRedirect() {
+  return new Response(null, {
+    status: 307,
+    headers: {
+      Location: '/docs/clients',
+      'Cache-Control': 'no-store',
+      Vary: MCP_URL_RESCUE_VARY_HEADER,
+    },
+  });
+}
+
 export function mcpDocsPermanentRedirect() {
   return new Response(null, {
     status: 308,

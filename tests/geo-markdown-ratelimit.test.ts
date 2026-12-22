@@ -142,7 +142,7 @@ describe('Sitewide .md twins and Accept: text/markdown negotiation', () => {
         expectSnippets: [
           '# Claude Code — OpenGen Setup',
           '## Agent Prompt',
-          'claude mcp add --transport http opengen https://opengen.dev/mcp',
+          'claude mcp add --transport http --scope user opengen https://opengen.dev/mcp',
         ],
       },
       {

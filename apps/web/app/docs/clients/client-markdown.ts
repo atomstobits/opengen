@@ -1,8 +1,16 @@
 import { renderWhenToUseOpenGenMarkdown } from '@media-router/docs';
 import { publicSetupPrompt } from '../../agent-setup-prompt';
 import {
+  actionsForGuide,
+  connectActions,
+  mcpAddress,
+  otherAppAction,
+  renderConnectActionsMarkdown,
+} from './connect-actions';
+import {
   AGENT_EVIDENCE_DATE,
   AGENT_REVIEW_DATE,
+  UNTESTED_APPS_NOTE,
   agentClients,
   agentSetupPrompt,
   type AgentClient,
@@ -28,7 +36,11 @@ export function renderClientsHubMarkdown(origin: string): string {
   const lines = [
     '# Connect your agent, CLI, or API to OpenGen',
     '',
-    `> Dated setup instructions and explicit verification evidence (${AGENT_REVIEW_DATE}–${AGENT_EVIDENCE_DATE}) for hosted assistants, local coding agents, and the portable CLI.`,
+    `> Dated setup instructions and explicit verification evidence (documentation reviewed ${AGENT_REVIEW_DATE}, live checks through ${AGENT_EVIDENCE_DATE}) for hosted assistants, local coding agents, and the portable CLI.`,
+    '',
+    '## Add OpenGen to your assistant',
+    '',
+    renderConnectActionsMarkdown([...connectActions(cleanOrigin), otherAppAction(cleanOrigin)]),
     '',
     renderWhenToUseOpenGenMarkdown(cleanOrigin),
     '',
@@ -47,6 +59,8 @@ export function renderClientsHubMarkdown(origin: string): string {
         `| ${client.name} | ${client.kind} | ${client.approach} | ${client.verification?.cardLabel ?? 'Client verification pending'} | ${cleanOrigin}/docs/clients/${client.slug}.md |`,
     ),
     '',
+    UNTESTED_APPS_NOTE,
+    '',
     `Remote MCP endpoint: ${cleanOrigin}/mcp (full 21 tools, OAuth) · ${cleanOrigin}/mcp/readonly (4 public zero-auth tools when unauthenticated; all 11 read-only tools with read auth).`,
   ];
   return lines.join('\n');
@@ -58,11 +72,14 @@ export function renderClientPageMarkdown(client: AgentClient, origin: string): s
   const prompt = buildClientAgentPrompt(client).replaceAll('{{ORIGIN}}', cleanOrigin);
   const snippet = client.snippet?.(cleanOrigin);
   const secondarySnippet = client.secondarySnippet?.(cleanOrigin);
+  const actions = actionsForGuide(client.slug, cleanOrigin);
 
   const lines = [
     `# Create with ${client.name}`,
     '',
     `> ${client.summary}`,
+    '',
+    renderConnectActionsMarkdown(actions, '##'),
     '',
     '## Agent Prompt',
     '',
@@ -82,11 +99,16 @@ export function renderClientPageMarkdown(client: AgentClient, origin: string): s
     '',
   ];
 
-  if (!client.publicDiscoveryOnly && client.slug !== 'pi' && client.slug !== 'cli') {
-    lines.push('## Remote MCP Endpoint', '', '```text', `${cleanOrigin}/mcp`, '```', '');
+  const address = mcpAddress(cleanOrigin);
+  if (
+    !client.publicDiscoveryOnly &&
+    client.slug !== 'cli' &&
+    !actions.some((action) => action.copy?.text === address)
+  ) {
+    lines.push('## Remote MCP Endpoint', '', '```text', address, '```', '');
   }
 
-  if (snippet) {
+  if (snippet && !actions.some((action) => action.copy?.text === snippet.code)) {
     lines.push(`## ${snippet.label}`, '', '```text', snippet.code, '```', '');
   }
 

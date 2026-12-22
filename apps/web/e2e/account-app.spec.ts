@@ -2338,6 +2338,18 @@ test('dashboard search scrolls all models, shows user profile/avatar, consistent
   );
   await page.keyboard.press('Escape');
 
+  // The steps say "Select Add to Claude above", so the dialog has to have that button.
+  await page
+    .locator('article', { has: page.getByRole('heading', { name: 'Claude', exact: true }) })
+    .getByRole('button', { name: 'Setup', exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole('dialog', { name: 'Connect Claude', exact: true })
+      .getByRole('link', { name: 'Add to Claude ↗', exact: true }),
+  ).toHaveAttribute('href', /^https:\/\/claude\.ai\/customize\/connectors\?.*%2Fmcp$/);
+  await page.keyboard.press('Escape');
+
   // 4. Provider keys uses SVG icons for all 15 BYOK providers.
   await page
     .getByRole('navigation', { name: 'Account navigation', exact: true })

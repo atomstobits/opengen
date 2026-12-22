@@ -767,9 +767,19 @@ describe('CORS + OPTIONS preflight across public API & MCP endpoints and private
         200,
         'POST, OPTIONS',
       ],
-      ['GET /mcp (405)', Promise.resolve(mcpGet()), 405, 'POST, OPTIONS'],
+      [
+        'GET /mcp (405)',
+        Promise.resolve(mcpGet(new Request('https://opengen.dev/mcp'))),
+        405,
+        'POST, OPTIONS',
+      ],
       ['DELETE /mcp (405)', Promise.resolve(mcpDelete()), 405, 'POST, OPTIONS'],
-      ['GET /mcp/readonly (405)', Promise.resolve(mcpReadonlyGet()), 405, 'POST, OPTIONS'],
+      [
+        'GET /mcp/readonly (405)',
+        Promise.resolve(mcpReadonlyGet(new Request('https://opengen.dev/mcp/readonly'))),
+        405,
+        'POST, OPTIONS',
+      ],
       ['DELETE /mcp/readonly (405)', Promise.resolve(mcpReadonlyDelete()), 405, 'POST, OPTIONS'],
       [
         'OPTIONS /openapi.json',

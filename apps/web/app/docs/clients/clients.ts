@@ -1,7 +1,11 @@
-/** Primary documentation reviewed 2026-11-03. Documentation is not an interoperability test. */
-export const AGENT_REVIEW_DATE = '2026-11-03';
+import { CONNECT_REVIEW_DATE, connectCommand, mcpAddress, mcpServersJson } from './connect-actions';
+
+/** Primary documentation last reviewed. Documentation is not an interoperability test. */
+export const AGENT_REVIEW_DATE = CONNECT_REVIEW_DATE;
 /** Latest live client interoperability evidence recorded on /docs/clients. */
 export const AGENT_EVIDENCE_DATE = '2026-11-30';
+/** Goes under every table of tested clients. */
+export const UNTESTED_APPS_NOTE = `Apps without a row here follow their maker’s instructions, read on ${AGENT_REVIEW_DATE}, and have not been tested.`;
 export type AgentClient = {
   slug: string;
   name: string;
@@ -30,13 +34,12 @@ export const agentClients: AgentClient[] = [
     name: 'ChatGPT',
     monogram: 'Cg',
     kind: 'Hosted assistant',
-    reviewedAt: '2026-11-30',
     summary: 'Add a custom MCP plugin and authorize a paying workspace in your browser.',
     approach: 'Hosted MCP with OAuth',
     steps: [
-      'On ChatGPT web, open Plugins (chatgpt.com/plugins), select Add → Add custom MCP server. Workspace permissions can restrict this option.',
+      'On ChatGPT web, open Plugins (chatgpt.com/plugins), select the plus button, then Add custom MCP server. If the option is missing, your plan or workspace doesn’t allow it yet. On Business, only admins and owners can add one.',
       'Name it OpenGen, enter https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL) and select OAuth. Use dynamic client registration (DCR); OpenGen does not advertise Client ID Metadata Documents.',
-      'Select Create as a plugin, choose Continue connecting app to complete OpenGen’s workspace consent, and invoke the installed plugin in a new conversation.',
+      'Accept the risk notice and select Create as a plugin. Install it from your plugins, complete OpenGen’s workspace consent, then type @OpenGen in a new conversation.',
     ],
     caution:
       'Hosted OAuth is live on https://opengen.dev; self-hosted gateways need public HTTPS and configured sign-in. ChatGPT web completed live OAuth DCR + PKCE consent, live refresh-token rotation (POST /oauth/token 200), 6/6 MCP tool discovery, read-only balance/catalog calls, a bounded live openai/gpt-image-2 text-to-image generation (1K, low quality; $0.00606 settled), and first-party /media capability PNG delivery (?utm_source=chatgpt.com resilient, plus MCP App preview card after Refresh tools) against https://opengen.dev/mcp on 2026-11-30; other models/operations and ChatGPT desktop/mobile remain separately unverified.',
@@ -58,12 +61,11 @@ export const agentClients: AgentClient[] = [
     name: 'Claude',
     monogram: 'Cl',
     kind: 'Hosted assistant',
-    reviewedAt: '2026-11-30',
     summary: 'Use a remote connector, with no local installer or provider credentials.',
     approach: 'Remote connector with OAuth',
     steps: [
-      'Open Customize → Connectors (or Plugins at claude.ai/plugins/yours) and add a custom connector with https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL). Team and Enterprise setup may require an owner.',
-      'Choose sign-in authentication and Register automatically for the OAuth client. OpenGen supports dynamic registration, not Claude’s published CIMD identity.',
+      'Select Add to Claude above, or open claude.ai/customize/connectors and add a custom connector with https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL). A free Claude plan holds one custom connector. On Team and Enterprise, an owner adds it first at claude.ai/admin-settings/connectors.',
+      'Keep the sign-in options Claude marks Detected: OAuth with automatic registration (DCR). OpenGen supports dynamic registration, not Claude’s published CIMD identity.',
       'Connect, review the OpenGen consent screen and enable the connector for your conversation.',
     ],
     caution:
@@ -86,12 +88,11 @@ export const agentClients: AgentClient[] = [
     name: 'Claude Code',
     monogram: 'Cc',
     kind: 'Local agent',
-    reviewedAt: '2026-11-30',
     summary: 'Register an HTTP MCP server, then use the client’s browser authorization.',
     approach: 'Remote HTTP MCP or OpenGen CLI',
     steps: [
-      'Review the HTTP registration command below before running it. It changes Claude Code’s MCP configuration.',
-      'Run claude mcp login opengen (or open /mcp inside Claude Code), choose OpenGen and complete browser sign-in and workspace consent.',
+      'Review the commands above before running them. The first adds OpenGen to Claude Code for all your projects. Leave out --scope user to add it to the current project only.',
+      'Complete browser sign-in and workspace consent when claude mcp login opengen opens the page. You can also open /mcp inside Claude Code. Without a local browser, add --no-browser.',
       'Check connection status with claude mcp get opengen and ask for catalog discovery before requesting a generation.',
     ],
     caution:
@@ -106,8 +107,8 @@ export const agentClients: AgentClient[] = [
     },
     source: { label: 'Claude Code MCP documentation', url: 'https://code.claude.com/docs/en/mcp' },
     snippet: (origin) => ({
-      label: 'Client configuration command · review before running',
-      code: `claude mcp add --transport http opengen ${origin}/mcp`,
+      label: 'Client configuration commands · review before running',
+      code: connectCommand('claude-code', origin),
     }),
   },
   {
@@ -118,16 +119,19 @@ export const agentClients: AgentClient[] = [
     summary: 'Preview a URL-only MCP configuration and authorize through Cursor.',
     approach: 'Streamable HTTP MCP or OpenGen CLI',
     steps: [
-      'Open Cursor’s Customize page to manage MCP servers, or review a change to your chosen mcp.json.',
-      'Add the URL-only entry below while preserving your other servers. Let Cursor initiate OAuth rather than adding a bearer header.',
+      'Select Add to Cursor above and confirm. To do it by hand, open Cursor’s Customize page, or review a change to your chosen mcp.json.',
+      'By hand, add the URL-only entry above and keep your other servers. Let Cursor initiate OAuth rather than adding a bearer header.',
       'Review the selected OpenGen workspace and permissions in your browser; then check that catalog tools are available.',
     ],
     caution:
       'OpenGen accepts Cursor’s documented HTTPS callback and explicit-port localhost callback when registered exactly. No Cursor version has been tested with OpenGen.',
-    source: { label: 'Cursor MCP documentation', url: 'https://cursor.com/docs/mcp' },
+    source: {
+      label: 'Cursor MCP documentation',
+      url: 'https://docs.grok.com/build/agents-window/mcp',
+    },
     snippet: (origin) => ({
       label: 'Entry to merge into your existing settings',
-      code: JSON.stringify({ mcpServers: { opengen: { url: `${origin}/mcp` } } }, null, 2),
+      code: mcpServersJson('opengen', mcpAddress(origin)),
     }),
   },
   {
@@ -135,12 +139,11 @@ export const agentClients: AgentClient[] = [
     name: 'Codex',
     monogram: 'Cx',
     kind: 'Local agent',
-    reviewedAt: '2026-11-30',
     summary: 'Add a Streamable HTTP server and use OAuth login with read/generate scopes.',
     approach: 'Native MCP OAuth or OpenGen CLI',
     steps: [
-      'Review the commands below. Adding a server changes the MCP configuration shared by the Codex CLI and IDE.',
-      'Run the login command in an interactive terminal and review OpenGen’s consent in your browser.',
+      'Review the command above. It changes the MCP configuration shared by the Codex CLI, the IDE extension and the ChatGPT desktop app.',
+      'Codex opens OpenGen’s sign-in page itself. Review the consent in your browser. If the page doesn’t open, run codex mcp login opengen.',
       'Inspect MCP status and ask for catalog discovery. A saved server definition alone does not establish a successful connection.',
     ],
     caution:
@@ -158,8 +161,8 @@ export const agentClients: AgentClient[] = [
       url: 'https://learn.chatgpt.com/docs/developer-commands',
     },
     snippet: (origin) => ({
-      label: 'Client configuration commands · review before running',
-      code: `codex mcp add opengen --url ${origin}/mcp\ncodex mcp login opengen --scopes read,generate --oauth-client-registration dcr`,
+      label: 'Client configuration command · review before running',
+      code: connectCommand('codex', origin),
     }),
   },
   {
@@ -167,11 +170,10 @@ export const agentClients: AgentClient[] = [
     name: 'Muse',
     monogram: 'Mu',
     kind: 'Local agent',
-    reviewedAt: '2026-11-30',
     summary: 'Add a Streamable HTTP MCP server in Muse Code with native OAuth.',
     approach: 'Streamable HTTP MCP (OAuth DCR)',
     steps: [
-      'In Muse Code, run the add and login commands below (or merge the mcpServers entry with "schema_version": 1 into ~/.config/muse/settings.json). Use --headless on remote or SSH sessions.',
+      'In a terminal, run the add and login commands above (or merge the mcpServers entry with "schema_version": 1 into ~/.config/muse/settings.json). Use --headless on remote or SSH sessions.',
       'Complete OpenGen browser sign-in and workspace consent, then run muse mcp list or /mcp inside Muse Code to confirm tools load.',
       'Hosted Meta Muse web (muse.ai) currently lists only curated prebuilt apps in Settings → Connectors (no custom MCP URL option as of 2026-11-29); use Muse Code CLI or a scoped workspace API key from /app/keys instead.',
     ],
@@ -185,10 +187,13 @@ export const agentClients: AgentClient[] = [
       detailEvidence:
         'Muse Code 1.4.25 (2026-11-30, 484d99f; local logout and muse.ai inspection 2026-11-29): verified live OAuth DCR + RFC 8252 ephemeral-port browser login, workspace consent, and token exchange (transport=streamable-http, auth=logged-in, enabled=true) against https://opengen.dev/mcp. Hosted Meta Muse web (muse.ai, inspected 2026-11-29) lists only curated prebuilt connectors with no custom MCP UI. Local LLM turns were blocked by Muse’s own Meta auth (not OpenGen); MCP tool invocation, token refresh, and billable generation remain pending.',
     },
-    source: { label: 'Meta AI developer documentation', url: 'https://dev.meta.ai/docs' },
+    source: {
+      label: 'Meta AI developer documentation',
+      url: 'https://dev.meta.ai/docs/muse-code/extending',
+    },
     snippet: (origin) => ({
       label: 'Muse Code CLI commands · review before running',
-      code: `muse mcp add opengen --url ${origin}/mcp --user\nmuse mcp login opengen`,
+      code: connectCommand('muse', origin),
     }),
     secondarySnippet: (origin) => ({
       label: 'Equivalent ~/.config/muse/settings.json entry',
@@ -216,24 +221,27 @@ export const agentClients: AgentClient[] = [
       'Use the client’s MCP settings and browser authorization; verify the connection separately.',
     approach: 'Streamable HTTP MCP or OpenGen CLI',
     steps: [
-      'In OpenClaw’s Control UI, open Settings → MCP and add a Streamable HTTP server with your gateway’s /mcp URL.',
-      'Configure OAuth (auth: oauth) through the scoped editor, then use Sign in for an enabled HTTP server.',
-      'After browser consent, check the server with OpenClaw’s MCP diagnostics before using its tools.',
+      'Run the commands above. Or in OpenClaw’s Control UI, open Settings → MCP and add a Streamable HTTP server with https://opengen.dev/mcp (or your self-hosted OpenGen gateway’s /mcp URL).',
+      'In the Control UI, set auth: "oauth" for the server in the scoped editor, then select Sign in. Signing in there needs an administrator.',
+      'After browser consent, run openclaw mcp doctor opengen to check the saved setup before using its tools.',
     ],
     caution:
       'OAuth, callback reachability and credential ownership depend on the OpenClaw gateway and version. Instructions are documentation-based; an OpenGen connection has not been tested.',
     source: { label: 'OpenClaw MCP documentation', url: 'https://docs.openclaw.ai/tools/mcp' },
+    snippet: (origin) => ({
+      label: 'Client configuration commands · review before running',
+      code: connectCommand('openclaw', origin),
+    }),
   },
   {
     slug: 'hermes',
     name: 'Hermes Agent',
     monogram: 'He',
     kind: 'Local agent',
-    reviewedAt: '2026-11-30',
     summary: 'Register the remote OAuth MCP server with the Hermes CLI or config.yaml.',
     approach: 'HTTP MCP with OAuth or OpenGen CLI',
     steps: [
-      'Run the Hermes CLI command below (or merge the mcp_servers entry into Hermes config.yaml without replacing other configuration).',
+      'Run the Hermes CLI command above, or select Add to Hermes Desktop above, confirm in the app and select Authorize. You can also merge the mcp_servers entry into Hermes config.yaml without replacing other configuration.',
       'Complete OpenGen’s browser sign-in and workspace consent when prompted, or run hermes mcp login opengen from a fresh terminal.',
       'Check connection and tool discovery with hermes mcp test opengen before allowing generation. Remote or headless sessions may need a different callback arrangement.',
     ],
@@ -249,11 +257,11 @@ export const agentClients: AgentClient[] = [
     },
     source: {
       label: 'Hermes MCP documentation',
-      url: 'https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp',
+      url: 'https://hermesagent.com/docs/user-guide/features/mcp',
     },
     snippet: (origin) => ({
       label: 'Client configuration command · review before running',
-      code: `hermes mcp add opengen --url ${origin}/mcp --auth oauth`,
+      code: connectCommand('hermes', origin),
     }),
     secondarySnippet: (origin) => ({
       label: 'Equivalent config.yaml entry to merge into your settings',
@@ -268,16 +276,24 @@ export const agentClients: AgentClient[] = [
     summary: 'Configure a remote MCP server and complete the client’s OAuth flow.',
     approach: 'Remote MCP OAuth or OpenGen CLI',
     steps: [
-      'Review a change to opencode.json. Merge the remote entry below into your existing mcp object.',
-      'Run opencode mcp auth opengen to open authorization in your browser.',
+      'Run the commands above. OpenCode 2 adds OpenGen to the current project; add --global to the first command to use it everywhere. To edit settings instead, merge the remote entry below into opencode.json.',
+      'Complete browser sign-in when opencode mcp auth opengen opens the page.',
       'Use opencode mcp list to inspect auth status and test discovery before any paid request.',
     ],
     caution:
       'OpenCode documents automatic OAuth and dynamic registration. No OpenCode version, callback, refresh or OpenGen tool call has been verified end to end.',
     source: { label: 'OpenCode MCP documentation', url: 'https://opencode.ai/docs/mcp-servers/' },
     snippet: (origin) => ({
-      label: 'Entry to merge into your existing settings',
-      code: JSON.stringify({ mcp: { opengen: { type: 'remote', url: `${origin}/mcp` } } }, null, 2),
+      label: 'Client configuration commands · review before running',
+      code: connectCommand('opencode', origin),
+    }),
+    secondarySnippet: (origin) => ({
+      label: 'Equivalent opencode.json entry for OpenCode 2 to merge into your settings',
+      code: JSON.stringify(
+        { mcp: { servers: { opengen: { type: 'remote', url: mcpAddress(origin) } } } },
+        null,
+        2,
+      ),
     }),
   },
   {
@@ -285,19 +301,23 @@ export const agentClients: AgentClient[] = [
     name: 'pi',
     monogram: 'pi',
     kind: 'Local agent',
-    summary: 'Use the portable OpenGen CLI; native MCP is not assumed.',
-    approach: 'CLI through the agent’s shell',
+    summary: 'Add the remote MCP server with pi’s own command and sign in from your browser.',
+    approach: 'Native MCP OAuth or OpenGen CLI',
     steps: [
-      'Install @opengen-dev/cli into an isolated prefix on Node 22.12+ (npm install --prefix "$HOME/.opengen/cli" @opengen-dev/cli --ignore-scripts --no-audit --no-fund) or use the reviewed offline release bundle; no source checkout is needed.',
-      'Complete opengen login in an interactive terminal (defaults to https://opengen.dev, or set OPENGEN_API_URL for a self-hosted gateway), then run opengen doctor.',
-      'Ask pi to use the documented CLI for catalog discovery. Keep credentials in the private profile, outside the project.',
+      'Run the commands above with pi 0.99 or later. The first saves OpenGen for all your projects; add --local to save it in the current project only.',
+      'Complete browser sign-in when pi mcp login opengen opens the page. Over SSH, paste the redirected address back into the terminal.',
+      'Run pi mcp list to check the connection, then /reload in any session that was already open. On an older pi, use the OpenGen CLI instead.',
     ],
     caution:
-      'The pi project documents MCP through extensions rather than core support. No extension has been selected or verified; the shell/CLI workflow is also unverified in pi.',
+      'pi has had built-in MCP support with OAuth since 0.99.0 (2026-09-29). An installed extension that registers /mcp replaces it in sessions. No pi version has been tested with OpenGen.',
     source: {
-      label: 'pi project documentation',
-      url: 'https://github.com/earendil-works/pi/tree/main/packages/coding-agent',
+      label: 'pi MCP documentation',
+      url: 'https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md',
     },
+    snippet: (origin) => ({
+      label: 'Client configuration commands · review before running',
+      code: connectCommand('pi', origin),
+    }),
   },
   {
     slug: 'instinct',
@@ -305,12 +325,11 @@ export const agentClients: AgentClient[] = [
     name: 'Instinct',
     monogram: 'In',
     kind: 'Hosted assistant',
-    reviewedAt: '2026-12-19',
     summary:
       'Check whether your Instinct workspace can use a remote MCP server, starting with public model discovery.',
     approach: 'Read-only MCP compatibility check',
     steps: [
-      'Ask Instinct whether it supports a custom remote MCP server in your workspace. If it does, use the read-only URL below.',
+      'Ask Instinct whether it supports a custom remote MCP server in your workspace. If it does, use the read-only URL above.',
       'Ask it to call find_models and list two video models. This check needs no account credentials and creates no generation.',
       'If the connector is unavailable, open OpenGen Playground to create media. For an authenticated MCP connection, choose a client with verified OAuth support from the client directory.',
     ],
@@ -327,13 +346,13 @@ export const agentClients: AgentClient[] = [
     name: 'Grok Bot',
     monogram: 'Gb',
     kind: 'Hosted assistant',
-    reviewedAt: '2026-11-30',
-    summary: 'Add OpenGen as a custom Remote HTTPS MCP connector in Grok Bot or Grok CLI.',
+    summary:
+      'Add OpenGen as a custom Remote HTTPS MCP connector in Grok Bot or the Grok Build CLI.',
     approach: 'Custom Remote HTTPS MCP (OAuth DCR)',
     steps: [
-      'In Grok Bot, open Connect apps (bottom-left), scroll to the bottom, and select Add a custom connector → Add MCP Server.',
-      'Enter OpenGen as the Name and https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL) as the Server URL. Leave Headers blank on web (or choose Remote HTTPS with blank Client ID / Client secret on desktop) to use OAuth dynamic client registration, then select Add MCP.',
-      'Complete OpenGen browser sign-in and workspace consent, verify OpenGen appears Connected with the expected MCP tools, and check balance and get_model before approving a bounded generation.',
+      'In the Grok Bot desktop app, open Connect apps, scroll to the bottom and select Add a custom connector.',
+      'Enter OpenGen as the Name, choose Remote HTTPS as the Type and enter https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL) as the Server URL. Leave the HTTP headers and Client ID empty to use OAuth dynamic client registration, then select Add plugin. On the web version we tested on 2026-11-30, select Add MCP Server instead, leave Headers blank and select Add MCP.',
+      'If the app shows Needs auth, select Authenticate. Complete OpenGen browser sign-in and workspace consent, verify OpenGen appears Connected with the expected MCP tools, and check balance and get_model before approving a bounded generation.',
     ],
     caution:
       'No OpenGen marketplace plugin is published for Grok Bot. Grok Bot web completed live OAuth DCR + PKCE workspace consent, live refresh-token rotation (POST /oauth/token 200, balance succeeded >6h later without manual re-auth on 484d99f), 6/6 MCP tool discovery, balance and catalog_get, a live bounded openai/gpt-image-2 text-to-image generation (1K, low quality; $0.006 settled from a $0.03 hold), and clickable first-party /media PNG fallback link delivery against https://opengen.dev/mcp on 2026-11-30. Other models and operations, the Grok desktop app, and Grok CLI remain separately unverified.',
@@ -347,11 +366,11 @@ export const agentClients: AgentClient[] = [
     },
     source: {
       label: 'Grok Bot app documentation',
-      url: 'https://docs.x.ai/grok-bot/computer-and-apps',
+      url: 'https://docs.grok.com/grok-bot/computer-and-apps',
     },
     snippet: (origin) => ({
-      label: 'Grok CLI registration command · review before running',
-      code: `grok mcp add --transport http opengen ${origin}/mcp`,
+      label: 'Grok Build CLI command · review before running',
+      code: connectCommand('grok', origin),
     }),
     secondarySnippet: (origin) => ({
       label: 'Equivalent ~/.grok/config.toml entry',
@@ -399,14 +418,11 @@ export function findAgentClient(slug: string): AgentClient | undefined {
 
 /**
  * Formats an intent-rich SEO `<title>` for `/docs/clients/[client]` pages (38–58 chars).
- * Keeps native MCP vs CLI-first (`pi`, `cli`) setup paths accurate without duplicating `OpenGen`.
+ * Keeps native MCP vs CLI-first (`cli`) setup paths accurate without duplicating `OpenGen`.
  */
 export function buildClientSetupTitle(client: Pick<AgentClient, 'slug' | 'name'>): string {
   if (client.slug === 'cli') {
     return 'CLI & REST API Setup — Image, Video & Audio | OpenGen';
-  }
-  if (client.slug === 'pi') {
-    return 'pi CLI Setup — Image, Video & Audio API | OpenGen';
   }
   const full = `${client.name} MCP Setup — Image, Video & Audio | OpenGen`;
   if (full.length <= 60) return full;
@@ -452,10 +468,9 @@ export function agentSetupPrompt(client: AgentClient, origin: string): string {
     case 'hermes':
       return `Set up OpenGen in Hermes Agent following ${guideUrl}: register ${mcpUrl} with OAuth, guide me through browser consent, and run hermes mcp test opengen.`;
     case 'opencode':
-      return `Set up OpenGen in OpenCode following ${guideUrl}: merge the remote MCP entry for ${mcpUrl} into opencode.json, guide me through OAuth login, and verify opencode mcp list.`;
+      return `Set up OpenGen in OpenCode following ${guideUrl}: add the remote MCP server at ${mcpUrl}, guide me through OAuth login, and verify opencode mcp list.`;
     case 'pi':
-      return `Set up OpenGen for pi following ${guideUrl}: install @opengen-dev/cli in an isolated prefix, guide me through ${cliLogin}, and run opengen doctor.`;
-
+      return `Set up OpenGen in pi following ${guideUrl}: add the MCP server at ${mcpUrl}, guide me through browser sign-in, and check pi mcp list.`;
     case 'grok-bot':
       return `Help me connect OpenGen to Grok Bot using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom Remote HTTPS MCP connector with OAuth, then check my workspace balance.`;
     case 'cli':
