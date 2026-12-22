@@ -79,6 +79,9 @@ test.describe('Reverse Video', () => {
     }
     await quick.fill('https://www.instagram.com/reel/fixture/');
     await quick.press('Enter');
+    // Next moves the cursor to the brief a frame later. Typing before that would land in the brief.
+    const brief = page.getByLabel('Creative direction');
+    await expect(brief).toBeFocused();
     await expect(editor).toHaveValue('https://www.instagram.com/reel/fixture/');
     await expect(page.locator('#composer')).toContainText('Instagram URL');
     await quick.fill('http://fixture.invalid/private');
@@ -86,6 +89,7 @@ test.describe('Reverse Video', () => {
     await expect(page.locator('#quick-error')).toContainText('HTTPS');
     await quick.fill('https://fixture.invalid/movie.mp4');
     await quick.press('Enter');
+    await expect(brief).toBeFocused();
     await expect(page.getByLabel('Source video URL')).toHaveValue(
       'https://fixture.invalid/movie.mp4',
     );

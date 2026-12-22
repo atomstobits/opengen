@@ -1003,8 +1003,14 @@ test('switching browser tabs, /app hash tabs, and routes never flashes signed-ou
   // the 401 clears preserved private data immediately and triggers session revalidation.
   await sidebar.getByRole('link', { name: 'API keys', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'API keys', level: 1 })).toBeVisible();
-  authenticated = false;
+  // Revoke after the click: /app/keys may still be checking its session, and a signed-out reply
+  // would remove the sidebar before the click.
+  holdBalance = true;
   await sidebar.getByRole('link', { name: 'Dashboard', exact: true }).click();
+  await expect.poll(() => releaseBalances.length).toBeGreaterThan(0);
+  authenticated = false;
+  holdBalance = false;
+  for (const release of releaseBalances.splice(0)) release();
   await expect(sidebar).toHaveCount(0);
   await expect(page.getByText('$12.50')).toHaveCount(0);
   await expect(page.getByText('Welcome to OpenGen.')).toBeVisible();
