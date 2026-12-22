@@ -15,19 +15,21 @@ import {
   agentSetupPrompt,
   type AgentClient,
 } from './clients';
+import { clientExample, firstPrompt, freeImageMarkdown } from './first-image';
+import { relatedArticlesMarkdown } from '../related-articles';
 
 export function buildClientsHubAgentPrompt(): string {
   return publicSetupPrompt('{{ORIGIN}}');
 }
 
+/** Connects the assistant, then ends at a first image. Both text copies of a guide use it. */
 export function buildClientAgentPrompt(client: AgentClient): string {
   if (client.publicDiscoveryOnly) return agentSetupPrompt(client, '{{ORIGIN}}');
-  if (client.slug === 'cli') {
-    return `Read {{ORIGIN}}/docs/clients/cli.md.
-Use the OpenGen CLI (@opengen-dev/cli) to run \`opengen doctor\`, inspect \`openai/gpt-image-2\` for \`text-to-image\` and its published pricing for a 1K low-quality studio product photo of a matte ceramic teapot on dark slate, confirm the paying workspace and maxCostMicros spend cap, and wait for my approval before running \`opengen generate\` with a saved Idempotency-Key.`;
-  }
-  return `Read {{ORIGIN}}/docs/clients/${client.slug}.md and connect to OpenGen MCP at {{ORIGIN}}/mcp.
-Check my OpenGen workspace balance, inspect \`openai/gpt-image-2\` for \`text-to-image\` and its published pricing for a 1K low-quality studio product photo of a matte ceramic teapot on dark slate, confirm the route and maxCostMicros spend cap, and wait for my approval before generating.`;
+  const connect =
+    client.slug === 'cli'
+      ? 'Read {{ORIGIN}}/docs/clients/cli.md. Ask before installing anything, and let me sign in with `opengen login` in my own terminal.'
+      : `Read {{ORIGIN}}/docs/clients/${client.slug}.md and connect to OpenGen MCP at {{ORIGIN}}/mcp. Reuse an existing connection. Ask before changing settings, and wait while I approve access in my browser.`;
+  return `${connect} Never ask for passwords or keys.\n${firstPrompt(client, '{{ORIGIN}}')}`;
 }
 
 export function renderClientsHubMarkdown(origin: string): string {
@@ -49,6 +51,7 @@ export function renderClientsHubMarkdown(origin: string): string {
     '```text',
     prompt,
     '```',
+    ...freeImageMarkdown(cleanOrigin),
     '',
     '## Supported Clients & Evidence Matrix',
     '',
@@ -63,6 +66,8 @@ export function renderClientsHubMarkdown(origin: string): string {
     '',
     `Remote MCP endpoint: ${cleanOrigin}/mcp (full 21 tools, OAuth) · ${cleanOrigin}/mcp/readonly (4 public zero-auth tools when unauthenticated; all 11 read-only tools with read auth).`,
   ];
+  const articles = relatedArticlesMarkdown('/docs/clients', cleanOrigin);
+  if (articles) lines.push('', articles);
   return lines.join('\n');
 }
 
@@ -71,7 +76,7 @@ export function renderClientPageMarkdown(client: AgentClient, origin: string): s
   const reviewedAt = client.reviewedAt ?? AGENT_REVIEW_DATE;
   const prompt = buildClientAgentPrompt(client).replaceAll('{{ORIGIN}}', cleanOrigin);
   const snippet = client.snippet?.(cleanOrigin);
-  const secondarySnippet = client.secondarySnippet?.(cleanOrigin);
+  const secondarySnippet = clientExample(client, cleanOrigin);
   const actions = actionsForGuide(client.slug, cleanOrigin);
 
   const lines = [
@@ -86,6 +91,7 @@ export function renderClientPageMarkdown(client: AgentClient, origin: string): s
     '```text',
     prompt,
     '```',
+    ...(client.publicDiscoveryOnly ? [] : freeImageMarkdown(cleanOrigin)),
     '',
     `- Category: ${client.kind}`,
     `- Setup path: ${client.approach}`,
@@ -123,6 +129,8 @@ export function renderClientPageMarkdown(client: AgentClient, origin: string): s
     '',
     client.verification?.detailEvidence ?? 'None recorded. Not verified end to end.',
   );
+  const articles = relatedArticlesMarkdown(`/docs/clients/${client.slug}`, cleanOrigin);
+  if (articles) lines.push('', articles);
 
   return lines.join('\n');
 }

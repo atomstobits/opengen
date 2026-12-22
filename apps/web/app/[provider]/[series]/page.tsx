@@ -173,6 +173,8 @@ export default async function ModelSeriesPage({ params }: Props) {
   const seriesCatalog = sliceCatalogForModels(catalog, models, routes);
   const examples = collectExamples(seriesCatalog, await getEditionGalleryExamples());
   const pricingSummary = buildSeriesPricingSummary(series, seriesCatalog);
+  // The first sentence is the starting price; the rest compares providers and regions.
+  const [priceAnswer, ...priceComparison] = pricingSummary.proseSentences;
   const servingProviderIds = [
     ...new Set(
       routes.flatMap((route) => {
@@ -378,6 +380,7 @@ export default async function ModelSeriesPage({ params }: Props) {
                   and configured credentials before generating.
                 </p>
                 <h3>How much does {series.name} cost?</h3>
+                <p data-testid="series-about-price">{priceAnswer}</p>
                 {priceModels.length > 0 && (
                   <p>
                     Quick estimates use the lowest supported text-only sample for each variant at
@@ -401,9 +404,7 @@ export default async function ModelSeriesPage({ params }: Props) {
                   </>
                 )}
                 <h3>How do published rates compare?</h3>
-                <p data-testid="series-about-pricing-summary">
-                  {pricingSummary.proseSentences.join(' ')}
-                </p>
+                <p data-testid="series-about-pricing-summary">{priceComparison.join(' ')}</p>
                 {editorialGuides.length > 0 && (
                   <p className="detail-note" data-testid="series-editorial-guides">
                     Price guides and comparisons:{' '}

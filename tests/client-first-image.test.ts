@@ -1,0 +1,136 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { parseGenerationRequest } from '@media-router/contracts/generation';
+import { webEdition } from '@opengen/web-edition';
+import { firstImage } from '../apps/web/app/agent-setup-prompt';
+import {
+  renderClientDetailMarkdown,
+  renderClientsIndexMarkdown,
+} from '../apps/web/app/agentic-markdown';
+import {
+  buildClientAgentPrompt,
+  renderClientPageMarkdown,
+  renderClientsHubMarkdown,
+} from '../apps/web/app/docs/clients/client-markdown';
+import { agentClients } from '../apps/web/app/docs/clients/clients';
+import {
+  clientExample,
+  firstPrompt,
+  freeImageNote,
+} from '../apps/web/app/docs/clients/first-image';
+
+const ORIGIN = 'https://opengen.dev';
+const edition = webEdition as { features: typeof webEdition.features };
+const original = edition.features;
+const connected = agentClients.filter((client) => !client.publicDiscoveryOnly);
+
+function host(billing: boolean) {
+  edition.features = { ...original, billing };
+}
+
+afterEach(() => {
+  edition.features = original;
+});
+
+/** The text a person or assistant copies out of a page's Markdown. */
+const agentPrompt = (markdown: string) =>
+  /## Agent Prompt\n\n```text\n([\s\S]+?)\n```/.exec(markdown)?.[1];
+
+describe('assistant setup pages', () => {
+  it('say first that you make images, video and audio', () => {
+    for (const { name, summary, publicDiscoveryOnly } of agentClients) {
+      const [first] = summary.split('. ');
+      if (publicDiscoveryOnly) {
+        // Only public lookups are documented here, so it must not promise more.
+        expect(summary, name).not.toMatch(/\bmake\b/i);
+        continue;
+      }
+      expect(first, name).toMatch(/^Make images, video and audio from /);
+      expect(first, name).toContain(name === 'CLI & API' ? 'terminal' : name);
+      // It doubles as the search description, next to a short second sentence.
+      expect(summary.length, name).toBeLessThanOrEqual(125);
+    }
+  });
+
+  it.each([true, false])(
+    'use one setup prompt per assistant that ends at an image (hosted %s)',
+    (hosted) => {
+      host(hosted);
+      for (const client of agentClients) {
+        const prompt = buildClientAgentPrompt(client).replaceAll('{{ORIGIN}}', ORIGIN);
+        for (const markdown of [
+          renderClientDetailMarkdown(client, ORIGIN),
+          renderClientPageMarkdown(client, ORIGIN),
+        ]) {
+          expect(agentPrompt(markdown), client.name).toBe(prompt);
+          expect(markdown, client.name).not.toContain('Stop before generation');
+          expect(markdown, client.name).not.toContain('$0 managed credit');
+        }
+        if (client.publicDiscoveryOnly) continue;
+        expect(prompt, client.name).toContain(firstPrompt(client, ORIGIN));
+        expect(prompt, client.name).toMatch(/Ask before|ask before/);
+        expect(prompt, client.name).toMatch(/after I say yes|wait for my approval/);
+      }
+    },
+  );
+
+  it('start with the free image on the hosted site, only if the estimate is $0', () => {
+    host(true);
+    for (const client of connected) {
+      const prompt = firstPrompt(client, ORIGIN);
+      expect(prompt, client.name).toContain(firstImage.modelId);
+      expect(prompt, client.name).toMatch(/maxCostMicros"?:? ?0/);
+      expect(prompt, client.name).toContain('If it costs $0, ask to make that image');
+      expect(prompt, client.name).toContain('If it costs anything, tell me the price and stop.');
+      expect(prompt, client.name).not.toContain('gpt-image-2');
+    }
+
+    const note = freeImageNote()!;
+    expect(note).toContain('New accounts opened with Google or GitHub');
+    expect(note).toContain('2 free Kling Image 4.0 generations');
+    expect(note).toContain('emailed code get none');
+    expect(note).toContain('official route');
+    expect(note).toContain('estimate must say $0');
+    const resolved = note.replaceAll('](/', `](${ORIGIN}/`);
+    expect(resolved).toContain(`(${ORIGIN}/billing)`);
+    for (const markdown of [
+      renderClientsIndexMarkdown(ORIGIN),
+      renderClientsHubMarkdown(ORIGIN),
+      ...connected.flatMap((client) => [
+        renderClientDetailMarkdown(client, ORIGIN),
+        renderClientPageMarkdown(client, ORIGIN),
+      ]),
+    ]) {
+      expect(markdown).toContain(resolved);
+    }
+  });
+
+  it('give the CLI a request it accepts, with a zero spending limit', () => {
+    host(true);
+    const cli = agentClients.find(({ slug }) => slug === 'cli')!;
+    const { code } = clientExample(cli, ORIGIN)!;
+    const request = JSON.parse(/<<'EOF' > request\.json\n([\s\S]+?)\nEOF/.exec(code)![1]!);
+    expect(request).toEqual(firstImage);
+    expect(parseGenerationRequest(request)).toMatchObject({ maxCostMicros: 0 });
+    expect(code.indexOf('opengen pricing estimate --input request.json')).toBeLessThan(
+      code.indexOf('opengen generate --input request.json --idempotency-key'),
+    );
+    expect(firstPrompt(cli, ORIGIN)).toContain(JSON.stringify(firstImage));
+    expect(renderClientDetailMarkdown(cli, ORIGIN)).toContain(code);
+    expect(renderClientPageMarkdown(cli, ORIGIN)).toContain(code);
+  });
+
+  it('promise no free image on a self-hosted copy', () => {
+    host(false);
+    expect(freeImageNote()).toBeNull();
+    for (const client of agentClients) {
+      expect(clientExample(client, ORIGIN)).toEqual(client.secondarySnippet?.(ORIGIN));
+      for (const markdown of [
+        firstPrompt(client, ORIGIN),
+        renderClientDetailMarkdown(client, ORIGIN),
+        renderClientPageMarkdown(client, ORIGIN),
+      ]) {
+        expect(markdown, client.name).not.toMatch(/kling-image|2 free|Google or GitHub get/i);
+      }
+    }
+  });
+});

@@ -747,8 +747,9 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       const series = getSeries(id)!;
       const summary = buildSeriesPricingSummary(series);
       const md = renderSeriesMarkdown(series, 'https://opengen.dev');
-      expect(md).toContain('## Pricing at a Glance');
-      expect(md).toContain(summary.proseSentences.join(' '));
+      const [answer, ...comparison] = summary.proseSentences;
+      expect(md).toContain(`## How much does ${series.name} cost?\n\n${answer}\n`);
+      expect(md).toContain(`## Pricing at a Glance\n\n${comparison.join(' ')}\n`);
       expect(md).toContain(`| Provider | Unit Price | ${summary.costPer1kColumnHeader} | Region |`);
       for (const row of summary.rows) {
         expect(md).toContain(

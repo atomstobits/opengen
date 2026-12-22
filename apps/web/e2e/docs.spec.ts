@@ -546,7 +546,10 @@ test('client setup pages avoid 390px overflow, expose AgentPromptBox, first-prom
   await expect(page.locator('main')).not.toContainText('opengen quote');
   await expect(page.locator('main')).toContainText('opengen generate --input request.json');
   await page.getByRole('button', { name: 'Copy first prompt', exact: true }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('openai/gpt-image-2');
+  // Hosted accounts can have a free image, so the hosted guide starts with that one.
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+    process.env.OPENGEN_EDITION === 'oss' ? 'openai/gpt-image-2' : 'kling/kling-image-4.0',
+  );
 
   await page.goto('/bytedance/seedance-2.5');
   const variantSection = page.locator(

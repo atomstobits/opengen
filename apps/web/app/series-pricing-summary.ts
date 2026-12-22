@@ -105,6 +105,7 @@ export interface SeriesPricingSummary {
    */
   multiProviderSavings: SeriesMultiProviderSavings | null;
   rows: SeriesProviderPricingRow[];
+  /** The first sentence answers "How much does it cost?"; the rest compares providers and regions. */
   proseSentences: string[];
   hasApproximateRates: boolean;
   allDisclosedRegions: string[];
