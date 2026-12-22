@@ -1,5 +1,6 @@
 import { webEdition } from '@opengen/web-edition';
 import { markdownResponse } from './app/markdown-response';
+import { signInEntryPath } from './app/share-links';
 import { galleryPaths } from './app/skills/publication';
 import { playgroundDestination } from './app/playground/targets';
 import { NextResponse, type NextRequest } from 'next/server';
@@ -178,6 +179,11 @@ export function proxy(request: NextRequest): NextResponse {
   if (legacyRedirect) {
     const targetUrl = new URL(legacyRedirect, request.url);
     targetUrl.search = request.nextUrl.search;
+    if (legacyRedirect === signInEntryPath) {
+      const response = NextResponse.redirect(targetUrl, 307);
+      response.headers.set('X-Robots-Tag', 'noindex');
+      return finalize(response);
+    }
     return finalize(NextResponse.redirect(targetUrl, 308));
   }
 
