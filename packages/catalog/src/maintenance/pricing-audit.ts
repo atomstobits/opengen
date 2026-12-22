@@ -5582,10 +5582,16 @@ export async function auditCatalogPricing(
             );
             continue;
           }
+          // The catalog lists one H3 Image Developer price per endpoint, for its default size:
+          // 1024*1024 for text-to-image and "auto" (4K) for edits.
           const filteredRates =
             epId === 'minimax/h3/reference-to-video'
               ? ratesToCheck.filter((r) => r.resolution.toLowerCase() !== '480p')
-              : ratesToCheck;
+              : epId === 'minimax/h3-image-developer/text-to-image'
+                ? ratesToCheck.filter((r) => r.resolution.toLowerCase() !== '4k')
+                : epId === 'minimax/h3-image-developer/edit'
+                  ? ratesToCheck.filter((r) => r.resolution.toLowerCase() === '4k')
+                  : ratesToCheck;
           const rawCombined: Record<string, number> = {
             ...live.resolutionRatesMicros,
             ...live.qualityResolutionRatesMicros,

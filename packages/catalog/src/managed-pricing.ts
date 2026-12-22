@@ -2879,7 +2879,7 @@ function atlasCloudManagedQuote(
     );
   }
 
-  // 10. MiniMax H3 Image Developer (flat per-image by operation)
+  // 10. MiniMax H3 Image Developer (per image up to 4.25 MP or above, plus $0.003 per extra reference)
   if (isDev && route.modelId === 'minimax/h3-image') {
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
     const outputFormat = args.outputFormat ?? 'jpeg';
@@ -2887,13 +2887,20 @@ function atlasCloudManagedQuote(
     if (args.outputCompression !== undefined && outputFormat === 'png') return null;
     const resolvedSize = resolveAtlasCloudMiniMaxImageSize(args, input.operation, true);
     if (!resolvedSize.ok) return null;
-    const rate = findRate(route, args.resolution ?? '1K', 'image', input.operation);
+    const rate = findRate(
+      route,
+      resolvedSize.pixels <= 4_250_000 ? '2K' : '4K',
+      'image',
+      input.operation,
+    );
     if (!rate) return null;
+    const extraRefs =
+      input.operation === 'image-edit' ? Math.max(0, (args.references?.length ?? 0) - 1) : 0;
     return makeEstimate(
       route,
       input,
-      safeIntegerMicros(rate.usdMicros * count),
-      `Published Atlas Cloud MiniMax H3 Image Developer ${input.operation} tariff (${count} output image${count === 1 ? '' : 's'}).`,
+      safeIntegerMicros((rate.usdMicros + extraRefs * 3_000) * count),
+      `Published Atlas Cloud MiniMax H3 Image Developer ${input.operation} tariff (${count} ${resolvedSize.tierLabel} output image${count === 1 ? '' : 's'}${extraRefs > 0 ? ` + ${extraRefs} extra ref image(s)` : ''}).`,
     );
   }
 
