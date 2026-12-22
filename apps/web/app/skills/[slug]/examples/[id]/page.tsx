@@ -1,4 +1,5 @@
-import { publishedExamples } from '../../../published-examples';
+import { ExampleText } from '../../../../example-viewer';
+import { publishedExamples, skillSnapshot } from '../../../published-examples';
 import { notFound } from 'next/navigation';
 import {
   canonicalUrl,
@@ -20,12 +21,13 @@ import {
 } from '../../../example-paths';
 import g from '../../../skill-rail.module.css';
 type Props = { params: Promise<{ slug: string; id: string }> };
+export const revalidate = 300;
 export function generateStaticParams() {
   return publishedExamples().map((ex) => ({ slug: 'reverse-video', id: ex.id }));
 }
 async function read(params: Props['params']) {
   const { slug, id } = await params;
-  const ex = publishedExamples().find((item) => item.id === id);
+  const ex = publishedExamples(slug, await skillSnapshot()).find((item) => item.id === id);
   if (slug !== 'reverse-video' || !ex) notFound();
   return ex;
 }
@@ -44,7 +46,9 @@ export default async function WatchPage({ params }: Props) {
   const metric = sourceMetric(ex);
   const url = canonicalUrl(watchPath(ex.id));
   const markup = skillExampleVideoStructuredData(ex, url);
-  const others = publishedExamples().filter((x) => x.id !== ex.id);
+  const others = publishedExamples(ex.skillSlug, await skillSnapshot()).filter(
+    (x) => x.id !== ex.id,
+  );
   return (
     <>
       <SiteHeader active="skills" skillLanding />
@@ -82,8 +86,7 @@ export default async function WatchPage({ params }: Props) {
               Use in Reverse Video <Icon name="arrow" size={18} />
             </a>
             <small>This loads the reference and instructions. No generation starts.</small>
-            <h2>Creative direction</h2>
-            <p>{ex.workflow.brief}</p>
+            <ExampleText heading text={ex.workflow.brief} kind="brief" />
             <h2>Models used</h2>
             <div className={g.models}>
               {ex.workflow.models.map((model) => (

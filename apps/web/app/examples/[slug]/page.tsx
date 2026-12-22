@@ -1,3 +1,4 @@
+import { ExampleText } from '../../example-viewer';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { getModel, getModelProvider, getSeriesForModel } from '@media-router/catalog';
@@ -15,7 +16,7 @@ import { ExampleMedia, ExampleThumbnail } from '../../gallery-media';
 import { playgroundHref } from '../../links';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 import { JsonLd, exampleDetailStructuredData, exampleMetadata } from '../../seo';
-import { CopyButton, Footer, Icon, SiteHeader } from '../../ui';
+import { Footer, Icon, SiteHeader } from '../../ui';
 import styles from '../examples.module.css';
 
 export const dynamic = 'force-dynamic';
@@ -112,29 +113,18 @@ export default async function ExampleDetailPage({ params }: Props) {
               <ExampleMedia example={example} />
             </div>
 
-            <section className={styles.promptSection} aria-labelledby="example-prompt-heading">
-              <div className={styles.promptHeader}>
-                <h2 id="example-prompt-heading">
-                  {example.kind === 'audio' ? 'Script / Prompt' : 'Prompt'}
-                </h2>
-                {prompt && (
-                  <CopyButton
-                    text={prompt}
-                    label={example.kind === 'audio' ? 'Copy script' : 'Copy prompt'}
-                  />
-                )}
-              </div>
-              {prompt ? (
-                <p className={styles.promptText} data-testid="example-full-prompt">
-                  {prompt}
-                </p>
-              ) : (
-                <p className={styles.promptText}>
-                  This curated example demonstrates a prompt-free {opLabel.toLowerCase()} preset
-                  using the exact settings listed alongside the output.
-                </p>
-              )}
-            </section>
+            {prompt ? (
+              <ExampleText
+                heading
+                text={prompt}
+                kind={example.kind === 'audio' ? 'script' : 'prompt'}
+              />
+            ) : (
+              <p className={styles.promptText}>
+                This curated example demonstrates a prompt-free {opLabel.toLowerCase()} preset using
+                the exact settings listed alongside the output.
+              </p>
+            )}
           </div>
 
           <aside className={styles.sidebarCard} aria-label="Example actions and settings">

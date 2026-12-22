@@ -8,14 +8,18 @@ import {
 import { siteOrigin } from '../origin';
 import { listPublishedMcpSkills } from '../skills/skill-catalog-ui';
 
-export function GET() {
+import { skillSnapshot } from '../skills/published-examples';
+export async function GET() {
+  const snapshot = await skillSnapshot();
   const origin = siteOrigin();
   const docsCorpus = renderLlmsFull(origin).trimEnd();
   const apiSummary = renderApiReferenceMarkdown(origin).trim();
   const clientsSummary = renderClientsIndexMarkdown(origin).trim();
   const skillsSummary = [
-    renderSkillsHubMarkdown(origin).trim(),
-    ...listPublishedMcpSkills().map((skill) => renderSkillDetailMarkdown(skill, origin).trim()),
+    renderSkillsHubMarkdown(origin, snapshot).trim(),
+    ...listPublishedMcpSkills().map((skill) =>
+      renderSkillDetailMarkdown(skill, origin, snapshot).trim(),
+    ),
   ].join('\n\n---\n\n');
 
   const text = `${docsCorpus}
@@ -36,7 +40,7 @@ ${skillsSummary}
   return new Response(text, {
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'public, max-age=300',
+      'Cache-Control': snapshot ? 'public, max-age=0, must-revalidate' : 'public, max-age=300',
     },
   });
 }

@@ -1,4 +1,5 @@
 import { pageMetadata } from '../seo';
+import { webEdition } from '@opengen/web-edition';
 import { OperatorPanel } from './panel';
 import { SiteHeader, Footer } from '../ui';
 export const metadata = pageMetadata({
@@ -11,7 +12,7 @@ export default function OperatorPage() {
   return (
     <>
       <SiteHeader />
-      <OperatorPanel />
+      <OperatorPanel publishing={!!webEdition.loadSkillExamples} />
       <Footer />
     </>
   );

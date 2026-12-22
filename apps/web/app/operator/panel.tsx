@@ -1,5 +1,6 @@
 'use client';
-import { useCallback, useEffect, useState, useRef } from 'react';
+import { webEditionClient } from '@opengen/web-edition/client';
+import { Suspense, useCallback, useEffect, useState, useRef } from 'react';
 import type { Job } from '@media-router/contracts';
 import { GatewayAccess } from '../gateway-access';
 import Link from 'next/link';
@@ -18,7 +19,8 @@ interface PendingHold {
   ageMinutes: number;
 }
 
-export function OperatorPanel() {
+export function OperatorPanel({ publishing = false }: { publishing?: boolean }) {
+  const Publisher = publishing ? webEditionClient.SkillPublisher : undefined;
   const identityVersion = useRef(0);
   const [connected, setConnected] = useState(false),
     [operator, setOperator] = useState(false);
@@ -153,12 +155,18 @@ export function OperatorPanel() {
   return (
     <main className="page-width docs-page">
       <Link href="/app">← Workspace</Link>
-      <h1>Operator reconciliation</h1>
+      <h1>{Publisher ? 'Installation operator' : 'Operator reconciliation'}</h1>
+      <GatewayAccess onChange={connectionChanged} />
+      {operator && Publisher && (
+        <Suspense fallback={<p>Loading gallery…</p>}>
+          <Publisher />
+        </Suspense>
+      )}
+      {Publisher && <h2>Reconciliation</h2>}
       <p>
         Resolve an uncertain or expired provider submission or a completed job’s pending cost using
         verified provider evidence. Every action creates an audit record.
       </p>
-      <GatewayAccess onChange={connectionChanged} />
       {connected && !operator && <p>This page requires installation operator access.</p>}
       {operator && (
         <section className="workspace-settings operator-form">

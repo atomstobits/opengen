@@ -1,6 +1,6 @@
 import { preconnect } from 'react-dom';
 import { JsonLd, siteOrigin, skillDetailStructuredData, skillsHubStructuredData } from '../seo';
-import { publishedExamples } from './published-examples';
+import { publishedExamples, skillSnapshot } from './published-examples';
 import {
   SKILLS_HUB_FAQS,
   SKILLS_HUB_SEO,
@@ -12,13 +12,14 @@ import { SkillsPlayground } from './skills-playground';
 
 // The directory showcases the only published skill. Reverse Video keeps the
 // same composer at its permanent address even when the directory grows.
-export function SkillsLanding({ skill }: { skill?: McpSkillCatalogCard }) {
+export async function SkillsLanding({ skill }: { skill?: McpSkillCatalogCard }) {
   const skills = listPublishedMcpSkills();
   const active = skill ?? (skills.length === 1 ? skills[0] : undefined);
   const reverseVideo = active?.slug === 'reverse-video';
+  const snapshot = await skillSnapshot();
   const examples = active
-    ? publishedExamples(active.slug)
-    : skills.flatMap((item) => publishedExamples(item.slug));
+    ? publishedExamples(active.slug, snapshot)
+    : skills.flatMap((item) => publishedExamples(item.slug, snapshot));
   const origin = siteOrigin();
   if (examples.length) preconnect(new URL(examples[0]!.media.originalPosterUrl, origin).origin);
   const data = skill
