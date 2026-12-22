@@ -8467,7 +8467,9 @@ select option {
   *:before,
   *:after {
     animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+    /* A nonzero duration starts transitions on otherwise unanimated elements
+       because transition-property defaults to all. Even a single frame can shift layout. */
+    transition: none !important;
   }
   .series-card:hover,
   .button-dark:hover,

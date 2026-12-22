@@ -60,6 +60,7 @@ export function SkillsHome({
   const [choice, setChoice] = useState('');
   const [switching, setSwitching] = useState(false);
   const [actionsVisible, setActionsVisible] = useState(false);
+  const handoffAction = useRef<HTMLDivElement>(null);
   const { status, recheck, canSignUp, selected } = useAgentAccess();
   const client = choice || selected;
   const name = agents.find(([id]) => id === client)![1];
@@ -79,7 +80,7 @@ export function SkillsHome({
       { threshold: [0, 0.48, 1] },
     );
     obs.observe(fields);
-    const action = document.querySelector('#handoff [data-handoff-action]');
+    const action = handoffAction.current;
     const actions = new IntersectionObserver(([entry]) =>
       setActionsVisible(Boolean(entry?.isIntersecting)),
     );
@@ -88,7 +89,7 @@ export function SkillsHome({
       obs.disconnect();
       actions.disconnect();
     };
-  }, [access]);
+  }, []);
   const [feedback, setFeedback] = useState<'idle' | 'success' | 'manual'>('idle');
   const [error, setError] = useState('');
   const [showText, setShowText] = useState(false);
@@ -198,18 +199,12 @@ export function SkillsHome({
   };
   const intro: Record<State, string> = {
     guest: signup
-      ? 'Copy the prompt for free. To run the workflow, sign up and connect your agent to OpenGen.'
-      : 'Copy the prompt and connect your agent to OpenGen to run the workflow.',
-    setup:
-      'Choose your MCP client, follow its setup guide and approve workspace access. Then paste the prompt into a new chat.',
-    authorized:
-      'Paste the prompt into a new ' +
-      name +
-      ' chat with OpenGen enabled. Review the shot list and price before any paid generation.',
-    limited:
-      'Your current access does not include all permissions needed for generation. Review the workspace and grant before starting.',
-    unknown:
-      'We couldn’t confirm an authorization for this workspace. You can still copy your prompt or check setup in your client.',
+      ? 'Copy the prompt for free. Sign up to connect your agent and run it.'
+      : 'Connect your agent and paste the prompt into a new chat.',
+    setup: 'Choose an agent and follow its guide to grant workspace access.',
+    authorized: 'Paste into a new ' + name + ' chat. Review the quote before generating.',
+    limited: 'Review workspace and agent permissions before generating.',
+    unknown: 'We couldn’t confirm access. Copy the prompt or check your agent setup.',
     checking: 'Your draft stays here while OpenGen checks this workspace.',
   };
   const primary =
@@ -430,94 +425,95 @@ export function SkillsHome({
                 <b>3</b>
                 {heading[access]}
               </h3>
-              <p>{intro[access]}</p>
-              {access === 'guest' ? (
-                <div className={s.guestPanel} data-handoff-action>
-                  <div>
-                    <strong>Run with OpenGen MCP</strong>
-                    <div className={s.clientMarks}>
-                      {agents.map(([id, title]) => (
-                        <a
-                          key={id}
-                          href={'/docs/clients/' + id}
-                          aria-label={title + ' setup'}
-                          title={title}
-                        >
-                          <AgentIcon slug={id} size={18} />
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                  {signup ? (
-                    <Signup exampleId={exampleId} pagePath={pagePath} />
-                  ) : (
-                    <a className={s.join} href="/docs/clients">
-                      Agent setup ↗
-                    </a>
-                  )}
-                </div>
-              ) : access === 'checking' ? (
-                <div className={s.guestPanel} role="status">
-                  Checking your workspace…
-                </div>
-              ) : (
-                <div className={s.accessPanel} data-handoff-action>
-                  {(access !== 'authorized' || switching) && (
-                    <>
-                      <div className={s.clientLine}>
-                        <span>Choose an agent</span>
-                        <a className={s.textLink} href="/docs/clients">
-                          All clients ↗
-                        </a>
-                      </div>
-                      <div className={s.clients} role="group" aria-label="Choose an agent">
-                        {agents.map(([slug, title]) => (
-                          <button
-                            type="button"
-                            key={slug}
-                            aria-pressed={client === slug}
-                            aria-label={title}
+              <p className={s.handoffIntro}>{intro[access]}</p>
+              <div className={s.handoffAction} ref={handoffAction}>
+                {access === 'guest' ? (
+                  <div className={s.guestPanel}>
+                    <div>
+                      <strong>Run with OpenGen MCP</strong>
+                      <div className={s.clientMarks}>
+                        {agents.map(([id, title]) => (
+                          <a
+                            key={id}
+                            href={'/docs/clients/' + id}
+                            aria-label={title + ' setup'}
                             title={title}
-                            onClick={() => choose(slug)}
                           >
-                            <AgentIcon slug={slug} size={21} />
-                          </button>
+                            <AgentIcon slug={id} size={18} />
+                          </a>
                         ))}
                       </div>
-                    </>
-                  )}
-                  <div className={s.connection}>
-                    {access === 'authorized' ? (
-                      <>
-                        <span className={s.authorized}>
-                          <AgentIcon slug={client} size={21} /> {name} · Authorized{' '}
-                          <Icon name="check" size={16} />
-                        </span>
-                        <button type="button" onClick={() => setSwitching((v) => !v)}>
-                          {switching ? 'Done' : 'Change agent'}
-                        </button>
-                      </>
+                    </div>
+                    {signup ? (
+                      <Signup exampleId={exampleId} pagePath={pagePath} />
                     ) : (
-                      <>
-                        <a
-                          className={s.textLink}
-                          href={access === 'limited' ? '/app/apps' : setupUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {access === 'limited' ? 'Review permissions' : 'Connect ' + name} ↗
-                        </a>
-                        <button type="button" onClick={recheck}>
-                          Check again
-                        </button>
-                      </>
+                      <a className={s.join} href="/docs/clients">
+                        Agent setup ↗
+                      </a>
                     )}
                   </div>
-                </div>
-              )}
+                ) : access === 'checking' ? (
+                  <div className={s.guestPanel} role="status">
+                    Checking your workspace…
+                  </div>
+                ) : (
+                  <div className={s.accessPanel}>
+                    {(access !== 'authorized' || switching) && (
+                      <>
+                        <div className={s.clientLine}>
+                          <span>Choose an agent</span>
+                          <a className={s.textLink} href="/docs/clients">
+                            All clients ↗
+                          </a>
+                        </div>
+                        <div className={s.clients} role="group" aria-label="Choose an agent">
+                          {agents.map(([slug, title]) => (
+                            <button
+                              type="button"
+                              key={slug}
+                              aria-pressed={client === slug}
+                              aria-label={title}
+                              title={title}
+                              onClick={() => choose(slug)}
+                            >
+                              <AgentIcon slug={slug} size={21} />
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                    <div className={s.connection}>
+                      {access === 'authorized' ? (
+                        <>
+                          <span className={s.authorized}>
+                            <AgentIcon slug={client} size={21} /> {name} · Authorized{' '}
+                            <Icon name="check" size={16} />
+                          </span>
+                          <button type="button" onClick={() => setSwitching((v) => !v)}>
+                            {switching ? 'Done' : 'Change agent'}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <a
+                            className={s.textLink}
+                            href={access === 'limited' ? '/app/apps' : setupUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {access === 'limited' ? 'Review permissions' : 'Connect ' + name} ↗
+                          </a>
+                          <button type="button" onClick={recheck}>
+                            Check again
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
               <details
                 className={s.options + ' og-private-content ph-no-capture'}
-
                 open={showText}
                 onToggle={(e) => setShowText(e.currentTarget.open)}
               >

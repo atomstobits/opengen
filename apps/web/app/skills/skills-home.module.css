@@ -343,8 +343,26 @@
 .handoff > p {
   margin-top: 14px;
 }
+/* Reserve the agent chooser's space during session and grant checks. The
+   preview and copy button stay put, but taller or zoomed text can still grow. */
+.handoffIntro {
+  min-block-size: 2lh;
+}
+.handoffAction {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-block-size: 7.5rem;
+}
+.accessPanel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+}
 .clientLine {
-  margin: 22px 0 10px;
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
 }
 .clients {
@@ -354,7 +372,7 @@
   flex: 1;
   display: grid;
   place-items: center;
-  height: 48px;
+  height: 44px;
   border-color: var(--line);
 }
 .clients button[aria-pressed='true'] {
@@ -728,7 +746,6 @@
   background: #08231b;
   border: 1px solid var(--line-subtle);
   border-radius: 11px;
-  margin-top: 20px;
   padding: 16px;
 }
 .guestPanel strong {
@@ -754,7 +771,7 @@
 }
 .connection {
   font: 540 14px var(--sans);
-  margin-top: 13px;
+  margin-top: 8px;
   gap: 10px;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -780,7 +797,7 @@
 .handoff[data-state='limited'] .connection a {
   display: inline-flex;
   align-items: center;
-  padding: 10px 15px;
+  padding: 8px 12px;
   border: 1px solid var(--control-line);
   color: var(--panel-stat);
   background: var(--raised);
@@ -934,6 +951,12 @@
   .intro > p {
     font-size: 13.5px;
   }
+  .handoffIntro {
+    min-block-size: 3lh;
+  }
+  .handoffAction {
+    min-block-size: 9rem;
+  }
   .guestPanel .join {
     min-width: 100%;
   }
@@ -947,7 +970,7 @@
   border: 1px solid #4f7e68;
   background: #102c23;
   border-radius: 10px;
-  margin-block: 20px;
+  margin: 0;
 }
 .handoff[data-state='authorized'] .authorized {
   gap: 9px;
