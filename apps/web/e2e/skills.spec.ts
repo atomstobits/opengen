@@ -55,6 +55,139 @@ test.describe('Reverse Video', () => {
     }
   });
 
+  test('keeps the hero video link and private editor in sync', async ({ page }) => {
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+    );
+    await page.goto('/skills');
+    const quick = page.getByLabel('Video link for remix');
+    await quick.fill('http://fixture.invalid/private');
+    await quick.press('Enter');
+    await expect(page.locator('#quick-error')).toContainText('HTTPS');
+    await quick.fill('https://fixture.invalid/movie.mp4');
+    await quick.press('Enter');
+    await expect(page.getByLabel('Source video URL')).toHaveValue(
+      'https://fixture.invalid/movie.mp4',
+    );
+    await page.getByLabel('Source video URL').fill('https://fixture.invalid/clip');
+    await expect(quick).toHaveValue('https://fixture.invalid/clip');
+    await page.getByRole('button', { name: 'Chat attachment' }).click();
+    await expect(quick).toHaveValue('');
+    expect(page.url()).not.toContain('fixture.invalid');
+  });
+
+  for (const mobile of [false, true]) {
+    test(
+      'keeps the remix through a same-tab signup on ' + (mobile ? 'mobile' : 'desktop'),
+      async ({ page }) => {
+        test.skip(process.env.OPENGEN_EDITION !== 'ee', 'Hosted account handoff');
+        const path = mobile ? '/skills' : '/skills/reverse-video';
+        await page.setViewportSize(
+          mobile ? { width: 360, height: 692 } : { width: 1440, height: 900 },
+        );
+        let signed = false;
+        await page.route('https://media.opengen.dev/**', (r) => r.abort());
+        await page.route('**/api/session', (r) =>
+          r.fulfill({
+            json: signed
+              ? {
+                  authenticated: true,
+                  oidcEnabled: true,
+                  workspaceId: 'ws-fixture',
+                  recoveryScope: 'tab',
+                  scopes: ['read', 'generate'],
+                  role: 'member',
+                }
+              : { authenticated: false, oidcEnabled: true },
+          }),
+        );
+        await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+        await page.route('**/api/balance', (r) =>
+          r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+        );
+        await page.route('**/auth/login?*', async (r) => {
+          const dest = new URL(r.request().url()).searchParams.get('returnTo')!;
+          expect(dest).not.toMatch(/private-input|private-edit/);
+          expect(dest).toContain('resume=');
+          expect(dest).toContain('example=');
+          expect(dest).toMatch(/#handoff$/);
+          expect(dest.split('?')[0]).toBe(path);
+          signed = true;
+          await r.fulfill({ status: 302, headers: { location: dest } });
+        });
+        await page.goto(path);
+        await expect(page.getByLabel('Video link for remix')).toBeInViewport();
+        await page.getByRole('button', { name: 'Try an example' }).click();
+        const direction = page.getByLabel('Creative direction');
+        await expect(direction).not.toHaveValue('');
+        await direction.fill('private-edit');
+        await page.getByRole('button', { name: 'Match the original' }).click();
+        const cta = mobile
+          ? page.locator('#handoff').getByRole('link', { name: /Sign up to connect/ })
+          : page.locator('.header-auth-signup');
+        await cta.click();
+        await expect(page.locator('#handoff')).toHaveAttribute('data-state', 'setup');
+        await expect(page.locator('#handoff')).toBeInViewport();
+        await expect(direction).toHaveValue('private-edit');
+        await expect(page.getByRole('button', { name: 'Match the original' })).toHaveAttribute(
+          'aria-pressed',
+          'true',
+        );
+        expect(page.url()).not.toMatch(/private-edit|resume=|skill_flow=/);
+        expect(
+          await page.evaluate(() => sessionStorage.getItem('opengen:skills:remix:v1')),
+        ).toBeNull();
+        await page.reload();
+        await expect(direction).not.toHaveValue('private-edit');
+      },
+    );
+  }
+
+  test('keeps edits open when tab storage is unavailable', async ({ page, context }) => {
+    test.skip(process.env.OPENGEN_EDITION !== 'ee', 'Hosted signup');
+    await context.route('https://media.opengen.dev/**', (r) => r.abort());
+    await context.route('**/api/session', (r) =>
+      r.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+    );
+    await context.route('**/auth/login?*', (r) => r.fulfill({ body: 'Fixture login' }));
+    await page.addInitScript(() =>
+      Object.defineProperty(window, 'sessionStorage', {
+        get() {
+          throw new Error('unavailable');
+        },
+      }),
+    );
+    await page.goto('/skills');
+    await page.getByLabel('Creative direction').fill('edits stay here');
+    const popup = page.waitForEvent('popup');
+    await page
+      .locator('#handoff')
+      .getByRole('link', { name: /Sign up to connect/ })
+      .click();
+    const login = await popup;
+    expect(login.url()).not.toContain('edits');
+    await expect(page.getByLabel('Creative direction')).toHaveValue('edits stay here');
+    await expect(page.getByText(/Return to this tab after signing in/)).toBeVisible();
+    await login.close();
+  });
+  test('offers the remix action immediately in the mobile comparison', async ({ page }) => {
+    test.skip(process.env.OPENGEN_EDITION !== 'ee', 'Hosted examples');
+    await page.setViewportSize({ width: 360, height: 692 });
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+    );
+    await page.goto('/skills');
+    await page.locator('#examples article:not([aria-hidden]) button').first().click();
+    const remix = page.getByRole('button', { name: /Remix this example/ });
+    await expect(remix).toBeInViewport({ ratio: 1 });
+    await remix.click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByLabel('Creative direction')).not.toHaveValue('');
+    await expect(page.getByLabel('Source video URL')).toHaveValue(/^https:/);
+  });
+
   test('prepares a private prompt locally and falls back to manual copy', async ({ page }) => {
     const privateRequests: string[] = [];
     await page.route('**/api/session', (r) =>
@@ -80,7 +213,7 @@ test.describe('Reverse Video', () => {
     await page.goto('/skills?preview=authorized');
     const panel = page.locator('#handoff');
     await expect(panel).toHaveAttribute('data-state', 'guest');
-    const copy = panel.getByRole('button', { name: 'Copy MCP prompt' });
+    const copy = panel.getByRole('button', { name: /Copy (?:MCP|free) prompt/ });
     await copy.click();
     await expect(page.locator('#composer [role=alert]')).toContainText('public HTTPS');
     await page.getByRole('button', { name: 'Chat attachment' }).click();
@@ -211,7 +344,7 @@ test.describe('Reverse Video', () => {
         });
         await page.goto(url);
         const panel = page.locator('#handoff');
-        await expect(panel.getByRole('button', { name: 'Copy MCP prompt' })).toBeEnabled();
+        await expect(panel.getByRole('button', { name: /Copy (?:MCP|free) prompt/ })).toBeEnabled();
         await page.evaluate(() => document.fonts.ready);
         await panel.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
         const positions = () =>
@@ -316,7 +449,7 @@ test.describe('Reverse Video', () => {
       new RegExp('/skills\\?example=' + href!.split('/').pop() + '#composer$'),
     );
     await expect(
-      page.locator('#handoff').getByRole('button', { name: 'Copy MCP prompt' }),
+      page.locator('#handoff').getByRole('button', { name: /Copy (?:MCP|free) prompt/ }),
     ).toBeEnabled();
     await expect(page.getByLabel('Source video URL')).toHaveValue(/^https:/);
     await expect(page.getByLabel('Creative direction')).not.toHaveValue('');

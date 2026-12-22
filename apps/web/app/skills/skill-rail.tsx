@@ -16,7 +16,7 @@ import {
 import g from './skill-rail.module.css';
 
 const Pair = lazy(() =>
-  import('./reverse-video-examples').then((m) => ({ default: m.ComparisonDetailDialog })),
+  import('./comparison-dialog').then((m) => ({ default: m.ComparisonDetailDialog })),
 );
 
 export function SkillGallery({ examples }: { examples: readonly Example[] }) {
