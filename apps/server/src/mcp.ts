@@ -30,6 +30,8 @@ import {
   type PublicPrivacyDisclosure,
   type Route,
   type RoutePricing,
+  withAudioOperationEvidence,
+  reverseVideoInstructions,
 } from '@media-router/contracts';
 export { normalizeMcpAcceptHeader } from '@media-router/contracts';
 import { createHash } from 'node:crypto';
@@ -1574,6 +1576,18 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .enum(['replicate', 'remix'])
               .optional()
               .describe('Whether to replicate closely ("replicate") or re-theme ("remix").'),
+            reuseVisuals: z
+              .enum(['yes', 'no'])
+              .optional()
+              .describe(
+                'Only set yes if the user explicitly asks to keep all source visuals. Omit for fresh visuals or a selective request.',
+              ),
+            reuseAudio: z
+              .enum(['yes', 'no'])
+              .optional()
+              .describe(
+                'Only set yes if the user explicitly asks to keep the original soundtrack. Omit for fresh audio or a selective request.',
+              ),
             theme: z
               .string()
               .optional()
@@ -1584,7 +1598,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .describe('Optional maximum USD budget ceiling specified by the user.'),
           },
         },
-        async ({ videoUrl, mode, theme, budgetUsd }) => ({
+        async ({ videoUrl, mode, theme, budgetUsd, reuseVisuals, reuseAudio }) => ({
           messages: [
             {
               role: 'user',
@@ -1594,10 +1608,12 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   `Follow the OpenGen reverse-video workflow (read resource opengen://skills/reverse-video if needed).\n` +
                   `Mode: ${mode ?? 'replicate'}${theme ? ` | Theme: ${JSON.stringify(theme)}` : ''}${budgetUsd ? ` | Target budget ceiling: $${budgetUsd}` : ''}\n` +
                   `${videoUrl ? `Source video URL: ${videoUrl} — import privately via upload_asset(source="url", url=..., type="video", idempotencyKey=...). If the gateway reports social_url_resolver_not_configured, ask me for a direct HTTPS MP4/WebM/MOV URL or uploaded video file.\n` : 'Ask me for the reference video URL (direct HTTPS MP4/WebM/MOV or supported social URL) or a video attachment via upload_attachment.\n'}` +
+                  reverseVideoInstructions(reuseVisuals === 'yes', reuseAudio === 'yes') +
+                  '\n' +
                   `1. Confirm rights/likeness permissions and scope before spending.\n` +
-                  `2. Call inspect_video on the imported assetKey (and poll via media_task_get) to extract probe metadata, shot boundaries, contact sheet, audio beats, and transcript; use prepare_video_clip when shot trims, keyframes, or audio stems are needed as generation references.\n` +
+                  `2. Call inspect_video on the imported assetKey (and poll via media_task_get) to extract probe metadata, shot boundaries, contact sheet, audio beats, and transcript when available. Keep source trims, frames and audio for inspection only unless approved for reuse.\n` +
                   `3. Map each planned image, video, and audio job to exact OpenGen models via find_models and get_model, then call balance and estimate_cost in batch mode ({ requests: [...] }) to show itemized routes, totalEstimatedCostMicros, and totalRecommendedMaxCostMicros. Wait for my explicit spend approval.\n` +
-                  `4. Execute staged jobs tagged under one metadata.project with persisted idempotencyKeys and maxCostMicros (clean plates -> pilot shot -> remaining shots), assemble/composite the final cut with render_composition (mode="timeline" or headless HTML/CSS/SVG mode="composition", never GSAP), optionally verify fidelity with diff_video, and report clickable Open/Download output links plus settled spend.`,
+                  `4. Execute staged jobs tagged under one metadata.project with persisted idempotencyKeys and maxCostMicros (new image assets -> pilot shot -> remaining shots and audio, skipping only approved reuse), assemble/composite the final cut with render_composition (mode="timeline" or headless HTML/CSS/SVG mode="composition", never GSAP), optionally verify fidelity with diff_video, and report clickable Open/Download output links plus settled spend.`,
               },
             },
           ],
@@ -1871,7 +1887,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Find Media Models'),
           description:
-            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole to search models. Read-only.',
+            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-audio (music, ambience, effects and dialogue), text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole/capability to search models. Read-only.',
           inputSchema: {
             query: z
               .string()
@@ -1909,7 +1925,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               Boolean(filters.providerId) ||
               Boolean(filters.region) ||
               Boolean(filters.operation) ||
-              Boolean(filters.inputRole);
+              Boolean(filters.inputRole) ||
+              Boolean(filters.capability);
             if (!hasExtraFilters) {
               return result({
                 ...detail,
@@ -1926,10 +1943,24 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             );
             const filteredRoutes = detail.routes.filter((route) => {
               if (!matchingIds.has(route.modelId)) return false;
+              if (filters.capability === 'custom-voice-id' && route.adapter !== 'xai') return false;
               const deployment = deploymentsById.get(route.deploymentId);
               if (filters.providerId && deployment?.providerId !== filters.providerId) return false;
               if (filters.region && deployment?.endpointRegion !== filters.region) return false;
               if (filters.operation && !route.operations.includes(filters.operation)) return false;
+              if (
+                filters.capability &&
+                !route.operations.some(
+                  (op) =>
+                    (!filters.operation || op === filters.operation) &&
+                    generationProfiles(route.modelId).some(
+                      (p) =>
+                        p.operation === op &&
+                        p.capabilities.audioTasks?.includes(filters.capability!),
+                    ),
+                )
+              )
+                return false;
               return true;
             });
             return result({
@@ -1956,7 +1987,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             !filters.providerId &&
             !filters.region &&
             !filters.operation &&
-            !filters.inputRole;
+            !filters.inputRole &&
+            !filters.capability;
           return result({
             models: matches,
             ...(isUnfiltered ? { collections: listCollections(catalog) } : {}),
@@ -2047,7 +2079,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             }
             const routes = getModelRoutes(model.id)
               .filter((route) => !operation || route.operations.includes(operation))
-              .map((route) => withRoutePrivacyDisclosure(route, catalog));
+              .map((route) =>
+                withRoutePrivacyDisclosure(withAudioOperationEvidence(route, operation), catalog),
+              );
             const pricing = listRoutePricing(
               { modelId: model.id, ...(operation ? { operation } : {}) },
               catalog,
@@ -2078,6 +2112,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 aliases: model.aliases,
                 openness: model.openness,
                 description: model.description,
+                audioCapabilities: model.audioCapabilities,
+                lifecycle: model.lifecycle,
                 generationProfiles: compactProfiles,
               },
               ...(modelSeriesInfo
@@ -2122,7 +2158,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             }
             const routes = series.routes
               .filter((route) => !operation || route.operations.includes(operation))
-              .map((route) => withRoutePrivacyDisclosure(route, catalog));
+              .map((route) =>
+                withRoutePrivacyDisclosure(withAudioOperationEvidence(route, operation), catalog),
+              );
             const routeIds = new Set(routes.map((route) => route.id));
             const pricing = listRoutePricing(operation ? { operation } : {}, catalog).filter(
               (entry) => routeIds.has(entry.routeId),
@@ -2149,6 +2187,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               modality: item.modality,
               aliases: item.aliases,
               description: item.description,
+              audioCapabilities: item.audioCapabilities,
+              lifecycle: item.lifecycle,
               generationProfiles: generationProfiles(item.id)
                 .filter((profile) => !operation || profile.operation === operation)
                 .map(compactGenerationProfile),
@@ -2213,7 +2253,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               { routeId: route.id, ...(operation ? { operation } : {}) },
               catalog,
             );
-            const disclosedRoute = withRoutePrivacyDisclosure(route, catalog);
+            const disclosedRoute = withRoutePrivacyDisclosure(
+              withAudioOperationEvidence(route, operation),
+              catalog,
+            );
             if (fullDetail) {
               return result({
                 detail: 'full',
@@ -2283,6 +2326,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .max(160)
               .optional()
               .describe('Exact model ID (single-request mode; omit when passing requests[]).'),
+            reverseVideo: generationSchema.shape.reverseVideo,
+            metadata: z
+              .looseObject({})
+              .optional()
+              .describe('Optional private project and tags for this estimate.'),
             operation: generationSchema.shape.operation
               .optional()
               .describe(
@@ -2327,7 +2375,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               args.billing !== undefined ||
               args.routeId !== undefined ||
               args.routing !== undefined ||
-              args.maxCostMicros !== undefined
+              args.maxCostMicros !== undefined ||
+              args.reverseVideo !== undefined ||
+              args.metadata !== undefined
             ) {
               return invalidArgsError(
                 'Pass either requests[] (batch mode) or top-level single-request fields (modelId, operation, input), not both.',
@@ -2937,7 +2987,12 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               'Submit one billable image, video, or audio generation with an explicit idempotencyKey after checking get_model and estimate_cost. Check recommendedMaxCostMicros, not just estimatedCostMicros. A definitive budget_exceeded rejection admits no job to poll. Review any changed cap with the user and use a fresh key for the corrected request. Attaches one live-updating inline MCP App preview card (which auto-refreshes in place while running in compatible hosts). Pass optional waitMs (0–25000, e.g. 20000 for fast images; omit or keep short for 1–4 min video models and follow with headless job_get) to wait in the same call and return signed download URLs immediately when complete. Never submit a second key to resume or recover an existing job.',
             inputSchema: {
               modelId: z.string().min(1).max(160).describe('Exact model ID.'),
-              operation: generationSchema.shape.operation.describe('Exact generation operation.'),
+              reverseVideo: generationSchema.shape.reverseVideo.describe(
+                'Supply the same project on every Reverse Video job and render. Reuse only explicitly approved asset keys.',
+              ),
+              operation: generationSchema.shape.operation.describe(
+                'Exact operation. Use find_models(capability=...) and get_model for the exact operation, media inputs and outputs.',
+              ),
               input: z
                 .looseObject({})
                 .describe(

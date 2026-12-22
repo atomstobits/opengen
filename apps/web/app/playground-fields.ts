@@ -963,6 +963,52 @@ export function getPlaygroundFields(
         maxLength: operation === 'image-to-video' ? 9_964 : 10_000,
       };
     }
+    if (name === 'prompt' && operation === 'text-to-dialogue') {
+      field.label = 'Dialogue script';
+      field.placeholder = 'George: What time is the train?\nSarah: It leaves at dawn.';
+    }
+    if (name === 'systemPrompt' && operation === 'voice-design') {
+      field.label = 'Voice description';
+      field.placeholder = 'Describe the timbre, pace and accent.';
+    }
+    if (name === 'references' && operation === 'audio-separation')
+      field.label = 'Audio to separate';
+    if (name === 'references' && operation === 'voice-cloning')
+      field.label = 'Authorized voice sample';
+    if (name === 'prompt' && operation === 'audio-separation') {
+      field.label = 'Tracks to isolate';
+      field.placeholder = 'Vocals, music and effects';
+    }
+    if (
+      name === 'prompt' &&
+      ['video-dubbing', 'voice-cloning', 'voice-design'].includes(operation)
+    ) {
+      field.label = 'Script';
+      field.placeholder = 'Enter the words to speak.';
+    }
+    if (name === 'prompt' && operation === 'image-to-audio') field.label = 'Audio prompt';
+    if (
+      name === 'prompt' &&
+      operation === 'text-to-speech' &&
+      canonical.startsWith('elevenlabs/eleven-v4') &&
+      route
+    ) {
+      field.schema = {
+        ...field.schema,
+        maxLength:
+          route.adapter === 'elevenlabs'
+            ? 100000
+            : route.adapter === 'runway'
+              ? 2500
+              : route.adapter === 'fal'
+                ? 5000
+                : 10000,
+      };
+    }
+    if (name === 'prompt' && operation === 'text-to-audio') {
+      field.label = 'Audio prompt';
+      field.placeholder = 'Describe music, sound effects, ambience or dialogue…';
+    }
     if (name === 'prompt' && operation === 'text-to-speech') {
       field.label = 'Text to speak';
       field.placeholder = 'Enter or paste the script to synthesize…';

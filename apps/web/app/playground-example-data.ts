@@ -1,3 +1,4 @@
+import { audioTaskExample, audioTaskLabels, isAudioTask } from '@media-router/contracts';
 import type { GenerateInput, Operation } from '@media-router/contracts';
 import {
   generationRequestDefaults,
@@ -1534,6 +1535,17 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       notes:
         'Documented ByteDance Seed TTS 3.0 preset across BytePlus Voice Singapore, BytePlus Voice Europe, and fal ($0.02/1k characters).',
     },
+    'bytedance/seed-audio-1.5:text-to-audio': {
+      title: 'A rainy evening at the piano',
+      settings: 'MP3 · Music and ambience',
+      input: {
+        prompt:
+          '[A gentle piano melody over rain on glass. A distant train passes, then the music fades out. No vocals.]',
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Describe music, dialogue and sound effects for one mixed track, or generate each separately.',
+    },
     'bytedance/seed-audio-1.5:text-to-speech': {
       title: 'Seed Audio 1.5 zero-shot voice & scene narration',
       settings: 'MP3 · Speed 1.0× · Optional 1–6 vocal refs · Documented route',
@@ -1684,6 +1696,15 @@ export function getPlaygroundExample(
   operation?: Operation,
 ): PlaygroundExampleEntry | undefined {
   if (operation) {
+    if (isAudioTask(operation)) {
+      const { references: _r, sourceVideo: _s, ...input } = audioTaskExample(operation);
+      return {
+        title: audioTaskLabels[operation],
+        settings: 'Audio',
+        input,
+        notes: getGenerationDefinition(modelId, operation)?.notices[0] ?? '',
+      };
+    }
     const exact = playgroundExamples[`${modelId}:${operation}`];
     if (exact) return exact;
   }

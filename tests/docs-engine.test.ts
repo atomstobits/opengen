@@ -446,8 +446,11 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
     expect(slugifyHeading('`POST /v1/assets` & Options')).toBe('post-v1-assets-options');
   });
 
-  it('returns live sorted catalog models for all 10 operations with valid links and honest pricing', () => {
-    expect(generationOperations).toHaveLength(10);
+  it('returns live sorted catalog models for all 18 operations with valid links and honest pricing', () => {
+    expect(generationOperations).toHaveLength(18);
+    expect(getSupportedModelsForOperation('text-to-audio').map((model) => model.modelId)).toEqual([
+      'bytedance/seed-audio-1.5',
+    ]);
 
     for (const operation of generationOperations) {
       const models = getSupportedModelsForOperation(operation);
@@ -598,7 +601,7 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
     expect(staticEntries.some((entry) => entry.path === '/docs/clients')).toBe(true);
   });
 
-  it('validates content, retired paths, migration notes, links, and 10-operation coverage in scripts/build-docs.mjs', async () => {
+  it('validates content, retired paths, migration notes, links, and 18-operation coverage in scripts/build-docs.mjs', async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), 'opengen-docs-build-'));
     try {
       // Copy minimal metadata sources so build-docs reads real repo contracts/catalog
@@ -627,7 +630,7 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
       });
       expect(requiredEmpty.errors.length).toBeGreaterThan(0);
 
-      // Populate a valid doc + all 10 operation guides
+      // Populate a valid doc + all 18 operation guides
       await mkdir(join(tempRoot, 'packages/docs/content/docs'), { recursive: true });
       await mkdir(join(tempRoot, 'packages/docs/content/guides'), { recursive: true });
 
@@ -669,10 +672,10 @@ Legacy \`/v1/companies\` and \`/v1/quotes\` endpoints were removed; use \`/v1/mo
       }
 
       const built = await buildDocs({ rootDir: tempRoot, check: false, requireContent: true });
-      expect(built.count).toBe(11);
+      expect(built.count).toBe(generationOperations.length + 1);
       await expect(
         buildDocs({ rootDir: tempRoot, check: true, requireContent: true }),
-      ).resolves.toMatchObject({ count: 11 });
+      ).resolves.toMatchObject({ count: generationOperations.length + 1 });
 
       // Stale generated.ts fails --check
       await writeFile(join(tempRoot, 'packages/docs/src/generated.ts'), '// stale\n');
@@ -680,7 +683,7 @@ Legacy \`/v1/companies\` and \`/v1/quotes\` endpoints were removed; use \`/v1/mo
         buildDocs({ rootDir: tempRoot, check: true, requireContent: true }),
       ).rejects.toThrow(/stale/i);
 
-      // Missing one of the 10 operations fails validation
+      // Missing one of the 18 operations fails validation
       await rm(join(tempRoot, 'packages/docs/content/guides/text-to-speech.md'));
       const missingOp = await collectAndValidateDocs({ rootDir: tempRoot, requireContent: true });
       expect(

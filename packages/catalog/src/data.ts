@@ -1,3 +1,5 @@
+import { audioModelInfo } from '@media-router/contracts';
+import { addAudioOperations } from './audio-routes';
 import type {
   Catalog,
   Deployment,
@@ -228,6 +230,7 @@ function model(
     name,
     creator,
     authorProviderIds: [...modelAuthors[creator]],
+    ...audioModelInfo(id),
     familyId,
     modality,
     aliases: [],
@@ -1009,7 +1012,7 @@ const models: Model[] = [
     'grok-tts',
     'audio',
     'https://docs.x.ai/developers/model-capabilities/audio/text-to-speech',
-    'Expressive multilingual text-to-speech synthesis from xAI with inline speech tags and character-based billing across xAI and fal.',
+    'Expressive multilingual text-to-speech synthesis from xAI with inline speech tags and character-based billing across xAI, fal and Atlas Cloud.',
     {
       aliases: ['xAI Text to Speech', 'Grok Text to Speech'],
       source: source(
@@ -1026,7 +1029,7 @@ const models: Model[] = [
     'minimax-speech-2.8',
     'audio',
     'https://platform.minimax.io/docs/api-reference/speech-t2a-http',
-    'Studio-grade multilingual text-to-speech with native interjection tags across MiniMax, fal, Pika, and Replicate.',
+    'Studio-grade multilingual text-to-speech with native interjection tags across MiniMax, fal, Pika, Replicate and Atlas Cloud.',
     {
       aliases: ['Speech 2.8 HD', 'speech-2.8-hd'],
       source: source(
@@ -1043,7 +1046,7 @@ const models: Model[] = [
     'minimax-speech-2.8',
     'audio',
     'https://platform.minimax.io/docs/api-reference/speech-t2a-http',
-    'Lower-latency, lower-cost Speech 2.8 text-to-speech variant with native interjection tags across MiniMax, fal, Pika, and Replicate.',
+    'Lower-latency, lower-cost Speech 2.8 text-to-speech variant with native interjection tags across MiniMax, fal, Pika, Replicate and Atlas Cloud.',
     {
       aliases: ['Speech 2.8 Turbo', 'speech-2.8-turbo'],
       source: source(
@@ -1077,7 +1080,7 @@ const models: Model[] = [
     'seed-audio-1.5',
     'audio',
     'https://docs.byteplus.com/en/docs/ModelArk/seed-audio-1-5',
-    'Multimodal audio and speech generation model with zero-shot reference vocal cloning (up to 6 reference audio clips or 1 image) up to 6 minutes per request across BytePlus ModelArk Singapore and fal.',
+    'Generate dialogue, music, sound effects and ambience from prompts. Supports zero-shot reference vocal cloning (up to 6 reference audio clips or 1 image) up to 6 minutes per request across BytePlus ModelArk Singapore, fal and Atlas Cloud. Use fal for stems, video dubbing and translation.',
     {
       aliases: [
         'dola-seed-audio-1-5',
@@ -1099,7 +1102,7 @@ const models: Model[] = [
     'eleven-v4',
     'audio',
     'https://elevenlabs.io/docs/overview/models',
-    'ElevenLabs flagship expressive multilingual speech model with inline audio tags across 90+ languages, served directly via ElevenLabs API and across Runway, fal, and Pika.',
+    'ElevenLabs flagship expressive multilingual speech model with inline audio tags across 90+ languages, served directly via ElevenLabs API and across Runway, fal, Pika and Atlas Cloud.',
     {
       aliases: ['eleven_v4', 'ElevenLabs v4'],
       source: source('https://elevenlabs.io/docs/overview/models', undefined, elevenLabsCheckedAt),
@@ -1112,7 +1115,7 @@ const models: Model[] = [
     'eleven-v4',
     'audio',
     'https://elevenlabs.io/docs/overview/models',
-    'Low-latency ElevenLabs Eleven v4 Turbo speech model with inline audio tags across 90+ languages, served directly via ElevenLabs API and across Runway, fal, and Pika.',
+    'Low-latency ElevenLabs Eleven v4 Turbo speech model with inline audio tags across 90+ languages, served directly via ElevenLabs API and across Runway, fal, Pika and Atlas Cloud.',
     {
       aliases: ['eleven_v4_turbo', 'ElevenLabs v4 Turbo'],
       source: source('https://elevenlabs.io/docs/overview/models', undefined, elevenLabsCheckedAt),
@@ -1125,7 +1128,7 @@ const models: Model[] = [
     'eleven-v3',
     'audio',
     'https://elevenlabs.io/docs/overview/models',
-    'ElevenLabs Eleven v3 expressive speech synthesis model with inline audio tags across 70+ languages, served directly via ElevenLabs API and across fal and Runway.',
+    'ElevenLabs Eleven v3 expressive speech synthesis model with inline audio tags across 70+ languages, served directly via ElevenLabs API and across fal, Runway and Atlas Cloud.',
     {
       aliases: ['eleven_v3', 'ElevenLabs v3'],
       source: source('https://elevenlabs.io/docs/overview/models', undefined, elevenLabsCheckedAt),
@@ -1151,7 +1154,7 @@ const models: Model[] = [
     'eleven-v2',
     'audio',
     'https://elevenlabs.io/docs/overview/models',
-    'ElevenLabs Turbo v2.5 fast multilingual text-to-speech model across 32 languages, served directly via ElevenLabs API and across fal and Pika.',
+    'Deprecated by ElevenLabs. Prefer Flash v2.5. ElevenLabs Turbo v2.5 fast multilingual text-to-speech model across 32 languages, served directly via ElevenLabs API and across fal and Pika.',
     {
       aliases: ['eleven_turbo_v2_5', 'ElevenLabs Turbo v2.5'],
       source: source('https://elevenlabs.io/docs/overview/models', undefined, elevenLabsCheckedAt),
@@ -5305,7 +5308,7 @@ route(
   'byteplus-modelark-ap-southeast-1',
   'dola-seed-audio-1-5-261128',
   byteplusSeedAudioApiUrl,
-  ['text-to-speech'],
+  ['text-to-audio', 'text-to-speech'],
   [],
   [],
   {
@@ -5315,7 +5318,6 @@ route(
     rates: [
       {
         resolution: '',
-        operation: 'text-to-speech',
         unit: 'output-second',
         usdMicros: 2_500,
         note: 'Published BytePlus ModelArk Seed Audio 1.5 tariff ($0.15 / output minute = $0.0025 / output-second) for text-to-audio and audio/image reference-to-audio (up to 6 minutes per request).',
@@ -5339,7 +5341,7 @@ route(
   'fal-undisclosed',
   'bytedance/seed-audio-1.5/text-to-audio',
   'https://fal.ai/models/bytedance/seed-audio-1.5/text-to-audio',
-  ['text-to-speech'],
+  ['text-to-audio', 'text-to-speech'],
   [],
   [],
   {
@@ -5349,7 +5351,6 @@ route(
     rates: [
       {
         resolution: '',
-        operation: 'text-to-speech',
         unit: 'output-second',
         usdMicros: 2_500,
         note: 'Published fal Seed Audio 1.5 Text-to-Audio tariff ($0.15 / output minute = $0.0025 / output-second).',
@@ -5372,13 +5373,13 @@ route(
 const elevenLabsConvertUrl = 'https://elevenlabs.io/docs/api-reference/text-to-speech/convert';
 const elevenLabsPricingUrl = 'https://elevenlabs.io/pricing/api';
 for (const [modelId, upstreamModelId, providerModelName, usdMicros, maxChars, creditNote] of [
-  ['elevenlabs/eleven-v4', 'eleven_v4', 'Eleven v4', 80_000, '10,000', '1 credit/character'],
+  ['elevenlabs/eleven-v4', 'eleven_v4', 'Eleven v4', 80_000, '100,000', '1 credit/character'],
   [
     'elevenlabs/eleven-v4-turbo',
     'eleven_v4_turbo',
     'Eleven v4 Turbo',
     40_000,
-    '10,000',
+    '100,000',
     '0.5 credits/character',
   ],
   ['elevenlabs/eleven-v3', 'eleven_v3', 'Eleven v3', 80_000, '5,000', '1 credit/character'],
@@ -6052,6 +6053,7 @@ for (const route of routes) {
   }
   const publishedPricing = publishedPricingFor(route);
   if (publishedPricing) route.publishedPricing = publishedPricing;
+  addAudioOperations(route);
 }
 
 const { routes: unifiedRoutes, routeAliases } = unifyRoutes(routes);

@@ -159,7 +159,7 @@ export interface ModelConnectGuide {
   guideTitle: string;
   requiresAssetUpload: boolean;
   assetPlaceholders: readonly string[];
-  assetMediaType?: 'image/png' | 'video/mp4';
+  assetMediaType?: 'image/png' | 'video/mp4' | 'audio/wav';
   routeCount: number;
   hasActiveRoutes: boolean;
   sampleRequest: GenerateInput;

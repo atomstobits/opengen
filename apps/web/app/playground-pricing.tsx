@@ -16,6 +16,8 @@ import {
   planGeneration,
 } from '@media-router/catalog';
 import {
+  withAudioOperationEvidence,
+  isAudioTask,
   operationLabels,
   resolveRouteUpstreamModelId,
   routeDurationsForOperation,
@@ -183,6 +185,7 @@ export function computePlaygroundCostSummary({
 
   const definition = getGenerationDefinition(modelId, operation);
   const needsProbePrompt =
+    operation !== 'text-to-audio' &&
     operation !== 'text-to-speech' &&
     !input.prompt?.trim() &&
     (!definition || definition.promptRequired || definition.commonArguments.includes('prompt'));
@@ -1037,6 +1040,7 @@ export function PlaygroundPricing({
   const active = routes.find((entry) => entry.id === draft.routeId);
   const activeIdentity = active && routeIdentity(catalog, active, draft.operation, routes);
   const direct = draft.billing === 'byok';
+  const seedAudioHold = !direct && model.id === 'bytedance/seed-audio-1.5';
   const priceRoutes = eligibleReuseRoutes(
     model,
     routes,
@@ -1492,11 +1496,21 @@ export function PlaygroundPricing({
                 <small>
                   {draftHold != null && draftHold > discountedEstimatedCostMicros
                     ? `Estimated hold${holdBeforePromotions ? ' before promotions' : ''} ${usd(draftHold)}`
-                    : 'Estimated cost'}
+                    : seedAudioHold
+                      ? draft.operation === 'video-dubbing'
+                        ? 'Max hold · 12 min'
+                        : draft.operation === 'audio-separation'
+                          ? 'Max hold · 15 stems'
+                          : 'Max hold · 6 min'
+                      : 'Estimated cost'}
                 </small>
               </>
             ) : (
-              <span className={styles.costPillUnpriced}>Unpriced mode — inspect route table</span>
+              <span className={styles.costPillUnpriced}>
+                {isAudioTask(draft.operation)
+                  ? 'Complete inputs for price'
+                  : 'Unpriced mode — inspect route table'}
+              </span>
             )}
           </span>
         </button>
@@ -1559,8 +1573,15 @@ export function PlaygroundPricing({
               {operationLabels[draft.operation]}
             </strong>
             <p>
-              Catalog estimates for this draft. Availability and final charges depend on your
-              account and inputs.
+              {seedAudioHold
+                ? draft.operation === 'video-dubbing'
+                  ? 'Dubbing is billed on the longer of the source video and the new audio. The hold covers up to twelve minutes.'
+                  : draft.operation === 'audio-separation'
+                    ? 'Billed per source minute per returned track. The maximum hold covers up to 15 stems.'
+                    : draft.operation === 'video-translation'
+                      ? 'Translation is billed by source duration, up to six minutes.'
+                      : 'These amounts reserve up to six minutes of audio. You pay for actual usage and unused credit is released.'
+                : 'Catalog estimates for this draft. Availability and final charges depend on your account and inputs.'}
             </p>
             {offers.map((item) => (
               <button
@@ -1597,7 +1618,10 @@ export function PlaygroundPricing({
                 <small>
                   {[
                     item.identity.region,
-                    item.route.status === 'live-verified' ? 'Verified' : 'Documented',
+                    withAudioOperationEvidence(item.route, draft.operation).status ===
+                    'live-verified'
+                      ? 'Verified'
+                      : 'Documented',
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -1608,7 +1632,9 @@ export function PlaygroundPricing({
                       ? '✓ Selected'
                       : 'Smart routing'
                     : item.price != null && item.price === offers[0]?.price
-                      ? 'Lowest estimate'
+                      ? seedAudioHold
+                        ? 'Lowest hold'
+                        : 'Lowest estimate'
                       : ''}
                 </small>
                 {item.issue ? (

@@ -95,7 +95,18 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+import { isAudioTask, audioTaskExample } from '@media-router/contracts';
 function minimalInputFor(route: Route, operation: Operation): GenerateInput['input'] {
+  if (isAudioTask(operation)) {
+    const example = audioTaskExample(operation);
+    return {
+      ...example,
+      references: example.references?.map((r) => ({
+        ...r,
+        asset: { url: 'https://example.com/ref.' + (r.type === 'audio' ? 'mp3' : 'png') },
+      })),
+    };
+  }
   const def = getGenerationDefinition(route.modelId, operation)!;
   const input: GenerateInput['input'] = {
     ...generationRequestDefaults(def),

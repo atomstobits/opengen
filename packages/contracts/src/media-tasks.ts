@@ -111,6 +111,7 @@ export interface RenderCompositionOverlay {
 }
 
 export interface RenderCompositionRequest {
+  reverseVideo?: import('./generation-types').ReverseVideoPolicy;
   mode: MediaRenderMode;
   width: number;
   height: number;

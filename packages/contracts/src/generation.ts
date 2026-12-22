@@ -1,3 +1,12 @@
+import {
+  isAudioTask,
+  audioTasksFor,
+  taskCapabilities,
+  audioTaskSources,
+  translationLanguages,
+  parseDialogue,
+  seedAudioId,
+} from './audio';
 import { z } from './zod-browser';
 import type { Operation, Route } from './index';
 import {
@@ -15,6 +24,7 @@ import {
 } from './generation-models';
 import { canonicalModelId } from './model-identity';
 import { routeDurationsForOperation, routeResolutionsForOperation } from './route-features';
+import { collectGenerationAssets } from './generation-assets';
 export * from './generation-assets';
 export { generationWebhookEvents, defaultGenerationWebhookEvents } from './generation-types';
 export type * from './generation-types';
@@ -132,6 +142,7 @@ export const generationArgumentSchema = z
     thinkingLevel: z.enum(['minimal', 'medium', 'high']).optional(),
     systemPrompt: z.string().max(50_000).optional(),
     grounding: z.boolean().optional(),
+    targetLanguage: z.enum(translationLanguages).optional(),
     targetAudio: assetRefSchema.optional(),
     layers: z.number().int().min(1).max(100).optional(),
     strength: z.number().min(0).max(1).optional(),
@@ -167,6 +178,27 @@ export const generationArgumentSchema = z
     speed: z.number().min(0.25).max(4).optional(),
   })
   .strict();
+const reuseKeys = z.array(z.string().min(1).max(300)).max(100);
+export const reverseVideoSchema = z
+  .object({
+    project: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^\S(?:.*\S)?$/),
+    reuseVisuals: reuseKeys
+      .optional()
+      .describe(
+        'Only owned asset keys the user explicitly asked to reuse visually. Otherwise regenerate.',
+      ),
+    reuseAudio: reuseKeys
+      .optional()
+      .describe(
+        'Only owned asset keys the user explicitly asked to reuse as audio. Otherwise regenerate.',
+      ),
+  })
+  .strict();
+
 const envelopeSchema = z
   .object({
     modelId: z.string().min(1).max(160),
@@ -180,8 +212,17 @@ const envelopeSchema = z
       'reference-to-video',
       'video-edit',
       'video-extend',
+      'text-to-audio',
       'text-to-speech',
+      'voice-cloning',
+      'voice-design',
+      'image-to-audio',
+      'video-dubbing',
+      'video-translation',
+      'audio-separation',
+      'text-to-dialogue',
     ]),
+    reverseVideo: reverseVideoSchema.optional(),
     metadata: z
       .object({
         project: z.string().min(1).max(80).optional(),
@@ -284,18 +325,109 @@ function isMuseVideo2(modelId: string): boolean {
 function supportsDraftFinalizationModel(modelId: string): boolean {
   return modelId === 'bytedance/seedance-2.5' || isKling45Preview(modelId);
 }
+const audioOperationNotes = {
+  'voice-cloning':
+    'Supply only authorized reference audio and the new script. No preset voice is required.',
+  'voice-design': 'Describe the new voice in systemPrompt. The prompt contains only the script.',
+  'image-to-audio': 'Provide one image and describe the desired soundtrack.',
+  'audio-separation':
+    'Supply one MP3 or WAV (2–360 seconds, up to 90 MB). Each returned stem is a separate audio output. The number of stems varies.',
+  'video-dubbing':
+    'Supply a 4–360 second MP4 or MOV, a script and optional authorized voice references. The result is synchronized audio.',
+  'video-translation':
+    'Supply a 4–360 second MP4 or MOV with Chinese or English speech. Choose targetLanguage. The first output is video, the second is audio.',
+  'text-to-dialogue':
+    'Write one Voice: line per turn using standard ElevenLabs voices, for example George: Hello. Use 2 or more turns, at most 10 voices and 2,000 spoken characters.',
+};
 function operationDefinition(
   modelId: string,
   operation: Operation,
   model: ModelDefinition | undefined,
 ): GenerationDefinition | undefined {
-  if (!model || !model.operations.includes(operation)) return undefined;
+  if (!model) return undefined;
+  if (isAudioTask(operation)) {
+    if (!audioTasksFor(modelId).includes(operation)) return undefined;
+    const available = [...model.commonArguments, ...model.modelSpecificArguments];
+    const source = operation === 'video-translation' || operation === 'video-dubbing';
+    const requiredAudio = operation === 'voice-cloning' || operation === 'audio-separation';
+    const image = operation === 'image-to-audio';
+    const refs = requiredAudio || image || operation === 'video-dubbing';
+    const capacity = image
+      ? 1
+      : operation === 'audio-separation'
+        ? 1
+        : (model.capabilities.references.maximum.audio ?? 1);
+    const common: (keyof GenerationArguments)[] = [];
+    if (source) common.push('sourceVideo');
+    if (refs && requiredAudio) common.push('references');
+    if (operation !== 'video-translation') common.push('prompt');
+    if (refs && !requiredAudio) common.push('references');
+    if (operation === 'video-translation') common.push('targetLanguage');
+    if (available.includes('outputFormat')) common.push('outputFormat');
+    const specific: (keyof GenerationArguments)[] = [];
+    if (
+      operation === 'voice-design' ||
+      (operation === 'voice-cloning' && available.includes('systemPrompt'))
+    )
+      specific.push('systemPrompt');
+    if (
+      !['audio-separation', 'video-translation'].includes(operation) &&
+      available.includes('speed')
+    )
+      specific.push('speed');
+    if ((image || operation === 'voice-cloning') && available.includes('watermark'))
+      specific.push('watermark');
+    if (operation === 'voice-cloning' && available.includes('seed')) specific.push('seed');
+    const evidence =
+      operation === 'voice-cloning'
+        ? model.sources
+        : [{ url: audioTaskSources[operation], checkedAt: '2026-12-22' }];
+    return {
+      modelId,
+      operation,
+      modality: 'audio',
+      commonArguments: common,
+      modelSpecificArguments: specific,
+      promptRequired: operation !== 'video-translation' && operation !== 'audio-separation',
+      promptMaximum:
+        operation === 'text-to-dialogue'
+          ? 3000
+          : operation === 'video-translation'
+            ? null
+            : model.promptMaximum,
+      defaults: available.includes('outputFormat') ? { outputFormat: 'mp3' } : {},
+      verification: 'documented',
+      sources: evidence,
+      capabilities: {
+        ...structuredClone(model.capabilities),
+        audioTasks: taskCapabilities(modelId, operation),
+        outputs:
+          operation === 'video-translation'
+            ? ['video', 'audio']
+            : operation === 'audio-separation'
+              ? ['stems']
+              : ['audio'],
+        references: refs
+          ? {
+              types: [image ? 'image' : 'audio'],
+              maximum: image ? { image: 1 } : { audio: capacity },
+              totalMaximum: capacity,
+            }
+          : { types: [], maximum: {}, totalMaximum: 0 },
+      },
+      notices: [audioOperationNotes[operation]],
+    };
+  }
+  if (!model.operations.includes(operation)) return undefined;
   const video = model.modality === 'video';
   const sourceRatioQualified =
     ['image-to-video', 'video-edit', 'video-extend'].includes(operation) &&
     (!isGoogleOmni(modelId) || operation === 'video-extend') &&
     !(isMuseVideo2(modelId) && operation === 'image-to-video');
   const capabilities = structuredClone(model.capabilities);
+  if (model.modality === 'audio') capabilities.audioTasks = taskCapabilities(modelId, operation);
+  if (video && ['always-on', 'switchable'].includes(capabilities.audio))
+    capabilities.audioTasks = ['native-audio'];
   if (modelId === 'minimax/h3-max' && operation !== 'reference-to-video') {
     capabilities.frameReferenceMix = false;
     capabilities.frames.keyframesMaximum = 0;
@@ -381,7 +513,7 @@ function operationDefinition(
   const forbidden = new Set<string>(
     operation === 'text-to-image' || operation === 'text-to-video'
       ? ['firstFrame', 'lastFrame', 'references', 'sourceVideo', 'mask']
-      : operation === 'text-to-speech'
+      : operation === 'text-to-speech' || operation === 'text-to-audio'
         ? ['firstFrame', 'lastFrame', 'sourceVideo', 'mask']
         : operation === 'image-to-video'
           ? ['sourceVideo', 'mask', ...(capabilities.frameReferenceMix ? [] : ['references'])]
@@ -445,6 +577,7 @@ function operationDefinition(
   const seedance25VideoTransform =
     isSeedance25Or26(modelId) && (operation === 'video-edit' || operation === 'video-extend');
   const specializedOp =
+    operation === 'text-to-audio' ||
     operation === 'text-to-speech' ||
     operation === 'image-upscale' ||
     operation === 'background-remove';
@@ -456,7 +589,9 @@ function operationDefinition(
     commonArguments,
     modelSpecificArguments,
     promptRequired:
-      ['text-to-image', 'text-to-video', 'image-edit', 'text-to-speech'].includes(operation) ||
+      ['text-to-image', 'text-to-video', 'image-edit', 'text-to-audio', 'text-to-speech'].includes(
+        operation,
+      ) ||
       (operation === 'video-edit' &&
         (modelId === 'bfl/flux-3-video' || modelId.startsWith('kling/kling-4.0'))) ||
       (isSeedance25Or26(modelId) && (operation === 'video-edit' || operation === 'video-extend')) ||
@@ -536,6 +671,17 @@ function inputIssues(
         `${key} is not a supported argument for this exact model.`,
       );
   const refs = args.references ?? [];
+  const op = request.operation;
+  if ((op === 'video-dubbing' || op === 'video-translation') && !args.sourceVideo)
+    issue('required_argument', 'sourceVideo', 'A source video is required.');
+  if (op === 'video-translation' && !args.targetLanguage)
+    issue('required_argument', 'targetLanguage', 'Choose the target language.');
+  if (op === 'voice-design' && !args.systemPrompt?.trim())
+    issue('required_argument', 'systemPrompt', 'Describe the new voice.');
+  if (op === 'text-to-dialogue' && !parseDialogue(args.prompt ?? ''))
+    issue('invalid_value', 'prompt', audioOperationNotes['text-to-dialogue']);
+  if (['voice-cloning', 'audio-separation', 'image-to-audio'].includes(op) && !refs.length)
+    issue('required_argument', 'references', 'Provide a reference asset for this operation.');
   const draftFinalizationPromptExempt =
     supportsDraftFinalizationModel(request.modelId) &&
     Boolean(args.draftJobId) &&
@@ -810,14 +956,16 @@ function inputIssues(
   if (caps.audio === 'always-on' && args.audio === false)
     issue('invalid_value', 'audio', 'This model requires native audio enabled.');
   const hasFrames = Boolean(args.firstFrame || args.lastFrame || args.keyframes?.length);
-  if (request.operation === 'text-to-image' || request.operation === 'text-to-video') {
+  if (isAudioTask(request.operation)) {
+    // Task-specific fields and required media are checked above.
+  } else if (request.operation === 'text-to-image' || request.operation === 'text-to-video') {
     if (refs.length || hasFrames || args.sourceVideo || args.mask)
       issue(
         'incompatible_combination',
         'references',
         'Text-only generation does not accept source media; select the corresponding media operation.',
       );
-  } else if (request.operation === 'text-to-speech') {
+  } else if (request.operation === 'text-to-speech' || request.operation === 'text-to-audio') {
     if (hasFrames || args.sourceVideo || args.mask)
       issue(
         'incompatible_combination',
@@ -1282,11 +1430,61 @@ function inputIssues(
     });
   return issues;
 }
+// The existing skill marks jobs with the project prefix or workflow tag.
+// A caller may also pass the typed policy directly, including in dry runs.
+export function reverseVideoPolicy(request: GenerationRequest) {
+  if (request.reverseVideo) return request.reverseVideo;
+  const project = request.metadata?.project;
+  if (
+    project?.startsWith('reverse-plan:') ||
+    request.metadata?.tags?.workflow === 'reverse-video'
+  ) {
+    return { project: project ?? '' };
+  }
+  return undefined;
+}
+
+function reverseVideoIssues(request: GenerationRequest): GenerationIssue[] {
+  const policy = reverseVideoPolicy(request);
+  if (!policy) return [];
+  const invalid = (field: string, message: string): GenerationIssue[] => [
+    { field, code: 'invalid_value', message },
+  ];
+  if (
+    !policy.project.trim() ||
+    (request.metadata?.project && request.metadata.project !== policy.project)
+  )
+    return invalid(
+      'reverseVideo.project',
+      'Use one matching project for every Reverse Video job and render.',
+    );
+  if (request.previousJobId || request.input.draftJobId)
+    return invalid(
+      'reverseVideo',
+      'Use a verified project asset instead of a continuation or draft in Reverse Video.',
+    );
+  const refs = collectGenerationAssets(request.input);
+  const remote = refs.find((ref) => !ref.asset.assetKey);
+  if (remote)
+    return invalid(
+      'input.' + remote.path,
+      'Reverse Video requires private asset keys. Generate a new asset or register explicitly approved reuse.',
+    );
+  if (
+    request.operation.includes('video') &&
+    !refs.some((ref) => ref.type === 'image' || ref.type === 'video')
+  )
+    return invalid(
+      'input',
+      'Generate a clean image first, then animate it with image-to-video or reference-to-video.',
+    );
+  return [];
+}
 export function validateGenerationInput(request: GenerationRequest): GenerationIssue[] {
   request = { ...request, modelId: canonicalModelId(request.modelId) };
   const definition = getGenerationDefinition(request.modelId, request.operation);
   return definition
-    ? inputIssues(request, definition)
+    ? [...inputIssues(request, definition), ...reverseVideoIssues(request)]
     : [
         {
           code: 'unsupported_operation',
@@ -1349,7 +1547,7 @@ export function parseGenerationRequest(value: unknown): GenerationRequest {
     if (!parsed.input.resolution) delete normalized.input.resolution;
     if (!parsed.input.aspectRatio) delete normalized.input.aspectRatio;
   }
-  const issues = inputIssues(normalized, definition);
+  const issues = [...inputIssues(normalized, definition), ...reverseVideoIssues(normalized)];
   if (issues.length) throw new GenerationValidationError(issues);
   return normalized;
 }
@@ -1390,6 +1588,7 @@ const argumentDescriptions: Partial<Record<keyof GenerationArguments, string>> =
   thinkingLevel: 'Visual reasoning depth for Nano Banana models.',
   systemPrompt: 'System-level style or voice delivery instructions.',
   grounding: 'Enable web search grounding during generation.',
+  targetLanguage: 'Target language code for translating English or Chinese speech.',
   targetAudio: 'Target audio track for synchronization or voice reference.',
   layers: 'Number of decomposed image layers to output.',
   strength: 'Transformation strength relative to the source input (0–1).',
@@ -1466,6 +1665,39 @@ export function getGenerationSchema(
   } else if (definition.promptRequired) {
     properties.prompt = { ...properties.prompt, minLength: 1, pattern: /\S/.source };
   }
+  if (isAudioTask(operation)) {
+    if (properties.prompt)
+      properties.prompt = { ...properties.prompt, description: audioOperationNotes[operation] };
+    if (operation === 'voice-design') {
+      required.push('systemPrompt');
+      properties.systemPrompt = {
+        ...properties.systemPrompt,
+        minLength: 1,
+        pattern: '\\S',
+        description: 'Describe the desired voice timbre, accent and delivery.',
+      };
+    }
+    if (operation === 'video-translation') required.push('targetLanguage');
+    if (operation === 'video-translation' || operation === 'video-dubbing')
+      required.push('sourceVideo');
+  }
+  if (modelId === 'xai/grok-tts' && properties.voice)
+    properties.voice = {
+      ...properties.voice,
+      description:
+        'Choose a preset or use an authorized custom voice ID on the direct xAI route with an account that owns the voice.',
+    };
+  if (properties.sourceVideo && isAudioTask(operation))
+    properties.sourceVideo = {
+      ...properties.sourceVideo,
+      description: audioOperationNotes[operation],
+    };
+  if (operation === 'text-to-audio')
+    properties.prompt = {
+      ...properties.prompt,
+      description:
+        'Describe dialogue, music, sound effects or ambience. Request one mixed track or run a separate generation for each layer.',
+    };
   if (properties.aspectRatio && caps.aspectRatios.length)
     properties.aspectRatio = { ...properties.aspectRatio, enum: caps.aspectRatios };
   if (properties.promptExpansion) {
@@ -1555,6 +1787,25 @@ export function getGenerationSchema(
       }));
     properties.references = {
       ...properties.references,
+      ...(isAudioTask(operation)
+        ? {
+            description:
+              operation === 'video-dubbing'
+                ? 'Optionally add up to six authorized audio samples to guide the performance.'
+                : audioOperationNotes[operation],
+          }
+        : {}),
+      ...(modelId === seedAudioId && !isAudioTask(operation)
+        ? {
+            description:
+              'Use up to six authorized audio clips or one image. Audio and image references cannot be combined.',
+            not: {
+              allOf: ['audio', 'image'].map((type) => ({
+                contains: { required: ['type'], properties: { type: { const: type } } },
+              })),
+            },
+          }
+        : {}),
       maxItems: Math.min(properties.references.maxItems as number, maximum),
       items: { ...reference, properties: { ...fields, type: { enum: caps.references.types } } },
       // A missing per-type maximum stays unknown; the total array bound still enforces the model cap (default 50).
@@ -1646,6 +1897,10 @@ export function getGenerationSchema(
     operation === 'image-upscale' ||
     operation === 'background-remove'
   ) {
+    required.push('references');
+    properties.references = { ...properties.references, minItems: 1 };
+  }
+  if (['voice-cloning', 'image-to-audio', 'audio-separation'].includes(operation)) {
     required.push('references');
     properties.references = { ...properties.references, minItems: 1 };
   }
@@ -2741,31 +2996,38 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       }
     }
   }
-  if (request.operation === 'text-to-speech' && typeof args.prompt === 'string') {
+  if (
+    (request.operation === 'text-to-speech' || request.operation === 'text-to-audio') &&
+    typeof args.prompt === 'string'
+  ) {
     const routePromptLimit =
       (request.modelId === 'elevenlabs/eleven-v4' ||
         request.modelId === 'elevenlabs/eleven-v4-turbo') &&
-      route.deploymentId === 'runway-undisclosed'
-        ? { limit: 2_500, label: 'Runway Eleven v4' }
+      ['atlascloud', 'pika'].includes(route.adapter ?? '')
+        ? { limit: 10000, label: 'Eleven v4 aggregator' }
         : (request.modelId === 'elevenlabs/eleven-v4' ||
               request.modelId === 'elevenlabs/eleven-v4-turbo') &&
-            route.deploymentId === 'fal-undisclosed'
-          ? { limit: 5_000, label: 'fal Eleven v4' }
-          : request.modelId === 'elevenlabs/multilingual-v2' &&
-              route.deploymentId === 'runway-undisclosed'
-            ? { limit: 1_000, label: 'Runway Eleven Multilingual v2' }
+            route.deploymentId === 'runway-undisclosed'
+          ? { limit: 2_500, label: 'Runway Eleven v4' }
+          : (request.modelId === 'elevenlabs/eleven-v4' ||
+                request.modelId === 'elevenlabs/eleven-v4-turbo') &&
+              route.deploymentId === 'fal-undisclosed'
+            ? { limit: 5_000, label: 'fal Eleven v4' }
             : request.modelId === 'elevenlabs/multilingual-v2' &&
-                route.deploymentId === 'fal-undisclosed'
-              ? { limit: 5_000, label: 'fal Eleven Multilingual v2' }
-              : request.modelId === 'elevenlabs/turbo-v2.5' &&
+                route.deploymentId === 'runway-undisclosed'
+              ? { limit: 1_000, label: 'Runway Eleven Multilingual v2' }
+              : request.modelId === 'elevenlabs/multilingual-v2' &&
                   route.deploymentId === 'fal-undisclosed'
-                ? { limit: 5_000, label: 'fal Eleven Turbo v2.5' }
-                : request.modelId === 'xai/grok-tts' && route.deploymentId === 'fal-undisclosed'
-                  ? { limit: 15_000, label: 'fal xAI TTS v1' }
-                  : request.modelId === 'xai/grok-tts' &&
-                      route.deploymentId === 'atlascloud-undisclosed'
-                    ? { limit: 15_000, label: 'Atlas Cloud xAI TTS v1' }
-                    : null;
+                ? { limit: 5_000, label: 'fal Eleven Multilingual v2' }
+                : request.modelId === 'elevenlabs/turbo-v2.5' &&
+                    route.deploymentId === 'fal-undisclosed'
+                  ? { limit: 5_000, label: 'fal Eleven Turbo v2.5' }
+                  : request.modelId === 'xai/grok-tts' && route.deploymentId === 'fal-undisclosed'
+                    ? { limit: 15_000, label: 'fal xAI TTS v1' }
+                    : request.modelId === 'xai/grok-tts' &&
+                        route.deploymentId === 'atlascloud-undisclosed'
+                      ? { limit: 15_000, label: 'Atlas Cloud xAI TTS v1' }
+                      : null;
     const promptChars =
       route.deploymentId === 'runway-undisclosed'
         ? unicodeCharacterCount(args.prompt)

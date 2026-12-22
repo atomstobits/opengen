@@ -1,4 +1,8 @@
 import {
+  isFalAudioTask,
+  seedMediaCost,
+  seedMediaLimits,
+  maxStemOutputs,
   routePricingSourceForOperation,
   type GenerateInput,
   type Rate,
@@ -3128,13 +3132,68 @@ function metaManagedQuote(
   };
 }
 
-function seedAudioManagedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
-  if (route.modelId !== 'bytedance/seed-audio-1.5' || input.operation !== 'text-to-speech') {
+function seedAudioManagedQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: ManagedQuoteOptions,
+): BoundedTokenEstimate | null {
+  if (
+    route.modelId === 'bytedance/seed-audio-1.5' &&
+    route.adapter === 'fal' &&
+    isFalAudioTask(input.operation)
+  ) {
+    const op = input.operation,
+      media = options?.inputMedia;
+    const duration =
+      op === 'audio-separation'
+        ? media?.sourceAudioDurationSeconds
+        : media?.sourceVideoDurationSeconds;
+    if (options?.settlementMode === 'settlement') {
+      if (
+        !duration ||
+        (op === 'audio-separation' && !media?.deliveredOutputCount) ||
+        (op === 'video-dubbing' && !media?.deliveredOutputDurationSeconds)
+      )
+        return null;
+      return makeEstimate(
+        route,
+        input,
+        seedMediaCost(
+          op,
+          op === 'video-dubbing'
+            ? Math.max(duration, media!.deliveredOutputDurationSeconds!)
+            : duration,
+          media?.deliveredOutputCount ?? undefined,
+        ),
+        'Measured Seed Audio usage.',
+      );
+    }
+    const seconds =
+      op === 'video-dubbing'
+        ? seedMediaLimits.maxDubSeconds
+        : (duration ?? seedMediaLimits.maxSeconds);
+    return makeEstimate(
+      route,
+      input,
+      seedMediaCost(op, seconds, maxStemOutputs),
+      op === 'audio-separation'
+        ? 'Maximum hold for up to 15 returned stems. Cost depends on duration and stem count.'
+        : op === 'video-dubbing'
+          ? 'Maximum hold for a six-minute source at half speed. Billed on the longer of source and output.'
+          : 'Translation hold based on source length, up to six minutes.',
+    );
+  }
+  if (
+    route.modelId !== 'bytedance/seed-audio-1.5' ||
+    !['text-to-speech', 'text-to-audio', 'voice-cloning', 'image-to-audio'].includes(
+      input.operation,
+    )
+  ) {
     return null;
   }
   if (route.adapter !== 'byteplus' && route.adapter !== 'fal' && route.adapter !== 'atlascloud')
     return null;
-  const rate = findRate(route, '', 'output-second', 'text-to-speech');
+  const rate = findRate(route, '', 'output-second', input.operation);
   if (!rate) return null;
   const maxOutputSeconds = 360;
   const hasAudioRefs = (input.input.references ?? []).some((ref) => ref.type === 'audio');
@@ -3178,7 +3237,7 @@ export function boundedManagedRouteQuote(
   options?: ManagedQuoteOptions,
 ): BoundedTokenEstimate | null {
   return (
-    seedAudioManagedQuote(route, input) ??
+    seedAudioManagedQuote(route, input, options) ??
     runwaySeedanceManagedQuote(route, input, options) ??
     runwayExtendedManagedQuote(route, input, options) ??
     alibabaManagedQuote(route, input, options) ??

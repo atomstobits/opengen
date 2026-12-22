@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { reverseVideoSchema } from '@media-router/contracts/generation';
 import {
   MAX_INSPECT_DURATION_SECONDS,
   MAX_MEDIA_AUDIO_TRACKS,
@@ -106,6 +107,7 @@ export const mediaRenderOverlaySchema = z
 
 export const mediaRenderSchema = z
   .object({
+    reverseVideo: reverseVideoSchema.optional(),
     mode: z.enum(MEDIA_RENDER_MODES),
     width: z.number().int().min(256).max(3840),
     height: z.number().int().min(256).max(3840),

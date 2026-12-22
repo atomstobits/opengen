@@ -5,3 +5,4 @@
  */
 export { canonicalModelId } from './model-identity';
 export * from './route-features';
+export { audioCapabilityLabel } from './audio';

@@ -125,6 +125,7 @@ export function createAlibabaMediaAdapter(
       'text-to-image',
       'image-edit',
       'text-to-speech',
+      'voice-cloning',
     ],
     isConfigured: (route, deployment) => forRoute(route).isConfigured(route, deployment),
     inputFields: (context) => forRoute(context.route).inputFields?.(context) ?? [],

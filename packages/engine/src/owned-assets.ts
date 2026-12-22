@@ -18,6 +18,7 @@ import { collectGenerationAssets, mapGenerationAssets } from '@media-router/cont
 import { AssetStore, type MultipartUploadSession } from './storage.js';
 import {
   createInputKey,
+  inspectAudioDurationSeconds,
   inspectInputBytes,
   inspectInputImageDimensions,
   inspectInputVideoDimensions,
@@ -1338,6 +1339,38 @@ export class OwnedAssetService {
             'Media requires one owned asset key or a public HTTPS URL.',
             400,
           );
+        if (type === 'audio' && input.operation === 'audio-separation') {
+          const original = await this.storage.readInputIfExists(workspaceId, ready.assetKey);
+          if (
+            !original ||
+            !['audio/mpeg', 'audio/wav'].includes(original.mediaType) ||
+            original.bytes.length > 90000000
+          )
+            throw new AssetError('invalid_asset', 'Provide a WAV or MP3 up to 90 MB.', 400);
+          probedVideoDurationSeconds = inspectAudioDurationSeconds(
+            original.bytes,
+            original.mediaType,
+          );
+          if (
+            !probedVideoDurationSeconds ||
+            probedVideoDurationSeconds < 2 ||
+            probedVideoDurationSeconds > 360
+          )
+            throw new AssetError(
+              'invalid_asset',
+              'Stem separation requires 2–360 seconds of measurable audio.',
+              400,
+            );
+        }
+        if (
+          type === 'video' &&
+          (input.operation === 'video-translation' || input.operation === 'video-dubbing') &&
+          (!probedVideoDurationSeconds ||
+            probedVideoDurationSeconds < 4 ||
+            probedVideoDurationSeconds > 360 ||
+            !['video/mp4', 'video/quicktime'].includes(ready.mediaType!))
+        )
+          throw new AssetError('invalid_asset', 'Provide a 4–360 second MP4 or MOV.', 400);
         byPath.set(path, ready.assetKey);
         manifest.push({
           assetKey: ready.assetKey,

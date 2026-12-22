@@ -155,7 +155,13 @@ export function falTtsInput(
   const endpoint = resolveRouteUpstreamModelId(context.route, context.input.operation);
   const spec = FAL_TTS_ENDPOINTS.get(endpoint);
   if (!spec) return null;
-  if (context.input.operation !== 'text-to-speech') {
+  if (
+    context.input.operation !== 'text-to-speech' &&
+    !(
+      spec.kind === 'seed-audio-1-5' &&
+      ['text-to-audio', 'voice-cloning', 'image-to-audio'].includes(context.input.operation)
+    )
+  ) {
     return { error: 'This fal text-to-speech endpoint supports text-to-speech only.' };
   }
   const issue = adapterInputIssue(context, spec.fields);

@@ -51,6 +51,46 @@ const tasks: Record<Operation, [string, ComponentProps<typeof Icon>['name'], str
   ],
   'video-edit': ['Edit', 'grid', 'Change an existing video, for example by relighting a scene.'],
   'video-extend': ['Extend', 'plus', 'Continue the action beyond the end of an existing clip.'],
+  'text-to-audio': [
+    'Text to audio',
+    'activity',
+    'Describe dialogue, music, ambience or sound effects. Each request produces one mixed audio track.',
+  ],
+  'voice-design': [
+    'Design voice',
+    'spark',
+    'Describe a new voice and enter the words it should speak.',
+  ],
+  'voice-cloning': [
+    'Clone voice',
+    'activity',
+    'Attach authorized voice samples and enter the new script. Only use a voice you have permission to reproduce.',
+  ],
+  'text-to-dialogue': [
+    'Dialogue',
+    'activity',
+    'Write one line per turn beginning with a voice name. Use up to ten standard voices and 2,000 spoken characters.',
+  ],
+  'image-to-audio': [
+    'From image',
+    'grid',
+    'Attach one image and describe the sounds you want to hear.',
+  ],
+  'video-dubbing': [
+    'Dub video',
+    'play',
+    'Upload a 4–360 second MP4 or MOV and enter a script. Returns synchronized audio for your video.',
+  ],
+  'video-translation': [
+    'Translate',
+    'play',
+    'Upload a 4–360 second MP4 or MOV with English or Chinese speech and select a target language. Returns a dubbed video and audio.',
+  ],
+  'audio-separation': [
+    'Split stems',
+    'layers',
+    'Upload a 2–360 second WAV or MP3. Split the mix into separate tracks such as vocals, effects and music.',
+  ],
   'text-to-speech': ['Text to speech', 'activity', 'Turn a written script into spoken audio.'],
 };
 
@@ -93,6 +133,11 @@ function operationFacts(model: Model, operation: Operation, route: Route) {
     inputs.push(
       caps.frames.lastOnly && !strict && field('lastFrame') ? 'First or last frame' : 'First frame',
     );
+  if (operation === 'voice-design') inputs.push('Voice description');
+  if (operation === 'video-translation') inputs.push('Target language');
+  if (operation === 'voice-cloning' || operation === 'audio-separation')
+    inputs.push('Audio reference');
+  if (operation === 'image-to-audio') inputs.push('Image');
   if (field('sourceVideo')) inputs.push('Source video');
   if (operation === 'reference-to-video')
     inputs.push(field('elements') ? 'Reference media or a subject element' : 'Reference media');
@@ -118,7 +163,11 @@ function operationFacts(model: Model, operation: Operation, route: Route) {
             : caps.references.maximum[type];
         return (type === 'document' ? 'PDF' : type) + (max ? ' × ' + max : '');
       });
-    if (refs.length) details.push(['References', refs.join(' · ')]);
+    if (refs.length)
+      details.push([
+        'References',
+        refs.join(model.id === 'bytedance/seed-audio-1.5' ? ' or ' : ' · '),
+      ]);
   }
   for (const [k, label] of [
     ['mask', 'PNG mask'],
@@ -130,18 +179,26 @@ function operationFacts(model: Model, operation: Operation, route: Route) {
     ['systemPrompt', 'Style instructions'],
     ['negativePrompt', 'Negative prompt'],
   ] as const)
-    if (field(k)) optional.push(label);
+    if (field(k) && !field(k)?.required) optional.push(label);
   const maxCount = field('count')?.maximum ?? 1;
   const result =
-    model.modality === 'audio'
-      ? 'Speech recording'
-      : model.modality === 'video'
-        ? 'Video clip'
-        : operation === 'background-remove'
-          ? 'Transparent image'
-          : maxCount > 1
-            ? '1–' + maxCount + ' images'
-            : 'Image';
+    operation === 'video-translation'
+      ? 'Dubbed video and audio'
+      : operation === 'audio-separation'
+        ? 'Separate audio tracks'
+        : model.modality === 'audio'
+          ? operation === 'text-to-audio' ||
+            operation === 'image-to-audio' ||
+            operation === 'video-dubbing'
+            ? 'Audio track'
+            : 'Speech recording'
+          : model.modality === 'video'
+            ? 'Video clip'
+            : operation === 'background-remove'
+              ? 'Transparent image'
+              : maxCount > 1
+                ? '1–' + maxCount + ' images'
+                : 'Image';
   const outputs: [string, string][] = [['Result', result]];
   const resolutions = routeResolutionsForOperation(route, operation);
   if (field('resolution')) outputs.push(['Resolution', resolutions.join(' · ') || 'From source']);
@@ -290,6 +347,7 @@ export function PlaygroundOperationSelector(props: Props) {
       data-value={value}
       className={styles.tasks}
       data-count={operations.length}
+      data-audio={props.model.modality === 'audio'}
     >
       {operations.map((op) => (
         <div key={op} data-active={op === value}>

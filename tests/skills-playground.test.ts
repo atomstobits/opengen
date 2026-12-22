@@ -111,6 +111,17 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(prompt).toContain('opengen://skills/reverse-video');
     expect(prompt).toContain('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
     expect(prompt).toContain('Mode: Replicate');
+    expect(prompt).toContain('independently regenerate all visual and audio assets');
+    expect(prompt).toContain('text-to-audio');
+    for (const reuseVisuals of [false, true])
+      for (const reuseAudio of [false, true]) {
+        const text = buildReverseVideoMcpPrompt(
+          { ...DEFAULT_REVERSE_VIDEO_BRIEF, reuseVisuals, reuseAudio },
+          'https://opengen.dev',
+        );
+        expect(text.includes('reuse of the source visuals')).toBe(reuseVisuals);
+        expect(text.includes('reuse of the source audio')).toBe(reuseAudio);
+      }
     expect(prompt).toContain('1920×1080 (16:9 widescreen)');
     expect(prompt).toContain('no GSAP');
     expect(prompt).toContain('$10.00 USD');

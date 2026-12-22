@@ -266,8 +266,11 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
       !isAlibabaTtsModel(route.upstreamModelId)
     )
       return 'Unsupported Alibaba Model Studio TTS deployment or model.';
-    if (input.operation !== 'text-to-speech')
-      return 'Alibaba Model Studio TTS routes support text-to-speech only.';
+    if (
+      input.operation !== 'text-to-speech' &&
+      !(input.operation === 'voice-cloning' && COSYVOICE_MODELS.has(route.upstreamModelId))
+    )
+      return 'Unsupported Alibaba speech operation.';
     const issue = adapterInputIssue(context, fieldsFor(route.upstreamModelId));
     if (issue) return issue;
     const args = input.input;
@@ -308,7 +311,7 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
 
   return {
     id: 'alibaba',
-    supportedOperations: ['text-to-speech'],
+    supportedOperations: ['text-to-speech', 'voice-cloning'],
     inputFields: (context) => fieldsFor(context.route.upstreamModelId),
     preflight,
     isConfigured: (route, deployment) =>

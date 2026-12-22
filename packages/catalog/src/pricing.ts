@@ -1,4 +1,5 @@
 import {
+  withAudioOperationEvidence,
   canonicalModelId,
   resolveCatalogRoute,
   routeDurationsForOperation,
@@ -109,6 +110,7 @@ export function listRoutePricing(
     if (query.providerId && deployment.providerId !== query.providerId) continue;
     if (query.endpointRegion && deployment.endpointRegion !== query.endpointRegion) continue;
 
+    const evidence = withAudioOperationEvidence(route, effectiveOperation);
     const rates = effectiveOperation
       ? route.rates.filter(
           (rate) => rate.operation === undefined || rate.operation === effectiveOperation,
@@ -139,8 +141,8 @@ export function listRoutePricing(
       endpointRegion: deployment.endpointRegion,
       processingScope: deployment.scope,
       processingRegions: deployment.processingRegions,
-      status: route.status,
-      ...(route.liveVerification ? { liveVerification: route.liveVerification } : {}),
+      status: evidence.status,
+      ...(evidence.liveVerification ? { liveVerification: evidence.liveVerification } : {}),
       ...(route.feature ? { feature: route.feature } : {}),
       operations: effectiveOperation ? [effectiveOperation] : [...route.operations],
       resolutions: [...resolutions],

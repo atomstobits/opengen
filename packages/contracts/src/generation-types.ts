@@ -48,6 +48,7 @@ export interface GenerationArguments {
   thinkingLevel?: 'minimal' | 'medium' | 'high';
   systemPrompt?: string;
   grounding?: boolean;
+  targetLanguage?: (typeof import('./audio').translationLanguages)[number];
   targetAudio?: AssetRef;
   layers?: number;
   strength?: number;
@@ -75,7 +76,14 @@ export const defaultGenerationWebhookEvents: readonly GenerationWebhookEvent[] =
   'generation.cancelled',
 ];
 
+/** Scoped to a single Reverse Video project. Only explicitly approved private keys may be reused. */
+export interface ReverseVideoPolicy {
+  project: string;
+  reuseVisuals?: string[];
+  reuseAudio?: string[];
+}
 export interface GenerationRequest {
+  reverseVideo?: ReverseVideoPolicy;
   /** Bounded private labels outside provider model input; never authority. */
   metadata?: import('./core-types').GenerationMetadata;
   modelId: string;
@@ -116,6 +124,8 @@ export interface GenerationIssue {
   received?: number | string;
 }
 export interface GenerationCapabilities {
+  audioTasks?: import('./audio').AudioCapability[];
+  outputs?: readonly ('video' | 'audio' | 'stems')[];
   resolutions: readonly string[];
   aspectRatios: readonly string[];
   duration?: { minimum: number; maximum: number; integer: boolean; auto: boolean };

@@ -299,6 +299,38 @@ describe('batch cost estimation, MCP reverse-video prompt, and workflow skill re
         return res.json();
       };
 
+      const audioRequest = {
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-audio',
+        input: { prompt: '[Ambient rain. No speech.]', outputFormat: 'wav' },
+      };
+      const audioModels = await mcpCall('tools/call', {
+        name: 'find_models',
+        arguments: { operation: 'text-to-audio', query: 'music' },
+      });
+      expect(audioModels.result.structuredContent.models.map((m: { id: string }) => m.id)).toEqual([
+        audioRequest.modelId,
+      ]);
+      const audioDetail = await mcpCall('tools/call', {
+        name: 'get_model',
+        arguments: { id: audioRequest.modelId, operation: audioRequest.operation },
+      });
+      expect(audioDetail.result.structuredContent.model.generationProfiles[0].operation).toBe(
+        'text-to-audio',
+      );
+      const audioQuote = await mcpCall('tools/call', {
+        name: 'estimate_cost',
+        arguments: audioRequest,
+      });
+      const speechQuote = await app.inject({
+        method: 'POST',
+        url: '/v1/pricing/estimate',
+        payload: { ...audioRequest, operation: 'text-to-speech' },
+      });
+      expect(audioQuote.result.structuredContent.recommendedMaxCostMicros).toBeGreaterThan(0);
+      expect(audioQuote.result.structuredContent.recommendedMaxCostMicros).toBe(
+        speechQuote.json().recommendedMaxCostMicros,
+      );
       const batchTool = await mcpCall('tools/call', {
         name: 'estimate_cost',
         arguments: { requests: [shot1, shot2] },
@@ -339,6 +371,13 @@ describe('batch cost estimation, MCP reverse-video prompt, and workflow skill re
       expect(promptText).toContain('opengen://skills/reverse-video');
       expect(promptText).toContain('https://www.tiktok.com/@creator/video/1234567890');
       expect(promptText).toContain('winter product launch');
+      expect(promptText).toContain('independently regenerate all visual and audio assets');
+      const keep = await mcpCall('prompts/get', {
+        name: 'reverse-video',
+        arguments: { mode: 'replicate', reuseAudio: 'yes' },
+      });
+      expect(keep.result.messages[0].content.text).toContain('reuse of the source audio');
+      expect(keep.result.messages[0].content.text).not.toContain('reuse of the source visuals');
     } finally {
       await app.close();
     }

@@ -5,7 +5,7 @@ section: concepts
 order: 1
 title: Models, Variants, Schemas & Collections | OpenGen
 h1: Models & Catalog
-description: Discover 76 exact image, video, and audio model variants, 9 curated collections, effective JSON input schemas, and 317 regional routes across 15 providers.
+description: Discover 76 exact image, video, and audio model variants, 10 curated collections, effective JSON input schemas, and 317 regional routes across 15 providers.
 summary: OpenGen catalogs 76 exact image, video, and audio model variants across 50 series, 15 serving providers, and 317 regional routes. Every variant retains its exact execution identity without merging derivatives by name. Discover models via compact GET /v1/models summaries, curated collections, or single-call GET /v1/models/{provider}/{model} detail responses.
 agentPrompt: |
   Discover and inspect exact OpenGen model contracts using {{ORIGIN}}/docs/models-and-catalog:
@@ -42,7 +42,7 @@ All six endpoints under the `models` OpenAPI tag are unauthenticated, CORS-enabl
 | `GET /v1/models`                    | `models.list`      | Compact list/search of exact variants (~25 KB default without `generationProfiles`). Filters: `q`, `modality` (`image\|video\|audio`), `familyId`, `providerId`, `region`, `operation`, `inputRole`, `collection`, and optional `expand=schemas` to embed full `generationProfiles` |
 | `GET /v1/models/{provider}/{model}` | `models.get`       | **Recommended single-call inspection**: returns `model` (with `generationProfiles`), `series`, `routes` (with `privacyDisclosure`), `pricing`, and `deployments`. Optional `?operation=<op>` narrows schemas, routes, and pricing                                                   |
 | `GET /v1/models/schema`             | `models.schema`    | Returns one exact `GenerationProfile` (`?modelId=<id>&operation=<op>`), including `commonArguments`, `modelSpecificArguments`, `defaults`, `capabilities`, `inputSchema`, `sources`, `notices`, and validated `examples`                                                            |
-| `GET /v1/collections`               | `collections.list` | Lists all 9 curated factual model collections with slugs, factual selection criteria, modalities, and `modelIds`                                                                                                                                                                    |
+| `GET /v1/collections`               | `collections.list` | Lists all 10 curated factual model collections with slugs, factual selection criteria, modalities, and `modelIds`                                                                                                                                                                   |
 | `GET /v1/collections/{slug}`        | `collections.get`  | Returns full collection detail including constituent `models` (with `generationProfiles`), `series`, and privacy-disclosed `routes`                                                                                                                                                 |
 | `GET /v1/routes`                    | `routes.list`      | Lists documented and live-verified regional routes with `privacyDisclosure`, `rates`, `publishedPricing`, and `pricingSource`. Filters: `?modelId=` and `?operation=`                                                                                                               |
 
@@ -128,24 +128,38 @@ opengen collections image-to-video
 
 ## Supported operations and input roles
 
-Every generation request declares an exact `operation` from the 10 canonical operations in `@media-router/contracts`. Each operation has a dedicated walkthrough guide with live supported-model tables:
+Every generation request declares an exact `operation` from the 18 canonical operations in `@media-router/contracts`. Each operation has a dedicated walkthrough guide with live supported-model tables:
 
-| Operation            | Modality | Primary Input Roles                                             | Guide                                                 |
-| -------------------- | -------- | --------------------------------------------------------------- | ----------------------------------------------------- |
-| `text-to-image`      | Image    | `prompt`                                                        | [Text to Image](/docs/guides/text-to-image)           |
-| `image-edit`         | Image    | `prompt`, `references.image`, optional `mask`                   | [Image Edit](/docs/guides/image-edit)                 |
-| `image-upscale`      | Image    | `references.image`, `scale`                                     | [Image Upscale](/docs/guides/image-upscale)           |
-| `background-remove`  | Image    | `references.image`                                              | [Background Remove](/docs/guides/background-remove)   |
-| `text-to-video`      | Video    | `prompt`                                                        | [Text to Video](/docs/guides/text-to-video)           |
-| `image-to-video`     | Video    | `firstFrame`, optional `lastFrame`, `keyframes`                 | [Image to Video](/docs/guides/image-to-video)         |
-| `reference-to-video` | Video    | `references.image` / `video` / `audio` / `document`, `elements` | [Reference to Video](/docs/guides/reference-to-video) |
-| `video-edit`         | Video    | `sourceVideo`, `prompt`, optional `references` / `elements`     | [Video Edit](/docs/guides/video-edit)                 |
-| `video-extend`       | Video    | `sourceVideo` or `previousJobId`                                | [Video Extend](/docs/guides/video-extend)             |
-| `text-to-speech`     | Audio    | `prompt`, `voice`, `speed`, optional `references.audio`         | [Text to Speech](/docs/guides/text-to-speech)         |
+| Operation            | Modality      | Primary Input Roles                                             | Guide                                                   |
+| -------------------- | ------------- | --------------------------------------------------------------- | ------------------------------------------------------- |
+| `text-to-image`      | Image         | `prompt`                                                        | [Text to Image](/docs/guides/text-to-image)             |
+| `image-edit`         | Image         | `prompt`, `references.image`, optional `mask`                   | [Image Edit](/docs/guides/image-edit)                   |
+| `image-upscale`      | Image         | `references.image`, `scale`                                     | [Image Upscale](/docs/guides/image-upscale)             |
+| `background-remove`  | Image         | `references.image`                                              | [Background Remove](/docs/guides/background-remove)     |
+| `text-to-video`      | Video         | `prompt`                                                        | [Text to Video](/docs/guides/text-to-video)             |
+| `image-to-video`     | Video         | `firstFrame`, optional `lastFrame`, `keyframes`                 | [Image to Video](/docs/guides/image-to-video)           |
+| `reference-to-video` | Video         | `references.image` / `video` / `audio` / `document`, `elements` | [Reference to Video](/docs/guides/reference-to-video)   |
+| `video-edit`         | Video         | `sourceVideo`, `prompt`, optional `references` / `elements`     | [Video Edit](/docs/guides/video-edit)                   |
+| `video-extend`       | Video         | `sourceVideo` or `previousJobId`                                | [Video Extend](/docs/guides/video-extend)               |
+| `voice-cloning`      | Audio         | `references.audio`                                              | [Voice cloning](/docs/guides/voice-cloning)             |
+| `voice-design`       | Audio         | `systemPrompt`                                                  | [Voice design](/docs/guides/voice-design)               |
+| `image-to-audio`     | Audio         | `references.image`                                              | [Image to audio](/docs/guides/image-to-audio)           |
+| `video-dubbing`      | Audio         | `sourceVideo`                                                   | [Video dubbing](/docs/guides/video-dubbing)             |
+| `video-translation`  | Video + audio | `sourceVideo`                                                   | [Video translation](/docs/guides/video-translation)     |
+| `audio-separation`   | Audio         | `references.audio`                                              | [Stem separation](/docs/guides/audio-separation)        |
+| `text-to-dialogue`   | Audio         | `prompt`                                                        | [Multi-speaker dialogue](/docs/guides/text-to-dialogue) |
+| `text-to-audio`      | Audio         | `prompt`, optional audio or image references                    | [Text to Audio](/docs/guides/text-to-audio)             |
+| `text-to-speech`     | Audio         | `prompt`, `voice`, `speed`, optional `references.audio`         | [Text to Speech](/docs/guides/text-to-speech)           |
 
 Filter `GET /v1/models` or MCP `find_models` by any of the **11** canonical `inputRole` values: `firstFrame`, `lastFrame`, `keyframes`, `sourceVideo`, `references.image`, `references.video`, `references.audio`, `references.document`, `mask`, `elements`, and `targetAudio`.
 
-## Curated factual collections (9 slugs)
+## Discover capabilities for a shot
+
+Filter `GET /v1/models` or MCP `find_models` by `capability`, and optionally by `operation`, `inputRole`, `providerId` and `region`. For example, `GET /v1/models?capability=music` finds soundtrack models. `GET /v1/models?capability=native-audio&operation=image-to-video` finds video models with synchronized sound. The filters must match on the same operation and regional route.
+
+Check the exact generation profile, `capabilities.audioTasks`, `capabilities.audio`, available routes, lifecycle and effective input schema before planning. A provider feature may be unavailable on a partner route. Use `estimate_cost` with real inputs to verify execution and the required hold.
+
+## Curated factual collections (10 slugs)
 
 Collections are computed deterministically from live catalog metadata via `GET /v1/collections` and `GET /v1/collections/{slug}` (or MCP `find_models({ listCollections: true })` / `find_models({ collection: "<slug>" })`):
 
@@ -156,6 +170,7 @@ Collections are computed deterministically from live catalog metadata via `GET /
 - `image-to-video` — Video models supporting first-frame, last-frame, or keyframe conditioning.
 - `audio-enabled-video` — Video models with documented `switchable` or `always-on` synchronized audio.
 - `reference-consistent-video` — Video models supporting `reference-to-video`.
+- `text-to-audio` — Music, effects, ambience and dialogue from a written prompt.
 - `text-to-speech` — Audio speech synthesis models supporting `text-to-speech`.
 - `open-weights` — Exact catalog variants published with open weights (each with its own license).
 

@@ -1,4 +1,9 @@
-import { featureSkillSlugs, skillCatalog, type SkillSummary } from '@media-router/contracts';
+import {
+  reverseVideoInstructions,
+  featureSkillSlugs,
+  skillCatalog,
+  type SkillSummary,
+} from '@media-router/contracts';
 
 export type ReverseVideoSourceMode = 'url' | 'attachment' | 'local';
 export type ReverseVideoWorkMode = 'replicate' | 'remix';
@@ -11,6 +16,8 @@ export interface ReverseVideoBriefState {
   sourceUrl: string;
   localFileHint: string;
   workMode: ReverseVideoWorkMode;
+  reuseVisuals?: boolean;
+  reuseAudio?: boolean;
   brief: string;
   aspectRatio: ReverseVideoAspect;
   renderPreference: ReverseVideoRenderPreference;
@@ -63,7 +70,7 @@ export const SKILLS_HUB_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'What does Reverse Video do?',
     answer:
-      'Reverse Video breaks a reference clip into shots so your AI agent can recreate its timing and camera work or apply a new visual style. It produces an MP4 after you approve the plan and generation cost.',
+      'Reverse Video breaks a reference clip into shots so your AI agent can recreate its timing and camera work or apply a new visual style. By default it regenerates every visual and sound. Request reuse of specific assets in your brief. Review the plan and cost before generation.',
   },
   {
     question: 'Can I try Reverse Video for free?',
@@ -342,6 +349,7 @@ export function buildReverseVideoMcpPrompt(state: ReverseVideoBriefState, origin
     'Run parameters:',
     `- ${sourceLine}`,
     `- ${modeLine}`,
+    reverseVideoInstructions(state.reuseVisuals, state.reuseAudio),
     `- ${aspectLine}`,
     `- ${renderLine}`,
     `- ${budgetLine}`,
@@ -353,7 +361,7 @@ export function buildReverseVideoMcpPrompt(state: ReverseVideoBriefState, origin
     '1. Confirm rights/authorization first, then ingest privately (upload_asset / upload_attachment) and call inspect_video.',
     '2. Inspect the contact sheet and shot boundaries, pick exact executable catalog models via find_models / get_model, and run estimate_cost in batch mode (requests: [...]).',
     '3. Present the shot-by-shot Generation Plan with itemized + total USD estimates and WAIT for my approval before submitting any billable generate call.',
-    '4. Stage clean plates -> 1 pilot shot -> remaining shots under one metadata.project tag, assemble with render_composition, and return clickable Open/Download links, job IDs, expiresAt timestamps, and settled spend.',
+    '4. Stage fresh images -> 1 pilot shot -> remaining shots and audio (skip only approved reuse) under one metadata.project tag, assemble with render_composition, and return clickable Open/Download links, job IDs, expiresAt timestamps, and settled spend.',
   ].join('\n');
 }
 
@@ -445,6 +453,7 @@ export function buildReverseVideoPipelineSteps(
           {
             modelId: 'openai/gpt-image-2',
             operation: 'text-to-image',
+            reverseVideo: { project: 'reverse-plan:demo' },
             input: {
               prompt: 'Clean anchor plate without burned-in text',
               quality: 'medium',
@@ -452,8 +461,11 @@ export function buildReverseVideoPipelineSteps(
           },
           {
             modelId: 'bytedance/seedance-2.5',
-            operation: 'text-to-video',
+            operation: 'image-to-video',
+            reverseVideo: { project: 'reverse-plan:demo' },
             input: {
+              firstFrame: { assetKey: 'inputs/<workspaceId>/<clean-plate>.png' },
+              audio: true,
               prompt: 'Shot 1 recreation matching source framing',
               duration: 5,
               resolution: '720p',
@@ -471,11 +483,12 @@ export function buildReverseVideoPipelineSteps(
       billingLabel: 'Billed per model',
       billingKind: 'billed',
       summary:
-        'Slices source references if needed, then submits approved clean plates, pilot shot, remaining video shots, and TTS audio under one project tag and spend ceiling.',
+        'Generate images from the shot descriptions. Animate those approved images and create fresh audio. Reuse only the original assets you explicitly choose.',
       payload: {
         idempotencyKey: 'rv-shot-01-a1',
         modelId: 'bytedance/seedance-2.5',
         operation: 'image-to-video',
+        reverseVideo: { project: 'reverse-plan:demo' },
         billing: 'managed',
         maxCostMicros,
         metadata: {
@@ -485,6 +498,7 @@ export function buildReverseVideoPipelineSteps(
         input: {
           prompt: state.brief.trim() || 'Recreated shot matching reference pacing',
           firstFrame: { assetKey: 'inputs/<workspaceId>/<clean-plate>.png' },
+          audio: true,
           duration: 5,
           resolution: '720p',
         },
@@ -501,6 +515,7 @@ export function buildReverseVideoPipelineSteps(
       summary:
         'Assembles generated clips and audio tracks via Stage 2A FFmpeg timeline or Stage 2B headless HTML/CSS/SVG motion graphics (zero UI, no GSAP, noNetwork=true).',
       payload: {
+        reverseVideo: { project: 'reverse-plan:demo' },
         mode: renderMode,
         width: matchSourceCanvas ? '<from inspect_video.probe.width>' : canvas.width,
         height: matchSourceCanvas ? '<from inspect_video.probe.height>' : canvas.height,
@@ -568,21 +583,23 @@ export const SAMPLE_BATCH_ESTIMATE_REQUEST = {
     },
     {
       modelId: 'bytedance/seedance-2.5',
-      operation: 'text-to-video',
+      operation: 'image-to-video',
       billing: 'managed',
       input: {
+        firstFrame: { assetKey: 'REPLACE_WITH_GENERATED_IMAGE_KEY' },
+        audio: true,
         prompt: 'Shot 1 — nocturnal neo-Tokyo coffee bar macro pour',
         duration: 5,
         resolution: '720p',
       },
     },
     {
-      modelId: 'elevenlabs/eleven-v4-turbo',
-      operation: 'text-to-speech',
+      modelId: 'bytedance/seed-audio-1.5',
+      operation: 'text-to-audio',
       billing: 'managed',
       input: {
-        prompt: 'Fresh night roast, poured slow under neon rain.',
-        voice: 'Rachel',
+        prompt:
+          '[Original instrumental score. Quiet piano over a soft beat with rain on glass. No speech.]',
         outputFormat: 'mp3',
       },
     },

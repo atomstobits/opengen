@@ -6,6 +6,7 @@ import {
 } from '@media-router/contracts';
 
 export interface InputMediaHints {
+  sourceAudioDurationSeconds?: number | null;
   /** Container-probed duration of `input.sourceVideo` in seconds (rounded up conservatively). */
   sourceVideoDurationSeconds?: number | null;
   /** Container-probed pixel dimensions of `input.sourceVideo` (width × height). */

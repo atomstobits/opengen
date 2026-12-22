@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getModelProvider, getSeriesForModel } from '@media-router/catalog';
 import {
   operationLabels,
+  audioSearchTerms,
   sortOperations,
   type Catalog,
   type Model,
@@ -75,6 +76,8 @@ export function PlaygroundModelSelector({
           series?.name,
           provider?.name,
           ...model.aliases,
+          ...(model.audioCapabilities ?? []).flatMap(audioSearchTerms),
+          model.lifecycle?.status,
           ...operations,
         ]
           .filter(Boolean)
@@ -319,7 +322,10 @@ export function PlaygroundModelSelector({
                   >
                     <ProviderIcon providerId={entry.providerId} size={21} />
                     <span className={styles.modelRowText}>
-                      <strong>{entry.model.name}</strong>
+                      <strong>
+                        {entry.model.name}
+                        {entry.model.lifecycle ? ' · Deprecated' : ''}
+                      </strong>
                       <small>{entry.operations.map((op) => operationLabels[op]).join(' · ')}</small>
                     </span>
                     <span className={styles.checkSlot} aria-hidden="true">

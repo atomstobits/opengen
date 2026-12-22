@@ -84,6 +84,21 @@ export function resolveCatalogRoute(
   return target ? { route: target, alias } : undefined;
 }
 
+import { audioTaskLabels, isAudioTask } from './audio';
+
+/** A live speech check does not verify a new operation on the same endpoint. */
+export function withAudioOperationEvidence(route: Route, operation?: Operation): Route {
+  if (
+    !operation ||
+    (!isAudioTask(operation) && operation !== 'text-to-audio') ||
+    route.status !== 'live-verified'
+  )
+    return route;
+  const v = route.liveVerification;
+  if (v && (v.operation === operation || v.operations?.includes(operation))) return route;
+  const { liveVerification: _, ...rest } = route;
+  return { ...rest, status: 'documented' };
+}
 export const operationLabels: Record<Operation, string> = {
   'text-to-image': 'Text to image',
   'image-edit': 'Image editing',
@@ -94,6 +109,8 @@ export const operationLabels: Record<Operation, string> = {
   'reference-to-video': 'Reference to video',
   'video-edit': 'Video editing',
   'video-extend': 'Video extension',
+  ...audioTaskLabels,
+  'text-to-audio': 'Text to audio',
   'text-to-speech': 'Text to speech',
 };
 
@@ -107,7 +124,15 @@ export const operationOrder: readonly Operation[] = [
   'reference-to-video',
   'video-edit',
   'video-extend',
+  'text-to-audio',
   'text-to-speech',
+  'voice-cloning',
+  'voice-design',
+  'image-to-audio',
+  'video-dubbing',
+  'video-translation',
+  'audio-separation',
+  'text-to-dialogue',
 ];
 
 export function operationLabel(operation: Operation): string {

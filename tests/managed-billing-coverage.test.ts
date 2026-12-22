@@ -1,3 +1,4 @@
+import { audioTaskExample, isAudioTask } from '@media-router/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -98,6 +99,7 @@ function buildCanonicalRequest(
     }
   }
 
+  if (isAudioTask(operation)) Object.assign(input, audioTaskExample(operation));
   if (opts.resolution && allowed.has('resolution')) {
     input.resolution = opts.resolution;
   }
@@ -491,6 +493,8 @@ describe('managed billing platform invariant across all executable routes, REST,
             const measuredFallback = listedPriceFallbackQuote(route, parsed, deployment, {
               inputMedia: {
                 sourceVideoDurationSeconds: 5,
+                sourceAudioDurationSeconds: 5,
+                deliveredOutputCount: 3,
                 sourceVideoDimensions: { width: 1280, height: 720 },
                 referenceVideoDurationsSeconds: [5],
                 deliveredOutputDurationSeconds: 10,
@@ -1409,18 +1413,26 @@ describe('managed billing platform invariant across all executable routes, REST,
       pairCount++;
     }
 
-    // Confirm all 10 executable operations across the catalog were tested over both REST and MCP.
+    // Confirm all executable operations across the catalog were tested over both REST and MCP.
     expect([...coveredOps].sort()).toEqual([
+      'audio-separation',
       'background-remove',
       'image-edit',
+      'image-to-audio',
       'image-to-video',
       'image-upscale',
       'reference-to-video',
+      'text-to-audio',
+      'text-to-dialogue',
       'text-to-image',
       'text-to-speech',
       'text-to-video',
+      'video-dubbing',
       'video-edit',
       'video-extend',
+      'video-translation',
+      'voice-cloning',
+      'voice-design',
     ]);
     expect(pairCount).toBeGreaterThanOrEqual(90);
     expect(targetCount).toBeGreaterThanOrEqual(200);

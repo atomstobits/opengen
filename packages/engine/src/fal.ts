@@ -1,6 +1,9 @@
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
 import { createHash } from 'node:crypto';
 import {
+  falAudioTasks,
+  isFalAudioTask,
+  maxStemOutputs,
   resolveRouteUpstreamModelId,
   routeUpstreamModelIds,
   type GenerationArguments,
@@ -479,6 +482,14 @@ export function createFalAdapter(
   const request = options.fetch ?? fetch;
   function fields(context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] {
     const model = resolveRouteUpstreamModelId(context.route, context.input.operation);
+    switch (context.input.operation) {
+      case 'audio-separation':
+        return ['prompt', 'references', 'outputFormat'];
+      case 'video-translation':
+        return ['sourceVideo', 'targetLanguage', 'outputFormat'];
+      case 'video-dubbing':
+        return ['sourceVideo', 'prompt', 'references', 'outputFormat', 'speed'];
+    }
     if (isFalImageEndpoint(model)) return [...falImageFields(model)];
     if (isFalTtsEndpoint(model)) return [...falTtsFields(model)];
     const seedance = seedanceEndpoints.get(model);
@@ -733,6 +744,30 @@ export function createFalAdapter(
         return 'US Seedance 2.0 requires the fal-seedance-us-account-enabled deployment.';
     } else {
       return 'This adapter does not establish account-specific fal region access.';
+    }
+    if (isFalAudioTask(context.input.operation)) {
+      const { input } = context,
+        op = input.operation;
+      if (
+        context.route.modelId !== 'bytedance/seed-audio-1.5' ||
+        model !== 'bytedance/seed-audio-1.5/' + (op === 'audio-separation' ? 'stem-separation' : op)
+      )
+        return 'Unsupported fal audio task.';
+      const issue =
+        adapterInputIssue(context, fields(context)) ?? referenceTypeIssue(input, ['audio']);
+      if (issue) return issue;
+      const refs = referenceUrls(input, 'audio');
+      if (refs.some((url) => !isPublicHttpsAssetUrl(url)))
+        return 'Use private assets or public HTTPS references.';
+      if (op === 'audio-separation')
+        return refs.length === 1 ? null : 'Provide one audio file to separate.';
+      if (!sourceVideoUrl(input) || !isPublicHttpsAssetUrl(sourceVideoUrl(input)!))
+        return 'A valid source video is required.';
+      if (op === 'video-translation')
+        return input.input.targetLanguage ? null : 'Choose a target language.';
+      return input.input.prompt?.trim() && refs.length <= 6
+        ? null
+        : 'Supply a dubbing script and up to six authorized voices.';
     }
     const tts = falTtsInput(context);
     if (tts) return 'error' in tts ? tts.error : null;
@@ -1576,6 +1611,10 @@ export function createFalAdapter(
     'image-edit',
     'image-upscale',
     'background-remove',
+    ...falAudioTasks,
+    'voice-cloning',
+    'image-to-audio',
+    'text-to-audio',
     'text-to-speech',
   ];
   return {
@@ -1630,7 +1669,23 @@ export function createFalAdapter(
             : (args.promptExpansion ?? 'disabled');
 
       let payload: Record<string, unknown>;
-      if (tts && 'body' in tts) {
+      if (isFalAudioTask(operation)) {
+        const refs = referenceUrls(context.input, 'audio');
+        payload = {
+          output_format: args.outputFormat ?? 'mp3',
+          enable_safety_checker: true,
+          ...(operation === 'audio-separation'
+            ? { audio_url: refs[0], ...(args.prompt ? { prompt: args.prompt } : {}) }
+            : operation === 'video-translation'
+              ? { video_url: sourceVideoUrl(context.input), target_language: args.targetLanguage }
+              : {
+                  video_url: sourceVideoUrl(context.input),
+                  prompt: args.prompt,
+                  ...(refs.length ? { audio_urls: refs } : {}),
+                  ...(args.speed !== undefined ? { speed: args.speed } : {}),
+                }),
+        };
+      } else if (tts && 'body' in tts) {
         payload = tts.body;
       } else if (image && 'body' in image) {
         payload = image.body;
@@ -2248,6 +2303,7 @@ export function createFalAdapter(
         !output.image &&
         !output.video &&
         !output.audio &&
+        !output.stems &&
         isFalCancellationSignal(output)
       ) {
         const billing = await lookupBillingCost(
@@ -2267,6 +2323,7 @@ export function createFalAdapter(
         !output.image &&
         !output.video &&
         !output.audio &&
+        !output.stems &&
         (output.error || output.error_type)
       ) {
         const billing = await lookupBillingCost(
@@ -2308,17 +2365,34 @@ export function createFalAdapter(
           ...billing,
         };
       }
-      const assets = image
-        ? Array.isArray(output.images)
-          ? output.images.map(providerObject)
-          : output.image && typeof output.image === 'object'
-            ? [providerObject(output.image)]
+      const operation = context.input.operation;
+      const assets =
+        operation === 'audio-separation'
+          ? Array.isArray(output.stems)
+            ? output.stems.map((s) => providerObject(providerObject(s).audio))
             : []
-        : tts
-          ? [providerObject(output.audio)]
-          : [providerObject(output.video)];
+          : operation === 'video-translation'
+            ? [providerObject(output.video), providerObject(output.audio)]
+            : operation === 'video-dubbing'
+              ? [providerObject(output.audio)]
+              : image
+                ? Array.isArray(output.images)
+                  ? output.images.map(providerObject)
+                  : output.image && typeof output.image === 'object'
+                    ? [providerObject(output.image)]
+                    : []
+                : tts
+                  ? [providerObject(output.audio)]
+                  : [providerObject(output.video)];
       if (
-        assets.length !== (image ? (context.input.input.count ?? 1) : 1) ||
+        (operation === 'audio-separation'
+          ? assets.length === 0 || assets.length > maxStemOutputs
+          : assets.length !==
+            (image
+              ? (context.input.input.count ?? 1)
+              : operation === 'video-translation'
+                ? 2
+                : 1)) ||
         assets.some((asset) => typeof asset.url !== 'string' || !isPublicHttpsAssetUrl(asset.url))
       ) {
         const billing = await lookupBillingCost(
@@ -2342,12 +2416,30 @@ export function createFalAdapter(
           ? falTtsMediaType(upstreamModel, context.input.input.outputFormat)
           : 'video/mp4';
       const assetMediaType = (asset: Record<string, unknown>) =>
-        image &&
-        !context.input.input.outputFormat &&
-        typeof asset.content_type === 'string' &&
-        ['image/png', 'image/jpeg', 'image/webp'].includes(asset.content_type)
-          ? asset.content_type
-          : defaultMediaType;
+        isFalAudioTask(operation)
+          ? operation === 'video-translation' && asset === assets[0]
+            ? 'video/mp4'
+            : context.input.input.outputFormat === 'wav'
+              ? 'audio/wav'
+              : 'audio/mpeg'
+          : image &&
+              !context.input.input.outputFormat &&
+              typeof asset.content_type === 'string' &&
+              ['image/png', 'image/jpeg', 'image/webp'].includes(asset.content_type)
+            ? asset.content_type
+            : defaultMediaType;
+      const stemLabel = (index: number) => {
+        if (operation !== 'audio-separation' || !Array.isArray(output.stems)) return {};
+        const type = String(providerObject(output.stems[index]).type ?? '').toLowerCase();
+        const stem = /vocal|voice|dialogue|speech/.test(type)
+          ? ('vocals' as const)
+          : /music|instrument/.test(type)
+            ? ('music' as const)
+            : /effect|sfx|ambient/.test(type)
+              ? ('effects' as const)
+              : ('other' as const);
+        return { stem };
+      };
       const billing = await lookupBillingCost(
         context,
         context.upstreamId,
@@ -2371,7 +2463,8 @@ export function createFalAdapter(
         const captured = await captureProviderResult(
           options.captureOutputs,
           context,
-          assets.map((asset) => ({
+          assets.map((asset, index) => ({
+            ...stemLabel(index),
             kind: 'url' as const,
             url: String(asset.url),
             mediaType: assetMediaType(asset),
@@ -2391,7 +2484,8 @@ export function createFalAdapter(
         status: 'succeeded',
         ...billing,
         ...(providerDraftId ? { providerDraftId } : {}),
-        outputs: assets.map((asset) => ({
+        outputs: assets.map((asset, index) => ({
+          ...stemLabel(index),
           url: String(asset.url),
           mediaType: assetMediaType(asset),
           fidelity: 'unverified' as const,

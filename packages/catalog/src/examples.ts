@@ -3,6 +3,7 @@ import {
   getGenerationSchema,
   parseGenerationRequest,
 } from '@media-router/contracts/generation';
+import { audioTaskExample, isAudioTask } from '@media-router/contracts';
 import type { GenerationArguments, GenerationDefinition } from '@media-router/contracts';
 
 type Schema = Record<string, unknown>;
@@ -48,6 +49,11 @@ function fillObject(
 export function generationExamples(definition: GenerationDefinition) {
   const schema = getGenerationSchema(definition.modelId, definition.operation)!;
   const input = fillObject(schema, generationRequestDefaults(definition)) as GenerationArguments;
+  if (definition.operation === 'text-to-audio')
+    input.prompt =
+      '[An instrumental score builds from soft piano to strings. Rain on glass in the background. No speech.]';
+  if (isAudioTask(definition.operation))
+    Object.assign(input, audioTaskExample(definition.operation));
   // The arguments-only schema cannot express this full-request continuation requirement.
   if (['video-edit', 'video-extend'].includes(definition.operation))
     input.sourceVideo = { assetKey: 'REPLACE_WITH_OWNED_ASSET_KEY' };

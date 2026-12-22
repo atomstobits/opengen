@@ -998,3 +998,30 @@
     clip-path: inset(50%);
   }
 }
+
+.reuse {
+  margin: 10px 0 0;
+  padding: 0;
+  border: none;
+  color: var(--muted);
+  font-size: 13px;
+}
+.reuse legend {
+  padding: 0;
+  line-height: 1.5;
+}
+.reuse label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin-right: 14px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.reuse input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--panel-stat);
+}

@@ -73,6 +73,7 @@ function request(value: GenerateInput): GenerateInput {
     'aspectRatio',
     'count',
     'quality',
+    'targetLanguage',
     'outputFormat',
     'outputCompression',
     'background',
@@ -286,7 +287,15 @@ export async function projectCustomerJob(
       await storage.assertOutputAvailable?.(value.id, key, output.mediaType, output.byteLength);
       const signed = signedOutput(output, await storage.sign(key, output.mediaType));
       outputIndexes.set(index, outputs.length);
-      outputs.push({ ...signed, outputIndex: slot });
+      const stem = output.stem;
+      outputs.push({
+        ...signed,
+        outputIndex: slot,
+        ...(value.input.operation === 'audio-separation' &&
+        (stem === 'vocals' || stem === 'music' || stem === 'effects' || stem === 'other')
+          ? { stem }
+          : {}),
+      });
     } catch {
       errors.set(slot, 'url_refresh_failed');
       issuanceErrors.set(index, 'url_refresh_failed');

@@ -26,6 +26,20 @@ function formatOperation(op: Operation): string {
       return 'Video Edit';
     case 'video-extend':
       return 'Video Extend';
+    case 'voice-design':
+      return 'Voice design';
+    case 'voice-cloning':
+      return 'Voice cloning';
+    case 'audio-separation':
+      return 'Stem separation';
+    case 'video-dubbing':
+      return 'Video dubbing';
+    case 'video-translation':
+      return 'Video translation';
+    case 'text-to-dialogue':
+      return 'Dialogue';
+    case 'image-to-audio':
+      return 'Image → Audio';
     case 'text-to-image':
       return 'Text → Image';
     case 'image-edit':
@@ -34,6 +48,8 @@ function formatOperation(op: Operation): string {
       return 'Image Upscale';
     case 'background-remove':
       return 'Background Remove';
+    case 'text-to-audio':
+      return 'Text → Audio';
     case 'text-to-speech':
       return 'Text → Speech';
   }

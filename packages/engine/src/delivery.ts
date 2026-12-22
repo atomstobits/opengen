@@ -20,9 +20,22 @@ import { projectOutputEvidence, type OutputEvidence } from './output-evidence.js
 
 /** Private recovery data. Never include in a Job DTO, event, trace or public error. */
 export type DeliverySource =
-  | { kind: 'url'; url: string; mediaType: string; expiresAt?: string; refreshable?: boolean }
+  | {
+      kind: 'url';
+      stem?: OutputAsset['stem'];
+      url: string;
+      mediaType: string;
+      expiresAt?: string;
+      refreshable?: boolean;
+    }
   | { kind: 'inline'; bytes: Uint8Array; mediaType: string }
   | { kind: 'owned'; storageKey: string; mediaType: string };
+function stemMetadata(evidence: unknown): Pick<OutputAsset, 'stem'> {
+  const stem = (evidence as { stem?: unknown } | null)?.stem;
+  return stem === 'vocals' || stem === 'music' || stem === 'effects' || stem === 'other'
+    ? { stem }
+    : {};
+}
 export interface DeliveryScope {
   workspaceId: string;
   jobId: string;
@@ -306,7 +319,7 @@ export class DeliveryStore {
         throw safeError('delivery_receipt_conflict');
       for (const [slot, source] of sources.entries()) {
         await client.query(
-          `INSERT INTO mr_output_receipts(id,workspace_id,job_id,attempt,route_id,deployment_id,upstream_id,slot,kind,media_type,source_url,source_key,inline_bytes,source_expires_at,refreshable,object_key,source_hash,next_attempt_at,provider_connection_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT(job_id,attempt,slot) DO NOTHING`,
+          `INSERT INTO mr_output_receipts(id,workspace_id,job_id,attempt,route_id,deployment_id,upstream_id,slot,kind,media_type,source_url,source_key,inline_bytes,source_expires_at,refreshable,object_key,source_hash,next_attempt_at,provider_connection_id,evidence) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT(job_id,attempt,slot) DO NOTHING`,
           [
             randomUUID(),
             ...identity(scope),
@@ -322,6 +335,7 @@ export class DeliveryStore {
             sourceHash(source),
             this.now(),
             scope.providerConnectionId ?? null,
+            source.kind === 'url' && source.stem ? JSON.stringify({ stem: source.stem }) : null,
           ],
         );
       }
@@ -372,6 +386,7 @@ export class DeliveryStore {
         fidelity: 'unverified',
         sha256: row.sha256!,
         byteLength: row.byte_length!,
+        ...stemMetadata(row.evidence),
         c2pa: (row.evidence as { c2pa?: OutputAsset['c2pa'] } | null)?.c2pa,
       })),
       outputEvidence: projectOutputEvidence(
@@ -607,6 +622,7 @@ export class DeliveryStore {
             })()
           : undefined;
       const evidence = {
+        ...stemMetadata(receipt.evidence),
         inspection,
         c2pa,
         ...(containerMeta ? { container: containerMeta } : {}),

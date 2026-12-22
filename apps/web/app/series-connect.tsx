@@ -394,7 +394,9 @@ export function SeriesConnectSection({
   const selectedCode =
     activeGuide.codeTabs.find((item) => item.label === codeLabel) ?? activeGuide.codeTabs[0]!;
   const unitRate =
-    estimate?.model.operation === 'text-to-speech' && estimate.model.unit === 'output-second';
+    (estimate?.model.operation === 'text-to-audio' ||
+      estimate?.model.operation === 'text-to-speech') &&
+    estimate.model.unit === 'output-second';
 
   return (
     <section

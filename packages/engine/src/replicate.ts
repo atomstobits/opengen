@@ -249,8 +249,8 @@ export function createReplicateAdapter(
       )
         return 'Unsupported Replicate Nano Banana 3 aspect ratio.';
     } else if (upstream === qwenTtsModel) {
-      if (input.operation !== 'text-to-speech')
-        return 'Replicate Qwen3-TTS supports text-to-speech only.';
+      if (!['text-to-speech', 'voice-cloning', 'voice-design'].includes(input.operation))
+        return 'Unsupported Qwen3-TTS operation.';
       if (!args.prompt || args.prompt.trim().length === 0)
         return 'Replicate Qwen3-TTS requires non-empty text.';
       if (args.prompt.length > 10_000)
@@ -297,6 +297,8 @@ export function createReplicateAdapter(
       'video-edit',
       'video-extend',
       'text-to-speech',
+      'voice-cloning',
+      'voice-design',
     ],
     inputFields: fields,
     preflight,
@@ -340,25 +342,32 @@ export function createReplicateAdapter(
         auth(),
         {
           input: isQwenTts
-            ? referenceUrls(input, 'audio').length === 1
+            ? input.operation === 'voice-design'
               ? {
-                  mode: 'voice_clone',
+                  mode: 'voice_design',
                   text: args.prompt,
-                  reference_audio: referenceUrls(input, 'audio')[0],
+                  voice_description: args.systemPrompt,
                   language: 'auto',
-                  ...(args.systemPrompt !== undefined
-                    ? { style_instruction: args.systemPrompt }
-                    : {}),
                 }
-              : {
-                  mode: 'custom_voice',
-                  text: args.prompt,
-                  speaker: args.voice ?? 'Serena',
-                  language: 'auto',
-                  ...(args.systemPrompt !== undefined
-                    ? { style_instruction: args.systemPrompt }
-                    : {}),
-                }
+              : referenceUrls(input, 'audio').length === 1
+                ? {
+                    mode: 'voice_clone',
+                    text: args.prompt,
+                    reference_audio: referenceUrls(input, 'audio')[0],
+                    language: 'auto',
+                    ...(args.systemPrompt !== undefined
+                      ? { style_instruction: args.systemPrompt }
+                      : {}),
+                  }
+                : {
+                    mode: 'custom_voice',
+                    text: args.prompt,
+                    speaker: args.voice ?? 'Serena',
+                    language: 'auto',
+                    ...(args.systemPrompt !== undefined
+                      ? { style_instruction: args.systemPrompt }
+                      : {}),
+                  }
             : isMiniMaxTts
               ? {
                   text: args.prompt,

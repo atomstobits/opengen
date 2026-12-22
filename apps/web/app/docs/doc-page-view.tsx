@@ -57,7 +57,10 @@ export function DocPageView({
       )?.modelId)
     : undefined;
   const textSamples = supportedOperation?.startsWith('text-to-')
-    ? docsPriceModels(models.map((m) => m.modelId))
+    ? docsPriceModels(
+        models.map((m) => m.modelId),
+        supportedOperation,
+      )
     : [];
 
   const cleanOrigin = origin.replace(/\/$/, '');

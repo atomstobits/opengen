@@ -85,6 +85,7 @@ const labels: Record<ArgumentName, string> = {
   bitrateMode: 'Bitrate mode',
   promptExpansion: 'Prompt expansion',
   thinkingLevel: 'Thinking level',
+  targetLanguage: 'Target language',
   systemPrompt: 'System prompt',
   grounding: 'Grounding',
   targetAudio: 'Target audio',
@@ -1292,7 +1293,9 @@ export function CanonicalControls({
                 )
               }
             >
-              <option value="">{placeholder}</option>
+              <option value="">
+                {name === 'targetLanguage' ? 'Choose language' : placeholder}
+              </option>
               {missingChoice && (
                 <option value={String(current)}>{String(current)} (not supported here)</option>
               )}
@@ -1306,7 +1309,11 @@ export function CanonicalControls({
                       ? `${choice}s`
                       : name === 'duration' && choice === 'auto'
                         ? 'Auto'
-                        : String(choice)}
+                        : name === 'targetLanguage'
+                          ? (new Intl.DisplayNames(['en'], { type: 'language' }).of(
+                              String(choice),
+                            ) ?? String(choice))
+                          : String(choice)}
                 </option>
               ))}
             </select>

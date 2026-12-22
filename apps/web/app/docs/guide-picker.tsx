@@ -226,6 +226,7 @@ function GuideForm({
     setId(option.id);
   }
   const speech = operation === 'text-to-speech';
+  const audio = operation === 'text-to-audio';
   const unit = quote && unitLabel(quote.model);
   const rateOnly = unit === 'output second' && !draft.edited;
   const detailHref = model.href.split('#')[0] + '#connect';
@@ -257,7 +258,9 @@ function GuideForm({
       {quote && (
         <div className={css.editor}>
           <div className={css.editorHeader}>
-            <label htmlFor={promptId}>{speech ? 'Speech text' : 'Prompt'}</label>
+            <label htmlFor={promptId}>
+              {speech ? 'Speech text' : audio ? 'Audio prompt' : 'Prompt'}
+            </label>
             {speech && (
               <span>
                 {Array.from(draft.prompt ?? '').length.toLocaleString('en-US')} characters
@@ -314,7 +317,15 @@ function GuideForm({
           limit={draft.limit ?? null}
           estimateLabel={
             <div className={css.total} aria-live="polite">
-              <span>{draft.catalogCost ? 'Catalog estimate' : rateOnly ? 'Rate' : 'Estimate'}</span>
+              <span>
+                {audio && draft.edited
+                  ? 'Maximum hold'
+                  : draft.catalogCost
+                    ? 'Catalog estimate'
+                    : rateOnly
+                      ? 'Rate'
+                      : 'Estimate'}
+              </span>
               <strong>
                 {draft.catalogCost
                   ? formatUsdMicros(draft.catalogCost)
@@ -324,7 +335,7 @@ function GuideForm({
                       ? formatUsdMicros(draft.cost)
                       : quoteLabel(quote)}
               </strong>
-              {draft.cost != null && (!speech || rateOnly) && ' / ' + unit}
+              {draft.cost != null && ((!speech && !audio) || rateOnly) && ' / ' + unit}
             </div>
           }
           edit={draft.edited ? { prompt: draft.prompt ?? '', open: openEdited } : undefined}
