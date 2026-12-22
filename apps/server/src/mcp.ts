@@ -317,9 +317,12 @@ function compactModelMatches(
       if (!pricing) pricingByOperation.set(operation, (pricing = pricingFor(operation)));
       for (const entry of pricing.get(model.id) ?? []) {
         routed = true;
-        const rates = entry.rates.length
-          ? entry.rates
-          : (entry.publishedPricing?.outputRates ?? []);
+        // A route can sell one operation at fewer resolutions than its rate card lists.
+        const offered = entry.resolutions.map((resolution) => resolution.toLowerCase());
+        const rates = [...entry.rates, ...(entry.publishedPricing?.outputRates ?? [])].filter(
+          ({ resolution }) =>
+            !resolution || !offered.length || offered.includes(resolution.toLowerCase()),
+        );
         if (!rates.length && !unlistedPrices.includes(operation)) unlistedPrices.push(operation);
         for (const rate of rates) {
           const current = lowestByUnit.get(rate.unit);

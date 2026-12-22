@@ -778,8 +778,9 @@ export class McpOAuthStore {
     const admin = actor.scopes.includes('keys:write');
     return (
       await this.pool.query(
-        // A connection approved with an API key stops working when that key does.
-        `SELECT g.id,g.scopes,g.resource,g.created_at,LEAST(g.expires_at,k.expires_at) AS expires_at,COALESCE(k.expires_at<=g.expires_at,false) AS ends_with_key,g.revoked_at,c.name AS client_name FROM mr_mcp_oauth_grants g JOIN mr_mcp_oauth_clients c ON c.id=g.client_id LEFT JOIN mr_api_keys k ON k.id=g.source_key_id WHERE g.workspace_id=$1 AND g.resource = ANY($4::text[]) AND ($2::boolean OR g.membership_id=$3::uuid OR g.source_key_id=$5::uuid) ORDER BY g.created_at DESC LIMIT 100`,
+        // A connection approved with an API key stops working when that key does. Live connections
+        // come first: one in use can be older than any number of ended ones and must stay revocable.
+        `SELECT g.id,g.scopes,g.resource,g.created_at,LEAST(g.expires_at,k.expires_at) AS expires_at,COALESCE(k.expires_at<=g.expires_at,false) AS ends_with_key,g.revoked_at,c.name AS client_name FROM mr_mcp_oauth_grants g JOIN mr_mcp_oauth_clients c ON c.id=g.client_id LEFT JOIN mr_api_keys k ON k.id=g.source_key_id WHERE g.workspace_id=$1 AND g.resource = ANY($4::text[]) AND ($2::boolean OR g.membership_id=$3::uuid OR g.source_key_id=$5::uuid) ORDER BY (g.revoked_at IS NULL AND g.expires_at>now() AND (k.expires_at IS NULL OR k.expires_at>now())) DESC, g.created_at DESC LIMIT 100`,
         [
           actor.workspaceId,
           admin,
