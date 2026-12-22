@@ -5,6 +5,7 @@ import {
   homePriceModels,
   resolvePriceSample,
 } from '../apps/web/app/home-price-data';
+import { withExpectedCosts } from '@media-router/catalog/expected-costs';
 import { searchModels } from '../apps/web/app/comparison-search';
 import { homePriceInput, priceSampleId } from '../apps/web/app/home-price-input';
 import { resolveDisplayedRouteRate } from '../apps/web/app/route-pricing-comparison';
@@ -56,7 +57,7 @@ it('compares only compatible exact routes, preserving pricing evidence, nulls an
         expect(candidate.issues ?? []).toHaveLength(0);
         expect(candidate.providerId).toBe(row.provider);
         const rate = resolveDisplayedRouteRate(
-          route,
+          withExpectedCosts([route])[0]!,
           preset.resolution ?? '',
           modality,
           model.operation,

@@ -158,6 +158,9 @@ a.best:focus-visible {
   gap: 10px;
   margin-top: 15px;
 }
+.actions + .summary {
+  margin-top: 12px;
+}
 .primary,
 .secondary {
   background: var(--accent);

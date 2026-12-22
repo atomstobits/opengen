@@ -49,7 +49,8 @@ export interface ManagedQuoteOptions {
    * `'reservation'` (default) adds conservative headroom (`+1s` clip padding, max duration / 4K
    * ceilings when unmeasured) for admission holds. `'settlement'` uses unpadded measured durations
    * and fails closed (`null`) when required measurements are absent so verified-delivery fallback
-   * never bills hold headroom or unmeasured ceilings.
+   * never bills hold headroom or unmeasured ceilings. If a supplier lists two token rates, it uses
+   * the higher one, because the supplier may have billed that.
    */
   settlementMode?: 'reservation' | 'settlement';
 }
@@ -128,6 +129,18 @@ const OPENAI_IMAGE_INPUT_TOKEN_CEILING = 4_096;
 const OPENAI_IMAGE_INPUT_TOKEN_TYPICAL = 512;
 // fal GPT Image endpoints document $10/1M text output tokens in addition to image output tokens.
 const FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING = 1_024;
+
+/**
+ * True for Atlas Cloud's GPT Image 2.5 and 2.6. Our estimate counts text output there that the
+ * final bill may leave out, and nobody has seen such a bill. Until then, show the estimate but
+ * claim no saving with it.
+ */
+export function estimateAwaitsFirstBill({
+  deploymentId,
+  modelId,
+}: Pick<Route, 'deploymentId' | 'modelId'>): boolean {
+  return deploymentId === 'atlascloud-undisclosed' && /^openai\/gpt-image-2\.[56]-/.test(modelId);
+}
 
 const googleImageRatios = new Set([
   '1:1',
@@ -544,7 +557,14 @@ function falSeedanceSpec(
   resolution: '480p' | '720p' | '1080p' | '4k',
   hasVideoInput: boolean,
   deploymentId?: string,
-): { nanoPerToken: bigint; maxDuration: number; minDuration: number; is1x: boolean } | null {
+): {
+  nanoPerToken: bigint;
+  /** The billed rate, when the hold uses a higher one. */
+  billedNanoPerToken?: bigint;
+  maxDuration: number;
+  minDuration: number;
+  is1x: boolean;
+} | null {
   if (deploymentId === 'fal-seedance-us-account-enabled') {
     if (modelId !== 'bytedance/seedance-2.0' || (resolution !== '480p' && resolution !== '720p'))
       return null;
@@ -593,10 +613,15 @@ function falSeedanceSpec(
     }
     case 'bytedance/seedance-2.0-fast': {
       if (resolution !== '480p' && resolution !== '720p') return null;
-      // Conservatively reserve against the higher editorial-table $0.014/1k (0.6x = $0.0084/1k with video)
-      // so reservations never under-reserve even if fal bills at $0.014 rather than $0.0112; FAL_BILLING_KEY settles exact.
-      const nano = hasVideoInput ? 8_400n : 14_000n;
-      return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
+      // fal's billing field and its $0.2419/s worked example both charge $0.0112/1k (0.6x with video).
+      // Hold for the $0.014/1k in an editorial table on the same page; FAL_BILLING_KEY settles exact.
+      return {
+        nanoPerToken: hasVideoInput ? 8_400n : 14_000n,
+        billedNanoPerToken: hasVideoInput ? 6_720n : 11_200n,
+        maxDuration: 15,
+        minDuration: 4,
+        is1x: false,
+      };
     }
     case 'bytedance/seedance-2.0-mini': {
       if (resolution !== '480p' && resolution !== '720p') return null;
@@ -978,8 +1003,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const inputImageTokens = imageInputs * OPENAI_IMAGE_INPUT_TOKEN_CEILING;
   const outputTokens = count * perImageOutputTokens;
   const falTextOutNano = isFal ? BigInt(FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING) * 10_000n : 0n;
-  const atlasReasoningNano =
-    isAtlasCloud && route.modelId !== 'openai/gpt-image-2' ? BigInt(count) * 8_192n * 6_500n : 0n;
+  const atlasReasoningNano = estimateAwaitsFirstBill(route) ? BigInt(count) * 8_192n * 6_500n : 0n;
   // Standard rates per 1M tokens:
   // Direct/fal: $5 text input, $8 image input, $30 image output (+ $10 text out on fal).
   // Pika 2.5: $4.75 text input, $7.60 image input, $28.50 image output.
@@ -1074,7 +1098,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
           : `Token-billed ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
     },
     notices: [
-      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output${atlasReasoningNano > 0n ? ` + ${count * 8_192} reasoning/text-output ($6.50/1M)` : ''} tokens at standard ${isAtlasCloud ? 'Atlas Cloud GPT Image' : isPika ? 'Pika GPT Image' : isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against ${isAtlasCloud ? 'agreed published/bounded tariff' : isPika ? 'authoritative Pika billing.charge_micro_usd' : 'exact reported usage'} on completion.`,
+      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output${atlasReasoningNano > 0n ? ` + ${count * 8_192} reasoning/text-output ($6.50/1M)` : ''} tokens at standard ${isAtlasCloud ? 'Atlas Cloud GPT Image' : isPika ? 'Pika GPT Image' : isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against ${isAtlasCloud ? 'agreed published/bounded tariff' : isPika ? 'authoritative Pika billing.charge_micro_usd' : 'exact reported usage'} on completion.${atlasReasoningNano > 0n ? ' No final Atlas Cloud bill for this model has been seen yet; it may be lower.' : ''}`,
     ],
   };
 }
@@ -2096,6 +2120,7 @@ function seedanceVideoBoundedQuote(
 
   let nanoPerToken: bigint | null;
   let withVideoNanoPerToken: bigint | null = null;
+  let billedNanoPerToken: bigint | undefined;
   let maxDuration: number;
   let minDuration: number;
   let is1x: boolean;
@@ -2145,7 +2170,7 @@ function seedanceVideoBoundedQuote(
   } else {
     const spec = falSeedanceSpec(route.modelId, normalizedRes, hasVideoInput, route.deploymentId);
     if (!spec) return null;
-    nanoPerToken = spec.nanoPerToken;
+    ({ nanoPerToken, billedNanoPerToken } = spec);
     maxDuration = spec.maxDuration;
     minDuration = spec.minDuration;
     is1x = spec.is1x;
@@ -2258,12 +2283,18 @@ function seedanceVideoBoundedQuote(
   const normalTotalSeconds = normalOutputDuration + normalInputSeconds;
   const normalFrames = 24 * normalTotalSeconds;
   const normalTokens = Math.ceil((normalPixels * normalFrames) / 1024);
-  const normalNanoUsd = BigInt(normalTokens) * nanoPerToken;
+  const billedNano =
+    options?.settlementMode === 'settlement' ? nanoPerToken : (billedNanoPerToken ?? nanoPerToken);
+  const normalNanoUsd = BigInt(normalTokens) * billedNano;
   const normalMicros = nanoToMicrosCeil(normalNanoUsd);
   if (normalMicros === null) return null;
   const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
-  const perMillionUsd = (Number(nanoPerToken) / 1_000).toFixed(2);
+  const perMillionUsd = (Number(billedNano) / 1_000).toFixed(2);
+  const higherRateNotice =
+    nanoPerToken > billedNano
+      ? ` fal’s page also lists $${(Number(nanoPerToken) / 1_000).toFixed(2)}/1M, so the final charge can be higher, up to the hold.`
+      : '';
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
   const providerLabel = isAtlasCloud ? 'Atlas Cloud' : isFal ? 'fal' : isPika ? 'Pika' : 'ModelArk';
   return {
@@ -2293,7 +2324,7 @@ function seedanceVideoBoundedQuote(
               note: `Token-billed ModelArk Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
             },
     notices: [
-      `Estimated token cost (~${normalTokens} ${normalizedRes} 24fps video tokens for ${normalTotalSeconds}s${hasVideoInput ? ` combined output (${normalOutputDuration}s) + input video (${normalInputSeconds}s)` : ''} at $${perMillionUsd}/1M ${providerLabel} tokens); settled against reported usage on completion.`,
+      `Estimated token cost (~${normalTokens} ${normalizedRes} 24fps video tokens for ${normalTotalSeconds}s${hasVideoInput ? ` combined output (${normalOutputDuration}s) + input video (${normalInputSeconds}s)` : ''} at $${perMillionUsd}/1M ${providerLabel} tokens); settled against reported usage on completion.${higherRateNotice}`,
     ],
   };
 }

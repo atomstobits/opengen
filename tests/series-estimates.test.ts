@@ -7,14 +7,20 @@ import {
 } from '@media-router/catalog';
 import { generationRequests } from '@media-router/docs/generation-request';
 import { seriesPriceModels } from '../apps/web/app/home-price-data';
+import { percentOff } from '../apps/web/app/price-discount';
 import {
   cheapest,
   generationLimit,
+  playgroundRoute,
   requestFor,
   seriesEstimates,
   savings,
   unitLabel,
 } from '../apps/web/app/series-estimates';
+import type {
+  WebRoutePromotionPreview,
+  WebRoutePromotionTarget,
+} from '../apps/web/app/edition-contract';
 import {
   writePlaygroundPrefill,
   consumePlaygroundPrefill,
@@ -132,6 +138,15 @@ describe('series quick estimates', () => {
     expect(seriesEstimates([listOnly]).lowest).toBeUndefined();
     expect(seriesEstimates([listOnly]).biggest).toBeUndefined();
   });
+  it('claims a saving only on a sample whose own estimates show as much', () => {
+    // At 100 characters Runway bills its minimum and costs more than Pika, whatever the list rates.
+    const [eleven] = seriesPriceModels(['elevenlabs/eleven-v4']);
+    expect(savings(eleven!)).toMatchObject({
+      low: { provider: 'runway' },
+      percent: 40,
+      preset: { characters: 1_000 },
+    });
+  });
   it('compares real managed samples across the catalog and preserves per-second speech units', () => {
     for (const series of modelSeries) {
       const models = seriesPriceModels(series.modelIds);
@@ -152,6 +167,12 @@ describe('series quick estimates', () => {
         );
         const diff = savings(model);
         if (diff) {
+          const cost = (rate: typeof diff.low) =>
+            diff.preset.quotes.find(([i]) => model.rates[i] === rate)![1];
+          if (cost(diff.low) !== null && cost(diff.high) !== null)
+            expect(diff.percent, `${model.id}: saving`).toBeLessThanOrEqual(
+              percentOff(cost(diff.low), cost(diff.high)),
+            );
           expect(diff.high.provider).not.toBe(diff.low.provider);
           expect(diff.high.list!).toBeGreaterThan(diff.low.list!);
           expect(diff.preset.quotes.map(([i]) => model.rates[i])).toEqual(
@@ -164,4 +185,41 @@ describe('series quick estimates', () => {
       seriesPriceModels(['qwen/image-2.1', 'bria/remove-background', 'clarity/clarity-upscaler']),
     ).toEqual([]);
   }, 20000);
+});
+
+describe('playground links', () => {
+  const [model] = seriesPriceModels(['kling/kling-image-4.0']);
+  const start = cheapest(model!)!;
+  const halfOffOfficial = ({ official }: WebRoutePromotionTarget) =>
+    official
+      ? ({
+          promotionId: 'half-off',
+          kind: 'percent-discount',
+          badgeLabel: '50% OFF',
+          detailLabel: '',
+          discountPercent: 50,
+          discountBps: 5_000,
+          coversFullCost: false,
+        } satisfies WebRoutePromotionPreview)
+      : null;
+
+  it('open the cheapest route, and follow a running offer to another one', () => {
+    expect(start.rate.provider).toBe('atlascloud');
+    // A gateway without offers, or one whose offer changes nothing, keeps the cheapest list price.
+    expect(playgroundRoute(start)).toBe(start.rate);
+    expect(playgroundRoute(start, () => null)).toBe(start.rate);
+    expect(playgroundRoute(start, halfOffOfficial).id).toBe(
+      'kling-ap-southeast-1/kling-kling-image-4.0',
+    );
+  });
+
+  it('keep a route the visitor chose over a cheaper one', () => {
+    const [index, cost] = start.preset.quotes.find(([, price]) => price && price > start.cost)!;
+    const chosen = { ...start, rate: model!.rates[index]!, cost: cost! };
+    expect(
+      playgroundRoute(chosen, ({ providerId }) =>
+        providerId === 'atlascloud' ? halfOffOfficial({ official: true } as never) : null,
+      ),
+    ).toBe(chosen.rate);
+  });
 });

@@ -30,7 +30,7 @@ export function CardPricing({
         .join(', ')
     : '';
   const lowestTitle = lowest
-    ? `Lowest published rate: ${lowestAmount} / ${lowestUnit}${lowestScope ? ` (${lowestScope})` : ''}`
+    ? `Lowest price: ${lowestAmount} / ${lowestUnit}${lowestScope ? ` (${lowestScope})` : ''}`
     : undefined;
 
   const best = savings?.bestComparison;

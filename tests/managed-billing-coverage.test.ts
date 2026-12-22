@@ -508,10 +508,16 @@ describe('managed billing platform invariant across all executable routes, REST,
             expect(measuredFallback!.amountMicros).toBeLessThanOrEqual(candidateReserve);
           } else {
             const fallback = listedPriceFallbackQuote(route, parsed, deployment);
+            // fal lists two rates for this model. With no bill, we charge the higher one: $0.014
+            // where the estimate uses $0.0112.
+            const twoRates = route.id === 'fal-undisclosed/bytedance-seedance-2.0-fast';
             expect(
               fallback?.amountMicros,
               `listedPriceFallbackQuote must stay in parity with planGeneration for ${route.id} (${operation}, ${resolution})`,
-            ).toBe(candidate.estimatedCostMicros);
+            ).toBe(
+              twoRates ? candidate.estimatedCostMicros! * 1.25 : candidate.estimatedCostMicros,
+            );
+            expect(fallback!.amountMicros).toBeLessThanOrEqual(candidateReserve);
           }
         }
         expect(

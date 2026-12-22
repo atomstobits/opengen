@@ -461,9 +461,9 @@ describe('model card pricing and % off summaries', () => {
       createElement(SeriesCards, { series: featured, compact: true }),
     );
     expect(homeHtml).toContain('≈$0.07');
-    expect(homeHtml).toContain('Up to 53% off');
+    expect(homeHtml).toContain('Up to 50% off');
     expect(homeHtml).toContain('$0.02');
-    expect(homeHtml).toContain('Up to 63% off');
+    expect(homeHtml).toContain('Up to 66% off');
     expect(homeHtml).toContain('$0.01');
     expect(homeHtml).toContain('Up to 76% off');
     expect(homeHtml.match(/data-testid="card-pricing"/g)).toHaveLength(3);

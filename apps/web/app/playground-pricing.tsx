@@ -11,6 +11,7 @@ import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { ModelIcon, ProviderIcon } from './brand-icons';
 import studio from './playground-studio.module.css';
 import {
+  estimateAwaitsFirstBill,
   expectedRateUnitsForModality,
   getPublishedRate,
   planGeneration,
@@ -1236,10 +1237,17 @@ export function PlaygroundPricing({
     );
   const guaranteedZeroHold =
     Boolean(activePromotion?.coversFullCost) && draftHold === 0 && !hasPaidFallbackExposure;
-  const highest = Math.max(0, ...offers.map((item) => (item.issue ? 0 : (item.price ?? 0))));
+  const highest = Math.max(
+    0,
+    ...offers.map(({ route, issue, price }) =>
+      issue || estimateAwaitsFirstBill(route) ? 0 : (price ?? 0),
+    ),
+  );
   function savingsBadge(item: (typeof offers)[number] | undefined) {
     if (!item || item.price === null || item.price <= 0 || item.issue) return null;
-    const percent = item.promotion?.discountPercent || percentOff(item.price, highest);
+    const percent =
+      item.promotion?.discountPercent ||
+      (estimateAwaitsFirstBill(item.route) ? 0 : percentOff(item.price, highest));
     return <DiscountBadge percent={percent} className={studio.discount} />;
   }
   const teaser =

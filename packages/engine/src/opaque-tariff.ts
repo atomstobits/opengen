@@ -933,9 +933,10 @@ export function listedPriceFallbackQuote(
   ) {
     return null;
   }
+  const settlement = { ...options, settlementMode: 'settlement' as const };
   const bounded =
-    boundedTokenEstimate(route, input, options) ??
-    boundedManagedRouteQuote(route, input, { ...options, settlementMode: 'settlement' });
+    boundedTokenEstimate(route, input, settlement) ??
+    boundedManagedRouteQuote(route, input, settlement);
   if (
     !bounded ||
     !Number.isSafeInteger(bounded.estimatedCostMicros) ||

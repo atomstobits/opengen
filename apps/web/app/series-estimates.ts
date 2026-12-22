@@ -1,3 +1,8 @@
+import {
+  applyWebPromotionDiscountMicros,
+  type WebRoutePromotionPreview,
+  type WebRoutePromotionTarget,
+} from './edition-contract';
 import { percentOff } from './price-discount';
 import type { HomeModel, HomePreset, HomeRate } from './home-price-data';
 import { homePriceInput, priceSampleId } from './home-price-input';
@@ -67,8 +72,47 @@ export function cheapest(model: HomeModel, presets = model.presets): Estimate | 
   return best;
 }
 
-// Compare published unit prices only within one exact input. An estimate
-// can include other costs, and the largest spread may use a different size.
+/**
+ * The route a Playground link should open for these settings: the cheapest one after any running
+ * offer. A route the visitor picked over a cheaper one is kept.
+ */
+export function playgroundRoute(
+  { model, preset, rate, cost }: Estimate,
+  matchOffer?: (target: WebRoutePromotionTarget) => WebRoutePromotionPreview | null,
+): HomeRate {
+  if (!matchOffer || cost !== preset.quotes[0]?.[1]) return rate;
+  const offered = ({ id, provider, deployment, official }: HomeRate, list: number) => {
+    const offer = deployment
+      ? matchOffer({
+          routeId: id,
+          modelId: model.id,
+          deploymentId: deployment,
+          providerId: provider,
+          modality:
+            model.unit === 'image'
+              ? 'image'
+              : model.operation === 'text-to-video'
+                ? 'video'
+                : 'audio',
+          operation: model.operation,
+          official,
+        })
+      : null;
+    return offer ? applyWebPromotionDiscountMicros(list, offer) : list;
+  };
+  let best = { rate, cost: offered(rate, cost) };
+  for (const [index, list] of preset.quotes) {
+    if (list === null) continue;
+    const next = model.rates[index]!;
+    const price = offered(next, list);
+    if (price < best.cost) best = { rate: next, cost: price };
+  }
+  return best.rate;
+}
+
+// Compare published unit prices only within one exact input, and never claim more than our estimates
+// for that input show. An estimate can include other costs, and the largest spread may use a
+// different size.
 export function savings(
   model: HomeModel,
   presets = model.presets,
@@ -79,10 +123,15 @@ export function savings(
     for (const [i, cost] of preset.quotes) {
       const low = model.rates[i]!;
       if (!low.list || low.list <= 0 || (routeId && low.id !== routeId)) continue;
-      for (const [j] of preset.quotes) {
+      for (const [j, otherCost] of preset.quotes) {
         const high = model.rates[j]!;
+        if (low.unconfirmed || high.unconfirmed) continue;
         if (low.provider === high.provider || !high.list || high.list <= low.list) continue;
-        const percent = percentOff(low.list, high.list);
+        const listed = percentOff(low.list, high.list);
+        const percent =
+          cost !== null && otherCost !== null
+            ? Math.min(listed, percentOff(cost, otherCost))
+            : listed;
         const listOnly = cost === null;
         if (!percent || (best && (best.listOnly === listOnly ? best.percent >= percent : listOnly)))
           continue;

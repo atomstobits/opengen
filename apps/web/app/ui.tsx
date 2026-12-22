@@ -1863,7 +1863,7 @@ function CheapestBadge({
         </ul>
         <p className="cheapest-tooltip-note">
           {highlight.usesPublishedEstimates
-            ? 'Compares published list estimates at matching resolution and feature; actual charges vary.'
+            ? 'Compares estimates at matching resolution and feature; actual charges vary.'
             : 'Compares published list rates at matching resolution and feature; excludes additional input charges.'}
         </p>
       </div>
@@ -2450,7 +2450,10 @@ export function ProviderTable({
         </table>
       </div>
       <div className="table-bottomline">
-        <span>Published estimates exclude additional input charges and promotions.</span>
+        <span>
+          List rates exclude extra input charges and promotions; ≈ marks an estimate for a standard
+          request.
+        </span>
         <a href={model.source.url} target="_blank" rel="noreferrer">
           Creator documentation ↗
         </a>

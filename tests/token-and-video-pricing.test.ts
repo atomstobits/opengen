@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { catalog, estimateGenerationPricing, planGeneration as quote } from '@media-router/catalog';
 import type { GenerateInput } from '@media-router/contracts';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
+import { listedPriceFallbackQuote } from '../packages/engine/src/opaque-tariff.js';
 import { createOpenAIAdapter, observedOpenAICostMicros } from '../packages/engine/src/openai.js';
 import { createGoogleImageAdapter } from '../packages/engine/src/google.js';
 import { createGoogleVideoAdapter } from '../packages/engine/src/google-video.js';
@@ -831,5 +832,66 @@ describe('Normal-case estimates vs internal conservative reservations', () => {
     // 1,449 canonical output tokens * $30/1M = 43,470 micro-USD + prompt tokens (not 2.5's 439 tokens).
     expect(gpt26Medium.candidates[0]!.estimatedCostMicros).toBeGreaterThanOrEqual(43_470);
     expect(gpt26Medium.candidates[0]!.estimatedCostMicros).toBeLessThan(50_000);
+  });
+
+  // Atlas Cloud says it reserves 8,000 text-output tokens at $6.50/1M per image and settles to the
+  // tokens used (https://www.atlascloud.ai/pricing/models, 2026-12-22). Nobody has seen such a bill,
+  // so the estimate counts them until one shows they are not charged.
+  it.each([
+    ['openai/gpt-image-2.5-flare', 'low', 196],
+    ['openai/gpt-image-2.5-flare', 'medium', 439],
+    ['openai/gpt-image-2.5-sunburst', 'medium', 439],
+    ['openai/gpt-image-2.6-flare', 'low', 823],
+    ['openai/gpt-image-2.6-flare', 'medium', 1_449],
+    ['openai/gpt-image-2.6-sunburst', 'medium', 1_449],
+  ] as const)(
+    'counts text output in the Atlas Cloud estimate for %s at %s quality',
+    (modelId, quality, imageTokens) => {
+      const routeId = `atlascloud-undisclosed/${modelId.replace('/', '-')}`;
+      const plan = quote(
+        {
+          modelId,
+          operation: 'text-to-image',
+          routeId,
+          input: { prompt: 'Ceramic mug.', resolution: '1K', quality },
+        },
+        { executableRouteIds: [routeId] },
+      );
+      const tokenMicros = imageTokens * 19.5 + 8_192 * 6.5;
+      const estimate = plan.candidates[0]!.estimatedCostMicros!;
+      expect(estimate).toBeGreaterThanOrEqual(tokenMicros);
+      // Only the short prompt is added.
+      expect(estimate - tokenMicros).toBeLessThan(100);
+      expect(plan.reservationMicros!).toBeGreaterThanOrEqual(estimate);
+      expect(plan.candidates[0]!.notices.join(' ')).toContain('may be lower');
+    },
+  );
+
+  it('estimates fal Seedance 2.0 Fast at its billed rate and holds the dearer table rate', () => {
+    const routeId = 'fal-undisclosed/bytedance-seedance-2.0-fast';
+    const plan = quote(
+      {
+        modelId: 'bytedance/seedance-2.0-fast',
+        operation: 'text-to-video',
+        routeId,
+        input: { prompt: 'Ceramic mug.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+      },
+      { executableRouteIds: [routeId] },
+    );
+    // fal's own example: $0.2419 for every second of 720p video.
+    expect(plan.candidates[0]!.estimatedCostMicros! / 5).toBeCloseTo(241_920, -2);
+    expect(plan.reservationMicros!).toBeGreaterThanOrEqual(5 * 302_400);
+    // fal's page lists both rates, so the estimate says that the bill can be higher.
+    expect(plan.candidates[0]!.notices.join(' ')).toContain('also lists $14.00/1M');
+    // With no bill from fal, charge the dearer rate: fal may have billed it.
+    const route = catalog.routes.find(({ id }) => id === routeId)!;
+    expect(
+      listedPriceFallbackQuote(route, {
+        modelId: route.modelId,
+        operation: 'text-to-video',
+        routeId,
+        input: { prompt: 'Ceramic mug.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+      }),
+    ).toEqual({ kind: 'listed-quote', amountMicros: 5 * 302_400 });
   });
 });

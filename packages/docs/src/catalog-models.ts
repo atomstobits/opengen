@@ -4,9 +4,19 @@ import {
   listRoutePricing,
   seriesHref,
 } from '@media-router/catalog';
-import type { Catalog, Model, Operation, Rate, RoutePricing } from '@media-router/contracts';
+import {
+  displayedPrices,
+  lowestPrice,
+  lowestPriceTier,
+} from '@media-router/catalog/displayed-price';
+import { withExpectedCosts } from '@media-router/catalog/expected-costs';
+import type { Catalog, Model, Operation, Rate, Route, RoutePricing } from '@media-router/contracts';
 import { stripTrailingSlashes } from './parser';
 import type { DocPage, SupportedOperationModel } from './schema';
+
+/** What a "from" price stands for. Shown wherever the Markdown pages print one. */
+export const PRICE_NOTE =
+  'A price marked `≈` is an estimate. For images and video it is for a short prompt and one image, or a 5-second clip. A size or quality in brackets is the one the price is for. Other ones can cost more or less.';
 
 const priceFormatter = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
@@ -25,61 +35,26 @@ function formatLowestPrice(usdMicros: number, unit: Rate['unit'], approximate: b
   return `${approximate ? '≈' : ''}$${formatted} / ${formatRateUnitShort(unit)}`;
 }
 
-function resolveLowestPriceLabel(model: Model, entries: readonly RoutePricing[]): string {
-  const allowedUnits = expectedRateUnitsForModality(model.modality);
-  const candidates: Array<{ usdMicros: number; unit: Rate['unit']; approximate: boolean }> = [];
-
-  for (const entry of entries) {
-    for (const rate of entry.rates) {
-      if (
-        Number.isSafeInteger(rate.usdMicros) &&
-        rate.usdMicros > 0 &&
-        allowedUnits.includes(rate.unit)
-      ) {
-        candidates.push({
-          usdMicros: rate.usdMicros,
-          unit: rate.unit,
-          approximate: false,
-        });
-      }
-    }
-    for (const rate of entry.publishedPricing?.outputRates ?? []) {
-      if (
-        Number.isSafeInteger(rate.usdMicros) &&
-        rate.usdMicros > 0 &&
-        allowedUnits.includes(rate.unit)
-      ) {
-        candidates.push({
-          usdMicros: rate.usdMicros,
-          unit: rate.unit,
-          approximate: Boolean(rate.approximate),
-        });
-      }
-    }
-  }
-
-  if (candidates.length === 0) return 'Unknown';
-
+function resolveLowestPriceLabel(
+  model: Model,
+  routes: readonly Route[],
+  operation: Operation,
+): string {
+  const prices = displayedPrices(model, withExpectedCosts(routes), operation);
   // Never compare raw micro-USD across incompatible billing units.
-  const units = new Set(candidates.map((candidate) => candidate.unit));
-  const selectedUnit =
-    units.size === 1
-      ? candidates[0]!.unit
-      : (allowedUnits.find((unit) => units.has(unit)) ?? candidates[0]!.unit);
-
-  let best: { usdMicros: number; unit: Rate['unit']; approximate: boolean } | null = null;
-  for (const candidate of candidates) {
-    if (candidate.unit !== selectedUnit) continue;
-    if (
-      !best ||
-      candidate.usdMicros < best.usdMicros ||
-      (candidate.usdMicros === best.usdMicros && !candidate.approximate && best.approximate)
-    ) {
-      best = candidate;
-    }
-  }
-
-  return best ? formatLowestPrice(best.usdMicros, best.unit, best.approximate) : 'Unknown';
+  const unit = expectedRateUnitsForModality(model.modality).find((allowed) =>
+    prices.some((price) => price.unit === allowed),
+  );
+  const comparable = prices.filter((price) => price.unit === unit);
+  const lowest = lowestPrice(comparable);
+  if (!lowest) return 'Unknown';
+  const tier = lowestPriceTier(lowest, comparable);
+  // An estimate over a cent is not exact to the micro-dollar, so show four decimals.
+  const usdMicros =
+    lowest.approximate && lowest.usdMicros >= 10_000
+      ? Math.ceil(lowest.usdMicros / 100) * 100
+      : lowest.usdMicros;
+  return formatLowestPrice(usdMicros, lowest.unit, lowest.approximate) + (tier ? ` (${tier})` : '');
 }
 
 function buildSeriesPath(modelId: string, operation: Operation): string {
@@ -112,6 +87,7 @@ export function getSupportedModelsForOperation(
   }
 
   const modelsById = new Map(sourceCatalog.models.map((model) => [model.id, model]));
+  const routesById = new Map(sourceCatalog.routes.map((route) => [route.id, route]));
   const rows: Array<{ item: SupportedOperationModel; hasLiveVerified: boolean }> = [];
 
   for (const [modelId, entries] of byModel) {
@@ -127,7 +103,11 @@ export function getSupportedModelsForOperation(
         seriesPath: buildSeriesPath(model.id, operation),
         apiDetailPath: buildApiDetailPath(model.id, operation),
         routeCount: entries.length,
-        lowestPriceLabel: resolveLowestPriceLabel(model, entries),
+        lowestPriceLabel: resolveLowestPriceLabel(
+          model,
+          entries.flatMap(({ routeId }) => routesById.get(routeId) ?? []),
+          operation,
+        ),
         openWeights: model.openness === 'open-weights',
       },
     });
@@ -165,9 +145,9 @@ export function renderSupportedModelsMarkdown(
   const lines = [
     '## Supported Models',
     '',
-    `Live catalog variants supporting \`${operation}\` (single-source tariffs from \`@media-router/catalog\`; unknown prices stay \`Unknown\`, never \`$0\`).`,
+    `Live catalog variants supporting \`${operation}\` (prices from \`@media-router/catalog\`; unknown prices stay \`Unknown\`, never \`$0\`). ${PRICE_NOTE}`,
     '',
-    '| Model | Exact ID | Creator | Routes | Lowest published rate | Weights | Inspect schema |',
+    '| Model | Exact ID | Creator | Routes | Lowest price | Weights | Inspect schema |',
     '| --- | --- | --- | --- | --- | --- | --- |',
   ];
 

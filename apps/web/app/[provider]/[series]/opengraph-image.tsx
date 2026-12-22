@@ -263,10 +263,12 @@ export default async function SeriesOpenGraphImage({
     ? `From ${pricingSummary.lowest.compactUnitPrice}`
     : null;
   const savingsBadge = pricingSummary.multiProviderSavings;
+  const { resolution, quality } = pricingSummary.lowest ?? {};
+  const priceTier = [resolution, quality].filter(Boolean).join(' ');
   const priceSubtitle =
     pricingSummary.lowest?.unit === 'megapixel'
       ? `1 MP equiv. (${pricingSummary.lowest.unitPriceLabel}) · 0% markup`
-      : 'Lowest documented rate · 0% markup';
+      : `${priceTier ? `At ${priceTier}` : 'Lowest price'} · 0% markup`;
   const servingProviders = detail.providers.map((provider) => provider.name);
   const visibleProviders = servingProviders.slice(0, 5);
   const extraProviders = Math.max(0, servingProviders.length - visibleProviders.length);
