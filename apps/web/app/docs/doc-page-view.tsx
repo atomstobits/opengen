@@ -22,15 +22,17 @@ import {
 import { DocsShell } from './docs-shell';
 import type { SectionLink } from './page-outline';
 import { MarkdownArticle } from './markdown-article';
+import { withRelatedArticles } from './related-articles';
 import styles from './markdown-article.module.css';
 
 export function DocPageView({
-  page,
+  page: source,
   breadcrumbs,
 }: {
   page: DocPage;
   breadcrumbs: readonly BreadcrumbItem[];
 }) {
+  const page = withRelatedArticles(source);
   const origin = siteOrigin();
   const { slug, supportedOperation } = page.frontmatter;
   const prices = slug === 'quickstart' || slug === 'pricing-and-analytics';

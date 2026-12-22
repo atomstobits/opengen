@@ -27,6 +27,14 @@ export const firstImage = {
   maxCostMicros: 0,
 } as const;
 
+/** Who gets the free images. For the hosted site only. The estimate decides, never this text. */
+export const freeImages =
+  'New accounts opened with Google or GitHub get 2 free Kling Image 4.0 generations, only on Kling’s official route. Accounts opened with an emailed code get none. Check that the estimate is $0 before you generate.';
+
+// SWITCH: set to true once @opengen-dev/cli 0.1.5 is on npm. The CLI guide then offers the free
+// image. Until then npm has 0.1.4, which refuses Kling Image 4.0 before it asks the server.
+export const cliFreeImage = { published: false };
+
 export function firstImageStep(): string {
   const { modelId, operation, billing, maxCostMicros } = firstImage;
   return `run estimate_cost for ${modelId} (${billing} ${operation}, same prompt, maxCostMicros ${maxCostMicros}). If it costs $0, ask to make that image and generate it once after I say yes. If it costs anything, tell me the price and stop.`;

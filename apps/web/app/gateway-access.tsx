@@ -5,7 +5,7 @@ import { webEditionClient } from '@opengen/web-edition/client';
 import { useLegalPresentation } from './legal/presentation';
 import { subscribeBroadcastChannel } from './session-broadcast';
 import styles from './onboarding/onboarding.module.css';
-
+import { freeImages } from './agent-setup-prompt';
 import { buildLoginHref } from './login-href';
 export { buildLoginHref, safeReturnToPath } from './login-href';
 
@@ -494,7 +494,7 @@ export function GatewayAccess({
               )}
               <p>
                 {webEditionClient.features.billing
-                  ? 'First sign-in creates your account and a personal workspace. Your workspace starts with $0 credit.'
+                  ? `First sign-in creates your account and a personal workspace. Your workspace starts with $0 credit. ${freeImages}`
                   : 'First sign-in creates your account and a personal workspace for operator-funded runs or BYOK provider keys.'}
               </p>
             </>
