@@ -758,6 +758,31 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
       await f.engine.close();
     }
   });
+  it('lists a live connection ahead of any number of newer ended ones', async () => {
+    const f = await fixture();
+    try {
+      await exchange(f, (await consent(f, f.browser, f.browser.workspaceId)).code);
+      const [live] = await f.store.grants(f.browser);
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_grants SET created_at=now()-interval '1200 hours' WHERE id=$1`,
+        [live!.id],
+      );
+      const columns = (
+        await f.engine.pool.query(
+          `SELECT column_name FROM information_schema.columns WHERE table_name='mr_mcp_oauth_grants' AND column_name NOT IN ('id','created_at','expires_at','revoked_at')`,
+        )
+      ).rows.map((row) => row.column_name);
+      await f.engine.pool.query(
+        `INSERT INTO mr_mcp_oauth_grants(id,created_at,expires_at,revoked_at,${columns}) SELECT gen_random_uuid(),now()-interval '1 hour',CASE WHEN n%2=0 THEN now()-interval '1 minute' ELSE now()+interval '720 hours' END,CASE WHEN n%2=0 THEN NULL ELSE now() END,${columns} FROM mr_mcp_oauth_grants,generate_series(1,100) n WHERE id=$1`,
+        [live!.id],
+      );
+      const listed = await f.store.grants(f.browser);
+      expect(listed).toHaveLength(100);
+      expect(listed[0]!.id).toBe(live!.id);
+    } finally {
+      await f.engine.close();
+    }
+  });
   it('lists a connection as ending with its API key when the key ends first', async () => {
     const f = await fixture();
     try {

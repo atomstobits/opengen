@@ -108,13 +108,21 @@ describe('MCP reply size', () => {
     }
   });
 
+  /** Every rate someone can buy on a route, fixed or published, at a resolution it offers. */
+  const listed = (route: ReturnType<typeof listRoutePricing>[number]) =>
+    [...route.rates, ...(route.publishedPricing?.outputRates ?? [])].filter(
+      (rate) =>
+        !rate.resolution ||
+        !route.resolutions.length ||
+        route.resolutions.some(
+          (offered) => offered.toLowerCase() === rate.resolution!.toLowerCase(),
+        ),
+    );
   /** The lowest published rate per unit for one operation, straight from the catalog. */
   function lowestRates(modelId: string, operation: CatalogSearchFilters['operation']) {
     const lowest: Record<string, number> = {};
     for (const route of listRoutePricing({ modelId, operation }))
-      for (const rate of route.rates.length
-        ? route.rates
-        : (route.publishedPricing?.outputRates ?? []))
+      for (const rate of listed(route))
         lowest[rate.unit] = Math.min(lowest[rate.unit] ?? Infinity, rate.usdMicros);
     return lowest;
   }
@@ -196,8 +204,6 @@ describe('MCP reply size', () => {
             operation: operation as (typeof operations)[number],
             ...scope,
           });
-        const listed = (route: ReturnType<typeof routes>[number]) =>
-          route.rates.length ? route.rates : (route.publishedPricing?.outputRates ?? []);
         for (const price of model.startingPrices) {
           const covered = price.operations ?? model.operations;
           if (about) for (const operation of covered) expect(about, label).toContain(operation);
@@ -205,7 +211,13 @@ describe('MCP reply size', () => {
           for (const operation of covered) {
             const route = routes(operation).find((entry) => entry.routeId === price.routeId);
             expect(route, `${label} ${operation}`).toBeDefined();
-            expect(listed(route!).map((rate) => rate.usdMicros)).toContain(price.usdMicros);
+            expect(listed(route!), `${label} ${operation}`).toContainEqual(
+              expect.objectContaining({
+                usdMicros: price.usdMicros,
+                unit: price.unit,
+                ...(price.resolution ? { resolution: price.resolution } : {}),
+              }),
+            );
           }
         }
         const searched = about ?? model.operations;
@@ -230,6 +242,20 @@ describe('MCP reply size', () => {
     }
     expect(unrouted).toBeGreaterThan(0);
     expect(unlisted).toBeGreaterThan(0);
+  });
+
+  it('prices only what a route sells for that operation, at the lowest rate it publishes', async () => {
+    // Pika sells this model from 360p, but edits only at 720p.
+    const edit = await find({ providerId: 'pika', operation: 'video-edit' });
+    expect(lineFor(edit, 'google/gemini-omni-1.1-flash')).toContain('at 720p');
+    const all = (await find({ providerId: 'pika' })).body.models.find(
+      (model) => model.id === 'google/gemini-omni-1.1-flash',
+    )!;
+    expect(all.startingPrices[0]!.resolution).toBe('360p');
+    expect(all.startingPrices[0]!.operations).not.toContain('video-edit');
+    // fal has a fixed 1K rate for this model and also publishes a cheaper 0.5K one.
+    const image = await find({ providerId: 'fal', operation: 'text-to-image' });
+    expect(lineFor(image, 'google/nano-banana-2')).toContain('at 0.5K');
   });
 
   it('still lists what a model can do when no route offers the operation searched for', async () => {
