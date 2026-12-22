@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
+import { freeImages } from '../app/agent-setup-prompt';
 
 const session = {
   authenticated: true,
@@ -50,7 +51,11 @@ test('sign-in creates an account through configured identity, with self-hosted a
   await expect(
     page.getByRole('link', { name: 'Sign in or create account', exact: true }),
   ).toHaveAttribute('href', '/auth/login');
-  await expect(page.getByText(/First sign-in creates your account/)).toBeVisible();
+  const firstSignIn = page.getByText(/First sign-in creates your account/);
+  await expect(firstSignIn).toBeVisible();
+  // Only the hosted site has free images.
+  if (process.env.OPENGEN_EDITION === 'oss') await expect(firstSignIn).not.toContainText('free');
+  else await expect(firstSignIn).toContainText(freeImages);
   await expect(page.getByLabel('Workspace API key', { exact: true })).not.toBeVisible();
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
