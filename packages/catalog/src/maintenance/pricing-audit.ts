@@ -420,7 +420,21 @@ export function extractDenominatedTokenRates(text: string): DenominatedTokenRate
   for (const clause of clauses) {
     if (!clause.includes('$')) continue;
     // Skip worked examples / approximate per-image or per-second derived dollar values
-    if (/\bfor example\b|\bequivalent to\b|\b≈|\bapprox/i.test(clause)) continue;
+    // (preserve leading resolution-tier token rate clauses like "At 4K, the corresponding rates are approximately $0.008 and $0.0048").
+    const leadingTierMatch = clause.match(
+      /^\s*at\s+((?:480p|720p|1080p|4k)(?:(?:\s*,\s*|\s+and\s+|\s*\/\s*)(?:480p|720p|1080p|4k))*)\b/i,
+    );
+    const leadingTiers = leadingTierMatch?.[1]
+      ? [...leadingTierMatch[1].matchAll(/\b(480p|720p|1080p|4k)\b/gi)].map((tm) =>
+          normalizeTierKey(tm[1]!),
+        )
+      : [];
+    if (
+      /\bfor example\b|\bequivalent to\b|\b≈/i.test(clause) ||
+      (/\bapprox/i.test(clause) && leadingTiers.length === 0)
+    ) {
+      continue;
+    }
     // Skip pure per-second / per-image clauses that never mention tokens
     if (
       /(?:per\s+(?:billable\s+|generated\s+|output\s+)?(?:second|image|minute)|\/\s*(?:sec(?:ond)?|s\b|img|image|min))/i.test(
@@ -435,6 +449,10 @@ export function extractDenominatedTokenRates(text: string): DenominatedTokenRate
     if (!clauseDenom) continue;
 
     const priceMatches = [...clause.matchAll(/\$\s*(\d+(?:,\d{3})*(?:\.\d+)?)/g)];
+    const leadingAtRe =
+      /(?:^|,\s*(?:and\s+)?|\band\s+)at\s+((?:480p|720p|1080p|4k)(?:(?:\s*,\s*|\s+and\s+|\s*\/\s*)(?:480p|720p|1080p|4k))*)\b/gi;
+    const nextLeadingAtBoundaryRe = /(?:,\s*(?:and\s+)?|\band\s+)at\s+(?:480p|720p|1080p|4k)\b/i;
+    let activeLeadingTiers = leadingTiers;
     for (let i = 0; i < priceMatches.length; i++) {
       const m = priceMatches[i]!;
       const rawStr = m[1]?.replace(/,/g, '');
@@ -449,44 +467,65 @@ export function extractDenominatedTokenRates(text: string): DenominatedTokenRate
         i + 1 < priceMatches.length ? (priceMatches[i + 1]!.index ?? clause.length) : clause.length;
       const localBefore = clause.slice(prevEnd, startIdx);
       const localAfter = clause.slice(endIdx, nextStart);
+      const beforeAtMatches = [...localBefore.matchAll(leadingAtRe)];
+      const lastBeforeAt = beforeAtMatches.at(-1);
+      if (lastBeforeAt?.[1]) {
+        activeLeadingTiers = [...lastBeforeAt[1].matchAll(/\b(480p|720p|1080p|4k)\b/gi)].map((tm) =>
+          normalizeTierKey(tm[1]!),
+        );
+      }
+      const localBeforeScoped = lastBeforeAt
+        ? localBefore.slice(lastBeforeAt.index ?? 0)
+        : localBefore;
+      const localAfterScoped = localAfter.split(nextLeadingAtBoundaryRe)[0] ?? localAfter;
       const localDenom =
-        parseTokenDenominatorMultiplierToMillion(localAfter) ??
-        parseTokenDenominatorMultiplierToMillion(localBefore) ??
+        parseTokenDenominatorMultiplierToMillion(localAfterScoped) ??
+        parseTokenDenominatorMultiplierToMillion(localBeforeScoped) ??
         clauseDenom;
 
       // Skip prices explicitly denominated per second, per image, per minute, or per request
       if (
         /^\s*(?:\/\s*|per\s+)(?:sec(?:ond)?|s\b|img|image|min(?:ute)?|request|video)/i.test(
-          localAfter,
+          localAfterScoped,
         )
       ) {
         continue;
       }
 
-      const component = inferTokenComponentFromContext(localBefore, localAfter);
+      const component = inferTokenComponentFromContext(localBeforeScoped, localAfterScoped);
       const usdPerMillion = (rawUsd * 1_000_000) / localDenom;
 
-      // Capture resolution-tagged video token tiers (e.g. "$0.014 per 1,000 tokens for 480p, 720p and 1080p")
+      // Capture resolution-tagged video token tiers (e.g. "$0.014 per 1,000 tokens for 480p, 720p and 1080p",
+      // or leading-tier clauses like "At 4K, the corresponding rates are approximately $0.008 and $0.0048")
       // so fal video-token endpoints can be compared strictly by component without an unordered numeric pool.
-      const tierMatchesAfter = [...localAfter.matchAll(/\b(480p|720p|1080p|4k)\b/gi)].map((tm) =>
-        normalizeTierKey(tm[1]!),
+      const tierMatchesAfter = [...localAfterScoped.matchAll(/\b(480p|720p|1080p|4k)\b/gi)].map(
+        (tm) => normalizeTierKey(tm[1]!),
       );
+      const tierMatches = tierMatchesAfter.length > 0 ? tierMatchesAfter : activeLeadingTiers;
+      if (tierMatchesAfter.length > 0) {
+        activeLeadingTiers = [];
+      }
       const hasWithVideoCtx =
         /\bwith\s+(?:a\s+)?(?:video|input\s+video|video\s+inputs?|video\s+references?)\b/i.test(
-          `${localBefore} ${localAfter}`,
+          `${localBeforeScoped} ${localAfterScoped}`,
         ) ||
         /^\s*with\s+(?:a\s+)?(?:video|input\s+video|video\s+inputs?|video\s+references?)\b/i.test(
           clause,
-        );
+        ) ||
+        (activeLeadingTiers.length > 0 &&
+          /\bcorresponding\s+rates\b/i.test(clause) &&
+          priceMatches.length === 2 &&
+          i === 1);
 
       if (
-        tierMatchesAfter.length > 0 &&
+        tierMatches.length > 0 &&
         (component === 'token' ||
           component.startsWith('video') ||
-          /\btokens?\b/i.test(`${localBefore} ${localAfter}`))
+          activeLeadingTiers.length > 0 ||
+          /\btokens?\b/i.test(`${localBeforeScoped} ${localAfterScoped}`))
       ) {
         const suffix = hasWithVideoCtx ? 'with-video' : 'no-video';
-        for (const tier of new Set(tierMatchesAfter)) {
+        for (const tier of new Set(tierMatches)) {
           results.push({
             component: `video:${tier}:${suffix}`,
             usdPerMillion,
@@ -581,7 +620,7 @@ function parseCatalogTokenComponentRates(
     // Seedance-style resolution-tagged token clauses: "$7.00 at 480p/720p", "$7.70 at 1080p", "$4.00 at 4K"
     const resPriceMatches = [
       ...baseClause.matchAll(
-        /(?:≈\s*)?\$(\d+(?:\.\d+)?)(?:\s*(?:per|\/)\s*(?:1,?000|1k|1m|million)\s*(?:video\s+)?tokens?)?\s+at\s+([0-9a-z/\s.]+?)(?=$|,|\(|;)/gi,
+        /(?:≈\s*)?\$(\d+(?:\.\d+)?)(?:\s*(?:per|\/)\s*(?:1,?000|1k|1m|million)\s*(?:video\s+)?tokens?)?\s+at\s+([0-9a-z/\s.]+?)(?=$|,|\(|;|\.(?:\s|$))/gi,
       ),
     ];
     if (resPriceMatches.length > 0 && /video\s+(?:output\s+)?tokens/i.test(cleaned)) {
@@ -1002,9 +1041,9 @@ export function extractResolutionRatesFromProse(prose: string): Record<string, n
   const tierToken =
     '(?:360p|480p|720p|768p|1080p|1440p|2160p|768\\s*[×x]\\s*768|768sq|0\\.5K|1\\.5K|1K|2K|3K|4K|8K)';
 
-  // Pattern A: "$0.14/second at 720p", "$0.05 per second of 480p output video", "$0.008 at 768 × 768", "$0.05 480p"
+  // Pattern A: "$0.14/second at 720p", "$0.05 per second of 480p output video", "$0.066 per second of output at 480p", "$0.008 at 768 × 768", "$0.05 480p"
   const priceBeforeTier = new RegExp(
-    `\\$(\\d+(?:\\.\\d+)?)(?:\\s*(?:\\/\\s*(?:sec(?:ond)?|s|img|image)|per\\s+(?:billable\\s+)?(?:generated\\s+)?(?:output\\s+)?(?:second|image)(?:\\s+of\\s+(?:generated\\s+)?video)?))?\\s*(?:at|for|of)?\\s*(?:(?:2K\\s*\\()?(1440p)\\)?|(?:4K\\s*\\()?(2160p)\\)?|(${tierToken}))(?:\\s*(?:or|and|\\/)\\s*(${tierToken}))?`,
+    `\\$(\\d+(?:\\.\\d+)?)(?:\\s*(?:\\/\\s*(?:sec(?:ond)?|s|img|image)|per\\s+(?:billable\\s+)?(?:generated\\s+)?(?:output\\s+)?(?:second|image)(?:\\s+of\\s+(?:generated\\s+|output\\s+)?(?:video|output))?))?\\s*(?:at|for|of)?\\s*(?:(?:2K\\s*\\()?(1440p)\\)?|(?:4K\\s*\\()?(2160p)\\)?|(${tierToken}))(?:\\s*(?:or|and|\\/)\\s*(${tierToken}))?`,
     'gi',
   );
   for (const m of baseText.matchAll(priceBeforeTier)) {
@@ -6543,13 +6582,77 @@ export async function auditCatalogPricing(
             }
           }
         } else {
-          // HTTP 200 without recognizable inline RSC pricing data must NOT mark a priced route verified.
-          recordError(
-            ep.url,
-            'parse-error',
-            `fal endpoint ${ep.url} returned HTTP ${doc.httpStatus} without recognizable inline pricing data.`,
-            ep.operation,
+          // Verify variable-stem per-audio-minute fal endpoints (e.g. Seed Audio 1.5 stem separation:
+          // "$0.05 per audio minute per returned stem") strictly against live `billing_unit: "minutes"`
+          // + `unitPriceUsd` and per-stem prose rather than falling through to a false parse-error.
+          const stemPerMinMatch = (effectivePublished?.summary ?? '').match(
+            /\$(\d+(?:\.\d+)?)\s*(?:per|\/)\s*(?:audio\s+)?minute\s+per\s+(?:returned\s+)?stem/i,
           );
+          if (stemPerMinMatch?.[1]) {
+            const expectedUsd = Number(stemPerMinMatch[1]);
+            const bu = (extracted.billingUnit ?? '').trim().toLowerCase();
+            const overridePlain = (extracted.pricingInfoOverride ?? '')
+              .replace(/\*\*/g, '')
+              .replace(/`/g, '')
+              .replace(/\s+/g, ' ');
+            const overrideRateMatch = overridePlain.match(
+              /\$(\d+(?:\.\d+)?)\s*(?:per|\/)\s*(?:audio\s+)?minute(?:\s+of\s+audio)?\s+(?:for\s+each|per)\s+(?:returned\s+)?stem/i,
+            );
+            const overrideRateUsd = overrideRateMatch?.[1] ? Number(overrideRateMatch[1]) : null;
+            const hasStemMinuteUnit =
+              /^minutes?$/.test(bu) &&
+              extracted.unitPriceUsd !== null &&
+              Number.isFinite(extracted.unitPriceUsd) &&
+              extracted.unitPriceUsd > 0 &&
+              overrideRateUsd !== null &&
+              Number.isFinite(overrideRateUsd) &&
+              overrideRateUsd > 0;
+            if (!hasStemMinuteUnit || !Number.isFinite(expectedUsd) || expectedUsd <= 0) {
+              recordError(
+                ep.url,
+                'parse-error',
+                `fal endpoint ${ep.url} missing expected per-minute per-stem pricing evidence.`,
+                ep.operation,
+              );
+            } else {
+              const expectedMicros = usdToMicros(expectedUsd);
+              const liveMicros = usdToMicros(extracted.unitPriceUsd!);
+              const overrideMicros = usdToMicros(overrideRateUsd!);
+              if (!approxEqualMicros(overrideMicros, liveMicros)) {
+                recordError(
+                  ep.url,
+                  'parse-error',
+                  `fal endpoint ${ep.url} has conflicting per-minute per-stem billing metadata (${formatMicrosUsd(liveMicros)}) and pricing override (${formatMicrosUsd(overrideMicros)}).`,
+                  ep.operation,
+                );
+              } else {
+                checkedRates += 1;
+                if (!approxEqualMicros(expectedMicros, liveMicros)) {
+                  findings.push({
+                    providerId,
+                    routeId: route.id,
+                    modelId: route.modelId,
+                    ...(ep.operation ? { operation: ep.operation } : {}),
+                    kind: 'rate-drift',
+                    severity: 'drift',
+                    tier: 'per audio minute per stem',
+                    catalogValue: `${formatMicrosUsd(expectedMicros)}/min/stem`,
+                    liveValue: `${formatMicrosUsd(liveMicros)}/min/stem`,
+                    sourceUrl: ep.url,
+                    message: `Catalog per-minute per-stem rate ${formatMicrosUsd(expectedMicros)} differs from live fal rate ${formatMicrosUsd(liveMicros)} on ${ep.url}.`,
+                  });
+                }
+              }
+            }
+          } else {
+            // HTTP 200 without recognizable inline RSC pricing data must NOT mark a priced route verified.
+            recordError(
+              ep.url,
+              'parse-error',
+              `fal endpoint ${ep.url} returned HTTP ${doc.httpStatus} without recognizable inline pricing data.`,
+              ep.operation,
+            );
+          }
         }
       }
 

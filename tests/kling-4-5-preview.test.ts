@@ -236,7 +236,7 @@ describe('Kling 4.5 Preview catalog, series graduation, and aliases', () => {
       });
       expect(route.source.note).not.toContain('not yet live-verified');
       expect(route.operations).toEqual(['text-to-video', 'image-to-video']);
-      expect(route.publishedPricing?.source.checkedAt).toBe('2026-12-15');
+      expect(route.publishedPricing?.source.checkedAt).toBe('2026-12-22');
     }
   });
 });
@@ -523,6 +523,8 @@ describe('Kling 4.5 Preview canonical contracts and per-route validation', () =>
 describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and settlement guards', () => {
   it('computes exact managed quotes across all 5 routes, auto-duration bounds, and draft finalization', () => {
     for (const routeId of [ROUTE_KLING, ROUTE_FAL, ROUTE_PIKA, ROUTE_REPLICATE]) {
+      const expected480PerSec = routeId === ROUTE_REPLICATE ? 49_000 : 66_000;
+      const expected1080PerSec = routeId === ROUTE_REPLICATE ? 197_000 : 246_000;
       const req480 = parseGenerationRequest({
         modelId: MODEL_ID,
         routeId,
@@ -532,8 +534,8 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
       });
       const plan480 = planGeneration(req480, { executableRouteIds: [routeId] });
       const est480 = estimateGenerationPricing(req480, { executableRouteIds: [routeId] });
-      expect(est480.lowestEstimatedCostMicros).toBe(245_000);
-      expect(plan480.reservationMicros).toBe(245_000);
+      expect(est480.lowestEstimatedCostMicros).toBe(5 * expected480PerSec);
+      expect(plan480.reservationMicros).toBe(5 * expected480PerSec);
 
       const req1080 = parseGenerationRequest({
         modelId: MODEL_ID,
@@ -544,8 +546,8 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
       });
       const plan1080 = planGeneration(req1080, { executableRouteIds: [routeId] });
       const est1080 = estimateGenerationPricing(req1080, { executableRouteIds: [routeId] });
-      expect(est1080.lowestEstimatedCostMicros).toBe(1_970_000);
-      expect(plan1080.reservationMicros).toBe(1_970_000);
+      expect(est1080.lowestEstimatedCostMicros).toBe(10 * expected1080PerSec);
+      expect(plan1080.reservationMicros).toBe(10 * expected1080PerSec);
     }
 
     // Kling AI auto duration holds 45s cap and settles at delivered duration
@@ -560,7 +562,7 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
         input: { prompt: 'Auto clip', resolution: '480p', duration: 'auto' },
       }),
     )!;
-    expect(klingAuto.reservationMicros ?? klingAuto.estimatedCostMicros).toBe(2_205_000); // 45s * $0.049
+    expect(klingAuto.reservationMicros ?? klingAuto.estimatedCostMicros).toBe(2_970_000); // 45s * $0.066
     const klingAutoDelivered = boundedManagedRouteQuote(
       klingRoute,
       parseGenerationRequest({
@@ -572,7 +574,7 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
       }),
       { inputMedia: { deliveredOutputDurationSeconds: 8 } },
     )!;
-    expect(klingAutoDelivered.estimatedCostMicros).toBe(392_000); // 8s * $0.049
+    expect(klingAutoDelivered.estimatedCostMicros).toBe(528_000); // 8s * $0.066
 
     // Draft finalization: 45s ceiling without draft hint, exact duration with hint
     const klingDraftUnprobed = boundedManagedRouteQuote(
@@ -586,8 +588,8 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
       }),
     )!;
     expect(klingDraftUnprobed.reservationMicros ?? klingDraftUnprobed.estimatedCostMicros).toBe(
-      8_865_000,
-    ); // 45s * $0.197
+      11_070_000,
+    ); // 45s * $0.246
     const klingDraftKnown = boundedManagedRouteQuote(
       klingRoute,
       parseGenerationRequest({
@@ -599,7 +601,7 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
       }),
       { inputMedia: { draftOutputDurationSeconds: 10 } },
     )!;
-    expect(klingDraftKnown.estimatedCostMicros).toBe(1_970_000); // 10s * $0.197
+    expect(klingDraftKnown.estimatedCostMicros).toBe(2_460_000); // 10s * $0.246
 
     // Runway whole-credit rounding: max(20, ceil(6.6*s)) @ 480p, max(74, ceil(24.6*s)) @ 1080p
     const runwayCases: Array<[string, number, number]> = [
@@ -647,7 +649,7 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
       const autoQuoted = opaquePublishedTariffQuote(route, autoReq, {
         inputMedia: { deliveredOutputDurationSeconds: 6.1 },
       })!;
-      expect(autoQuoted.amountMicros).toBe(opRouteId === ROUTE_RUNWAY ? 1_510_000 : 1_182_000);
+      expect(autoQuoted.amountMicros).toBe(opRouteId === ROUTE_RUNWAY ? 1_510_000 : 1_476_000);
       expect(autoQuoted.unitRateMicros * autoQuoted.quantity).toBe(autoQuoted.amountMicros);
 
       const draftReq = parseGenerationRequest({
@@ -661,7 +663,7 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
       const draftQuoted = opaquePublishedTariffQuote(route, draftReq, {
         inputMedia: { draftOutputDurationSeconds: 6.1 },
       })!;
-      expect(draftQuoted.amountMicros).toBe(opRouteId === ROUTE_RUNWAY ? 1_510_000 : 1_182_000);
+      expect(draftQuoted.amountMicros).toBe(opRouteId === ROUTE_RUNWAY ? 1_510_000 : 1_476_000);
       expect(draftQuoted.unitRateMicros * draftQuoted.quantity).toBe(draftQuoted.amountMicros);
     }
 
@@ -680,12 +682,12 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
         listedPriceFallbackQuote(route, autoReq, deployment, {
           inputMedia: { deliveredOutputDurationSeconds: 6.1 },
         })?.amountMicros,
-      ).toBe(1_182_000); // round(6.1) = 6s * $0.197
+      ).toBe(1_476_000); // round(6.1) = 6s * $0.246
       expect(
         listedPriceFallbackQuote(route, autoReq, deployment, {
           inputMedia: { deliveredOutputDurationSeconds: 6.6 },
         })?.amountMicros,
-      ).toBe(1_379_000); // round(6.6) = 7s * $0.197
+      ).toBe(1_722_000); // round(6.6) = 7s * $0.246
       const draftReq = parseGenerationRequest({
         modelId: MODEL_ID,
         routeId: nonRwId,
@@ -697,7 +699,7 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
         listedPriceFallbackQuote(route, draftReq, deployment, {
           inputMedia: { draftOutputDurationSeconds: 6.1 },
         })?.amountMicros,
-      ).toBe(1_182_000); // round(6.1) = 6s * $0.197
+      ).toBe(1_476_000); // round(6.1) = 6s * $0.246
     }
 
     // Every variable-duration Kling 4.5 Preview route (Kling AI, fal, Pika, Runway) must refuse
@@ -716,7 +718,7 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
         listedPriceFallbackQuote(route, autoReq, deployment, {
           inputMedia: { deliveredOutputDurationSeconds: 8 },
         })?.amountMicros,
-      ).toBe(autoRouteId === ROUTE_RUNWAY ? 1_970_000 : 1_576_000);
+      ).toBe(autoRouteId === ROUTE_RUNWAY ? 1_970_000 : 1_968_000);
     }
 
     // Runway fractional delivered duration applies ceil(24.6 * d) directly without pre-rounding d to whole seconds
@@ -750,7 +752,7 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
         listedPriceFallbackQuote(route, draftReq, deployment, {
           inputMedia: { draftOutputDurationSeconds: 5 },
         })?.amountMicros,
-      ).toBe(draftRouteId === ROUTE_RUNWAY ? 1_230_000 : 985_000);
+      ).toBe(1_230_000);
     }
   });
 });
@@ -937,7 +939,7 @@ describe('Kling 4.5 Preview wire contracts across all 5 provider adapters', () =
             id: 'pika-job-45',
             status: 'completed',
             output: { video: { url: 'https://cdn.pika.art/out.mp4' } },
-            billing: { state: 'settled', charge_micro_usd: 245_000 },
+            billing: { state: 'settled', charge_micro_usd: 330_000 },
           });
         }
         return jsonResponse({ id: 'pika-job-45', status: 'queued' });
@@ -965,7 +967,7 @@ describe('Kling 4.5 Preview wire contracts across all 5 provider adapters', () =
     const polled = await adapter.poll({ ...t2vCtx, upstreamId: 'pika-job-45' });
     expect(polled.status).toBe('succeeded');
     expect(polled.providerDraftId).toBe('pika-job-45');
-    expect(polled.billedCostMicros).toBe(245_000);
+    expect(polled.billedCostMicros).toBe(330_000);
 
     // i2v standalone lastFrame
     const i2vCtx = adapterContext(ROUTE_PIKA, 'image-to-video', {

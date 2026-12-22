@@ -767,7 +767,7 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
       expect(route!.status).toBe('documented');
       expect(route!.adapter).toBe(expectedAdapter);
       expect(route!.source.checkedAt).toBe('2026-12-01');
-      expect(route!.pricingSource.checkedAt).toBe('2026-12-15');
+      expect(route!.pricingSource.checkedAt).toBe('2026-12-22');
     }
 
     const app = await buildApp({

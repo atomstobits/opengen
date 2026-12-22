@@ -1922,8 +1922,8 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       operation: 'image-edit',
       unit: 'image',
       quantity: 1,
-      unitRateMicros: 33_180,
-      amountMicros: 33_180,
+      unitRateMicros: 49_770,
+      amountMicros: 49_770,
     });
     const klingRoute = findRoute('atlascloud-undisclosed/kling-kling-4.0');
     const klingEditTariff = opaquePublishedTariffQuote(
@@ -3267,18 +3267,18 @@ describe.runIf(Boolean(databaseUrl))(
               },
             },
           });
-          expect(nb3FeeJob.reservedMicros).toBe(34_839);
+          expect(nb3FeeJob.reservedMicros).toBe(52_259);
           const settledNb3Fee = await workUntilJob(
             feeEngine,
             feeWs,
             nb3FeeJob.id,
             (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
           );
-          expect(settledNb3Fee.settledMicros).toBe(34_839);
+          expect(settledNb3Fee.settledMicros).toBe(52_259);
           expect(settledNb3Fee.billing).toMatchObject({
             costStatus: 'published-tariff',
-            providerCostMicros: 33_180,
-            collectedFeeMicros: 1_659,
+            providerCostMicros: 49_770,
+            collectedFeeMicros: 2_489,
           });
 
           const audioFeeJob = await feeEngine.submit({
@@ -3472,7 +3472,7 @@ describe.runIf(Boolean(databaseUrl))(
           expect(await feeEngine.getBalance(feeWs)).toEqual({
             availableMicros:
               5_000_000 -
-              34_839 -
+              52_259 -
               14_280 -
               settledGpt25Fee.settledMicros! -
               settledMmImgFee.settledMicros! -

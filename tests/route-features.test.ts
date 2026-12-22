@@ -640,10 +640,10 @@ describe('cheapest route highlight per model variant', () => {
     const op = 'text-to-video';
     const { highlights, discounts } = computeRoutePriceComparisons(routes, model, catalog, op);
     const expected = [
-      ['byteplus-modelark-ap-southeast-1', [48, 48, 48]],
-      ['runway-undisclosed', [34, 40, 40]],
+      ['byteplus-modelark-ap-southeast-1', [50, 50, 50]],
+      ['runway-undisclosed', [37, 42, 42]],
       ['fal-undisclosed', [undefined, undefined, undefined]],
-      ['pika-undisclosed', [50, 50, 50]],
+      ['pika-undisclosed', [52, 52, 52]],
     ] as const;
     for (const [deployment, percentages] of expected) {
       const route = routes.find((r) => r.deploymentId === deployment)!;

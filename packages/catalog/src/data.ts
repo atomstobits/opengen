@@ -26,7 +26,8 @@ const ttsCatalogCheckedAt = '2026-12-09';
 const klingImage4VerifiedAt = '2026-12-10';
 const seedAudioCheckedAt = '2026-12-11';
 const elevenLabsCheckedAt = '2026-12-14';
-const pricingAuditDate = '2026-12-15';
+const pricingAuditDate = '2026-12-22';
+const kling45CheckedAt = '2026-12-15';
 const kling45VerifiedAt = '2026-12-16';
 const museVideoCheckedAt = '2026-12-16';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
@@ -355,7 +356,7 @@ const models: Model[] = [
       source: source(
         'https://kling.ai/document-api/api/video/4-5-preview/text-to-video',
         'Official Kling 4.5 Preview API (3–45s, 480p Draft Mode and 1080p final cut, always-on native audio, text-to-video, image-to-video, and 14-day draft-to-video conversion).',
-        pricingAuditDate,
+        kling45CheckedAt,
       ),
     },
   ),
@@ -1499,20 +1500,20 @@ route(
         operation,
         resolution: '480p',
         unit: 'output-second' as const,
-        usdMicros: 49_000,
-        note: 'Official Kling 4.5 Preview 480p Draft Mode Balance USD limited-time offer ($0.049/sec; list price $0.066/sec).',
+        usdMicros: 66_000,
+        note: 'Official Kling 4.5 Preview 480p Draft Mode Balance USD list price ($0.066/sec, 0.42 Units/sec).',
       },
       {
         operation,
         resolution: '1080p',
         unit: 'output-second' as const,
-        usdMicros: 197_000,
-        note: 'Official Kling 4.5 Preview 1080p direct & draft-to-video Balance USD limited-time offer ($0.197/sec; list price $0.246/sec).',
+        usdMicros: 246_000,
+        note: 'Official Kling 4.5 Preview 1080p direct & draft-to-video Balance USD list price ($0.246/sec, 1.57 Units/sec).',
       },
     ]),
     pricingSource: source(
       'https://kling.ai/document-api/pricing/base/video',
-      'Official Kling 4.5 Preview Balance USD limited-time offer ($0.049/s at 480p Draft Mode, $0.197/s at 1080p direct or draft-to-video; list prices $0.066/s and $0.246/s). duration="auto" and draftJobId finalization use bounded managed reservations up to 45s and settle against authoritative Kling billing.',
+      'Official Kling 4.5 Preview Balance USD list prices ($0.066/s at 480p Draft Mode, $0.246/s at 1080p direct or draft-to-video; 0.42 / 1.57 Units/s). duration="auto" and draftJobId finalization use bounded managed reservations up to 45s and settle against authoritative Kling billing.',
       pricingAuditDate,
     ),
     source: source(
@@ -1583,20 +1584,20 @@ for (const [operation, suffix] of [
         operation,
         resolution: '480p',
         unit: 'output-second' as const,
-        usdMicros: 49_000,
-        note: 'Published fal Kling 4.5 Preview 480p Draft Mode rate ($0.049/sec).',
+        usdMicros: 66_000,
+        note: 'Published fal Kling 4.5 Preview 480p Draft Mode rate ($0.066/sec).',
       },
       {
         operation,
         resolution: '1080p',
         unit: 'output-second' as const,
-        usdMicros: 197_000,
-        note: 'Published fal Kling 4.5 Preview 1080p rate ($0.197/sec; draft-to-video also $0.197/sec).',
+        usdMicros: 246_000,
+        note: 'Published fal Kling 4.5 Preview 1080p rate ($0.246/sec; draft-to-video also $0.246/sec).',
       },
     ],
     pricingSource: source(
       `https://fal.ai/models/${upstream}`,
-      'Exact fal Kling 4.5 Preview output-second pricing ($0.049/s at 480p Draft Mode, $0.197/s at 1080p direct or via /draft-to-video); duration="auto" and draftJobId use bounded managed reservations.',
+      'Exact fal Kling 4.5 Preview output-second pricing ($0.066/s at 480p Draft Mode, $0.246/s at 1080p direct or via /draft-to-video); duration="auto" and draftJobId use bounded managed reservations.',
       pricingAuditDate,
     ),
     source: source(
@@ -1604,7 +1605,7 @@ for (const [operation, suffix] of [
       isVerifiedFalKling45
         ? 'Official fal Kling 4.5 Preview text-to-video queue endpoint (plus kling/v4.5-preview/draft-to-video for 14-day 1080p finalization); hosted live-verified on 2026-12-16 for 480p 3s 16:9 text-to-video with always-on native audio and draftFinalizable capture; 1080p, draftJobId finalization, image-to-video, auto duration, and longer durations remain documented.'
         : 'Explicit fal Kling 4.5 Preview image-to-video queue endpoint schema checked (plus kling/v4.5-preview/draft-to-video for 14-day 1080p finalization); not yet live-verified.',
-      isVerifiedFalKling45 ? kling45VerifiedAt : pricingAuditDate,
+      isVerifiedFalKling45 ? kling45VerifiedAt : kling45CheckedAt,
     ),
   });
 }
@@ -2338,8 +2339,8 @@ for (const [slug, ops, endpointNote] of [
     rates: [],
     pricingSource: source(
       `https://fal.ai/models/${upstream}`,
-      'Token-based video billing at $0.0226/1K tokens (720p), $0.0248/1K (1080p), and $0.0100/1K (4K); with video input: $0.0136/1K (720p), $0.0148/1K (1080p), and $0.0062/1K (4K).',
-      seedance26CheckedAt,
+      'Token-based video billing at $0.0234/1K tokens (720p), $0.0256/1K (1080p), and $0.0104/1K (4K); with video input: $0.0140/1K (720p), $0.0154/1K (1080p), and $0.0064/1K (4K).',
+      pricingAuditDate,
     ),
     source: source(`https://fal.ai/models/${upstream}/api`, endpointNote, seedance26CheckedAt),
   });
@@ -4147,20 +4148,20 @@ for (const [slug, operation] of [
         operation,
         resolution: '480p',
         unit: 'output-second' as const,
-        usdMicros: 49_000,
-        note: 'Published Pika Kling 4.5 Preview 480p Draft Mode rate ($0.049/sec).',
+        usdMicros: 66_000,
+        note: 'Published Pika Kling 4.5 Preview 480p Draft Mode rate ($0.066/sec).',
       },
       {
         operation,
         resolution: '1080p',
         unit: 'output-second' as const,
-        usdMicros: 197_000,
-        note: 'Published Pika Kling 4.5 Preview 1080p rate ($0.197/sec; draft-to-video also $0.197/sec).',
+        usdMicros: 246_000,
+        note: 'Published Pika Kling 4.5 Preview 1080p rate ($0.246/sec; draft-to-video also $0.246/sec).',
       },
     ],
     pricingSource: source(
       `https://dev.pika.art/models/${upstream}`,
-      'Published Pika Kling 4.5 Preview output-second pricing ($0.049/s at 480p Draft Mode, $0.197/s at 1080p direct or via kling/kling-4.5-preview/draft-to-video); settled against authoritative Pika billing.charge_micro_usd.',
+      'Published Pika Kling 4.5 Preview output-second pricing ($0.066/s at 480p Draft Mode, $0.246/s at 1080p direct or via kling/kling-4.5-preview/draft-to-video); settled against authoritative Pika billing.charge_micro_usd.',
       pricingAuditDate,
     ),
     source: source(
@@ -4168,7 +4169,7 @@ for (const [slug, operation] of [
       isVerifiedPikaKling45
         ? 'Official Pika Kling 4.5 Preview text-to-video endpoint (3–45s, 480p/1080p, watermark toggle, plus 14-day draft-to-video finalization); hosted live-verified on 2026-12-16 for 480p 3s 16:9 text-to-video (watermark: false) with always-on native audio and draftFinalizable capture; 1080p, draftJobId finalization, image-to-video, and longer durations remain documented.'
         : 'Official Pika Kling 4.5 Preview image-to-video endpoint (3–45s, 480p/1080p, watermark toggle, plus 14-day draft-to-video finalization); not yet live-verified.',
-      isVerifiedPikaKling45 ? kling45VerifiedAt : pricingAuditDate,
+      isVerifiedPikaKling45 ? kling45VerifiedAt : kling45CheckedAt,
     ),
   });
 }
@@ -6052,7 +6053,45 @@ for (const route of routes) {
     route.pricingSource = { ...route.pricingSource, checkedAt: pricingAuditDate };
   }
   const publishedPricing = publishedPricingFor(route);
-  if (publishedPricing) route.publishedPricing = publishedPricing;
+  if (publishedPricing) {
+    route.publishedPricing = publishedPricing;
+  } else if (route.publishedPricing && route.publishedPricing.source.checkedAt < pricingAuditDate) {
+    route.publishedPricing = {
+      ...route.publishedPricing,
+      source: { ...route.publishedPricing.source, checkedAt: pricingAuditDate },
+    };
+  }
+  if (route.operationCapabilities) {
+    let updatedOps = false;
+    const nextOps = { ...route.operationCapabilities };
+    for (const [op, cap] of Object.entries(route.operationCapabilities) as Array<
+      [Operation, NonNullable<Route['operationCapabilities']>[Operation]]
+    >) {
+      if (!cap) continue;
+      let nextCap = cap;
+      if (cap.pricingSource && cap.pricingSource.checkedAt < pricingAuditDate) {
+        nextCap = {
+          ...nextCap,
+          pricingSource: { ...cap.pricingSource, checkedAt: pricingAuditDate },
+        };
+        updatedOps = true;
+      }
+      if (cap.publishedPricing && cap.publishedPricing.source.checkedAt < pricingAuditDate) {
+        nextCap = {
+          ...nextCap,
+          publishedPricing: {
+            ...cap.publishedPricing,
+            source: { ...cap.publishedPricing.source, checkedAt: pricingAuditDate },
+          },
+        };
+        updatedOps = true;
+      }
+      nextOps[op] = nextCap;
+    }
+    if (updatedOps) {
+      route.operationCapabilities = nextOps;
+    }
+  }
   addAudioOperations(route);
 }
 

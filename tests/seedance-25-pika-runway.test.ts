@@ -177,7 +177,7 @@ describe('Seedance 2.5 & 2.5 Flash catalog routes and managed pricing (Pika & Ru
       expect(route.adapter).toBe(adapter);
       expect(route.status).toBe('documented');
       expect(route.operations).toEqual(ALL_OPS);
-      expect(route.publishedPricing?.source.checkedAt).toBe('2026-12-14');
+      expect(route.publishedPricing?.source.checkedAt).toBe('2026-12-22');
       // Exported unified catalog preserves per-operation overrides (unifyRoutes must not drop them)
       expect(routeDurationsForOperation(route, 'video-edit')).toEqual([]);
       expect(routeDurationsForOperation(route, 'video-extend').length).toBeGreaterThan(0);

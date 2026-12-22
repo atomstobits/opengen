@@ -589,14 +589,17 @@ function klingManagedQuote(
         );
       }
       const seconds = hasKnownDuration ? Math.min(45, Math.max(3, Math.round(rawDraftOut))) : 45;
-      const totalMicros = 197_000 * seconds;
+      const draftRate = findRate(route, '1080p', 'output-second', input.operation)?.usdMicros;
+      if (!draftRate) return null;
+      const totalMicros = draftRate * seconds;
+      const rateUsd = `$${(draftRate / 1_000_000).toFixed(3)}/s`;
       return makeEstimate(
         route,
         input,
         safeIntegerMicros(totalMicros),
         hasKnownDuration
-          ? `Published ${route.adapter === 'kling' ? 'Kling AI' : route.adapter} Kling 4.5 Preview 1080p draft-to-video tariff (${seconds}s inherited from draft at $0.197/s).`
-          : `Bounded ${route.adapter === 'kling' ? 'Kling AI' : route.adapter} Kling 4.5 Preview 1080p draft-to-video reservation (up to 45s at $0.197/s); settled against actual draft duration and unused credit is released.`,
+          ? `Published ${route.adapter === 'kling' ? 'Kling AI' : route.adapter} Kling 4.5 Preview 1080p draft-to-video tariff (${seconds}s inherited from draft at ${rateUsd}).`
+          : `Bounded ${route.adapter === 'kling' ? 'Kling AI' : route.adapter} Kling 4.5 Preview 1080p draft-to-video reservation (up to 45s at ${rateUsd}); settled against actual draft duration and unused credit is released.`,
       );
     }
 
@@ -643,7 +646,8 @@ function klingManagedQuote(
       );
     }
 
-    const unitRate = res === '480p' ? 49_000 : 197_000;
+    const unitRate = findRate(route, res, 'output-second', input.operation)?.usdMicros;
+    if (!unitRate) return null;
     return makeEstimate(
       route,
       input,
@@ -708,12 +712,16 @@ function klingManagedQuote(
     ? res === '720p'
       ? 94_000
       : null
-    : ({ '720p': 157_000, '1080p': 235_000, '4k': 549_000 }[res] ?? null);
+    : route.adapter === 'pika'
+      ? ({ '720p': 125_600, '1080p': 188_000 }[res] ?? null)
+      : ({ '720p': 157_000, '1080p': 235_000, '4k': 549_000 }[res] ?? null);
   const withVideoRate = isFlash
     ? res === '720p'
       ? 63_000
       : null
-    : ({ '720p': 94_000, '1080p': 141_000, '4k': 329_000 }[res] ?? null);
+    : route.adapter === 'pika'
+      ? ({ '720p': 75_200, '1080p': 112_800 }[res] ?? null)
+      : ({ '720p': 94_000, '1080p': 141_000, '4k': 329_000 }[res] ?? null);
   if (withoutVideoRate === null || withVideoRate === null) return null;
   if (res === '4k' && route.adapter !== 'kling') return null;
 
@@ -804,8 +812,11 @@ function minimaxVideoManagedQuote(
   }
 
   // fal H3 Max / H3 Max Turbo: output can run ~0.7s longer than requested -> +1s ceiling on media/expanded modes.
+  // fal H3 Max Turbo reference-to-video bills at H3 Max per-second rates ($0.05/$0.08/$0.16) + $0.02/1K excess ref tokens,
+  // while text-to-video and image-to-video remain $0.025/$0.04/$0.08 per second.
   const isTurbo = route.modelId === 'fal/h3-max-turbo';
-  const baseRates: Record<string, number> = isTurbo
+  const useTurboBaseRates = isTurbo && input.operation !== 'reference-to-video';
+  const baseRates: Record<string, number> = useTurboBaseRates
     ? { '480p': 25_000, '768p': 40_000, '1080p': 80_000 }
     : { '480p': 50_000, '768p': 80_000, '1080p': 160_000 };
   const perSecond = baseRates[res];
@@ -816,7 +827,7 @@ function minimaxVideoManagedQuote(
   if (input.operation === 'reference-to-video') {
     const estimatedRefTokens = imageCount * 2_048 + videoIn.totalSeconds * 1_024;
     const billableRefTokens = Math.max(0, estimatedRefTokens - 4_096);
-    const per1kMicros = isTurbo ? 24_000 : 20_000;
+    const per1kMicros = 20_000;
     refTokenSurchargeMicros = Math.ceil((billableRefTokens * per1kMicros) / 1_000);
     if (imageCount === 0 && !videoIn.hasVideoInput) {
       // Auto-generated reference image ceiling (~$0.04) when refs omitted.
@@ -2925,7 +2936,7 @@ function atlasCloudManagedQuote(
     const groundingMicros = !args.grounding
       ? 0
       : route.modelId === 'google/nano-banana-3'
-        ? 7_000
+        ? 10_500
         : route.modelId === 'google/nano-banana-2.1'
           ? isDev
             ? 4_900
@@ -2936,13 +2947,13 @@ function atlasCloudManagedQuote(
     const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
     const refImgRate =
       route.modelId === 'google/nano-banana-3'
-        ? 840
+        ? 1_260
         : route.modelId === 'google/nano-banana-2.1'
           ? isDev
             ? 588
             : 1_344
           : 0;
-    const refDocRate = route.modelId === 'google/nano-banana-3' ? 8_400 : 0;
+    const refDocRate = route.modelId === 'google/nano-banana-3' ? 12_600 : 0;
     const total = safeIntegerMicros(
       (rate.usdMicros + groundingMicros + refImages * refImgRate + refDocs * refDocRate) * count,
     );
