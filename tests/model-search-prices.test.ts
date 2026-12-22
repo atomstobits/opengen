@@ -371,7 +371,62 @@ describe('model search prices', () => {
       const { body, text } = await search(offering, { query: 'free', modality: 'video' });
       expect(body.models).toEqual([]);
       // It still says what is free, because the search asked.
-      expect(text).toContain(note);
+      expect(text).toContain(`Outside this search: ${note}`);
+    });
+
+    describe('that cover one operation on one route', () => {
+      let scoped: Awaited<ReturnType<typeof buildApp>>;
+      beforeAll(async () => {
+        scoped = await start([
+          {
+            id: 'scoped-offer',
+            getRouteOffers: () => [
+              { routeIds: [routeId], operations: ['text-to-image'], freeNote: note },
+            ],
+          },
+        ]);
+      });
+      afterAll(async () => scoped.close());
+
+      it.each([
+        { query: id },
+        { query: id, operation: 'text-to-image' },
+        { query: id, providerId: 'kling' },
+        { query: 'free', operation: 'text-to-image' },
+      ])('names the offer in a search it answers: %o', async (args) => {
+        const { body, text } = await search(scoped, args);
+        expect(body.models.map((model) => model.id)).toContain(id);
+        expect(body.offers).toEqual([{ modelIds: [id], note }]);
+        expect(text).toContain(note);
+      });
+
+      it.each([
+        { query: id, operation: 'image-edit' },
+        { query: id, providerId: 'fal' },
+      ])('leaves it out of a search for something it does not cover: %o', async (args) => {
+        const { body, text } = await search(scoped, args);
+        expect(body.models.map((model) => model.id)).toContain(id);
+        expect(body.offers).toBeUndefined();
+        expect(text).not.toContain(note);
+      });
+
+      it.each([
+        { query: 'free', operation: 'image-edit' },
+        { query: 'free', providerId: 'fal' },
+      ])('lists no model as free outside what it covers: %o', async (args) => {
+        const { body, text } = await search(scoped, args);
+        expect(body.models).toEqual([]);
+        expect(body.offers).toBeUndefined();
+        expect(text).toContain(`Outside this search: ${note}`);
+      });
+
+      it('names it in get_model only for the operation it covers', async () => {
+        const making = await call(scoped, 'get_model', { id, operation: 'text-to-image' });
+        expect(making.body.offers).toEqual([{ modelIds: [id], note }]);
+        const editing = await call(scoped, 'get_model', { id, operation: 'image-edit' });
+        expect(editing.body.offers).toBeUndefined();
+        expect(editing.text).not.toContain(note);
+      });
     });
 
     it('finds nothing free where nothing is offered', async () => {

@@ -160,7 +160,10 @@ export interface ServerRouteOffer {
   readonly operations?: readonly Operation[];
   /** Everyone pays the list price less this share (5000 = 50%). */
   readonly discountBps?: number;
-  /** Plain sentences on free generations: who gets them and how to check. */
+  /**
+   * Plain sentences on free generations: who gets them and how to check. At most 500 bytes. A reply
+   * shows two notes, and replaces a longer one with a general sentence.
+   */
   readonly freeNote?: string;
 }
 

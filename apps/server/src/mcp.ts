@@ -370,16 +370,67 @@ function compactModelMatches(
   });
 }
 
-/** Models that have a free offer, each with the operator's own words on who gets it. */
-function freeOffersFor(offers: readonly ServerRouteOffer[]) {
-  return offers.flatMap(({ routeIds, freeNote }) => {
-    const modelIds = catalog.routes
-      .filter((route) => routeIds.includes(route.id))
-      .map((route) => route.modelId);
-    return freeNote && modelIds.length
-      ? [{ modelIds: [...new Set(modelIds)], note: freeNote }]
-      : [];
-  });
+// Offers come from the operator, so a reply takes only this much of them.
+const offerNoteLimit = 2;
+const offerNoteBytes = 500;
+const offerModelLimit = 10;
+const longOfferNote =
+  'Some requests on these models may be free. Run estimate_cost with maxCostMicros 0 to check before any payment.';
+
+type FreeOffer = { modelIds: string[]; note: string };
+
+/**
+ * Free offers that cover what a search is about, with the models they cover and the operator's own
+ * words on who gets them. A note that is too long is replaced, because half of it could hide a
+ * condition.
+ */
+function freeOffersFor(
+  offers: readonly ServerRouteOffer[],
+  filters: ModelSearchFilters = {},
+): FreeOffer[] {
+  if (!offers.some((offer) => offer.freeNote)) return [];
+  const routes = listRoutePricing(
+    {
+      ...(filters.providerId ? { providerId: filters.providerId } : {}),
+      ...(filters.region ? { endpointRegion: filters.region } : {}),
+    },
+    catalog,
+  );
+  const searched = new Map(
+    catalog.models.map((model) => [model.id, searchedOperations(model, filters)]),
+  );
+  const modelIdsByNote = new Map<string, Set<string>>();
+  for (const { routeIds, operations, freeNote } of offers) {
+    if (!freeNote) continue;
+    const note = Buffer.byteLength(freeNote) > offerNoteBytes ? longOfferNote : freeNote;
+    for (const route of routes) {
+      const covers = searched
+        .get(route.modelId)
+        ?.some(
+          (operation) =>
+            route.operations.includes(operation) && (operations?.includes(operation) ?? true),
+        );
+      if (!covers || !routeIds.includes(route.routeId)) continue;
+      modelIdsByNote.set(note, (modelIdsByNote.get(note) ?? new Set()).add(route.modelId));
+    }
+  }
+  return [...modelIdsByNote].map(([note, modelIds]) => ({ modelIds: [...modelIds], note }));
+}
+
+/** The offers on these models, cut to what a reply has room for. */
+function offersInReply(free: readonly FreeOffer[], modelIds: ReadonlySet<string>) {
+  return free
+    .map(({ modelIds: covered, note }) => ({
+      covered: covered.filter((id) => modelIds.has(id)),
+      note,
+    }))
+    .filter(({ covered }) => covered.length)
+    .slice(0, offerNoteLimit)
+    .map(({ covered, note }) => ({
+      modelIds: covered.slice(0, offerModelLimit),
+      ...(covered.length > offerModelLimit ? { modelCount: covered.length } : {}),
+      note,
+    }));
 }
 
 /** Search the catalog. No model has "free" in its name, so that word finds the free offers. */
@@ -388,22 +439,20 @@ function findModels(
   filters: ModelSearchFilters,
   offers: readonly ServerRouteOffer[],
 ) {
-  const free = freeOffersFor(offers);
-  const matches = searchCatalog(query, filters);
-  if (!matches.length && free.length && /(?<![\w-])free(?![\w-])/i.test(query)) {
+  const free = freeOffersFor(offers, filters);
+  let matches = searchCatalog(query, filters);
+  let notes: string[] = [];
+  if (!matches.length && /(?<![\w-])free(?![\w-])/i.test(query)) {
     const covered = new Set(free.flatMap((offer) => offer.modelIds));
-    return {
-      matches: searchCatalog('', filters).filter((model) => covered.has(model.id)),
-      free,
-    };
+    matches = searchCatalog('', filters).filter((model) => covered.has(model.id));
+    // The search asked what is free, so it still says so when the filters leave nothing.
+    if (!matches.length)
+      notes = freeOffersFor(offers)
+        .slice(0, offerNoteLimit)
+        .map((offer) => `Outside this search: ${offer.note}`);
   }
-  const ids = new Set(matches.map((model) => model.id));
-  return {
-    matches,
-    free: free
-      .map((offer) => ({ ...offer, modelIds: offer.modelIds.filter((id) => ids.has(id)) }))
-      .filter((offer) => offer.modelIds.length),
-  };
+  const found = offersInReply(free, new Set(matches.map((model) => model.id)));
+  return { matches, free: found, notes: [...found.map((offer) => offer.note), ...notes] };
 }
 
 function renderModelMatchesText(
@@ -2150,7 +2199,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             };
           }
           const offers = collectExtensionRouteOffers(context.extensions);
-          const { matches, free } = findModels(query ?? '', filters, offers);
+          const { matches, free, notes } = findModels(query ?? '', filters, offers);
           const models = compactModelMatches(matches, filters, offers);
           const isUnfiltered = !query?.trim() && !Object.values(filters).some(Boolean);
           return compactResult(
@@ -2183,7 +2232,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             renderModelMatchesText(
               `${collection ? `${collection.name}: ` : ''}${models.length} ${models.length === 1 ? 'model' : 'models'}`,
               models,
-              free.map((offer) => offer.note),
+              notes,
             ),
           );
         },
@@ -2295,7 +2344,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const compactProfiles = profiles.map(compactGenerationProfile);
             const compactRoutes = routes.map(compactRouteSummary);
             const compactPricing = pricing.map((entry) => compactPricingSummary(entry, offers));
-            const free = freeOffersFor(offers).filter((offer) => offer.modelIds.includes(model.id));
+            const free = offersInReply(
+              freeOffersFor(offers, operation ? { operation } : {}),
+              new Set([model.id]),
+            );
             const compactPayload = {
               detail: 'compact' as const,
               model: {

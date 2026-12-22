@@ -55,8 +55,8 @@ describe('MCP reply size', () => {
   });
   afterAll(async () => app.close());
 
-  async function rpc(method: string, params: object) {
-    const response = await app.inject({
+  async function rpc(method: string, params: object, target = app) {
+    const response = await target.inject({
       url: '/mcp/readonly',
       method: 'POST',
       headers: {
@@ -67,8 +67,12 @@ describe('MCP reply size', () => {
     });
     return { bytes: Buffer.byteLength(response.body), result: response.json().result };
   }
-  async function find(args: object): Promise<Reply> {
-    const { bytes, result } = await rpc('tools/call', { name: 'find_models', arguments: args });
+  async function find(args: object, target = app): Promise<Reply> {
+    const { bytes, result } = await rpc(
+      'tools/call',
+      { name: 'find_models', arguments: args },
+      target,
+    );
     expect(result.isError, JSON.stringify(args)).not.toBe(true);
     return { bytes, text: result.content[0].text, body: result.structuredContent };
   }
@@ -286,6 +290,47 @@ describe('MCP reply size', () => {
       reply.body.models.find((model) => model.id === 'bytedance/seedance-2.5')!.startingPrices[0]!;
     expect(price(fal).routeId).toMatch(/^fal-/);
     expect(price(fal).usdMicros).toBeGreaterThanOrEqual(price(all).usdMicros);
+  });
+
+  it.each([
+    { kind: 'too long', terms: 'Long terms. '.repeat(100) },
+    { kind: 'as long as allowed', terms: 'Terms. '.repeat(69) },
+  ])('stays under the limits with 50 offers whose notes are $kind', async ({ kind, terms }) => {
+    const noteOf = (index: number) => `Offer ${index}. ${terms}`;
+    const offering = await buildApp({
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+      extensions: [
+        {
+          id: 'many-offers',
+          getRouteOffers: () =>
+            Array.from({ length: 50 }, (_, index) => ({
+              routeIds: catalog.routes.map((route) => route.id),
+              freeNote: noteOf(index),
+            })),
+        },
+      ],
+    });
+    try {
+      for (const args of [{}, { query: 'free' }, { modality: 'image' }]) {
+        const { bytes, text } = await find(args, offering);
+        expect(bytes, JSON.stringify(args)).toBeLessThan(SEARCH_LIMIT);
+        // A note that is too long is replaced as a whole. Half of it could hide a condition.
+        expect(text).not.toContain('Long terms.');
+        expect(text).toContain(kind === 'too long' ? 'maxCostMicros 0' : noteOf(1));
+        expect(text).not.toContain('Offer 2.');
+      }
+      for (const { id } of catalog.models) {
+        const { bytes } = await rpc(
+          'tools/call',
+          { name: 'get_model', arguments: { id } },
+          offering,
+        );
+        expect(bytes, id).toBeLessThan(toolLimits.get_model!);
+      }
+    } finally {
+      await offering.close();
+    }
   });
 
   it('gives every public tool a size limit and keeps ordinary calls under it', async () => {
