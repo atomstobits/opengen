@@ -429,6 +429,7 @@ export * from './pricing';
 export * from './privacy';
 export * from './collections';
 export * from './mcp-accept';
+export * from './mcp-connections';
 export * from './media-tasks';
 export { reverseVideoInstructions } from './reverse-video';
 

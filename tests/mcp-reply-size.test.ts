@@ -1,0 +1,298 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  catalog,
+  generationProfiles,
+  listCollections,
+  listRoutePricing,
+  searchCatalog,
+  type CatalogSearchFilters,
+} from '../packages/catalog/src/index';
+import { buildApp } from '../apps/server/src/app';
+
+// An assistant has to read every reply. These limits are bytes on the wire, including the text
+// copy. If a change needs more room, shorten the reply or add a filter before raising a limit.
+const KB = 1024;
+const SEARCH_LIMIT = 40 * KB;
+// Every public tool needs an entry here. A new tool without one fails the test below.
+const toolLimits: Record<string, number> = {
+  find_models: SEARCH_LIMIT,
+  // Whole series are the largest: 61 KB for alibaba/wan-3.0 in December 2026.
+  get_model: 64 * KB,
+  estimate_cost: 32 * KB,
+  search_docs: 56 * KB,
+};
+
+type Row = {
+  id: string;
+  name: string;
+  creator: string;
+  modality: string;
+  operations: string[];
+  lifecycle?: { status: string; shutdownOn?: string };
+  startingPrices: Array<{
+    usdMicros: number;
+    unit: string;
+    operations?: string[];
+    resolution?: string;
+    routeId: string;
+    status: string;
+  }>;
+  unlistedPrices?: string[];
+  noMatchingRoute?: true;
+};
+type Reply = {
+  bytes: number;
+  text: string;
+  body: { models: Row[]; collection?: { slug: string }; collections?: unknown[]; next: string };
+};
+
+describe('MCP reply size', () => {
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  beforeAll(async () => {
+    app = await buildApp({ publicUrl: 'https://opengen.example', env: { NODE_ENV: 'test' } });
+  });
+  afterAll(async () => app.close());
+
+  async function rpc(method: string, params: object) {
+    const response = await app.inject({
+      url: '/mcp/readonly',
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      },
+      payload: { jsonrpc: '2.0', id: 1, method, params },
+    });
+    return { bytes: Buffer.byteLength(response.body), result: response.json().result };
+  }
+  async function find(args: object): Promise<Reply> {
+    const { bytes, result } = await rpc('tools/call', { name: 'find_models', arguments: args });
+    expect(result.isError, JSON.stringify(args)).not.toBe(true);
+    return { bytes, text: result.content[0].text, body: result.structuredContent };
+  }
+
+  const providers = catalog.providers.map((provider) => provider.id);
+  const operations = [...new Set(catalog.routes.flatMap((route) => route.operations))];
+  const filters: CatalogSearchFilters[] = [
+    {},
+    ...(['image', 'video', 'audio'] as const).map((modality) => ({ modality })),
+    ...providers.map((providerId) => ({ providerId })),
+    ...operations.map((operation) => ({ operation })),
+    ...listCollections(catalog).flatMap(({ slug }) => [
+      { collection: slug },
+      ...providers.map((providerId) => ({ collection: slug, providerId })),
+    ]),
+  ];
+
+  it('keeps every model search short and says each thing once', async () => {
+    for (const filter of filters) {
+      const label = JSON.stringify(filter);
+      const { bytes, text, body } = await find(filter);
+      expect(bytes, label).toBeLessThan(SEARCH_LIMIT);
+      // The text is a readable list, not a second copy of the data.
+      expect(text, label).not.toContain('"models"');
+      expect(body.models.map((model) => model.id).sort(), label).toEqual(
+        searchCatalog('', filter)
+          .map((model) => model.id)
+          .sort(),
+      );
+      for (const model of body.models) expect(text, label).toContain('`' + model.id + '`');
+      expect(body.next, label).toContain('get_model');
+      if (body.models.length) expect(text, label).toContain('get_model');
+      expect(JSON.stringify(body), label).not.toMatch(/generationProfiles|inputSchema/);
+    }
+  });
+
+  /** The lowest published rate per unit for one operation, straight from the catalog. */
+  function lowestRates(modelId: string, operation: CatalogSearchFilters['operation']) {
+    const lowest: Record<string, number> = {};
+    for (const route of listRoutePricing({ modelId, operation }))
+      for (const rate of route.rates.length
+        ? route.rates
+        : (route.publishedPricing?.outputRates ?? []))
+        lowest[rate.unit] = Math.min(lowest[rate.unit] ?? Infinity, rate.usdMicros);
+    return lowest;
+  }
+  const shownRates = (model: Row) =>
+    Object.fromEntries(model.startingPrices.map((rate) => [rate.unit, rate.usdMicros]));
+  const lineFor = (reply: Reply, id: string) =>
+    reply.text.split('\n').find((row) => row.includes('`' + id + '`'))!;
+
+  it('gives each match a name and its operations', async () => {
+    const { body } = await find({ collection: 'text-to-video' });
+    expect(body.collection?.slug).toBe('text-to-video');
+    const seedance = body.models.find((model) => model.id === 'bytedance/seedance-2.5')!;
+    expect(seedance).toMatchObject({ name: 'Seedance 2.5', modality: 'video' });
+    expect(seedance.operations).toContain('text-to-video');
+  });
+
+  it('prices the operation the search is about, not a cheaper one the model also has', async () => {
+    const searches: Array<[object, CatalogSearchFilters['operation']]> = [
+      ...operations.map((operation): [object, typeof operation] => [{ operation }, operation]),
+      [{ collection: 'image-editing' }, 'image-edit'],
+      [{ collection: 'text-to-video' }, 'text-to-video'],
+      [{ collection: 'image-to-video' }, 'image-to-video'],
+      [{ collection: 'reference-consistent-video' }, 'reference-to-video'],
+      [{ collection: 'text-to-audio' }, 'text-to-audio'],
+      [{ collection: 'text-to-speech' }, 'text-to-speech'],
+      [{ capability: 'audio-separation' }, 'audio-separation'],
+    ];
+    for (const [args, operation] of searches) {
+      const { body } = await find(args);
+      expect(body.models.length, JSON.stringify(args)).toBeGreaterThan(0);
+      for (const model of body.models)
+        expect(shownRates(model), `${JSON.stringify(args)} ${model.id}`).toEqual(
+          lowestRates(model.id, operation),
+        );
+    }
+  });
+
+  it('names the operation when a price covers only some of those listed', async () => {
+    const id = 'bfl/flux-3-video';
+    const editing = lowestRates(id, 'video-edit')['output-second']!;
+    const making = lowestRates(id, 'text-to-video')['output-second']!;
+    expect(editing).toBeLessThan(making);
+    const any = await find({ query: id });
+    expect(any.body.models[0]!.startingPrices[0]).toMatchObject({
+      usdMicros: editing,
+      operations: ['video-edit'],
+    });
+    expect(lineFor(any, id)).toMatch(/per output-second .*\(video-edit\)/);
+    const collection = await find({ collection: 'text-to-video' });
+    expect(lineFor(collection, id)).toMatch(/per output-second .*\(text-to-video\)/);
+  });
+
+  /** What each search is about. Everything else in a row is checked against the catalog. */
+  const aboutOperations: Record<string, string[]> = {
+    'image-editing': ['image-edit'],
+    'image-utilities': ['image-upscale', 'background-remove'],
+    'text-to-video': ['text-to-video'],
+    'image-to-video': ['image-to-video'],
+    'reference-consistent-video': ['reference-to-video'],
+    'text-to-audio': ['text-to-audio'],
+    'text-to-speech': ['text-to-speech'],
+  };
+
+  it('never shows a price or route for other work, whatever the filters', async () => {
+    let unrouted = 0;
+    let unlisted = 0;
+    for (const filter of filters) {
+      const about = filter.operation
+        ? [filter.operation]
+        : (aboutOperations[filter.collection ?? ''] ?? null);
+      const scope = filter.providerId ? { providerId: filter.providerId } : {};
+      const reply = await find(filter);
+      for (const model of reply.body.models) {
+        const label = `${JSON.stringify(filter)} ${model.id}`;
+        const line = lineFor(reply, model.id);
+        const routes = (operation: string) =>
+          listRoutePricing({
+            modelId: model.id,
+            operation: operation as (typeof operations)[number],
+            ...scope,
+          });
+        const listed = (route: ReturnType<typeof routes>[number]) =>
+          route.rates.length ? route.rates : (route.publishedPricing?.outputRates ?? []);
+        for (const price of model.startingPrices) {
+          const covered = price.operations ?? model.operations;
+          if (about) for (const operation of covered) expect(about, label).toContain(operation);
+          // The named route offers every operation the price is said to cover, at that price.
+          for (const operation of covered) {
+            const route = routes(operation).find((entry) => entry.routeId === price.routeId);
+            expect(route, `${label} ${operation}`).toBeDefined();
+            expect(listed(route!).map((rate) => rate.usdMicros)).toContain(price.usdMicros);
+          }
+        }
+        const searched = about ?? model.operations;
+        const offered = searched.flatMap(routes);
+        expect(Boolean(model.noMatchingRoute), label).toBe(offered.length === 0);
+        if (model.noMatchingRoute) {
+          unrouted += 1;
+          expect(model.startingPrices, label).toEqual([]);
+          expect(line, label).toContain(
+            model.operations.length ? 'no route for this search' : 'no route available',
+          );
+        }
+        const missing = searched.filter((operation) =>
+          routes(operation).some((route) => !listed(route).length),
+        );
+        expect((model.unlistedPrices ?? []).toSorted(), label).toEqual(missing.toSorted());
+        if (missing.length) {
+          unlisted += 1;
+          expect(line, label).toContain('has unlisted prices');
+        }
+      }
+    }
+    expect(unrouted).toBeGreaterThan(0);
+    expect(unlisted).toBeGreaterThan(0);
+  });
+
+  it('still lists what a model can do when no route offers the operation searched for', async () => {
+    const id = 'xai/grok-imagine-video';
+    for (const args of [{ collection: 'text-to-video' }, { operation: 'text-to-video' }]) {
+      const row = (await find(args)).body.models.find((model) => model.id === id)!;
+      expect(row.operations).toEqual(['video-edit', 'video-extend']);
+      expect(row.noMatchingRoute).toBe(true);
+    }
+    // The price covers both operations it does have, so it needs no operation after it.
+    expect(lineFor(await find({ query: id }), id)).toMatch(/video-extend\. From \$[^()]+$/);
+  });
+
+  it('puts retirement and the priced resolution in the text, not only in the data', async () => {
+    const reply = await find({});
+    const retiring = reply.body.models.filter((model) => model.lifecycle);
+    expect(retiring.length).toBeGreaterThan(0);
+    for (const model of retiring) {
+      expect(lineFor(reply, model.id)).toContain(model.lifecycle!.status);
+      if (model.lifecycle!.shutdownOn)
+        expect(lineFor(reply, model.id)).toContain(model.lifecycle!.shutdownOn);
+    }
+    const priced = reply.body.models.filter((model) => model.startingPrices[0]?.resolution);
+    expect(priced.length).toBeGreaterThan(0);
+    for (const model of priced)
+      expect(lineFor(reply, model.id)).toContain(`at ${model.startingPrices[0]!.resolution}`);
+  });
+
+  it('prices only the routes that match the search', async () => {
+    const all = await find({ query: 'seedance 2.5' });
+    const fal = await find({ query: 'seedance 2.5', providerId: 'fal' });
+    const price = (reply: Reply) =>
+      reply.body.models.find((model) => model.id === 'bytedance/seedance-2.5')!.startingPrices[0]!;
+    expect(price(fal).routeId).toMatch(/^fal-/);
+    expect(price(fal).usdMicros).toBeGreaterThanOrEqual(price(all).usdMicros);
+  });
+
+  it('gives every public tool a size limit and keeps ordinary calls under it', async () => {
+    const { result } = await rpc('tools/list', {});
+    const names = result.tools.map((tool: { name: string }) => tool.name).sort();
+    expect(Object.keys(toolLimits).sort()).toEqual(names);
+    const calls: Array<[string, object]> = [
+      ...catalog.models.flatMap(({ id }): Array<[string, object]> => [
+        ['get_model', { id }],
+        ...generationProfiles(id).map((profile): [string, object] => {
+          const { modelId, operation, input } = profile.examples.request;
+          return ['estimate_cost', { modelId, operation, input }];
+        }),
+      ]),
+      ...['pricing', 'webhook signature', 'seedance'].map((query): [string, object] => [
+        'search_docs',
+        { query, limit: 10 },
+      ]),
+    ];
+    for (const [name, args] of calls) {
+      const { bytes } = await rpc('tools/call', { name, arguments: args });
+      expect(bytes, `${name} ${JSON.stringify(args)}`).toBeLessThan(toolLimits[name]!);
+    }
+  });
+
+  it('says so when nothing matches or a price is unknown', async () => {
+    const none = await find({ query: 'no such model anywhere' });
+    expect(none.body.models).toEqual([]);
+    expect(none.text).toMatch(/No models match/);
+    const { body, text } = await find({});
+    for (const model of body.models.filter((row) => !row.startingPrices.length)) {
+      const line = text.split('\n').find((row) => row.includes('`' + model.id + '`'))!;
+      expect(line).toMatch(model.operations.length ? /price unknown/ : /no route available/);
+    }
+  });
+});

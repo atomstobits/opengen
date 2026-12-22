@@ -24,3 +24,11 @@ If this PR touches REST routes, OpenAPI, MCP tools, CLI commands, `@media-router
 - [ ] Kept per-model connect docs, agent instructions, 5-tab examples, and doc backlinks on `/[provider]/[series]` and `/[provider]/[series].md` single-sourced through `packages/docs/src/model-connect.ts` (zero duplicate hand-written prompts/snippets)
 - [ ] Updated `docs/agent/SKILL.md` (and regenerated onboarding outputs), `/llms.txt` / `/docs/llms.txt` / `/llms-full.txt`, `README.md`, and affected `docs/*.md`
 - [ ] Passed `node scripts/build-docs.mjs --check`, `node scripts/build-onboarding.mjs --check`, and `tests/docs-schema-conformance.test.ts`
+
+## Assistant replies, prompts and pages
+
+Confirm what applies (or write "N/A — no MCP reply, prompt or public page changes"). The rules are in `AGENTS.md`.
+
+- [ ] Every new or changed MCP reply is bounded, sends its data once and passes `tests/mcp-reply-size.test.ts`. State the largest reply measured.
+- [ ] Prompts and tool instructions reach the user's goal, offer $0 requests before asking for credit, and have a test for every second copy
+- [ ] New public pages are in the sitemap, linked from another public page, open in `robots.txt` and dated only from their own content

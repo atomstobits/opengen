@@ -37,6 +37,20 @@ export function governanceName(value: string): string {
   return name;
 }
 
+export type KeyExpiryChoice = 'keep' | '30' | '90' | 'custom';
+
+/** Undefined leaves the current expiry alone, so saving a name or cap never moves it. */
+export function keyExpiryFromForm(
+  choice: KeyExpiryChoice,
+  custom: string,
+  nowMs: number,
+): string | undefined {
+  if (choice === 'keep') return undefined;
+  const at = choice === 'custom' ? Date.parse(custom) : nowMs + Number(choice) * 86_400_000;
+  if (!(at > nowMs)) throw new Error('Choose an expiry date in the future.');
+  return new Date(at).toISOString();
+}
+
 export function policyFromForm(
   original: GovernanceRoutingPolicy,
   values: {

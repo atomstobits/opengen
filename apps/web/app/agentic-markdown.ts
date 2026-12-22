@@ -1700,13 +1700,15 @@ export function renderSeriesMarkdown(
       ? `> Selected exact variant: \`${selectedModelId}\` in canonical series [${series.name}](${base}/${series.id}.md).\n\n`
       : '';
 
-  const editorialGuide = webEdition.getSeriesEditorialGuide?.(series.id) ?? null;
+  const editorialGuides = webEdition.getSeriesEditorialGuides?.(series.id) ?? [];
   const dynamicMeta = [
     `- **Single-call REST Inspection:** [\`GET ${connectGuide.apiDetailPath}\`](${base}${connectGuide.apiDetailPath})`,
     `- **Primary Operation Guide:** [${connectGuide.guideTitle}](${base}${connectGuide.guidePath}) ([Markdown](${base}${connectGuide.guidePath}.md))`,
-    ...(editorialGuide
+    ...(editorialGuides.length
       ? [
-          `- **Pricing Comparison Guide:** [${editorialGuide.label}](${editorialGuide.href.startsWith('http') ? editorialGuide.href : `${base}${editorialGuide.href}`})`,
+          `- **Pricing Comparison Guides:** ${editorialGuides
+            .map(({ label, href }) => `[${label}](${href.startsWith('http') ? href : base + href})`)
+            .join(', ')}`,
         ]
       : []),
     ...(shell.reviewDate ? [`- **Latest catalog source check:** ${shell.reviewDate}`] : []),

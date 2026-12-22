@@ -806,6 +806,17 @@ describe('Layer 2: /examples hub, /examples/[slug] detail pages, and discovery s
     expect(headerHtml).toContain('href="/examples"');
     expect(footerHtml).toContain('href="/examples"');
     expect(overviewHtml).toContain('href="/examples"');
+
+    // The footer is on every page, so it carries the setup guides people search for most.
+    const setupGuides = [...footerHtml.matchAll(/href="(\/docs\/clients\/[^"]+)"/g)].map(
+      ([, href]) => href,
+    );
+    expect(setupGuides).toEqual(
+      ['claude', 'claude-code', 'chatgpt', 'cursor', 'codex'].map(
+        (slug) => `/docs/clients/${slug}`,
+      ),
+    );
+    expect(sitemapPaths()).toEqual(expect.arrayContaining(setupGuides));
   });
 
   it('degrades cleanly with empty curated gallery and handles prompts containing backticks safely', () => {
