@@ -13,6 +13,7 @@ import { buildApp } from '../apps/server/src/app';
 // copy. If a change needs more room, shorten the reply or add a filter before raising a limit.
 const KB = 1024;
 const SEARCH_LIMIT = 40 * KB;
+const TEXT_ROW_LIMIT = 400;
 // Every public tool needs an entry here. A new tool without one fails the test below.
 const toolLimits: Record<string, number> = {
   find_models: SEARCH_LIMIT,
@@ -84,13 +85,17 @@ describe('MCP reply size', () => {
     ]),
   ];
 
-  it('keeps every model search short and says each thing once', async () => {
+  it('keeps every model search short, with one plain line of text for each data row', async () => {
     for (const filter of filters) {
       const label = JSON.stringify(filter);
       const { bytes, text, body } = await find(filter);
       expect(bytes, label).toBeLessThan(SEARCH_LIMIT);
-      // The text is a readable list, not a second copy of the data.
-      expect(text, label).not.toContain('"models"');
+      // Some clients show only the text, so it names every match. It must stay a short summary:
+      // one plain line each, without the data's own fields.
+      const lines = text.split('\n').filter((line) => line.startsWith('- '));
+      expect(lines.length, label).toBe(body.models.length);
+      for (const line of lines) expect(Buffer.byteLength(line), line).toBeLessThan(TEXT_ROW_LIMIT);
+      expect(text, label).not.toMatch(/[{}]|routeId|usdMicros/);
       expect(body.models.map((model) => model.id).sort(), label).toEqual(
         searchCatalog('', filter)
           .map((model) => model.id)

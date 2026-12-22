@@ -460,7 +460,7 @@ describe('search engine discovery', () => {
     const overview = renderToStaticMarkup(createElement(HomeOverview));
     for (const client of agentClients)
       expect(overview).toContain(
-        `<a href="/docs/clients/${client.slug}">${client.name.replace('&', '&amp;')}</a>`,
+        `<a href="/docs/clients/${client.slug}">${client.name.replaceAll('&', '&amp;')}</a>`,
       );
   });
 });
