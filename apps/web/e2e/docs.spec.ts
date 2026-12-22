@@ -126,10 +126,10 @@ test('docs hub, quickstart CodeTabs, AgentPromptBox, DocsSearch Cmd+K, and OpenA
     .toContain('/docs/quickstart');
 
   await quickstartPrompt.getByRole('tab', { name: 'Claude Code', exact: true }).click();
-  await quickstartPrompt.getByRole('button', { name: 'Copy command', exact: true }).click();
+  await quickstartPrompt.getByRole('button', { name: 'Copy commands', exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toContain('claude mcp add --transport http opengen');
+    .toMatch(/^claude mcp add .* opengen \S+\/mcp\nclaude mcp login opengen$/);
   await quickstartPrompt
     .getByRole('button', { name: 'Copy Claude Code prompt', exact: true })
     .click();
@@ -1110,7 +1110,7 @@ test('Instinct uses public discovery in its setup guide, copy buttons and Markdo
   const main = page.locator('main');
   await expect(main).toContainText('VERIFICATION PENDING');
   await expect(main).not.toContainText('workspace balance');
-  await main.getByRole('button', { name: 'Copy example', exact: true }).click();
+  await main.getByRole('button', { name: 'Copy address for Instinct', exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toMatch(/\/mcp\/readonly$/);
@@ -1284,4 +1284,47 @@ test('docs conversion bridge falls back to selectable prompt dialog when clipboa
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(connectBtn).toBeFocused();
+});
+
+test('opening the MCP address in a browser leads to a connect button or command for every assistant', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/mcp');
+    await expect(page).toHaveURL(/\/docs\/clients$/);
+    await expect(page.getByRole('link', { name: 'Add to Claude ↗' })).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+  }
+  const address = `${new URL(page.url()).origin}/mcp`;
+  const claude = new URL(
+    (await page.getByRole('link', { name: 'Add to Claude ↗' }).getAttribute('href'))!,
+  );
+  expect(claude.origin + claude.pathname).toBe('https://claude.ai/customize/connectors');
+  expect(claude.searchParams.get('connectorUrl')).toMatch(/\/mcp$/);
+
+  // Every assistant, open or closed, ends in something to press or copy that names an MCP address.
+  const cards = page.locator('[data-connect]');
+  expect(await cards.count()).toBeGreaterThan(20);
+  for (const card of await cards.all()) {
+    const name = await card.getAttribute('data-connect');
+    if (await card.evaluate((el) => el instanceof HTMLDetailsElement))
+      await card.locator('summary').click();
+    const copy = card.getByRole('button', { name: /^Copy / });
+    await expect(copy, name!).toBeVisible();
+    await copy.click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()), { message: name! })
+      .toMatch(name === 'OpenGen CLI' ? /opengen login$/ : /\/mcp(\/readonly)?\b/);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  // Assistants use the same address and must keep getting the protocol's own answer.
+  const assistant = await page.request.get(address, { headers: { accept: 'text/event-stream' } });
+  expect(assistant.status()).toBe(405);
+  expect(await assistant.json()).toEqual({ error: 'Use Streamable HTTP POST /mcp.' });
 });

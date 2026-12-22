@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { McpIcon } from '../brand-icons';
 import type { SkillShowcaseExample } from '../edition-contract';
 import { WorkflowPanel, useSampleQuote, useSkillCopy } from './skill-tools';
+import { connectCommand, mcpAddress, mcpServersJson } from '../docs/clients/connect-actions';
 import { reverseVideoSharePath } from '../share-links';
 import { usePublicOrigin } from '../public-origin';
 import { AppLink, Footer, Icon, SiteHeader } from '../ui';
@@ -52,24 +53,21 @@ const MCP_CLIENT_OPTIONS: readonly McpClientOption[] = [
     id: 'claude-code',
     label: 'Claude Code',
     docSlug: 'claude-code',
-    code: (origin) =>
-      `claude mcp add --transport http opengen ${origin}/mcp\nclaude mcp login opengen`,
+    code: (origin) => connectCommand('claude-code', origin),
     hint: 'Registers OpenGen MCP with browser OAuth — zero local FFmpeg or browser installs needed.',
   },
   {
     id: 'cursor',
     label: 'Cursor',
     docSlug: 'cursor',
-    code: (origin) =>
-      JSON.stringify({ mcpServers: { opengen: { url: `${origin}/mcp` } } }, null, 2),
+    code: (origin) => mcpServersJson('opengen', mcpAddress(origin)),
     hint: 'Merge into ~/.cursor/mcp.json and approve browser OAuth when Cursor connects.',
   },
   {
     id: 'codex',
     label: 'Codex',
     docSlug: 'codex',
-    code: (origin) =>
-      `codex mcp add opengen --url ${origin}/mcp\ncodex mcp login opengen --scopes read,generate --oauth-client-registration dcr`,
+    code: (origin) => connectCommand('codex', origin),
     hint: 'Connects Streamable HTTP MCP with read and generate scopes.',
   },
   {

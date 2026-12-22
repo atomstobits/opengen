@@ -328,10 +328,12 @@ test('dedicated agent setup and evidence remain usable on this viewport', async 
   await page.goto('/docs/clients/grok-bot');
   await expect(page.getByRole('heading', { name: 'Create with Grok Bot.' })).toBeVisible();
   await expect(evidenceAside).toContainText('LIVE GENERATION VERIFIED');
+  const grokBot = page.locator('[data-connect="Grok Bot"]');
+  await expect(grokBot).toContainText('Add a custom connector');
+  await expect(grokBot).toContainText('Add plugin');
   await expect(
-    page.locator('ol').getByText('Add a custom connector', { exact: false }),
+    page.getByRole('button', { name: 'Copy address for Grok Bot', exact: true }),
   ).toBeVisible();
-  await expect(page.locator('ol').getByText('Add MCP Server', { exact: false })).toBeVisible();
   await page.goto('/docs/clients/cursor');
   await page.getByText('Preview a project configuration change', { exact: true }).click();
   await expect(

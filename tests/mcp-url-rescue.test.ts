@@ -33,7 +33,8 @@ import {
   isKnownWebRoute,
   resolveMarkdownRoute,
 } from '../apps/web/app/agentic-markdown';
-import { POST as mcpPost } from '../apps/web/app/mcp/route';
+import { GET as mcpReadonlyGet } from '../apps/web/app/mcp/readonly/route';
+import { GET as mcpGet, POST as mcpPost } from '../apps/web/app/mcp/route';
 import {
   DELETE as mpcDelete,
   GET as mpcGet,
@@ -540,6 +541,56 @@ describe('/mpc typo rescue and /.well-known/oauth-protected-resource/mpc', () =>
     expect(opt.status).toBe(204);
     expect(opt.headers.get('access-control-allow-origin')).toBe('*');
     expect(opt.headers.get('access-control-allow-methods')).toBe('POST, OPTIONS');
+  });
+
+  describe('opening the connection address itself', () => {
+    const addresses = [
+      ['/mcp', mcpGet, 'Use Streamable HTTP POST /mcp.'],
+      ['/mcp/readonly', mcpReadonlyGet, 'Use Streamable HTTP POST /mcp/readonly.'],
+    ] as const;
+    const open = (path: string, headers: Record<string, string>) =>
+      new Request(`https://opengen.dev${path}`, { headers });
+
+    it.each(addresses)('sends a person opening %s to the connect page', async (path, get) => {
+      const browsers = [
+        'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+        'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      ];
+      for (const accept of browsers) {
+        const response = await get(open(path, { Accept: accept }));
+        // Temporary, so a browser never remembers it for an address assistants use.
+        expect(response.status, accept).toBe(307);
+        expect(response.headers.get('location')).toBe('/docs/clients');
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(response.headers.get('vary')).toBe(MCP_URL_RESCUE_VARY_HEADER);
+      }
+    });
+
+    it.each(addresses)('keeps the reply assistants get from %s', async (path, get, error) => {
+      const html = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+      const assistants: Array<Record<string, string>> = [
+        {},
+        { Accept: '*/*' },
+        { Accept: 'text/event-stream' },
+        { Accept: 'application/json' },
+        { Accept: 'application/json, text/event-stream' },
+        { Accept: 'text/event-stream, text/html' },
+        { Accept: html, Authorization: 'Bearer token' },
+        { Accept: html, 'Mcp-Session-Id': 'session' },
+        { Accept: html, 'Mcp-Protocol-Version': '2025-06-18' },
+        { Accept: html, 'Last-Event-ID': '7' },
+      ];
+      for (const headers of assistants) {
+        const response = await get(open(path, headers));
+        const label = JSON.stringify(headers);
+        expect(response.status, label).toBe(405);
+        expect(await response.json(), label).toEqual({ error });
+        expect(response.headers.get('allow'), label).toBe('POST, OPTIONS');
+        expect(response.headers.get('cache-control'), label).toBe('no-store');
+        expect(response.headers.get('access-control-allow-origin'), label).toBe('*');
+        expect(response.headers.get('location'), label).toBeNull();
+      }
+    });
   });
 
   it('matches /mcp 405 semantics for DELETE /mpc and MCP-header GET/HEAD /mpc while 308-redirecting browser HTML GET /mpc to /docs/mcp', async () => {

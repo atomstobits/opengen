@@ -5,6 +5,12 @@ import {
   setupEstimate,
 } from './agent-setup-prompt';
 import { agentClients, findAgentClient } from './docs/clients/clients';
+import {
+  addServerCommand,
+  connectCommand,
+  mcpServersJson,
+  type CommandClient,
+} from './docs/clients/connect-actions';
 
 export type SetupMode = 'price' | 'workspace';
 export type SetupStep = 'prompt' | 'manual' | 'verify' | 'api';
@@ -50,7 +56,6 @@ function apiExample(origin: string, workspace: boolean): Instruction {
 function manual(origin: string, client: string, workspace: boolean): Instruction {
   const name = workspace ? 'opengen' : 'opengen-prices';
   const url = origin + (workspace ? '/mcp' : '/mcp/readonly');
-  const snippet = workspace ? findAgentClient(client)?.snippet?.(origin)?.code : undefined;
   const auth = workspace
     ? 'Use browser OAuth and confirm the intended workspace. Choose automatic registration (DCR) if asked.'
     : 'Choose no authentication. If login is required, try the public API.';
@@ -60,46 +65,39 @@ function manual(origin: string, client: string, workspace: boolean): Instruction
     text,
     next: `Skip add if the server already exists. ${workspace ? 'Approve access in the browser.' : 'No login needed.'} ${next}`,
   });
+  // Public prices need no account, so that path only adds the server and never signs in.
+  const terminal = (client: CommandClient, next: string) =>
+    command(workspace ? connectCommand(client, origin) : addServerCommand(client, name, url), next);
   switch (client) {
     case 'codex':
-      return command(
-        snippet ?? `codex mcp add ${name} --url ${url}`,
-        `Run codex mcp get ${name}, start a fresh task and use Verify.`,
+      return terminal(
+        'codex',
+        `${workspace ? 'If no sign-in page opens, run codex mcp login opengen. ' : ''}Run codex mcp get ${name}, start a fresh task and use Verify.`,
       );
     case 'claude-code':
-      return command(
-        snippet
-          ? `${snippet}\nclaude mcp login opengen`
-          : `claude mcp add --transport http ${name} ${url}`,
+      return terminal(
+        'claude-code',
         `Check claude mcp get ${name} and use Verify in a new session.`,
       );
     case 'muse':
-      return command(
-        snippet ?? `muse mcp add ${name} --url ${url} --user`,
-        'Check muse mcp list. Use a fresh Muse Code session.',
-      );
+      return terminal('muse', 'Check muse mcp list. Use a fresh Muse Code session.');
+    case 'opencode':
+      return terminal('opencode', 'Check opencode mcp list and use Verify in a new session.');
+    case 'pi':
+      return terminal('pi', 'Check pi mcp list, then run /reload in any open session.');
     case 'hermes':
-      if (snippet) return command(snippet, 'Check hermes mcp test opengen.');
+      if (workspace) return terminal('hermes', 'Check hermes mcp test opengen.');
+      break;
+    case 'openclaw':
+      if (workspace) return terminal('openclaw', 'Check openclaw mcp doctor opengen.');
       break;
     case 'cursor':
-    case 'opencode': {
-      const cursor = client === 'cursor';
       return {
         title: 'Merge into existing settings',
         action: 'Copy JSON',
-        text:
-          snippet ??
-          JSON.stringify(
-            cursor
-              ? { mcpServers: { [name]: { url } } }
-              : { mcp: { [name]: { type: 'remote', url } } },
-            null,
-            2,
-          ),
-        next: `Merge the new entry into ${cursor ? 'mcp.json' : 'opencode.json'}. Keep all other servers. ${auth}`,
+        text: mcpServersJson(name, url),
+        next: `Merge the new entry into mcp.json. Keep all other servers. ${auth}`,
       };
-    }
-    case 'pi':
     case 'cli':
       return {
         title: 'After CLI installation',
@@ -128,7 +126,7 @@ function manual(origin: string, client: string, workspace: boolean): Instruction
 export function setupInstruction(origin: string, choice: SetupChoice): Instruction {
   const { client, step } = choice;
   const workspace = choice.mode === 'workspace' && (step === 'api' || supportsWorkspace(client));
-  const cli = client === 'pi' || client === 'cli';
+  const cli = client === 'cli';
   if (step === 'api') return apiExample(origin, workspace);
   if (client === 'muse-web' || (cli && !workspace)) {
     const sample = apiExample(origin, false);

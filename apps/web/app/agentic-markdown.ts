@@ -57,6 +57,12 @@ import {
   findAgentClient,
   type AgentClient,
 } from './docs/clients/clients';
+import {
+  actionsForGuide,
+  connectActions,
+  otherAppAction,
+  renderConnectActionsMarkdown,
+} from './docs/clients/connect-actions';
 import { webEdition } from '@opengen/web-edition';
 import type { SkillShowcaseExample } from './edition-contract';
 import { parsePublishedInstantMs, sortByPublishedAtDesc } from './skills/skill-examples-sort';
@@ -1082,6 +1088,10 @@ export function renderClientsIndexMarkdown(origin?: string): string {
 
 > Connect hosted assistants, local coding agents, and shell runtimes to OpenGen via remote HTTP MCP (OAuth 2.1 DCR + PKCE), zero-auth read-only MCP (\`/mcp/readonly\`), or \`@opengen-dev/cli\`. Latest live verification evidence recorded ${AGENT_EVIDENCE_DATE}; primary client documentation reviewed ${AGENT_REVIEW_DATE}. Documentation is not a live interoperability guarantee.
 
+## Add OpenGen to your assistant
+
+${renderConnectActionsMarkdown([...connectActions(base), otherAppAction(base)])}
+
 ${renderWhenToUseOpenGenMarkdown(base)}
 
 ## Agent Prompt
@@ -1120,12 +1130,13 @@ export function renderClientDetailMarkdown(client: AgentClient, origin?: string)
   const verificationStatus = client.verification
     ? client.verification.badge
     : 'DOCUMENTED ONLY (LIVE INTEROPERABILITY UNVERIFIED)';
+  const actions = actionsForGuide(client.slug, base);
   const primarySnippet = client.snippet?.(base);
   const secondarySnippet = client.secondarySnippet?.(base);
   const sourceHref = resolveHref(client.source.url, base);
 
   const snippetSections: string[] = [];
-  if (primarySnippet) {
+  if (primarySnippet && !actions.some((action) => action.copy?.text === primarySnippet.code)) {
     snippetSections.push(
       `### ${primarySnippet.label}\n\n\`\`\`${inferCodeLanguage(primarySnippet.code)}\n${primarySnippet.code}\n\`\`\``,
     );
@@ -1147,6 +1158,8 @@ export function renderClientDetailMarkdown(client: AgentClient, origin?: string)
     `- **Reviewed:** ${reviewedAt}`,
     `- **Canonical HTML:** ${base}/docs/clients/${client.slug}`,
     `- **Source reference:** [${client.source.label}](${sourceHref})`,
+    '',
+    renderConnectActionsMarkdown(actions, '##'),
     '',
     '## Agent Prompt',
     '',

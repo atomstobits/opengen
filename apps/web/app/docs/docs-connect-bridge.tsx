@@ -12,6 +12,7 @@ import {
   type AgentPromptBoxProps,
 } from './agent-prompt-box';
 import { agentClients, agentSetupPrompt, findAgentClient } from './clients/clients';
+import { connectCommand, mcpAddress, mcpServersJson } from './clients/connect-actions';
 import styles from './docs-connect-bridge.module.css';
 
 export type DocsConnectBridgeVariant = 'mcp' | 'quickstart' | 'authentication';
@@ -33,10 +34,6 @@ export function buildCliLoginCommand(origin: string, signInEnabled = true): stri
   return `${exportUrlLine}opengen login && opengen doctor`;
 }
 
-function clientSnippetCode(slug: string, origin: string, fallback: string): string {
-  return findAgentClient(slug)?.snippet?.(origin)?.code ?? fallback;
-}
-
 const QUICK_CLIENTS: readonly QuickClientOption[] = [
   {
     slug: 'claude',
@@ -51,16 +48,11 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
   {
     slug: 'claude-code',
     label: 'Claude Code',
-    copyLabel: () => 'Copy command',
-    code: (origin) =>
-      clientSnippetCode(
-        'claude-code',
-        origin,
-        `claude mcp add --transport http opengen ${origin}/mcp`,
-      ),
+    copyLabel: () => 'Copy commands',
+    code: (origin) => connectCommand('claude-code', origin),
     hint: (signInEnabled) =>
       signInEnabled
-        ? 'Then run claude mcp login opengen to complete browser OAuth sign-in and workspace consent.'
+        ? 'Adds OpenGen to Claude Code, then opens browser OAuth sign-in and workspace consent.'
         : 'Browser sign-in is disabled on this gateway — register the server, then authorize consent with a scoped workspace API key (mint one via /app/keys or POST /v1/keys; bootstrap tokens cannot authorize consent).',
   },
   {
@@ -70,19 +62,14 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
     code: (origin) => `${origin}/mcp`,
     hint: (signInEnabled) =>
       signInEnabled
-        ? 'Plugins → Add custom MCP server → select OAuth (DCR) and approve workspace consent.'
+        ? 'Plugins → plus button → Add custom MCP server → select OAuth (DCR) and approve workspace consent.'
         : 'Browser sign-in is disabled on this gateway — add this /mcp URL and authorize consent with a scoped workspace API key (mint one via /app/keys or POST /v1/keys; bootstrap tokens cannot authorize consent).',
   },
   {
     slug: 'codex',
     label: 'Codex',
-    copyLabel: () => 'Copy commands',
-    code: (origin) =>
-      clientSnippetCode(
-        'codex',
-        origin,
-        `codex mcp add opengen --url ${origin}/mcp\ncodex mcp login opengen --scopes read,generate --oauth-client-registration dcr`,
-      ),
+    copyLabel: () => 'Copy command',
+    code: (origin) => connectCommand('codex', origin),
     hint: (signInEnabled) =>
       signInEnabled
         ? 'Registers the Streamable HTTP server and opens browser OAuth with read and generate scopes.'
@@ -92,12 +79,7 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
     slug: 'cursor',
     label: 'Cursor',
     copyLabel: () => 'Copy JSON',
-    code: (origin) =>
-      clientSnippetCode(
-        'cursor',
-        origin,
-        JSON.stringify({ mcpServers: { opengen: { url: `${origin}/mcp` } } }, null, 2),
-      ),
+    code: (origin) => mcpServersJson('opengen', mcpAddress(origin)),
     hint: (signInEnabled) =>
       signInEnabled
         ? 'Merge into your MCP config (URL-only) and let Cursor trigger OAuth in your browser.'

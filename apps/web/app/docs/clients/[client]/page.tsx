@@ -14,6 +14,9 @@ import {
   buildClientSetupTitle,
   findAgentClient,
 } from '../clients';
+import { actionsForGuide } from '../connect-actions';
+import { ConnectBody, ConnectCard } from '../connect-cards';
+import connect from '../connect-cards.module.css';
 import styles from '../setup.module.css';
 
 export function generateStaticParams() {
@@ -44,7 +47,9 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
   if (!client) notFound();
   const origin = siteOrigin();
   const reviewedAt = client.reviewedAt ?? AGENT_REVIEW_DATE;
+  const actions = actionsForGuide(client.slug, origin);
   const snippet = client.snippet?.(origin);
+  const repeatsAction = actions.some((action) => action.copy?.text === snippet?.code);
   const secondarySnippet = client.secondarySnippet?.(origin);
   const bindingCommand = ['cursor', 'claude-code'].includes(client.slug)
     ? `opengen bind preview --client ${client.slug} --config "$PWD/${client.slug === 'cursor' ? '.cursor/mcp.json' : '.mcp.json'}" --url ${origin}`
@@ -99,13 +104,22 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
             <span className="eyebrow">{client.kind.toUpperCase()}</span>
             <h1>Create with {client.name}.</h1>
             <p>{client.summary}</p>
+            <div className={connect.onGuide} id="connect">
+              {actions.length === 1 ? (
+                <div className={connect.card}>
+                  <ConnectBody action={actions[0]!} />
+                </div>
+              ) : (
+                actions.map((action) => <ConnectCard key={action.name} action={action} />)
+              )}
+            </div>
             <div className={styles.actions}>
               {client.publicDiscoveryOnly ? (
-                <a className="button button-dark" href="/models">
+                <a className="button button-outline" href="/models">
                   Explore models →
                 </a>
               ) : (
-                <a className="button button-dark" href="/app">
+                <a className="button button-outline" href="/app">
                   Open your workspace ↗
                 </a>
               )}
@@ -123,7 +137,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
                   <li key={step}>{step}</li>
                 ))}
               </ol>
-              {!client.publicDiscoveryOnly && client.slug !== 'pi' && client.slug !== 'cli' && (
+              {!client.publicDiscoveryOnly && client.slug !== 'cli' && (
                 <div className={styles.codeBlock}>
                   <span>Endpoint format · use your configured gateway</span>
                   <div>
@@ -132,7 +146,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
                   </div>
                 </div>
               )}
-              {snippet && (
+              {snippet && !repeatsAction && (
                 <div className={styles.codeBlock}>
                   <span>{snippet.label}</span>
                   <pre>

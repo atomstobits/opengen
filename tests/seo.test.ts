@@ -285,8 +285,6 @@ describe('public canonical identity', () => {
       expect(title.match(/OpenGen/g)?.length, `${client.slug} single OpenGen`).toBe(1);
       if (client.slug === 'cli') {
         expect(title).toBe('CLI & REST API Setup — Image, Video & Audio | OpenGen');
-      } else if (client.slug === 'pi') {
-        expect(title).toContain('CLI');
       } else {
         expect(title, `${client.slug} includes MCP`).toContain('MCP');
       }

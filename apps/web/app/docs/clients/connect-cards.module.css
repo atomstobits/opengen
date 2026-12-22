@@ -1,0 +1,144 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+  margin-top: 20px;
+}
+.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+.group {
+  font-family: var(--heading);
+  font-size: 1.25rem;
+  line-height: 1.3;
+  font-weight: 600;
+  margin: 40px 0 0;
+}
+.card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 20px;
+  background: var(--surface);
+}
+.card > :first-child {
+  margin-top: 0;
+}
+.name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  font-family: var(--heading);
+  font-size: 1.125rem;
+  line-height: 1.3;
+  font-weight: 600;
+  color: var(--ink);
+}
+.card > summary.name {
+  cursor: pointer;
+  list-style: none;
+  margin: -20px;
+  padding: 20px;
+}
+summary.name::-webkit-details-marker {
+  display: none;
+}
+summary.name::after {
+  content: '+';
+  margin-left: auto;
+  font: 400 22px/1 var(--sans);
+  color: var(--subtle);
+}
+details[open] > summary.name::after {
+  content: '−';
+}
+summary.name:hover {
+  background: var(--raised);
+  border-radius: 8px;
+}
+.icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+  font: 500 13px/1 var(--mono);
+}
+.button {
+  width: 100%;
+  margin-top: 18px;
+}
+.steps {
+  margin: 18px 0 0;
+  padding-left: 20px;
+  list-style: decimal;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.steps li + li {
+  margin-top: 6px;
+}
+.copyLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 16px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 6px;
+  background: var(--surface-code);
+}
+.copyLine pre {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.copyLine code {
+  font: inherit;
+}
+.copyLine .quiet {
+  color: var(--subtle);
+}
+.then {
+  margin: 14px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.guide {
+  display: inline-block;
+  margin-top: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
+  text-underline-offset: 0.2em;
+}
+.guide:hover {
+  color: var(--link-hover);
+}
+.onGuide {
+  max-width: 640px;
+  margin-top: 28px;
+  display: grid;
+  gap: 16px;
+}
+@media (max-width: 760px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
