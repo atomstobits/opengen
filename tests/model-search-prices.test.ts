@@ -5,6 +5,7 @@ import {
   estimateGenerationPricing,
   generationProfiles,
   listRoutePricing,
+  modelSeries,
 } from '@media-router/catalog';
 import { buildApp } from '../apps/server/src/app';
 import type { ServerExtension } from '../apps/server/src/extensions';
@@ -462,6 +463,47 @@ describe('model search prices', () => {
         expect(editing.body.offers).toBeUndefined();
         expect(editing.text).not.toContain(note);
       });
+    });
+
+    it('names the offer for an exact route, and only for a route it covers', async () => {
+      const covered = await call(offering, 'get_model', { id: routeId });
+      expect(covered.body.offers).toEqual([{ modelIds: [id], note }]);
+      expect(covered.text).toContain(note);
+      const other = catalog.routes.find((route) => route.modelId === id && route.id !== routeId)!;
+      const { body, text } = await call(offering, 'get_model', { id: other.id });
+      expect(body.offers).toBeUndefined();
+      expect(text).not.toContain(note);
+    });
+
+    it('names the offer for a model that shares its series, and for the series', async () => {
+      const series = modelSeries.find(({ modelIds }) => modelIds.length > 1)!;
+      const modelId = series.modelIds[0]!;
+      const route = catalog.routes.find((item) => item.modelId === modelId)!;
+      const operation = route.operations[0]!;
+      const inSeries = await start([
+        {
+          id: 'series-offer',
+          getRouteOffers: () => [{ routeIds: [route.id], operations: [operation], freeNote: note }],
+        },
+      ]);
+      try {
+        for (const args of [{ id: series.id }, { id: modelId }, { id: modelId, operation }]) {
+          const { body, text } = await call(inSeries, 'get_model', args);
+          expect(body.offers, JSON.stringify(args)).toEqual([{ modelIds: [modelId], note }]);
+          expect(text).toContain(note);
+        }
+        const another = generationProfiles(modelId).find(
+          (profile) => profile.operation !== operation,
+        )!.operation;
+        const { body, text } = await call(inSeries, 'get_model', {
+          id: modelId,
+          operation: another,
+        });
+        expect(body.offers).toBeUndefined();
+        expect(text).not.toContain(note);
+      } finally {
+        await inSeries.close();
+      }
     });
 
     it('finds nothing free where nothing is offered', async () => {

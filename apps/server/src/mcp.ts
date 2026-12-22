@@ -387,15 +387,18 @@ type FreeOffer = { modelIds: string[]; note: string };
 function freeOffersFor(
   offers: readonly ServerRouteOffer[],
   filters: ModelSearchFilters = {},
+  inspected?: readonly RoutePricing[],
 ): FreeOffer[] {
   if (!offers.some((offer) => offer.freeNote)) return [];
-  const routes = listRoutePricing(
-    {
-      ...(filters.providerId ? { providerId: filters.providerId } : {}),
-      ...(filters.region ? { endpointRegion: filters.region } : {}),
-    },
-    catalog,
-  );
+  const routes =
+    inspected ??
+    listRoutePricing(
+      {
+        ...(filters.providerId ? { providerId: filters.providerId } : {}),
+        ...(filters.region ? { endpointRegion: filters.region } : {}),
+      },
+      catalog,
+    );
   const searched = new Map(
     catalog.models.map((model) => [model.id, searchedOperations(model, filters)]),
   );
@@ -431,6 +434,18 @@ function offersInReply(free: readonly FreeOffer[], modelIds: ReadonlySet<string>
       ...(covered.length > offerModelLimit ? { modelCount: covered.length } : {}),
       note,
     }));
+}
+
+/** The offers on the routes that get_model shows, for the operation it was asked about. */
+function offersOnRoutes(
+  offers: readonly ServerRouteOffer[],
+  routes: readonly RoutePricing[],
+  operation?: Operation,
+) {
+  return offersInReply(
+    freeOffersFor(offers, operation ? { operation } : {}, routes),
+    new Set(routes.map((route) => route.modelId)),
+  );
 }
 
 /** Search the catalog. No model has "free" in its name, so that word finds the free offers. */
@@ -2351,10 +2366,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const compactProfiles = profiles.map(compactGenerationProfile);
             const compactRoutes = routes.map(compactRouteSummary);
             const compactPricing = pricing.map((entry) => compactPricingSummary(entry, offers));
-            const free = offersInReply(
-              freeOffersFor(offers, operation ? { operation } : {}),
-              new Set([model.id]),
-            );
+            const free = offersOnRoutes(offers, pricing, operation);
             const compactPayload = {
               detail: 'compact' as const,
               model: {
@@ -2454,6 +2466,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               : undefined;
             const compactRoutes = routes.map(compactRouteSummary);
             const compactPricing = pricing.map((entry) => compactPricingSummary(entry, offers));
+            const free = offersOnRoutes(offers, pricing, operation);
             const compactPayload = {
               detail: 'compact' as const,
               company: {
@@ -2467,6 +2480,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 modelIds: series.series.modelIds,
               },
               ...(matchedCompactModel ? { model: matchedCompactModel } : {}),
+              ...(free.length ? { offers: free } : {}),
               models: compactModels,
               routes: compactRoutes,
               pricing: compactPricing,
@@ -2481,6 +2495,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 profiles: compactModels.flatMap((item) => item.generationProfiles),
                 pricing: compactPricing,
                 routes: compactRoutes,
+                notes: free.map((offer) => offer.note),
               }),
             );
           }
@@ -2527,6 +2542,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const compactProfiles = profiles.map(compactGenerationProfile);
             const compactRoute = compactRouteSummary(disclosedRoute);
             const compactPricing = pricing.map((entry) => compactPricingSummary(entry, offers));
+            const free = offersOnRoutes(offers, pricing, operation);
             const compactPayload = {
               detail: 'compact' as const,
               route: compactRoute,
@@ -2543,6 +2559,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     },
                   }
                 : {}),
+              ...(free.length ? { offers: free } : {}),
               generationProfiles: compactProfiles,
               pricing: compactPricing,
               fullDetailHint: `Pass detail="full" or read resource opengen://models/${route.modelId} for complete Draft 2020-12 JSON Schemas and full publishedPricing matrices.`,
@@ -2556,6 +2573,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 pricing: compactPricing,
                 routes: [compactRoute],
                 resourceHint: `opengen://models/${route.modelId}`,
+                notes: free.map((offer) => offer.note),
               }),
             );
           }
