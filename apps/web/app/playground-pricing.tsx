@@ -50,6 +50,7 @@ import { formatRouteLabel, routeIdentity } from './route-identity';
 export { routeIdentity };
 import { eligibleReuseRoutes } from './playground-request';
 import { writeComparisonPromptHandoff } from './playground-prefill';
+import { RequestError } from './sign-in-expired';
 import styles from './playground-pricing.module.css';
 
 export const usd = (micros: number) => formatUsdPrice(micros);
@@ -1430,13 +1431,13 @@ export function PlaygroundPricing({
 
       {error && (
         <p className={styles.error} role="alert">
-          {error}
+          <RequestError text={error} />
         </p>
       )}
       <div className={styles.actionDock}>
         {error && (
           <p className={styles.mobileDockError} role="alert">
-            {error}
+            <RequestError text={error} />
           </p>
         )}
         {!error && effectiveCreditNotice && (

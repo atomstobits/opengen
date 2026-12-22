@@ -52,6 +52,22 @@ const QUESTIONS: Array<[question: string, first: string | string[]]> = [
   ['Where is my data stored?', 'regional-routing'],
   ['Can I run it on my own server?', 'guides/self-hosting'],
   ['Is it open source?', ['guides/self-hosting', 'faq']],
+  ['python example', 'quickstart'],
+  ['curl example', 'quickstart'],
+  ['install the CLI', 'quickstart'],
+  ['compare prices', PRICING],
+  ['how long are my videos kept', 'generations'],
+  ['make a song', 'guides/text-to-audio'],
+  ['avoid paying twice', 'errors'],
+  ['can I retry safely', 'errors'],
+  ['what payment methods do you accept', PRICING],
+  ['trim a video', 'media-processing'],
+  ['join two videos together', 'media-processing'],
+  ['cut out a person from a photo', 'guides/background-remove'],
+  ['make a video longer', 'guides/video-extend'],
+  ['typescript client', 'faq'],
+  ['is there a public gallery', 'faq'],
+  ['can other people see what I make', 'faq'],
 ];
 
 /** Exact names people and assistants paste. These pages came first before the ranking changed. */

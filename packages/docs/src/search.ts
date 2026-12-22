@@ -20,11 +20,12 @@ const SECTION_LABELS: Record<DocSection, string> = {
 /** Words that carry no subject. "How do I get an API key?" is about "api" and "key". */
 const FILLER_WORDS = new Set(
   (
-    'a about all also an and any are as at be been but by can could did do does doing for from get ' +
-    'gets getting give go got had has have here how if in into is it its just know let like many me ' +
-    'mean means much my need no not of on one or our out please should show so some tell than that ' +
-    'the their them then there these they this those to too up us use using want was we were what ' +
-    'when where which who whose why will with would yes you your opengen'
+    'a about all also an and any are as at be been but by can could did do does doing example ' +
+    'examples for from get gets getting give go got had has have here how if in into is it its just ' +
+    'know let like make many me mean means much my need no not of on one or our out please see ' +
+    'should show so some tell than that the their them then there these they this those to too up ' +
+    'us use using want was we were what when where which who whose why will with would yes you ' +
+    'your opengen'
   ).split(' '),
 );
 

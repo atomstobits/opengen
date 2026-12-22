@@ -14,6 +14,7 @@ import {
   uploadFileToWorkspaceAssets,
   type UploadedReference,
 } from './reference-upload';
+import { RequestError } from './sign-in-expired';
 import styles from './media-widgets.module.css';
 
 export const DEFAULT_MASK_SIZE = 1024;
@@ -441,7 +442,7 @@ export function MaskBrushModal({
           )}
           {error && (
             <p className={styles.errorBanner} role="alert">
-              {error}
+              <RequestError text={error} />
             </p>
           )}
 

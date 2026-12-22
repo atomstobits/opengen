@@ -82,6 +82,7 @@ import studio from './playground-studio.module.css';
 import type { UploadedReference } from './reference-upload';
 import { formatDisclosedRegion, formatRouteLabel, isDisclosedRegion } from './route-identity';
 import type { AssetPreviewMap } from './structured-inputs';
+import { pageError, signInExpiredMessage, useSignInExpired } from './sign-in-expired';
 import { CopyButton, Icon, useRouteMetrics } from './ui';
 import { playgroundHref } from './links';
 import { takeGuideText } from './guide-transfer';
@@ -489,6 +490,7 @@ const isResultReceipt = (value: unknown): value is ResultReceipt =>
   Object.hasOwn(names, value.operation);
 const isTerminal = (job: Job) => ['succeeded', 'failed', 'cancelled'].includes(job.status);
 const admissionRejections = new Set([
+  '401:unauthorized',
   '402:insufficient_balance',
   '402:budget_exceeded',
   '409:billing_hold',
@@ -523,7 +525,7 @@ async function getJob(context: RecoveryContext, expected: ResultReceipt, signal?
     signal,
   });
   const body = await response.json();
-  if (!response.ok) throw new Error(message(body));
+  if (!response.ok) throw new Error(pageError(response, message(body)));
   return checkJob(body, context, expected);
 }
 
@@ -781,8 +783,14 @@ export function Playground({
     notice: string;
   } | null>(null);
   const authChange = useCallback((_authenticated: boolean) => {}, []);
+  const {
+    expired: signInExpired,
+    observe: observeSignIn,
+    dismiss: dismissSignInExpired,
+  } = useSignInExpired();
   const sessionChange = useCallback(
     (next: BrowserSession) => {
+      observeSignIn(next);
       if (next.checkingAuthority) {
         live.current.version++;
         advanceResultEpoch();
@@ -838,7 +846,7 @@ export function Playground({
       }
       setSession(next);
     },
-    [advanceResultEpoch, model, routes],
+    [advanceResultEpoch, model, observeSignIn, routes],
   );
 
   const hasSessionByokList = Array.isArray(session.byokDeploymentIds);
@@ -919,6 +927,7 @@ export function Playground({
     draftRef.current = next;
     setDraft(next);
     setError('');
+    dismissSignInExpired();
     setNotice('');
     setInsufficientBalance(false);
   }
@@ -1483,9 +1492,11 @@ export function Playground({
           if (snapshot.version === live.current.version) {
             setNewAttempt(null);
           }
-          throw new Error(`${message(body)} Review settings and try generating again.`);
+          throw new Error(
+            pageError(response, `${message(body)} Review settings and try generating again.`),
+          );
         }
-        throw new Error(message(body));
+        throw new Error(pageError(response, message(body)));
       }
       if (!recover) notifyHeaderBalanceChanged();
       const next = checkJob(body, context, {
@@ -2903,7 +2914,7 @@ export function Playground({
                 busy={busy}
                 canGenerate={canGenerate || canRecoverSubmission}
                 submissionLabel={submissionLabel}
-                error={error}
+                error={error || (signInExpired ? signInExpiredMessage : '')}
                 creditNotice={creditNotice}
                 signInNotice={signInNotice}
                 metrics={routeMetrics}
@@ -3246,7 +3257,8 @@ export function Playground({
                                     boundary !== live.current.boundary
                                   )
                                     return;
-                                  if (!response.ok) throw new Error(message(body));
+                                  if (!response.ok)
+                                    throw new Error(pageError(response, message(body)));
                                   const cancelled = checkJob(body, context, resultReceipt(job));
                                   setJob((current) =>
                                     current?.id === job.id ? cancelled : current,

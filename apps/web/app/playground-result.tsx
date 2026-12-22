@@ -26,6 +26,7 @@ import {
 } from './playground-reuse';
 import { moneyMicros } from './dashboard/activity-view';
 import { formatDeploymentLabel, formatRouteLabel } from './route-identity';
+import { pageError, RequestError } from './sign-in-expired';
 import { OutputCredentials } from './ui';
 import baseStyles from './private-playground.module.css';
 import studioStyles from './playground-result.module.css';
@@ -483,9 +484,12 @@ export async function extractLastFrameFromVideoUrl({
     const preparedBody = await prepared.json();
     if (!prepared.ok) {
       throw new Error(
-        typeof preparedBody?.error === 'string'
-          ? preparedBody.error
-          : (preparedBody?.error?.message ?? 'Could not prepare frame upload.'),
+        pageError(
+          prepared,
+          typeof preparedBody?.error === 'string'
+            ? preparedBody.error
+            : (preparedBody?.error?.message ?? 'Could not prepare frame upload.'),
+        ),
       );
     }
     const plan = preparedBody.data ?? preparedBody;
@@ -507,9 +511,12 @@ export async function extractLastFrameFromVideoUrl({
     const completedBody = await completed.json();
     if (!completed.ok) {
       throw new Error(
-        typeof completedBody?.error === 'string'
-          ? completedBody.error
-          : (completedBody?.error?.message ?? 'Could not verify extracted frame upload.'),
+        pageError(
+          completed,
+          typeof completedBody?.error === 'string'
+            ? completedBody.error
+            : (completedBody?.error?.message ?? 'Could not verify extracted frame upload.'),
+        ),
       );
     }
     const asset = completedBody.data ?? completedBody;
@@ -1326,7 +1333,7 @@ export function PlaygroundResult({
 
               {actionError && (
                 <p className="error-notice" role="alert">
-                  {actionError}
+                  <RequestError text={actionError} />
                 </p>
               )}
 
@@ -1420,7 +1427,7 @@ export function PlaygroundResult({
         )}
         {error && (
           <p className="error-notice" role="alert">
-            {error}
+            <RequestError text={error} />
           </p>
         )}
       </div>

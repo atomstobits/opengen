@@ -24,6 +24,9 @@ keywords:
   - timeout
   - timed out
   - generation failed
+  - paying twice
+  - charged twice
+  - retry safely
 schemaType: TechArticle
 reviewedAt: 2026-12-22
 mcpTopic: recovery

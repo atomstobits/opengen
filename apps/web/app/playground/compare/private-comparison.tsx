@@ -34,6 +34,12 @@ import {
 import { moneyMicros, sumMicros } from '../../dashboard/activity-view';
 import { formatUsdPrice } from '../../format-usd';
 import { formatDisclosedRegion } from '../../route-identity';
+import {
+  pageError,
+  RequestError,
+  signInExpiredMessage,
+  useSignInExpired,
+} from '../../sign-in-expired';
 import styles from './comparison.module.css';
 
 const runPath = (id: string) => `/v1/comparisons/${encodeURIComponent(id)}`;
@@ -185,6 +191,12 @@ export function shouldAutoRestoreSavedComparisonRun({
   return !hasRoutes;
 }
 
+/** This page with its two routes chosen, for coming back after sign-in. */
+const comparisonHref = ([first, second]: readonly [string, string]) =>
+  first && second
+    ? `/playground/compare?routes=${encodeURIComponent(first)},${encodeURIComponent(second)}`
+    : '/playground/compare';
+
 export function areComparisonRoutesDistinct(
   first?: { route: { id: string } },
   second?: { route: { id: string } },
@@ -202,6 +214,7 @@ export function PrivateComparison({
   const [session, setSession] = useState<BrowserSession>(
     () => readCachedBrowserSession() ?? { authenticated: false },
   );
+  const { expired: signInExpired, observe: observeSignIn } = useSignInExpired();
   const preAuthEdits = useRef<{ prompt?: string; routeIds?: [string, string] }>({});
   const active = Boolean(session.authenticated && !session.checkingAuthority);
   const context = recoveryContext(
@@ -233,6 +246,11 @@ export function PrivateComparison({
 
   return (
     <>
+      {!active && signInExpired && (
+        <p role="alert" className="error-notice">
+          <RequestError text={signInExpiredMessage} />
+        </p>
+      )}
       {!active && (
         <PublicComparisonPreview
           catalog={catalog}
@@ -259,7 +277,14 @@ export function PrivateComparison({
         <p role="status">This workspace session needs read access to open comparisons.</p>
       )}
       <div className={styles.accessFooter}>
-        <GatewayAccess compact onChange={() => {}} onSession={setSession} />
+        <GatewayAccess
+          compact
+          onChange={() => {}}
+          onSession={(next) => {
+            observeSignIn(next);
+            setSession(next);
+          }}
+        />
       </div>
     </>
   );
@@ -361,11 +386,7 @@ function PublicComparisonPreview({
         })()
       : null;
 
-  const returnTo =
-    routeIds[0] && routeIds[1]
-      ? `/playground/compare?routes=${encodeURIComponent(routeIds[0])},${encodeURIComponent(routeIds[1])}`
-      : '/playground/compare';
-  const loginHref = buildLoginHref({ returnTo });
+  const loginHref = buildLoginHref({ returnTo: comparisonHref(routeIds) });
 
   return (
     <div className={styles.workspace} data-testid="comparison-public-preview">
@@ -593,9 +614,12 @@ export function ComparisonWorkspace({
     const body = await response.json();
     if (!response.ok)
       throw new GatewayError(
-        typeof body.error === 'string'
-          ? body.error
-          : (body.error?.message ?? 'The comparison gateway could not complete this request.'),
+        pageError(
+          response,
+          typeof body.error === 'string'
+            ? body.error
+            : (body.error?.message ?? 'The comparison gateway could not complete this request.'),
+        ),
         response.status,
       );
     return body as T;
@@ -1259,7 +1283,17 @@ export function ComparisonWorkspace({
           </p>
           {error && (
             <p role="alert" className="error-notice">
-              {error}
+              <RequestError
+                text={error}
+                returnTo={comparisonHref(routeIds)}
+                onSignIn={() =>
+                  writeComparisonPromptHandoff({
+                    prompt,
+                    routeIds,
+                    workspaceId: context.workspaceId,
+                  })
+                }
+              />
             </p>
           )}
         </section>

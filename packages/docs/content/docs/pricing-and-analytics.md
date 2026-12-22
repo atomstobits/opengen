@@ -29,6 +29,9 @@ keywords:
   - spend cap
   - spending limit
   - spent
+  - compare prices
+  - cheapest
+  - payment methods
 schemaType: TechArticle
 reviewedAt: 2026-12-22
 mcpTopic: analytics

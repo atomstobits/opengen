@@ -23,6 +23,7 @@ keywords:
   - S3 R2
   - OIDC
   - BYOK
+  - database
 schemaType: HowTo
 reviewedAt: 2026-12-22
 mcpTopic: quickstart

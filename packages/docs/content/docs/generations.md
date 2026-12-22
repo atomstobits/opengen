@@ -13,7 +13,19 @@ agentPrompt: |
   2. Persist a unique Idempotency-Key (1–200 chars) and the exact canonical JSON body before calling POST {{ORIGIN}}/v1/generations (optional Prefer: wait=20 for fast images) or MCP generate(waitMs=20000).
   3. On timeout or network drop, NEVER mint a new Idempotency-Key — call read-only GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or MCP job_get({ idempotencyKey }).
   4. Follow progress via GET {{ORIGIN}}/v1/generations/{id}/events (SSE), GET {{ORIGIN}}/v1/generations/{id}/status?afterRevision=...&waitMs=40000, or webhooks, then fetch fresh signed output links via GET {{ORIGIN}}/v1/generations/{id} (or job_get).
-keywords: [generations, prefer wait, sse, long polling, idempotency, lookup, cancel, purge]
+keywords:
+  - generations
+  - prefer wait
+  - sse
+  - long polling
+  - idempotency
+  - lookup
+  - cancel
+  - purge
+  - files kept
+  - download link
+  - still queued
+  - stuck
 schemaType: TechArticle
 reviewedAt: 2026-12-15
 mcpTopic: generation

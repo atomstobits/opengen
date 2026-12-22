@@ -15,7 +15,14 @@ agentPrompt: |
   4. Show me the selected route, published unit pricing, workspaceEligibility, and recommendedMaxCostMicros, and wait for my confirmation of the route and maxCostMicros cap before spending.
   5. After I confirm, persist a unique Idempotency-Key and submit once via POST {{ORIGIN}}/v1/generations (with Prefer: wait=20) or MCP generate (with waitMs=20000).
   6. If still pending, poll GET {{ORIGIN}}/v1/generations/{id}/status or MCP job_get without ever creating a second Idempotency-Key. When delivered, return clickable private output links alongside the job ID and expiresAt.
-keywords: [text-to-image API, AI image generation, GPT Image 2 API, FLUX 3 Klein, Seedream, OpenGen]
+keywords:
+  - text-to-image API
+  - AI image generation
+  - GPT Image 2 API
+  - FLUX 3 Klein
+  - Seedream
+  - OpenGen
+  - logo
 schemaType: HowTo
 supportedOperation: text-to-image
 reviewedAt: 2026-12-02

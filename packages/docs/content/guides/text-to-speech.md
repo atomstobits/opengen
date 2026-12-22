@@ -13,7 +13,16 @@ agentPrompt: |
   2. Inspect any TTS model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-speech (or MCP get_model with detail="full") to verify prompt length limits, speed range, outputFormat, voice, references, and optional systemPrompt support.
   3. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) to compare published regional and multi-provider rates and inspect workspaceEligibility. Stop and report if routes are documented/comparison-only on the current gateway.
   4. Only when an executable route is eligible and I confirm the spend cap, submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations or MCP generate, then retrieve the private audio output via job_get.
-keywords: [text-to-speech API, voice cloning, Seed Audio 1.5, CosyVoice v3, Qwen3-TTS, Eleven v4]
+keywords:
+  - text-to-speech API
+  - voice cloning
+  - Seed Audio 1.5
+  - CosyVoice v3
+  - Qwen3-TTS
+  - Eleven v4
+  - read aloud
+  - read out loud
+  - voiceover
 schemaType: HowTo
 supportedOperation: text-to-speech
 reviewedAt: 2026-12-17

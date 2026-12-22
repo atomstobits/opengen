@@ -22,6 +22,7 @@ keywords:
   - OpenGen
   - photo to video
   - animate a photo
+  - start and end
 schemaType: HowTo
 supportedOperation: image-to-video
 reviewedAt: 2026-12-18

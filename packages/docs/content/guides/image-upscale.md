@@ -22,6 +22,7 @@ keywords:
   - OpenGen
   - make an image bigger
   - enlarge
+  - sharper
 schemaType: HowTo
 supportedOperation: image-upscale
 reviewedAt: 2026-12-22

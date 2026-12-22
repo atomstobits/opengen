@@ -13,7 +13,15 @@ agentPrompt: |
   2. Call POST {{ORIGIN}}/v1/media/inspect (MCP inspect_video) with an Idempotency-Key to extract probe dimensions/fps/codecs, shot boundaries, keyframe contact sheets, audio beats, and optional transcript (when configured on the runner; otherwise null); poll GET {{ORIGIN}}/v1/media/tasks/{id} (MCP media_task_get) until terminal, or recover a lost submit response read-only via GET {{ORIGIN}}/v1/media/tasks/lookup?idempotencyKey=<key>.
   3. Call POST {{ORIGIN}}/v1/media/prepare-clip (MCP prepare_video_clip) to trim shots, extract reference frames, or extract/normalize audio stems (use catalog background-remove generation routes for still cutouts) — optionally registering the result directly as a ready private assetKey for POST {{ORIGIN}}/v1/generations.
   4. Assemble and composite final clips, audio tracks, and crisp captions/SVG overlays via POST {{ORIGIN}}/v1/media/render (MCP render_composition) in mode="timeline" or headless HTML+CSS/WAAPI+SVG mode="composition" (no external scripts, no GSAP), then verify fidelity against the reference via POST {{ORIGIN}}/v1/media/diff (MCP diff_video).
-keywords: [media, reverse-video, inspect_video, render_composition, diff_video]
+keywords:
+  - media
+  - reverse-video
+  - inspect_video
+  - render_composition
+  - diff_video
+  - trim video
+  - join videos
+  - combine clips
 schemaType: TechArticle
 reviewedAt: 2026-12-18
 mcpTopic: assets

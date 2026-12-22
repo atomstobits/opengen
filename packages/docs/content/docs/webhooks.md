@@ -23,6 +23,7 @@ keywords:
   - notify
   - notification
   - job done
+  - when ready
 schemaType: TechArticle
 reviewedAt: 2026-12-02
 mcpTopic: webhooks

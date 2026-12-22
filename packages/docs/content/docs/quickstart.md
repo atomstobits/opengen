@@ -31,6 +31,10 @@ keywords:
   - free images
   - free trial
   - free credit
+  - install the cli
+  - javascript
+  - node
+  - try it
 schemaType: HowTo
 reviewedAt: 2026-12-22
 mcpTopic: quickstart

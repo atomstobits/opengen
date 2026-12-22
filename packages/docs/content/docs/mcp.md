@@ -26,6 +26,7 @@ keywords:
   - mcp apps
   - resources
   - cli
+  - vs code
 schemaType: TechArticle
 reviewedAt: 2026-12-20
 mcpTopic: mcp-cli

@@ -24,6 +24,11 @@ keywords:
   - zdr
   - webhooks
   - mcp
+  - public gallery
+  - sdk
+  - client library
+  - train
+  - other people
 schemaType: FAQPage
 reviewedAt: 2026-12-18
 mcpTopic: quickstart
