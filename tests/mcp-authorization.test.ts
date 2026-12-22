@@ -111,6 +111,84 @@ describe('MCP OAuth protocol boundaries', () => {
       ),
     ).toMatchObject({ endpointRegions: [], fidelity: 'native', fallback: false });
   });
+  it('accepts the sign-in callback every assistant on the connect page documents', () => {
+    const callbacks = {
+      Claude: 'https://claude.ai/api/mcp/auth_callback',
+      'Cursor on the web': 'https://www.cursor.com/agents/mcp/oauth/callback',
+      'Cursor desktop': 'http://localhost:8787/callback',
+      'VS Code': 'https://vscode.dev/redirect',
+      'VS Code Insiders': 'https://insiders.vscode.dev/redirect',
+      'VS Code local': 'http://127.0.0.1:33418/',
+      'Google Antigravity': 'https://antigravity.google/oauth-callback',
+      'Codex, Goose, Zed and LM Studio': 'http://127.0.0.1:59158/callback',
+      'Claude Code': 'http://localhost:59158/callback',
+      'Gemini CLI': 'http://localhost:59158/oauth/callback',
+      OpenClaw: 'http://127.0.0.1:18789/oauth/mcp/callback',
+    };
+    for (const [assistant, uri] of Object.entries(callbacks))
+      expect(matchesRegisteredRedirect([validateOAuthRedirect(uri)], uri), assistant).toBe(true);
+  });
+  it('registers an assistant that also asks for sign-in methods we do not offer', async () => {
+    const app = Fastify();
+    const refuse = async (): Promise<Principal> => {
+      throw new Error('No session');
+    };
+    await registerMcpAuthorization(app, {
+      store: {
+        registerClient: async (input: { clientName?: string; redirectUris: string[] }) => ({
+          client_id: 'cid-1',
+          client_name: input.clientName,
+          redirect_uris: input.redirectUris,
+          token_endpoint_auth_method: 'none',
+          grant_types: ['authorization_code', 'refresh_token'],
+          response_types: ['code'],
+        }),
+      } as unknown as McpOAuthStore,
+      publicUrl: issuer,
+      signInEnabled: false,
+      authenticateBrowser: refuse,
+      authenticate: refuse,
+    });
+    const register = (metadata: Record<string, unknown>) =>
+      app.inject({
+        method: 'POST',
+        url: '/oauth/register',
+        payload: { redirect_uris: ['http://127.0.0.1:59158/callback'], ...metadata },
+      });
+    try {
+      // RFC 7591 section 2 lets a server replace what a client asks for, and the reply says what it
+      // got. Refusing the whole request only stops the assistant from connecting.
+      const extra = await register({
+        grant_types: [
+          'authorization_code',
+          'refresh_token',
+          'urn:ietf:params:oauth:grant-type:device_code',
+          'client_credentials',
+        ],
+        response_types: ['code', 'none'],
+      });
+      expect(extra.statusCode).toBe(201);
+      expect(extra.json()).toMatchObject({
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none',
+      });
+      for (const accepted of [{}, { grant_types: [] }, { grant_types: ['refresh_token'] }])
+        expect((await register(accepted)).statusCode, JSON.stringify(accepted)).toBe(201);
+      for (const [metadata, field] of [
+        [{ grant_types: ['client_credentials'] }, 'grant_types'],
+        [{ response_types: ['token'] }, 'response_types'],
+        [{ token_endpoint_auth_method: 'client_secret_basic' }, 'token_endpoint_auth_method'],
+      ] as const) {
+        const refused = await register(metadata);
+        expect(refused.statusCode, JSON.stringify(metadata)).toBe(400);
+        expect(refused.json().error).toBe('invalid_client_metadata');
+        expect(refused.json().error_description).toContain(field);
+      }
+    } finally {
+      await app.close();
+    }
+  });
   it('does not offer account sign-in before the identity provider is configured', async () => {
     const app = Fastify();
     const unauthenticated = async (): Promise<Principal> => {

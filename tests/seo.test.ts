@@ -70,7 +70,12 @@ import {
 import { buildDocPageJsonLd, extractHowToStepsFromBlocks } from '../apps/web/app/docs/docs-jsonld';
 import { groupRoutesByProvider } from '../apps/web/app/provider-order';
 import { DOC_PAGES, getDocBySlug, getGuideBySlug } from '@media-router/docs';
-import { agentClients, buildClientSetupTitle } from '../apps/web/app/docs/clients/clients';
+import {
+  AGENT_EVIDENCE_DATE,
+  AGENT_REVIEW_DATE,
+  agentClients,
+  buildClientSetupTitle,
+} from '../apps/web/app/docs/clients/clients';
 import { listPublishedMcpSkills } from '../apps/web/app/skills/skill-catalog-ui';
 
 type PageMetaBundle = {
@@ -285,8 +290,6 @@ describe('public canonical identity', () => {
       expect(title.match(/OpenGen/g)?.length, `${client.slug} single OpenGen`).toBe(1);
       if (client.slug === 'cli') {
         expect(title).toBe('CLI & REST API Setup — Image, Video & Audio | OpenGen');
-      } else if (client.slug === 'pi') {
-        expect(title).toContain('CLI');
       } else {
         expect(title, `${client.slug} includes MCP`).toContain('MCP');
       }
@@ -440,6 +443,10 @@ describe('search engine discovery', () => {
       expect(entries.get(path), path).toBeUndefined();
     }
     expect(entries.get('/docs/mcp')).toBe(getDocBySlug('mcp')!.frontmatter.reviewedAt);
+    // Changed by a new instruction or a new live test, whichever came last.
+    expect(entries.get('/docs/clients')).toBe(
+      [AGENT_REVIEW_DATE, AGENT_EVIDENCE_DATE].sort().at(-1),
+    );
     expect(entries.get('/models')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     // An example is dated by its own publication, not by its model's last price check.
     const examples = getCuratedExamplesSync();

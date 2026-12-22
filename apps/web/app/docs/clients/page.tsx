@@ -1,15 +1,20 @@
 import { webEdition } from '@opengen/web-edition';
-import { publicSetupPrompt } from '../../agent-setup-prompt';
-import { AgentIcon } from '../../brand-icons';
 import { Footer } from '../../ui';
 import { JsonLd, pageMetadata, siteOrigin } from '../../seo';
 import { AgentPromptBox } from '../agent-prompt-box';
 import { buildCollectionPageJsonLd } from '../docs-jsonld';
 import { DocsShell } from '../docs-shell';
 import { buildClientsHubAgentPrompt, renderClientsHubMarkdown } from './client-markdown';
-import { AGENT_EVIDENCE_DATE, AGENT_REVIEW_DATE, agentClients } from './clients';
+import {
+  AGENT_EVIDENCE_DATE,
+  AGENT_REVIEW_DATE,
+  UNTESTED_APPS_NOTE,
+  agentClients,
+} from './clients';
+import { connectActions, otherAppAction } from './connect-actions';
+import { ConnectCard, ConnectDetails } from './connect-cards';
+import connect from './connect-cards.module.css';
 import styles from './setup.module.css';
-import resources from '../resources.module.css';
 import { CopyButton } from '../../ui';
 
 export const metadata = pageMetadata({
@@ -20,6 +25,10 @@ export const metadata = pageMetadata({
   markdownPath: '/docs/clients.md',
 });
 
+/** The first few are shown open. The rest stay closed until someone picks them. */
+const FEATURED_APPS = 4;
+const FEATURED_TERMINAL = 2;
+
 const onThisPage = [
   ['choose-agent', 'Choose your client'],
   ['connection-paths', 'Connection paths'],
@@ -29,6 +38,9 @@ const onThisPage = [
 
 export default function DocsClientsPage() {
   const origin = siteOrigin();
+  const actions = connectActions(origin);
+  const apps = actions.filter((action) => action.place === 'app');
+  const terminal = actions.filter((action) => action.place === 'terminal');
 
   return (
     <>
@@ -61,46 +73,61 @@ export default function DocsClientsPage() {
           <header className={styles.hero}>
             <h1>Connect an agent</h1>
             <p>
-              Try public tools without signing in. For private files and generation, authorize a
-              workspace in your client.
+              Pick your assistant below, then approve access in your browser. You choose the
+              workspace, and nothing is generated until you ask for it.
             </p>
-            <div className={resources.resource}>
-              <h2>Give this to your agent</h2>
-              <div className={resources.line}>
-                <code>{publicSetupPrompt(origin)}</code>
-                <CopyButton text={publicSetupPrompt(origin)} label="Copy setup prompt" />
-              </div>
-              <div className={resources.line}>
-                <code>{origin}/mcp/readonly</code>
-                <CopyButton text={`${origin}/mcp/readonly`} label="Copy read-only URL" />
-              </div>
-            </div>
-            <div className={styles.actions}>
-              <a className="button button-dark" href="/app">
-                Start with your workspace ↗
-              </a>
-              <a className={styles.textLink} href="/playground">
-                Create in browser →
-              </a>
-            </div>
           </header>
           <section aria-labelledby="choose-agent">
             <h2 id="choose-agent">Choose your client</h2>
-            <div className={resources.clientList}>
-              {agentClients.map((client) => (
-                <a key={client.slug} href={`/docs/clients/${client.slug}`}>
-                  <AgentIcon slug={client.slug} fallback={client.monogram} size={22} />
-                  {client.name}
-                </a>
+            <div className={connect.grid}>
+              {apps.slice(0, FEATURED_APPS).map((action) => (
+                <ConnectCard key={action.name} action={action} />
               ))}
             </div>
-          </section>{' '}
-          <AgentPromptBox
-            prompt={buildClientsHubAgentPrompt()}
-            markdownUrl="/docs/clients.md"
-            pageMarkdown={renderClientsHubMarkdown(origin)}
-            label="OpenGen agent clients hub prompt"
-          />
+            <h3 className={connect.group}>More apps</h3>
+            <div className={connect.grid}>
+              {apps.slice(FEATURED_APPS).map((action) => (
+                <ConnectDetails key={action.name} action={action} />
+              ))}
+              <ConnectDetails action={otherAppAction(origin)} />
+            </div>
+            <h3 className={connect.group}>In a terminal</h3>
+            <div className={`${connect.grid} ${connect.wide}`}>
+              {terminal.slice(0, FEATURED_TERMINAL).map((action) => (
+                <ConnectCard key={action.name} action={action} />
+              ))}
+            </div>
+            <div className={connect.grid}>
+              {terminal.slice(FEATURED_TERMINAL).map((action) => (
+                <ConnectDetails key={action.name} action={action} />
+              ))}
+            </div>
+          </section>
+          <section className={styles.matrixSection} aria-labelledby="ask-assistant">
+            <h2 id="ask-assistant">Or ask your assistant to do it</h2>
+            <p>Paste this into any assistant. It compares prices, then asks before it connects.</p>
+            <AgentPromptBox
+              prompt={buildClientsHubAgentPrompt()}
+              markdownUrl="/docs/clients.md"
+              pageMarkdown={renderClientsHubMarkdown(origin)}
+              label="OpenGen agent clients hub prompt"
+            />
+            <p>Only want models and prices? This address needs no sign-in.</p>
+            <div className={connect.copyLine}>
+              <pre>
+                <code>{origin}/mcp/readonly</code>
+              </pre>
+              <CopyButton text={`${origin}/mcp/readonly`} label="Copy read-only URL" />
+            </div>
+          </section>
+          <div className={styles.actions}>
+            <a className="button button-outline" href="/app">
+              Open your workspace ↗
+            </a>
+            <a className={styles.textLink} href="/playground">
+              Create in browser →
+            </a>
+          </div>
           <section
             id="connection-paths"
             className={styles.routes}
@@ -139,8 +166,8 @@ export default function DocsClientsPage() {
               Hosted sign-in, workspace billing, and live-verified official routes are live on{' '}
               <code>https://opengen.dev</code> (self-hosted gateways need their own configured
               identity and provider credentials). Third-party client guides were reviewed{' '}
-              {AGENT_REVIEW_DATE}–{AGENT_EVIDENCE_DATE} from official documentation; live checks
-              through {AGENT_EVIDENCE_DATE} verified bounded live image generation and first-party{' '}
+              {AGENT_REVIEW_DATE} from official documentation; live checks through{' '}
+              {AGENT_EVIDENCE_DATE} verified bounded live image generation and first-party{' '}
               <code>/media</code> PNG delivery (each <code>openai/gpt-image-2</code>, 1K low
               quality, ~$0.006 settled) in <code>ChatGPT web</code> (with live OAuth refresh-token
               rotation), <code>Claude web</code>, and <code>Grok Bot web</code> (both with live
@@ -186,9 +213,9 @@ export default function DocsClientsPage() {
           >
             <h2 id="matrix-title">What has actually been checked?</h2>
             <p>
-              Documentation reviewed {AGENT_REVIEW_DATE}–{AGENT_EVIDENCE_DATE}. “Protocol fixtures”
-              means synthetic requests against local code, without a real client, identity provider
-              or generation charge.
+              Documentation reviewed {AGENT_REVIEW_DATE}. “Protocol fixtures” means synthetic
+              requests against local code, without a real client, identity provider or generation
+              charge.
             </p>
             <div className={styles.tableWrap}>
               <table className={styles.matrix}>
@@ -225,8 +252,7 @@ export default function DocsClientsPage() {
             <p className={styles.finePrint}>
               The OpenGen protocol fixtures cover PKCE/state, workspace consent, permission
               boundaries, token rotation/revocation and private profiles. They do not certify any
-              third-party client. pi’s documented core has no native MCP; its CLI path is
-              unverified.
+              third-party client. {UNTESTED_APPS_NOTE}
             </p>
           </section>
         </main>

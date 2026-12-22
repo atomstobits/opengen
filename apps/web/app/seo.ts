@@ -1321,7 +1321,11 @@ export function sitemapEntries(snapshot?: readonly SkillShowcaseExample[]): Site
       path: page.frontmatter.path,
       ...(page.frontmatter.reviewedAt ? { lastModified: page.frontmatter.reviewedAt } : {}),
     })),
-    { path: '/docs/clients', lastModified: AGENT_EVIDENCE_DATE },
+    {
+      path: '/docs/clients',
+      lastModified:
+        AGENT_REVIEW_DATE > AGENT_EVIDENCE_DATE ? AGENT_REVIEW_DATE : AGENT_EVIDENCE_DATE,
+    },
     ...agentClients.map((client) => ({
       path: `/docs/clients/${client.slug}`,
       lastModified: client.reviewedAt ?? AGENT_REVIEW_DATE,

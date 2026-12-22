@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { connectActions, otherAppAction } from '../app/docs/clients/connect-actions';
 
 const isOss = process.env.OPENGEN_EDITION === 'oss';
 
@@ -126,10 +127,10 @@ test('docs hub, quickstart CodeTabs, AgentPromptBox, DocsSearch Cmd+K, and OpenA
     .toContain('/docs/quickstart');
 
   await quickstartPrompt.getByRole('tab', { name: 'Claude Code', exact: true }).click();
-  await quickstartPrompt.getByRole('button', { name: 'Copy command', exact: true }).click();
+  await quickstartPrompt.getByRole('button', { name: 'Copy commands', exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toContain('claude mcp add --transport http opengen');
+    .toMatch(/^claude mcp add .* opengen \S+\/mcp\nclaude mcp login opengen$/);
   await quickstartPrompt
     .getByRole('button', { name: 'Copy Claude Code prompt', exact: true })
     .click();
@@ -1110,7 +1111,7 @@ test('Instinct uses public discovery in its setup guide, copy buttons and Markdo
   const main = page.locator('main');
   await expect(main).toContainText('VERIFICATION PENDING');
   await expect(main).not.toContainText('workspace balance');
-  await main.getByRole('button', { name: 'Copy example', exact: true }).click();
+  await main.getByRole('button', { name: 'Copy address for Instinct', exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toMatch(/\/mcp\/readonly$/);
@@ -1284,4 +1285,67 @@ test('docs conversion bridge falls back to selectable prompt dialog when clipboa
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(connectBtn).toBeFocused();
+});
+
+test('opening the MCP address in a browser leads to a connect button or command for every assistant', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/mcp');
+    await expect(page).toHaveURL(/\/docs\/clients$/);
+    await expect(page.getByRole('link', { name: 'Add to Claude ↗' })).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+  }
+  const address = `${new URL(page.url()).origin}/mcp`;
+  const claude = new URL(
+    (await page.getByRole('link', { name: 'Add to Claude ↗' }).getAttribute('href'))!,
+  );
+  expect(claude.origin + claude.pathname).toBe('https://claude.ai/customize/connectors');
+  expect(claude.searchParams.get('connectorUrl')).toMatch(/\/mcp$/);
+
+  // Every assistant, open or closed, ends in something to press or copy that names an MCP address.
+  const cards = page.locator('[data-connect]');
+  // The source must read "VS Code", not the icon's letters and then the name.
+  expect(
+    await cards.evaluateAll((els) =>
+      els.filter(
+        (el) =>
+          el.querySelector('h3, summary')?.textContent?.trim() !== el.getAttribute('data-connect'),
+      ),
+    ),
+  ).toEqual([]);
+  expect(await cards.count()).toBeGreaterThan(20);
+  const { origin } = new URL(claude.searchParams.get('connectorUrl')!);
+  const actions = [...connectActions(origin), otherAppAction(origin)];
+  for (const card of await cards.all()) {
+    const name = await card.getAttribute('data-connect');
+    if (await card.evaluate((el) => el instanceof HTMLDetailsElement))
+      await card.locator('summary').click();
+    const copy = card.getByRole('button', { name: /^Copy / });
+    await expect(copy, name!).toBeVisible();
+    // Clear it first, or a button that does nothing passes on the last card's text.
+    await page.evaluate(() => navigator.clipboard.writeText(''));
+    await copy.click();
+    const action = actions.find((item) => item.name === name);
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()), { message: name! })
+      .toBe(action!.copy!.text);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  // Assistants use the same address and must keep getting the protocol's own answer.
+  const assistant = await page.request.get(address, { headers: { accept: 'text/event-stream' } });
+  expect(assistant.status()).toBe(405);
+  expect(await assistant.json()).toEqual({ error: 'Use Streamable HTTP POST /mcp.' });
+
+  // A guide with two ways to connect must not link to itself or skip a heading level.
+  await page.goto('/docs/clients/grok-bot');
+  await expect(page.locator('main [data-connect]')).toHaveCount(2);
+  await expect(page.locator('main [data-connect] h2')).toHaveText(['Grok Bot', 'Grok Build CLI']);
+  await expect(page.locator('main [data-connect] a[href="/docs/clients/grok-bot"]')).toHaveCount(0);
 });

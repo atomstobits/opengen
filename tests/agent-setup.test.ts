@@ -8,6 +8,7 @@ import {
   clientGuide,
 } from '../apps/web/app/agent-setup-content';
 import { agentClients } from '../apps/web/app/docs/clients/clients';
+import { addServerCommand, connectCommand } from '../apps/web/app/docs/clients/connect-actions';
 import { GET } from '../apps/web/app/setup.md/route';
 
 const origin = 'https://gateway.example:8443';
@@ -129,13 +130,26 @@ describe('agent setup', () => {
     );
   });
 
-  it.each(['cursor', 'opencode'])('uses separate entries for each %s access level', (client) => {
+  it('uses separate Cursor entries for each access level', () => {
     for (const mode of ['price', 'workspace'] as const) {
-      const config = JSON.parse(setupInstruction(origin, { client, mode, step: 'manual' }).text);
-      const entry = config.mcp ?? config.mcpServers;
-      expect(entry[mode === 'price' ? 'opengen-prices' : 'opengen'].url).toBe(
+      const config = JSON.parse(
+        setupInstruction(origin, { client: 'cursor', mode, step: 'manual' }).text,
+      );
+      expect(config.mcpServers[mode === 'price' ? 'opengen-prices' : 'opengen'].url).toBe(
         origin + (mode === 'price' ? '/mcp/readonly' : '/mcp'),
       );
     }
   });
+
+  it.each(['claude-code', 'codex', 'muse', 'opencode', 'pi'] as const)(
+    'adds %s for prices without a sign-in, and with the shared commands for a workspace',
+    (client) => {
+      const manual = (mode: 'price' | 'workspace') =>
+        setupInstruction(origin, { client, mode, step: 'manual' }).text;
+      expect(manual('price')).toBe(
+        addServerCommand(client, 'opengen-prices', `${origin}/mcp/readonly`),
+      );
+      expect(manual('workspace')).toBe(connectCommand(client, origin));
+    },
+  );
 });

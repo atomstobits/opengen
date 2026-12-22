@@ -3,6 +3,7 @@ import { DOC_PAGES, type DocSection, type DocsSearchItem } from '@media-router/d
 import { siteOrigin } from '../seo';
 import { buildBaselineEndpoints, endpointAnchor } from './api/baseline';
 import { agentClients } from './clients/clients';
+import { connectActions } from './clients/connect-actions';
 
 const SECTION_LABELS: Record<DocSection, string> = {
   'getting-started': 'Getting Started',
@@ -156,8 +157,11 @@ export function buildDocsSearchIndex(): DocsSearchItem[] {
       path: '/docs/clients',
       section: 'Agent Clients',
       summary:
-        'Dated setup instructions and explicit verification evidence for ChatGPT, Claude, Claude Code, Codex, Cursor, Grok Bot, Muse, Hermes, OpenCode, OpenClaw, pi, and CLI.',
-      keywords: ['agents', 'clients', 'mcp', 'oauth', 'cli', 'setup', 'connectors'],
+        'A button, command or address for every assistant, with dated evidence of which ones we tested.',
+      keywords: [
+        ...['agents', 'clients', 'mcp', 'oauth', 'cli', 'setup', 'connectors', 'vscode'],
+        ...connectActions(cleanOrigin).map(({ name }) => name),
+      ],
     },
   ];
 

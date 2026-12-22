@@ -19,7 +19,7 @@ Ask which client only when the next step depends on it. Look up its slug in the 
 
 - Hosted chat: give the user one settings step to enable the connector. The server must be reachable from the hosted client. Do not claim to have installed it for them.
 - Local client: preview the exact change. Preserve existing servers. Use a distinct name such as opengen-prices for public discovery. Explain how to undo only the new entry.
-- If custom MCP is unavailable, offer the public API below. Use the CLI guide for pi. Treat hosted Muse separately from Muse Code. Instinct has a conditional public-only path.
+- If custom MCP is unavailable, offer the public API below. Treat hosted Muse separately from Muse Code. Instinct has a conditional public-only path.
 
 ## Prove access with one estimate
 
