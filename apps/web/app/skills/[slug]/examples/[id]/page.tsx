@@ -9,7 +9,7 @@ import {
 } from '../../../../seo';
 import { SiteHeader, Footer, Icon } from '../../../../ui';
 import { ModelIcon } from '../../../../brand-icons';
-import { ExamplePlayer } from '../../../example-player';
+import { SkillWatch } from '../../../skill-rail';
 import {
   galleryPath,
   watchPath,
@@ -61,54 +61,53 @@ export default async function WatchPage({ params }: Props) {
         <nav aria-label="Breadcrumb">
           <a href="/skills">Skills</a> / <a href={galleryPath}>Reverse Video examples</a>
         </nav>
-        <div className={g.watch}>
-          <ExamplePlayer example={ex} />
-          <section className={g.story}>
-            <a href={ex.source.postUrl} target="_blank" rel="noreferrer">
-              {ex.source.authorHandle} · {platform(ex)} ↗
-            </a>
-            {metric && (
-              <p className={g.originalStat}>
-                Original post · <strong>{metric.exact}</strong>{' '}
-                <span>
-                  {metric.date} · {metric.source}
-                </span>
-              </p>
-            )}
-            <h1>{ex.title}</h1>
-            <p>{ex.summary}</p>
-            <div className={g.facts}>
-              <span>{lengthLabel(ex)}</span>
-              <span>{ex.workflow.shotCount} shots</span>
-              <strong>{ex.source.aspectRatio}</strong>
+        <SkillWatch example={ex} others={others}>
+          <section className={g.watch}>
+            <div className={g.story}>
+              <div className={g.byline}>
+                <a href={ex.source.postUrl} target="_blank" rel="noreferrer">
+                  {ex.source.authorHandle} · {platform(ex)} ↗
+                </a>
+                {metric && (
+                  <span>
+                    Original post · <strong>{metric.exact}</strong> · {metric.date} ·{' '}
+                    {metric.source}
+                  </span>
+                )}
+              </div>
+              <h1>{ex.title}</h1>
+              <p>{ex.summary}</p>
             </div>
-            <a href={composerPath(ex.id)} className={g.primary}>
-              Use in Reverse Video <Icon name="arrow" size={18} />
-            </a>
-            <small>This loads the reference and instructions. No generation starts.</small>
-            <ExampleText heading text={ex.workflow.brief} kind="brief" />
-            <h2>Models used</h2>
-            <div className={g.models}>
-              {ex.workflow.models.map((model) => (
-                <span key={model}>
-                  <ModelIcon modelId={model} inline size={17} />
-                  {exampleModelName(model)}
-                </span>
-              ))}
-            </div>
-            <a href={watchPath(ex.id) + '.md'}>View as Markdown ↗</a>
-          </section>
-        </div>
-        {others.length > 0 && (
-          <div className={g.related}>
-            <h2>More examples</h2>
-            {others.slice(0, 4).map((item) => (
-              <a key={item.id} href={watchPath(item.id)}>
-                {item.title} →
+            <div className={g.launch}>
+              <div className={g.facts}>
+                <span>{lengthLabel(ex)}</span>
+                <span>{ex.workflow.shotCount} shots</span>
+                <strong>{ex.source.aspectRatio}</strong>
+              </div>
+              <a href={composerPath(ex.id)} className={g.primary}>
+                Use in Reverse Video <Icon name="arrow" size={18} />
               </a>
-            ))}
-          </div>
-        )}
+              <small>This loads the reference and instructions. No generation starts.</small>
+            </div>
+            <div className={g.brief}>
+              <ExampleText heading text={ex.workflow.brief} kind="brief" />
+            </div>
+            <aside className={g.credits}>
+              <h2>Models used</h2>
+              <div className={g.models}>
+                {ex.workflow.models.map((model) => (
+                  <span key={model}>
+                    <ModelIcon modelId={model} inline size={17} />
+                    {exampleModelName(model)}
+                  </span>
+                ))}
+              </div>
+              <a href={watchPath(ex.id) + '.md'}>
+                View as Markdown <Icon name="arrow" size={14} />
+              </a>
+            </aside>
+          </section>
+        </SkillWatch>
       </main>
       <Footer />
     </>

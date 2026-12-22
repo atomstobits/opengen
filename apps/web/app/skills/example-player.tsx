@@ -9,9 +9,11 @@ import g from './skill-rail.module.css';
 export function ExamplePlayer({
   example: e,
   embedded = false,
+  suspended = false,
 }: {
   example: Example;
   embedded?: boolean;
+  suspended?: boolean;
 }) {
   const frame = useRef<HTMLDivElement>(null);
   const visible = useVisible(frame);
@@ -54,9 +56,9 @@ export function ExamplePlayer({
     };
   }, [source, result, fallbackDuration]);
   useEffect(() => {
-    if (!visible || !loaded || !autoplay) pair.current?.pause();
+    if (suspended || !visible || !loaded || !autoplay) pair.current?.pause();
     else if (!manual.current) pair.current?.start();
-  }, [source, result, fallbackDuration, visible, loaded, autoplay]);
+  }, [source, result, fallbackDuration, visible, loaded, autoplay, suspended]);
   return (
     <section
       aria-label="Video comparison"

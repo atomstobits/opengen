@@ -468,11 +468,27 @@ test.describe('Reverse Video', () => {
     const href = await title.getAttribute('href');
     expect(href).toMatch(/^\/skills\/reverse-video\/examples\/[a-z0-9-]+$/);
     await expect(card.getByRole('button')).toBeEnabled();
+    await expect(page.locator('#examples [data-reel-row]')).toHaveCount(0);
+    await expect(card.locator('img')).toHaveCount(2);
+    await expect(card.getByRole('link', { name: /^Use example/ })).toHaveAttribute(
+      'href',
+      /#composer$/,
+    );
     await page.getByRole('searchbox', { name: 'Search examples' }).fill('no-match-xyz-123');
     await expect(page.locator('main article')).toHaveCount(0);
     await page.getByRole('button', { name: 'Clear filters' }).click();
     await title.click();
     await expect(page.locator('main video[preload=none]')).toHaveCount(2);
+    const hero = page.getByRole('region', { name: 'Video comparison' });
+    const details = page.locator('main h1');
+    await expect(hero).toBeVisible();
+    expect((await hero.boundingBox())!.y + (await hero.boundingBox())!.height).toBeLessThanOrEqual(
+      (await details.boundingBox())!.y,
+    );
+    const related = page.locator('#more-examples article').first();
+    await expect(related.locator('img')).toHaveCount(2);
+    await expect(related.getByRole('heading').getByRole('link')).not.toHaveAttribute('href', href!);
+    await expect(related.getByRole('button')).toHaveAttribute('aria-haspopup', 'dialog');
     expect(media).toEqual([]);
     await page.getByRole('link', { name: 'Use in Reverse Video' }).click();
     await expect(page).toHaveURL(
@@ -573,6 +589,13 @@ for (const phone of [false, true]) {
       await page.getByRole('link', { name: /View more/ }).click();
       const gallery = page.locator('#examples article video').first();
       await expect(gallery).toBeVisible();
+      const columns = await page
+        .locator('#examples [data-hub]')
+        .evaluate((el) => getComputedStyle(el).columnCount);
+      expect(columns).toBe(phone ? '1' : '3');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        phone ? 390 : 1440,
+      );
       await pause.click();
       await expect(gallery).toHaveCount(0);
       await page.getByRole('button', { name: 'Replicas' }).click();
