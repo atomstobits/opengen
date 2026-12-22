@@ -127,3 +127,13 @@ print(task["status"], task.get("result"))
 ```
 
 See the [MCP Skills Playground](/skills/reverse-video) and bundled `reverse-video` workflow skill ([`/skills/reverse-video/SKILL.md`]({{ORIGIN}}/skills/reverse-video/SKILL.md), MCP resource `opengen://skills/reverse-video`, and MCP prompt `reverse-video`) for the full end-to-end breakdown, batch cost estimation, staged generation, composition, and diff QA procedure.
+
+## Reverse Video asset reuse
+
+Replicate and Remix generate new visuals and sound by default. Use the source for inspection and comparison. Generate still images from the shot descriptions, register them with `upload_asset(source="job_output")`, then animate the new images. For synchronized effects or dialogue, enable native audio on a compatible video model. For a continuous score or separate tracks, use [Seed Audio 1.5](/docs/guides/text-to-audio). Mix the layers in `render_composition`.
+
+Send the same top-level `reverseVideo` object on each estimate, generation and render. Give each run a unique project, such as `{"project":"reverse-plan:launch-01"}`. The existing `metadata.tags.workflow` value `reverse-video` and `reverse-plan:` project prefix also activate default generation checks. Use the same project for metadata and the asset policy.
+
+Only when the user explicitly requests reuse, add the approved workspace keys to `reuseVisuals` or `reuseAudio`. For example, to keep just an approved music track, set `reverseVideo` to `{"project":"reverse-plan:launch-01","reuseAudio":["<owned-music-key>"]}` and pass that key in `audioTracks`. For visual-only reuse set the original video clip volume to zero. Sending a video reference to a generator requires permission for both channels. To use only one frame, register that frame separately. A new source needs new approval.
+
+The engine checks private workspace ownership and project origin before submitting jobs and rendering. Dry runs can use placeholder keys for planned images. Recheck the exact inputs and price before submitting. A permission list records the calling agent’s assertion of approval. Only the user can grant that permission.

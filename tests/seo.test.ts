@@ -292,7 +292,7 @@ describe('public canonical identity', () => {
     }
 
     const guidePages = DOC_PAGES.filter((page) => page.frontmatter.section === 'guides');
-    expect(guidePages).toHaveLength(12);
+    expect(guidePages).toHaveLength(20);
     for (const guide of guidePages) {
       const title = guide.frontmatter.title;
       expect(title.length, `${guide.frontmatter.slug} title <= 60c`).toBeLessThanOrEqual(60);
@@ -942,7 +942,7 @@ describe('crawler discovery', () => {
         expect(prev.updated >= entry.updated).toBe(true);
       }
     }
-    expect(parsedEntries[0]!.id).toBe('https://opengen.dev/bytedance/seedance-2.6');
+    expect(parsedEntries[0]!.id).toBe('https://opengen.dev/bytedance/seed-audio-1.5');
 
     // Escapes XML entities, strips invalid XML 1.0 control chars, and merges extra feed items cleanly.
     expect(escapeXml(`A & B <tag> "q" 'a'\u0000`)).toBe(
@@ -1010,7 +1010,7 @@ describe('crawler discovery', () => {
     expect(modalities.filter((m) => m === 'audio')).toHaveLength(2);
     expect(featured[0]!.id).toBe('bytedance/seedance-2.6');
     expect(featured[1]!.id).toBe('google/nano-banana-3');
-    expect(featured[2]!.id).toBe('elevenlabs/eleven-v4');
+    expect(featured[2]!.id).toBe('bytedance/seed-audio-1.5');
 
     // Deterministic output on repeated calls and automatic promotion of newer catalog launches.
     expect(selectHomepageFeaturedSeries(modelSeries).map((s) => s.id)).toEqual(
@@ -1018,7 +1018,7 @@ describe('crawler discovery', () => {
     );
     const latest = selectLatestModelSeries(modelSeries, { limit: 3 });
     expect(latest).toHaveLength(3);
-    expect(latest[0]!.id).toBe('bytedance/seedance-2.6');
+    expect(latest[0]!.id).toBe('bytedance/seed-audio-1.5');
 
     const syntheticNewSeries = {
       id: 'acme/future-image-5',

@@ -1,3 +1,4 @@
+import { audioCapabilityIds } from './audio';
 import { z } from './zod-browser';
 
 /** Named media roles are shared by discovery and the canonical request input. */
@@ -16,6 +17,12 @@ export const catalogInputRoles = [
 ] as const;
 export const catalogSearchFiltersSchema = z
   .object({
+    capability: z
+      .enum(audioCapabilityIds)
+      .optional()
+      .describe(
+        'Require an audio capability on the same operation and route. Use native-audio to find video models with synchronized sound.',
+      ),
     modality: z.enum(['image', 'video', 'audio']).optional(),
     familyId: z.string().min(1).max(160).optional(),
     providerId: z.string().min(1).max(160).optional(),
@@ -31,7 +38,15 @@ export const catalogSearchFiltersSchema = z
         'reference-to-video',
         'video-edit',
         'video-extend',
+        'text-to-audio',
         'text-to-speech',
+        'voice-cloning',
+        'voice-design',
+        'image-to-audio',
+        'video-dubbing',
+        'video-translation',
+        'audio-separation',
+        'text-to-dialogue',
       ])
       .optional(),
     inputRole: z.enum(catalogInputRoles).optional(),

@@ -3528,7 +3528,6 @@ const published: Record<string, PublishedPricing> = {
     [
       {
         resolution: '',
-        operation: 'text-to-speech',
         unit: 'output-second',
         usdMicros: 2_500,
       },
@@ -3544,7 +3543,6 @@ const published: Record<string, PublishedPricing> = {
     [
       {
         resolution: '',
-        operation: 'text-to-speech',
         unit: 'output-second',
         usdMicros: 2_500,
       },

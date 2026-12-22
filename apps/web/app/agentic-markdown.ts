@@ -1016,7 +1016,7 @@ export function renderDocsHubMarkdown(origin?: string): string {
 
   return `# OpenGen Documentation
 
-> Single-source developer documentation for OpenGen’s 31-endpoint Public Developer REST API, MCP server (plus zero-auth \`/mcp/readonly\`), all 10 catalog media operations, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
+> Single-source developer documentation for OpenGen’s 31-endpoint Public Developer REST API, MCP server (plus zero-auth \`/mcp/readonly\`), all ${generationOperations.length} catalog media operations, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
 
 ## Agent Prompt
 

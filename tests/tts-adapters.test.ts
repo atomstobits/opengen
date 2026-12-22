@@ -3441,3 +3441,163 @@ describe('Official ElevenLabs direct TTS adapter', () => {
     ).rejects.toBeInstanceOf(SubmissionUnknown);
   });
 });
+
+describe('Specialized audio tasks', () => {
+  it('sends the chosen fal endpoint and preserves the returned tracks in provider order', async () => {
+    const url = 'https://assets.example.com/source.mp4',
+      audio = { url: 'https://assets.example.com/result.wav' },
+      video = { url: 'https://assets.example.com/movie.mp4' };
+    const scenarios = [
+      {
+        operation: 'video-translation',
+        path: 'video-translation',
+        args: { sourceVideo: { url }, targetLanguage: 'fr' },
+        expectBody: { video_url: url, target_language: 'fr' },
+        response: { audio, video },
+        mime: ['video/mp4', 'audio/wav'],
+      },
+      {
+        operation: 'video-dubbing',
+        path: 'video-dubbing',
+        args: { sourceVideo: { url }, prompt: 'New dialogue', speed: 1.1 },
+        expectBody: { video_url: url, prompt: 'New dialogue', speed: 1.1 },
+        response: { audio },
+        mime: ['audio/wav'],
+      },
+      {
+        operation: 'audio-separation',
+        path: 'stem-separation',
+        args: { references: [{ type: 'audio', asset: { url: audio.url } }] },
+        expectBody: { audio_url: audio.url },
+        response: {
+          stems: [
+            { type: 'music', audio },
+            { type: 'vocals', audio: { url: 'https://assets.example.com/two.wav' } },
+          ],
+        },
+        mime: ['audio/wav', 'audio/wav'],
+      },
+    ] as const;
+    for (const item of scenarios) {
+      const calls: { url: string; body: Record<string, unknown> }[] = [];
+      const adapter = createFalAdapter({
+        env: FULL_TTS_ENV,
+        fetch: async (input, init) => {
+          if (init?.method === 'POST') {
+            calls.push({ url: String(input), body: JSON.parse(String(init.body)) });
+            return jsonResponse({ request_id: 'audio-request' });
+          }
+          if (String(input).endsWith('/status')) return jsonResponse({ status: 'COMPLETED' });
+          return jsonResponse(item.response);
+        },
+      });
+      const ctx = makeContext('fal-undisclosed/bytedance-seed-audio-1.5');
+      ctx.input = parseGenerationRequest({
+        modelId: ctx.route.modelId,
+        operation: item.operation,
+        input: { ...item.args, outputFormat: 'wav' },
+      });
+      expect(adapter.preflight?.(ctx)).toBeNull();
+      const submitted = await adapter.submit(ctx);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.url).toBe('https://queue.fal.run/bytedance/seed-audio-1.5/' + item.path);
+      expect(calls[0]!.body).toMatchObject({
+        ...item.expectBody,
+        enable_safety_checker: true,
+        output_format: 'wav',
+      });
+      const r = await adapter.poll({ ...ctx, upstreamId: submitted.upstreamId });
+      expect(r.status).toBe('succeeded');
+      if (r.status === 'succeeded') {
+        expect(r.outputs.map((o) => o.mediaType)).toEqual(item.mime);
+        if (item.operation === 'audio-separation')
+          expect(r.outputs.map((o) => o.stem)).toEqual(['music', 'vocals']);
+      }
+    }
+  });
+  it('uses the Replicate voice_design mode, without a preset or clone', async () => {
+    const ctx = makeContext('replicate-undisclosed/qwen-qwen3-tts');
+    ctx.input.operation = 'voice-design';
+    ctx.input.input = { prompt: 'Hello.', systemPrompt: 'Warm, expressive storyteller' };
+    let body;
+    const adapter = createReplicateAdapter({
+      env: FULL_TTS_ENV,
+      storeOutput: makeStoreOutput().storeOutput,
+      fetch: async (_, init) => {
+        body = JSON.parse(String(init?.body));
+        return jsonResponse({ id: 'fixture-id', status: 'starting' });
+      },
+    });
+    await adapter.submit(ctx);
+    expect(body).toMatchObject({
+      input: {
+        mode: 'voice_design',
+        text: 'Hello.',
+        voice_description: 'Warm, expressive storyteller',
+      },
+    });
+  });
+  it.each(['eleven-v4', 'eleven-v4-turbo'])(
+    'counts Unicode code points for official %s speech',
+    (variant) => {
+      const adapter = createElevenLabsAdapter({
+        env: FULL_TTS_ENV,
+        storeOutput: makeStoreOutput().storeOutput,
+      });
+      const validate = (prompt: string) =>
+        adapter.preflight!(makeContext('elevenlabs-undisclosed/elevenlabs-' + variant, { prompt }));
+      expect(validate('a'.repeat(100_000))).toBeNull();
+      expect(validate('🎵'.repeat(100_000))).toBeNull();
+      expect(validate('🎵'.repeat(100_001))).toContain('100,000');
+    },
+  );
+
+  it('bills spoken text only and submits a single multi-voice ElevenLabs dialogue', async () => {
+    const ctx = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v3');
+    ctx.input.operation = 'text-to-dialogue';
+    ctx.input.input = { prompt: 'George: Hi\nSarah: Bye' };
+    let body, url;
+    const adapter = createElevenLabsAdapter({
+      env: FULL_TTS_ENV,
+      storeOutput: makeStoreOutput().storeOutput,
+      fetch: async (u, init) => {
+        url = String(u);
+        body = JSON.parse(String(init?.body));
+        return new Response(new Uint8Array(VALID_MP3_BYTES), {
+          headers: { 'content-type': 'audio/mpeg' },
+        });
+      },
+    });
+    await adapter.submit(ctx);
+    expect(url).toContain('/v1/text-to-dialogue?');
+    expect(body).toMatchObject({
+      inputs: [
+        { text: 'Hi', voice_id: expect.any(String) },
+        { text: 'Bye', voice_id: expect.any(String) },
+      ],
+      model_id: 'eleven_v3',
+    });
+    expect(publishedTariffQuote(ctx.route, ctx.input)?.amountMicros).toBe(400);
+  });
+  it('settles only measured usage for variable audio workloads', () => {
+    for (const [operation, micros] of [
+      ['audio-separation', 25000],
+      ['video-dubbing', 110000],
+      ['video-translation', 90000],
+    ] as const) {
+      const ctx = makeContext('fal-undisclosed/bytedance-seed-audio-1.5');
+      ctx.input.operation = operation;
+      expect(listedPriceFallbackQuote(ctx.route, ctx.input, ctx.deployment)).toBeNull();
+      const h = {
+        sourceAudioDurationSeconds: 10,
+        deliveredOutputCount: 3,
+        sourceVideoDurationSeconds: 6,
+        deliveredOutputDurationSeconds: 11,
+      };
+      expect(
+        listedPriceFallbackQuote(ctx.route, ctx.input, ctx.deployment, { inputMedia: h })
+          ?.amountMicros,
+      ).toBe(micros);
+    }
+  });
+});

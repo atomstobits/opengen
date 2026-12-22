@@ -33,7 +33,9 @@ export const keyScopes = [
   'feedback:write',
 ] as const;
 export type KeyScope = (typeof keyScopes)[number];
+export * from './audio';
 export type Operation =
+  | import('./audio').AudioTask
   | 'text-to-image'
   | 'image-edit'
   | 'image-upscale'
@@ -43,6 +45,7 @@ export type Operation =
   | 'reference-to-video'
   | 'video-edit'
   | 'video-extend'
+  | 'text-to-audio'
   | 'text-to-speech';
 export type Fidelity = 'native' | 'upscaled' | 'unknown';
 export type DeploymentScope =
@@ -78,6 +81,8 @@ export interface Model {
   authorProviderIds: string[];
   familyId: string;
   modality: 'image' | 'video' | 'audio';
+  audioCapabilities?: import('./audio').AudioCapability[];
+  lifecycle?: import('./audio').AudioLifecycle;
   aliases: string[];
   openness: 'closed' | 'open-weights';
   license: string;
@@ -306,6 +311,7 @@ export interface C2paVerification {
   reportSha256?: string;
 }
 export interface OutputAsset {
+  stem?: 'vocals' | 'music' | 'effects' | 'other';
   /** Stable original receipt slot for owned reuse, independent of this output's array position. */
   outputIndex?: number;
   sha256?: string;
@@ -408,6 +414,7 @@ export type {
   GenerationArguments,
   GenerationWebhookEvent,
   GenerationRequest,
+  ReverseVideoPolicy,
   GenerationIssue,
   GenerationCapabilities,
   GenerationDefinition,
@@ -423,6 +430,7 @@ export * from './privacy';
 export * from './collections';
 export * from './mcp-accept';
 export * from './media-tasks';
+export { reverseVideoInstructions } from './reverse-video';
 
 export type { DoctorReport, DoctorBlocker, WorkspaceReadiness } from './doctor';
 

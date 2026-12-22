@@ -320,6 +320,9 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
       'reference-to-video',
       'video-edit',
       'video-extend',
+      'text-to-audio',
+      'voice-cloning',
+      'image-to-audio',
       'text-to-speech',
     ],
     inputFields: (context) =>

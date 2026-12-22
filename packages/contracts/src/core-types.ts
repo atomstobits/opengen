@@ -140,6 +140,11 @@ export interface CancellationUnconfirmedDetails {
 }
 
 export function inferModalityFromOperation(operation?: string | null): 'image' | 'video' | 'audio' {
+  if (
+    operation &&
+    ['voice-design', 'voice-cloning', 'video-dubbing', 'text-to-dialogue'].includes(operation)
+  )
+    return 'audio';
   if (operation && operation.includes('video')) return 'video';
   if (operation === 'text-to-speech' || (operation && operation.includes('audio'))) return 'audio';
   return 'image';

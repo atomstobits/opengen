@@ -1,3 +1,4 @@
+import { spokenText, isFalAudioTask } from '@media-router/contracts';
 import {
   resolveRouteUpstreamModelId,
   type Deployment,
@@ -227,7 +228,7 @@ export function publishedTariffQuote(
     args.references?.length === 1 &&
     args.references[0]?.type === 'image';
   const freeVoiceCloneAudioInput =
-    input.operation === 'text-to-speech' &&
+    (input.operation === 'text-to-speech' || input.operation === 'voice-cloning') &&
     (route.modelId === 'alibaba/cosyvoice-v3-flash' ||
       route.modelId === 'alibaba/cosyvoice-v3-plus' ||
       route.modelId === 'qwen/qwen3-tts') &&
@@ -256,8 +257,12 @@ export function publishedTariffQuote(
 
   if (rate.unit === 'character-1k') {
     if (typeof args.prompt !== 'string' || args.prompt.trim().length === 0) return null;
-    const total = estimateCharacterCostMicros(route, rate.usdMicros, args.prompt);
-    const quantity = billableCharacterCount(route, args.prompt);
+    const total = estimateCharacterCostMicros(
+      route,
+      rate.usdMicros,
+      spokenText(input.operation, args.prompt),
+    );
+    const quantity = billableCharacterCount(route, spokenText(input.operation, args.prompt));
     if (total === null || !Number.isSafeInteger(total) || total < 0 || quantity <= 0) return null;
     return {
       routeId: route.id,
@@ -366,7 +371,9 @@ function seedAudioDeliveredTariffQuote(
 ): OpaquePublishedTariffQuote | null {
   if (
     route.modelId !== 'bytedance/seed-audio-1.5' ||
-    input.operation !== 'text-to-speech' ||
+    !['text-to-speech', 'text-to-audio', 'voice-cloning', 'image-to-audio'].includes(
+      input.operation,
+    ) ||
     (route.adapter !== 'byteplus' && route.adapter !== 'fal' && route.adapter !== 'atlascloud')
   ) {
     return null;
@@ -376,7 +383,7 @@ function seedAudioDeliveredTariffQuote(
   if (typeof rawDelivered !== 'number' || !Number.isFinite(rawDelivered) || rawDelivered <= 0) {
     return null;
   }
-  const rate = publishedRateForRoute(route, 'text-to-speech', '');
+  const rate = publishedRateForRoute(route, input.operation, '');
   if (!rate || rate.unit !== 'output-second') return null;
   const billedSeconds = Math.min(360, rawDelivered);
   const amountMicros = Math.ceil(Number((billedSeconds * rate.usdMicros).toFixed(6)));
@@ -635,6 +642,26 @@ export function opaquePublishedTariffQuote(
   options?: { inputMedia?: InputMediaHints },
 ): OpaquePublishedTariffQuote | null {
   if (!isOpaqueBillingRoute(route)) return null;
+  if (
+    isFalAudioTask(input.operation) &&
+    route.adapter === 'fal' &&
+    route.modelId === 'bytedance/seed-audio-1.5'
+  ) {
+    const measured = boundedManagedRouteQuote(route, input, {
+      ...options,
+      settlementMode: 'settlement',
+    });
+    if (!measured) return null;
+    return {
+      routeId: route.id,
+      operation: input.operation,
+      resolution: null,
+      unit: 'output-second',
+      unitRateMicros: measured.estimatedCostMicros,
+      quantity: 1,
+      amountMicros: measured.estimatedCostMicros,
+    };
+  }
   if (isRunwaySeedanceModel(route)) {
     return runwaySeedancePublishedTariffQuote(route, input, options);
   }
@@ -869,7 +896,10 @@ export function listedPriceFallbackQuote(
       return null;
     }
   }
-  if (route.modelId === 'bytedance/seed-audio-1.5' && input.operation === 'text-to-speech') {
+  if (
+    route.modelId === 'bytedance/seed-audio-1.5' &&
+    ['text-to-speech', 'text-to-audio', 'voice-cloning', 'image-to-audio'].includes(input.operation)
+  ) {
     const seedAudioTariff = seedAudioDeliveredTariffQuote(route, input, options);
     if (!seedAudioTariff) return null;
     return {

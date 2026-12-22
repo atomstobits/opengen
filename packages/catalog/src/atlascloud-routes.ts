@@ -2813,14 +2813,16 @@ export const atlasCloudRoutes: Route[] = [
   makeRoute({
     modelId: 'bytedance/seed-audio-1.5',
     upstreamModelId: 'bytedance/seed-audio-1.5/text-to-audio',
-    upstreamEndpoints: { 'text-to-speech': 'bytedance/seed-audio-1.5/text-to-audio' },
+    upstreamEndpoints: {
+      'text-to-audio': 'bytedance/seed-audio-1.5/text-to-audio',
+      'text-to-speech': 'bytedance/seed-audio-1.5/text-to-audio',
+    },
     providerModelName: 'Seed Audio 1.5',
-    operations: ['text-to-speech'],
+    operations: ['text-to-audio', 'text-to-speech'],
     resolutions: [],
     rates: [
       {
         resolution: '',
-        operation: 'text-to-speech',
         unit: 'output-second',
         usdMicros: 3_200,
         note: 'Published Atlas Cloud Seed Audio 1.5 tariff ($0.192 / output minute = $0.0032 / output-second; max 6 minutes = $1.152 ceiling).',
@@ -2830,7 +2832,7 @@ export const atlasCloudRoutes: Route[] = [
       'Per output minute: $0.192 ($0.0032 / output-second) for text-to-audio and audio/image reference-to-audio.',
       atlasCloudPricingUrl,
       ['Managed quotes reserve the 6-minute ceiling ($1.152) and settle on verified delivery.'],
-      [{ resolution: '', operation: 'text-to-speech', unit: 'output-second', usdMicros: 3_200 }],
+      [{ resolution: '', unit: 'output-second', usdMicros: 3_200 }],
     ),
     pricingNote:
       'Published Atlas Cloud Seed Audio 1.5 tariff: $0.192/minute ($0.0032/output-second; 6 min ceiling = $1.152).',

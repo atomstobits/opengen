@@ -1,4 +1,5 @@
 import type {
+  MediaAssetRef,
   OwnedAssetListPage,
   OwnedAssetListQuery,
   OwnedAssetMediaPrefix,
@@ -18,6 +19,7 @@ import { collectGenerationAssets, mapGenerationAssets } from '@media-router/cont
 import { AssetStore, type MultipartUploadSession } from './storage.js';
 import {
   createInputKey,
+  inspectAudioDurationSeconds,
   inspectInputBytes,
   inspectInputImageDimensions,
   inspectInputVideoDimensions,
@@ -491,7 +493,7 @@ export class OwnedAssetService {
   async registerDerivedAsset(
     workspaceId: string,
     bytes: Uint8Array,
-    options: { mediaType?: string } = {},
+    options: { mediaType?: string; preparedFrom?: MediaAssetRef } = {},
   ): Promise<OwnedAssetView> {
     if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId)) notFound();
     const normalizedDeclared = options.mediaType?.split(';')[0]?.trim().toLowerCase();
@@ -510,13 +512,36 @@ export class OwnedAssetService {
         422,
       );
     }
+    // The worker resolves the exact output or pins the owned source in this
+    // workspace before preparation. A client cannot supply a project here.
+    const source = options.preparedFrom;
+    const parent =
+      source &&
+      ('jobId' in source
+        ? { source_job_id: source.jobId, source_output_index: source.outputIndex ?? 0 }
+        : (
+            await this.pool.query<Pick<AssetRow, 'source_job_id' | 'source_output_index'>>(
+              `SELECT source_job_id, source_output_index FROM mr_owned_assets
+           WHERE workspace_id=$1 AND asset_key=$2 AND source_output_index IS NOT NULL`,
+              [workspaceId, source.assetKey],
+            )
+          ).rows[0]);
     const assetKey = createInputKey(workspaceId, facts.mediaType);
     const frozen = await this.storage.writeInput(workspaceId, assetKey, buffer, facts.mediaType);
     try {
       const inserted = await this.pool.query<AssetRow>(
-        `INSERT INTO mr_owned_assets(asset_key,workspace_id,state,media_type,expected_media_type,expected_size,byte_length,sha256,expires_at)
-         VALUES($1,$2,'ready',$3,$3,$4,$4,$5,$6) RETURNING *`,
-        [assetKey, workspaceId, frozen.mediaType, frozen.size, frozen.sha256, this.expiry()],
+        `INSERT INTO mr_owned_assets(asset_key,workspace_id,state,media_type,expected_media_type,expected_size,byte_length,sha256,expires_at,source_job_id,source_output_index)
+         VALUES($1,$2,'ready',$3,$3,$4,$4,$5,$6,$7,$8) RETURNING *`,
+        [
+          assetKey,
+          workspaceId,
+          frozen.mediaType,
+          frozen.size,
+          frozen.sha256,
+          this.expiry(),
+          parent?.source_job_id ?? null,
+          parent?.source_output_index ?? null,
+        ],
       );
       const base = view(inserted.rows[0]!);
       let dims: { width: number; height: number } | null = null;
@@ -1338,6 +1363,38 @@ export class OwnedAssetService {
             'Media requires one owned asset key or a public HTTPS URL.',
             400,
           );
+        if (type === 'audio' && input.operation === 'audio-separation') {
+          const original = await this.storage.readInputIfExists(workspaceId, ready.assetKey);
+          if (
+            !original ||
+            !['audio/mpeg', 'audio/wav'].includes(original.mediaType) ||
+            original.bytes.length > 90000000
+          )
+            throw new AssetError('invalid_asset', 'Provide a WAV or MP3 up to 90 MB.', 400);
+          probedVideoDurationSeconds = inspectAudioDurationSeconds(
+            original.bytes,
+            original.mediaType,
+          );
+          if (
+            !probedVideoDurationSeconds ||
+            probedVideoDurationSeconds < 2 ||
+            probedVideoDurationSeconds > 360
+          )
+            throw new AssetError(
+              'invalid_asset',
+              'Stem separation requires 2–360 seconds of measurable audio.',
+              400,
+            );
+        }
+        if (
+          type === 'video' &&
+          (input.operation === 'video-translation' || input.operation === 'video-dubbing') &&
+          (!probedVideoDurationSeconds ||
+            probedVideoDurationSeconds < 4 ||
+            probedVideoDurationSeconds > 360 ||
+            !['video/mp4', 'video/quicktime'].includes(ready.mediaType!))
+        )
+          throw new AssetError('invalid_asset', 'Provide a 4–360 second MP4 or MOV.', 400);
         byPath.set(path, ready.assetKey);
         manifest.push({
           assetKey: ready.assetKey,

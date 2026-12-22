@@ -95,6 +95,14 @@ const collectionDefinitions: readonly CollectionDefinition[] = [
       definitions.some((def) => def.operation === 'reference-to-video'),
   },
   {
+    slug: 'text-to-audio',
+    name: 'Text to Audio',
+    description: 'Generate music, ambience, sound effects and dialogue from a written prompt.',
+    criteria: 'Documented text-to-audio operation in the canonical generation registry.',
+    matches: (model, definitions) =>
+      model.modality === 'audio' && definitions.some((def) => def.operation === 'text-to-audio'),
+  },
+  {
     slug: 'text-to-speech',
     name: 'Text to Speech',
     description: 'Audio speech synthesis models supporting the text-to-speech operation.',

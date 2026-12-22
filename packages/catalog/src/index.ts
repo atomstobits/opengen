@@ -7,6 +7,11 @@ import {
   generationOperations,
 } from '@media-router/contracts/generation';
 import {
+  withAudioOperationEvidence,
+  audioSearchTerms,
+  audioTaskExample,
+  isAudioTask,
+  spokenText,
   MAX_PRICING_ESTIMATE_BATCH,
   catalogSearchFiltersSchema,
   catalogSearchQuerySchema,
@@ -220,7 +225,9 @@ export function getModelDetail(
     : allProfiles;
   const routes = getModelRoutes(model.id, sourceCatalog)
     .filter((route) => !operation || route.operations.includes(operation))
-    .map((route) => withRoutePrivacyDisclosure(route, sourceCatalog));
+    .map((route) =>
+      withRoutePrivacyDisclosure(withAudioOperationEvidence(route, operation), sourceCatalog),
+    );
   const deploymentIds = new Set(routes.map((route) => route.deploymentId));
   return {
     model: { ...model, generationProfiles: profiles },
@@ -306,32 +313,49 @@ export function searchCatalog(query = '', filters: CatalogSearchFilters = {}) {
       .filter(
         (profile) =>
           (!filters.operation || profile.operation === filters.operation) &&
+          (!filters.capability || profile.capabilities.audioTasks?.includes(filters.capability)) &&
           (!filters.inputRole || profileAcceptsRole(profile, filters.inputRole)),
       );
-    if (!profiles.length) return false;
-    const operations = new Set(profiles.map((profile) => profile.operation));
-    const routes = catalog.routes.filter((route) => route.modelId === model.id);
-    if (
-      (filters.providerId || filters.region) &&
-      !routes.some((route) => {
-        const deployment = catalog.deployments.find((item) => item.id === route.deploymentId);
-        return (
-          deployment &&
-          route.operations.some((operation) => operations.has(operation)) &&
-          (!filters.providerId || deployment.providerId === filters.providerId) &&
-          (!filters.region || deployment.endpointRegion === filters.region)
-        );
-      })
-    )
-      return false;
+    const eligible =
+      filters.providerId || filters.region || filters.capability
+        ? profiles.filter((profile) =>
+            catalog.routes.some((route) => {
+              if (
+                route.modelId !== model.id ||
+                route.status === 'retired' ||
+                (filters.capability === 'custom-voice-id' && route.adapter !== 'xai') ||
+                !route.operations.includes(profile.operation)
+              )
+                return false;
+              const deployment = catalog.deployments.find((d) => d.id === route.deploymentId);
+              return (
+                !!deployment &&
+                (!filters.providerId || filters.providerId === deployment.providerId) &&
+                (!filters.region || filters.region === deployment.endpointRegion)
+              );
+            }),
+          )
+        : profiles;
+    if (!eligible.length) return false;
     const searchable = [
       model.id,
       model.name,
       model.creator,
       model.familyId,
       ...model.aliases,
-      ...profiles.flatMap((profile) => [
+      ...eligible.flatMap((profile) => [
         profile.operation,
+        ...(profile.capabilities.audioTasks ?? [])
+          .filter(
+            (c) =>
+              c !== 'custom-voice-id' ||
+              ((!filters.providerId || filters.providerId === 'xai') &&
+                (!filters.region ||
+                  catalog.deployments.some(
+                    (d) => d.providerId === 'xai' && d.endpointRegion === filters.region,
+                  ))),
+          )
+          .flatMap(audioSearchTerms),
         ...profile.commonArguments,
         ...profile.modelSpecificArguments,
         ...profile.capabilities.references.types.map((type) => `references.${type}`),
@@ -609,7 +633,10 @@ function buildCanonicalManagedCheckRequest(
     if (allowed.has('sourceVideo')) {
       input.sourceVideo = MANAGED_CHECK_VIDEO_ASSET;
     }
-  } else if (operation === 'text-to-speech' && allowed.has('references')) {
+  } else if (
+    (operation === 'text-to-audio' || operation === 'text-to-speech') &&
+    allowed.has('references')
+  ) {
     if (options.useAudioReference && definition.capabilities.references.types.includes('audio')) {
       input.references = [{ type: 'audio', asset: MANAGED_CHECK_AUDIO_ASSET }];
     } else if (
@@ -620,6 +647,7 @@ function buildCanonicalManagedCheckRequest(
     }
   }
 
+  if (isAudioTask(operation)) Object.assign(input, audioTaskExample(operation));
   if (options.resolution && allowed.has('resolution')) {
     input.resolution = options.resolution;
   }
@@ -840,7 +868,7 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
         }
       }
       if (
-        operation === 'text-to-speech' &&
+        (operation === 'text-to-audio' || operation === 'text-to-speech') &&
         definition.capabilities.references.types.includes('audio')
       ) {
         const res = checkManagedVariant(route, operation, definition, `${operation}, audio-ref`, {
@@ -856,7 +884,7 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
         }
       }
       if (
-        operation === 'text-to-speech' &&
+        (operation === 'text-to-audio' || operation === 'text-to-speech') &&
         definition.capabilities.references.types.includes('image')
       ) {
         const res = checkManagedVariant(route, operation, definition, `${operation}, image-ref`, {
@@ -1086,7 +1114,7 @@ export function planGeneration(
         args.references?.length === 1 &&
         args.references[0]?.type === 'image';
       const freeVoiceCloneAudioInput =
-        input.operation === 'text-to-speech' &&
+        (input.operation === 'text-to-speech' || input.operation === 'voice-cloning') &&
         (route.modelId === 'alibaba/cosyvoice-v3-flash' ||
           route.modelId === 'alibaba/cosyvoice-v3-plus' ||
           route.modelId === 'qwen/qwen3-tts') &&
@@ -1152,7 +1180,11 @@ export function planGeneration(
       );
       const characterEstimate =
         rate?.unit === 'character-1k' && typeof args.prompt === 'string'
-          ? estimateCharacterCostMicros(route, rate.usdMicros, args.prompt)
+          ? estimateCharacterCostMicros(
+              route,
+              rate.usdMicros,
+              spokenText(input.operation, args.prompt),
+            )
           : null;
       const quantity =
         rate?.unit === 'output-second'

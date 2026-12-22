@@ -1,5 +1,6 @@
 'use client';
 
+import { AudioCapabilities } from './audio-capabilities';
 import dynamic from 'next/dynamic';
 import {
   useCallback,
@@ -211,6 +212,53 @@ const starterPromptsByOperation: Record<Operation, readonly { label: string; pro
     },
   ],
   'background-remove': [],
+  'voice-cloning': [
+    { label: 'Narration', prompt: 'The city settles as the last train leaves the station.' },
+  ],
+  'voice-design': [
+    {
+      label: 'Storyteller',
+      prompt: 'The morning fog rolled in, softening every edge of the city.',
+    },
+  ],
+  'image-to-audio': [
+    {
+      label: 'Scene ambience',
+      prompt: '[Recreate the sounds suggested by this scene, with no dialogue.]',
+    },
+  ],
+  'text-to-dialogue': [
+    { label: 'Two speakers', prompt: 'George: What time is the train?\nSarah: It leaves at dawn.' },
+  ],
+  'audio-separation': [
+    { label: 'Voice and music', prompt: 'Separate the speaking voice, music and sound effects.' },
+  ],
+  'video-dubbing': [
+    { label: 'Quiet reading', prompt: '[Quiet, measured delivery] The city is waking up.' },
+  ],
+  'video-translation': [],
+  'text-to-audio': [
+    {
+      label: 'Music',
+      prompt:
+        '[Instrumental music only. A soft piano pulse grows into a bright string ensemble, then fades to silence. No vocals.]',
+    },
+    {
+      label: 'Sound effects',
+      prompt:
+        '[A bicycle bell rings twice, followed by tires rolling over gravel. No speech or music.]',
+    },
+    {
+      label: 'Ambience',
+      prompt:
+        '[Light rain patters on a cafe window. Cups clink softly inside. No speech or music.]',
+    },
+    {
+      label: 'Dialogue',
+      prompt:
+        '[Wind in the trees. A woman whispers] “Did you hear that?” [A man answers quietly] “Just the wind.”',
+    },
+  ],
   'text-to-speech': [
     {
       label: 'Product briefing',
@@ -2126,6 +2174,7 @@ export function Playground({
       ) : (
         <span className={styles.modelNameStatic}>{model.name}</span>
       )}
+      <AudioCapabilities model={model} />
       <PlaygroundOperationSelector
         model={model}
         catalog={catalog}

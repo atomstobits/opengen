@@ -466,7 +466,7 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
   });
 
   it('provides a /docs/guides/<operation> guide with live @media-router/catalog Supported Models links for every generationOperation', () => {
-    expect(generationOperations).toHaveLength(10);
+    expect(generationOperations).toHaveLength(18);
     const catalogById = new Map(catalog.models.map((model) => [model.id, model]));
 
     for (const operation of generationOperations) {
@@ -2071,7 +2071,7 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
     expect(tsSamplesByOp.size).toBe(generationOperations.length);
     expect(pySamplesByOp.size).toBe(generationOperations.length);
 
-    // Compile-check representative TypeScript snippets across all 10 operations
+    // Compile-check representative TypeScript snippets across all operations
     for (const [op, code] of tsSamplesByOp) {
       const transpiled = ts.transpileModule(`export async function run() {\n${code}\n}\n`, {
         compilerOptions: {
@@ -2096,7 +2096,7 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
       ).not.toContain('estimate.estimatedCostMicros');
     }
 
-    // Syntax-check representative Python snippets across all 10 operations using real python3 ast.parse
+    // Syntax-check representative Python snippets across all operations using real python3 ast.parse
     const pyCheckScript = `
 import ast, json, sys
 samples = json.loads(sys.stdin.read())
@@ -2675,7 +2675,7 @@ class Client:
         ).toBe('full');
       }
     }
-    expect(checkedGuides).toBe(10);
+    expect(checkedGuides).toBe(generationOperations.length);
     expect(checkedBlocks).toBeGreaterThanOrEqual(12);
   });
 });

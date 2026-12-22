@@ -52,7 +52,9 @@ function PromptIdeas({ items, preview }: { items: Ideas; preview: Preview }) {
   return (
     <div className={styles.ideas}>
       <div>
-        <strong>{items[0]?.example.kind === 'audio' ? 'More scripts' : 'More prompts'}</strong>
+        <strong>
+          {items[0]?.example.operation === 'text-to-speech' ? 'More scripts' : 'More prompts'}
+        </strong>
         <small>Other models</small>
         {items.length > 4 && (
           <button type="button" onClick={() => setAll(!all)} aria-expanded={all}>
@@ -133,7 +135,8 @@ function UsePrompt({
       disabled={disabled}
       onClick={() => apply(prompt)}
     >
-      {example.kind === 'audio' ? 'Use script' : 'Use prompt'} <Icon name="arrow" size={15} />
+      {example.operation === 'text-to-speech' ? 'Use script' : 'Use prompt'}{' '}
+      <Icon name="arrow" size={15} />
     </button>
   );
 }

@@ -69,6 +69,7 @@ export { regionNames };
 import {
   describeRouteFeatures,
   operationLabel,
+  withAudioOperationEvidence,
   operationLabels,
   routeFeatureDiscriminator,
   routePublishedPricingForOperation,
@@ -2084,10 +2085,11 @@ export function ProviderTable({
               const endpointKnown = disclosedRegion !== null;
               const scope =
                 deployment.scope === 'undisclosed' ? null : scopeNames[deployment.scope];
-              const verification = route.liveVerification;
+              const evidence = withAudioOperationEvidence(route, activeOperation);
+              const verification = evidence.liveVerification;
               const providerTooltip = verification
                 ? `Verified on ${verification.checkedAt} for ${(verification.operations ?? [verification.operation]).map((operation) => operationNames[operation].toLowerCase()).join(' and ')}${verification.resolution ? ` at ${verification.resolution}` : ''}${verification.duration === undefined ? '' : ` and ${verification.duration}s`}.`
-                : route.status === 'documented'
+                : evidence.status === 'documented'
                   ? 'Documented by the provider.'
                   : null;
               const providerTooltipId = `${providerTooltipPrefix}-${route.id}`;
@@ -2180,10 +2182,10 @@ export function ProviderTable({
                               {deploymentGroupSize} feature routes
                             </span>
                           )}
-                          {!isGrouped && route.status !== 'documented' && (
+                          {!isGrouped && evidence.status !== 'documented' && (
                             <span className="route-state">
                               <i />
-                              {route.status === 'live-verified' ? 'Verified' : 'Retired'}
+                              {evidence.status === 'live-verified' ? 'Verified' : 'Retired'}
                             </span>
                           )}
                         </div>
@@ -2235,10 +2237,10 @@ export function ProviderTable({
                             selectedOperation={activeOperation}
                             dedicated={isDedicatedRoute}
                           />
-                          {route.status !== 'documented' && (
+                          {evidence.status !== 'documented' && (
                             <span className="route-state">
                               <i />
-                              {route.status === 'live-verified' ? 'Verified' : 'Retired'}
+                              {evidence.status === 'live-verified' ? 'Verified' : 'Retired'}
                             </span>
                           )}
                         </div>

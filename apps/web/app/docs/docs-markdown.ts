@@ -20,7 +20,7 @@ Read ${cleanOrigin}/docs/llms.txt and ${cleanOrigin}/openapi.json (or connect ze
 - MCP Server & Portable CLI: ${cleanOrigin}/docs/mcp.md
 - Interactive OpenAPI 3.1 Reference (31 endpoints): ${cleanOrigin}/docs/api.md (${cleanOrigin}/openapi.json)
 - Agent Client Setup Guides & Evidence Matrix: ${cleanOrigin}/docs/clients.md
-- Operation & Platform Guides: ${cleanOrigin}/docs/guides/text-to-image.md, ${cleanOrigin}/docs/guides/image-to-video.md, ${cleanOrigin}/docs/guides/text-to-speech.md, ${cleanOrigin}/docs/guides/webhooks-nextjs.md, ${cleanOrigin}/docs/guides/self-hosting.md
+- Operation & Platform Guides: ${cleanOrigin}/docs/guides/text-to-image.md, ${cleanOrigin}/docs/guides/image-to-video.md, ${cleanOrigin}/docs/guides/text-to-audio.md, ${cleanOrigin}/docs/guides/text-to-speech.md, ${cleanOrigin}/docs/guides/webhooks-nextjs.md, ${cleanOrigin}/docs/guides/self-hosting.md
 - Docs LLM Index: ${cleanOrigin}/docs/llms.txt
 - Full Corpus: ${cleanOrigin}/llms-full.txt
 - Agent Index: ${cleanOrigin}/llms.txt

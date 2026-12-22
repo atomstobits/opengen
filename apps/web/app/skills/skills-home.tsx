@@ -143,6 +143,7 @@ export function SkillsHome({
     setError('');
     if (patch.sourceMode || patch.sourceUrl !== undefined || patch.localFileHint !== undefined) {
       setExampleId('');
+      patch = { ...patch, reuseVisuals: false, reuseAudio: false };
     }
     setDraft((prev) => ({ ...prev, ...patch }));
   }
@@ -401,6 +402,28 @@ export function SkillsHome({
                     : 'What details should your agent preserve?'
                 }
               />
+              <fieldset className={s.reuse}>
+                <legend>
+                  Generate new visuals and audio by default. To keep just one part, name it in your
+                  brief.
+                </legend>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!draft.reuseVisuals}
+                    onChange={(e) => change({ reuseVisuals: e.target.checked })}
+                  />
+                  Reuse all visuals
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!draft.reuseAudio}
+                    onChange={(e) => change({ reuseAudio: e.target.checked })}
+                  />
+                  Reuse all audio
+                </label>
+              </fieldset>
               <div className={s.ideas}>
                 <span>Ideas</span>
                 {REVERSE_VIDEO_PRESETS.map((p) => (

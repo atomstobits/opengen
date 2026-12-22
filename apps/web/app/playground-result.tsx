@@ -651,7 +651,11 @@ function OutputPreview({
           ) : output.mediaType.startsWith('audio/') ? (
             <AudioWaveformPlayer
               src={output.url}
-              title={`Generated audio output ${index + 1}`}
+              title={
+                output.stem
+                  ? `Stem ${index + 1} · ${output.stem}`
+                  : `Generated audio output ${index + 1}`
+              }
               downloadName={buildOutputDownloadFilename(job, output, index)}
               downloading={downloading}
               onDownload={onDownload}

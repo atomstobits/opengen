@@ -1,3 +1,5 @@
+import { promptCharacterCount } from '@media-router/contracts/generation';
+import { parseDialogue } from '@media-router/contracts';
 import type { GenerationArguments } from '@media-router/contracts';
 import {
   adapterInputIssue,
@@ -26,14 +28,14 @@ const ELEVENLABS_TTS_MODELS = new Map<string, ElevenLabsModelSpec>([
     'eleven_v4',
     {
       fields: ['prompt', 'outputFormat', 'voice'],
-      maxPrompt: 10_000,
+      maxPrompt: 100_000,
     },
   ],
   [
     'eleven_v4_turbo',
     {
       fields: ['prompt', 'outputFormat', 'voice'],
-      maxPrompt: 10_000,
+      maxPrompt: 100_000,
     },
   ],
   [
@@ -160,6 +162,15 @@ export function createElevenLabsAdapter(
     }
     const spec = ELEVENLABS_TTS_MODELS.get(route.upstreamModelId);
     if (!spec) return 'Unsupported ElevenLabs text-to-speech model.';
+    if (
+      input.operation === 'text-to-dialogue' &&
+      ['eleven_v3', 'eleven_v4'].includes(route.upstreamModelId)
+    ) {
+      const turns = parseDialogue(input.input.prompt ?? '');
+      if (!turns || turns.some((t) => !resolveElevenLabsVoiceId(t.voice).ok))
+        return 'Use one standard ElevenLabs voice and line of dialogue per turn.';
+      return adapterInputIssue(context, ['prompt', 'outputFormat']);
+    }
     if (input.operation !== 'text-to-speech') {
       return 'ElevenLabs routes support text-to-speech only.';
     }
@@ -169,7 +180,7 @@ export function createElevenLabsAdapter(
     if (!args.prompt || args.prompt.trim().length === 0) {
       return 'ElevenLabs text-to-speech requires non-empty text.';
     }
-    if (args.prompt.length > spec.maxPrompt) {
+    if (promptCharacterCount(input.modelId, input.operation, args.prompt) > spec.maxPrompt) {
       return `ElevenLabs ${route.upstreamModelId} accepts at most ${spec.maxPrompt.toLocaleString('en-US')} characters per request.`;
     }
     if (args.outputFormat !== undefined && args.outputFormat !== 'mp3') {
@@ -191,7 +202,7 @@ export function createElevenLabsAdapter(
 
   return {
     id: 'elevenlabs',
-    supportedOperations: ['text-to-speech'],
+    supportedOperations: ['text-to-speech', 'text-to-dialogue'],
     inputFields: fields,
     preflight,
     isConfigured: (route, deployment) =>
@@ -211,23 +222,37 @@ export function createElevenLabsAdapter(
 
       const { route, input } = context;
       const args = input.input;
+      const spec = ELEVENLABS_TTS_MODELS.get(route.upstreamModelId)!;
       const voice = resolveElevenLabsVoiceId(args.voice);
       if (!voice.ok) throw preflightRejected(voice.error);
 
+      const dialogue =
+        input.operation === 'text-to-dialogue'
+          ? parseDialogue(args.prompt!)?.map((t) => {
+              const speaker = resolveElevenLabsVoiceId(t.voice);
+              if (!speaker.ok) throw preflightRejected(speaker.error);
+              return { voice_id: speaker.voiceId, text: t.text };
+            })
+          : undefined;
       const bytes = await submitProviderBytes(
         request,
         'ElevenLabs',
-        `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice.voiceId)}?output_format=mp3_44100_128`,
+        dialogue
+          ? 'https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128'
+          : `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice.voiceId)}?output_format=mp3_44100_128`,
         {
           'xi-api-key': apiKey,
           Accept: 'audio/mpeg',
         },
         {
-          text: args.prompt,
+          ...(dialogue ? { inputs: dialogue } : { text: args.prompt }),
           model_id: route.upstreamModelId,
           ...(args.speed !== undefined ? { voice_settings: { speed: args.speed } } : {}),
         },
-        { timeoutMs: 90_000, maxBytes: 48_000_000 },
+        {
+          timeoutMs: spec.maxPrompt === 100_000 ? 300_000 : 90_000,
+          maxBytes: spec.maxPrompt === 100_000 ? 200_000_000 : 48_000_000,
+        },
       );
 
       if (bytes.byteLength === 0 || detectedMediaType(bytes) !== 'audio/mpeg') {

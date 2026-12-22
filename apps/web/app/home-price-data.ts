@@ -81,7 +81,7 @@ export interface HomeModel {
   id: string;
   name: string;
   href: string;
-  operation: 'text-to-image' | 'text-to-video' | 'text-to-speech';
+  operation: 'text-to-image' | 'text-to-video' | 'text-to-speech' | 'text-to-audio';
   unit: 'character-1k' | 'output-second' | 'image';
   sample: GenerateInput['input'] & { prompt: string };
   rates: HomeRate[];
@@ -132,7 +132,7 @@ export function comparisonDirectory(): SearchResult[] {
 // Model pages can afford the complete duration grid for one family. The
 // homepage keeps its smaller, curated grid across the whole catalog.
 export function seriesPriceModels(ids: readonly string[]): HomeModel[] {
-  return buildSampleModels(ids, true);
+  return buildSampleModels(ids, true, undefined, false, 'text-to-audio');
 }
 
 // Resolve only presets that this exact operation and regional route can quote.
@@ -143,7 +143,7 @@ export function resolvePriceSample(
   routeId: string,
   sampleId: string,
 ): PlaygroundPromptPrefill | undefined {
-  const [model] = buildSampleModels([modelId], true, sampleId);
+  const [model] = buildSampleModels([modelId], true, sampleId, false, operation);
   const preset = model?.presets[0];
   if (
     !model ||
@@ -167,8 +167,11 @@ export function resolvePriceSample(
   };
 }
 
-export function docsPriceModels(ids: readonly string[] = catalog.models.map((model) => model.id)) {
-  return buildSampleModels(ids, true, undefined, true);
+export function docsPriceModels(
+  ids: readonly string[] = catalog.models.map((model) => model.id),
+  operation?: Operation,
+) {
+  return buildSampleModels(ids, true, undefined, true, operation ?? 'text-to-audio');
 }
 
 function buildSampleModels(
@@ -176,6 +179,7 @@ function buildSampleModels(
   series: boolean,
   sampleId?: string,
   docs = false,
+  requestedOperation?: Operation,
 ) {
   const result: HomeModel[] = [];
   for (const id of ids) {
@@ -184,7 +188,13 @@ function buildSampleModels(
     if (!model || !href) continue;
     const video = model.modality === 'video';
     const audio = model.modality === 'audio';
-    const operation = audio ? 'text-to-speech' : video ? 'text-to-video' : 'text-to-image';
+    const operation = audio
+      ? requestedOperation === 'text-to-audio' && getGenerationDefinition(id, 'text-to-audio')
+        ? 'text-to-audio'
+        : 'text-to-speech'
+      : video
+        ? 'text-to-video'
+        : 'text-to-image';
     const definition = getGenerationDefinition(id, operation);
     if (!definition) continue;
     const { defaults, capabilities } = definition;
@@ -206,11 +216,14 @@ function buildSampleModels(
       ...(id === 'bytedance/seedance-2.5' || id === 'bytedance/seedance-2.6'
         ? { audio: true }
         : {}),
-      prompt: audio
-        ? 'A warm, clear voice welcomes travelers aboard the morning ferry.'
-        : video
-          ? 'A blue ceramic mug turns slowly on a wooden table. Soft window light and quiet room tone.'
-          : 'A blue ceramic mug on a wooden table.',
+      prompt:
+        operation === 'text-to-audio'
+          ? '[A mellow piano over rain on glass. No vocals.]'
+          : audio
+            ? 'A warm, clear voice welcomes travelers aboard the morning ferry.'
+            : video
+              ? 'A blue ceramic mug turns slowly on a wooden table. Soft window light and quiet room tone.'
+              : 'A blue ceramic mug on a wooden table.',
     };
     const settings: SampleSettings[] = [];
     if (audio) {

@@ -442,7 +442,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'minimax',
     name: 'MiniMax Speech 2.8',
     description:
-      'MiniMax’s Speech 2.8 HD and Turbo multilingual text-to-speech variants with native interjection tags across MiniMax, fal, Pika, and Replicate.',
+      'MiniMax’s Speech 2.8 HD and Turbo multilingual text-to-speech variants with native interjection tags across MiniMax, fal, Pika, Replicate and Atlas Cloud.',
     modelIds: ['minimax/speech-2.8-hd', 'minimax/speech-2.8-turbo'],
   },
   {
@@ -458,7 +458,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'bytedance',
     name: 'Seed Audio 1.5',
     description:
-      'ByteDance’s multimodal Seed Audio 1.5 model for zero-shot reference vocal synthesis (up to 6 reference clips or 1 image) up to 6 minutes across BytePlus ModelArk Singapore and fal.',
+      'Generate dialogue, music, ambience and sound effects with ByteDance’s Seed Audio 1.5. Supports reference vocal synthesis (up to 6 reference clips or 1 image) up to 6 minutes across BytePlus ModelArk Singapore, fal and Atlas Cloud. Additional tools on fal support dubbing, translation and stem separation.',
     modelIds: ['bytedance/seed-audio-1.5'],
   },
   {
@@ -466,7 +466,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'elevenlabs',
     name: 'Eleven v4',
     description:
-      'ElevenLabs’ Eleven v4 and Eleven v4 Turbo expressive speech synthesis variants across official ElevenLabs API, Runway, fal, and Pika.',
+      'ElevenLabs’ Eleven v4 and Eleven v4 Turbo expressive speech synthesis variants across official ElevenLabs API, Runway, fal, Pika and Atlas Cloud.',
     modelIds: ['elevenlabs/eleven-v4', 'elevenlabs/eleven-v4-turbo'],
   },
   {
@@ -474,7 +474,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'elevenlabs',
     name: 'Eleven v3',
     description:
-      'ElevenLabs’ Eleven v3 expressive speech synthesis model with inline audio tags across official ElevenLabs API, fal, and Runway.',
+      'ElevenLabs’ Eleven v3 expressive speech synthesis model with inline audio tags across official ElevenLabs API, fal, Runway and Atlas Cloud.',
     modelIds: ['elevenlabs/eleven-v3'],
   },
   {

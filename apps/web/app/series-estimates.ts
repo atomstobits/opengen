@@ -37,7 +37,7 @@ export function unitLabel(model: HomeModel) {
 export function quoteLabel(q: Estimate) {
   return formatUsdMicros(
     q.cost,
-    q.model.operation === 'text-to-speech' &&
+    (q.model.operation === 'text-to-speech' || q.model.operation === 'text-to-audio') &&
       q.model.unit === 'output-second' &&
       q.rate.approximate,
   );

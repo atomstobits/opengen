@@ -1508,6 +1508,7 @@ defs['xai/grok-tts'] = {
     source('https://fal.ai/models/xai/tts/v1', '2026-12-09'),
   ],
   notices: [
+    'For an existing authorized custom voice ID, pin the direct xAI route and use a provider account with access to that voice. This operation does not enroll voices.',
     'Documented xAI Grok TTS schema across xAI (/v1/tts, up to 60,000 characters) and fal (xai/tts/v1, up to 15,000 characters), both published at $0.015 / 1,000 characters. Live execution and settled billing remain unverified.',
   ],
 };
@@ -1584,7 +1585,7 @@ defs['bytedance/seed-tts-3.0'] = {
 
 defs['bytedance/seed-audio-1.5'] = {
   modality: 'audio',
-  operations: ['text-to-speech'],
+  operations: ['text-to-audio', 'text-to-speech'],
   commonArguments: ['prompt', 'outputFormat', 'references'],
   modelSpecificArguments: ['speed', 'watermark'],
   defaults: { outputFormat: 'mp3' },
@@ -1598,9 +1599,11 @@ defs['bytedance/seed-audio-1.5'] = {
   sources: [
     source('https://docs.byteplus.com/en/docs/ModelArk/seed-audio-1-5', '2026-12-11'),
     source('https://docs.byteplus.com/en/docs/ModelArk/generate-audio-api', '2026-12-11'),
+    source('https://fal.ai/seed-audio-1.5', '2026-12-21'),
     source('https://fal.ai/models/bytedance/seed-audio-1.5/text-to-audio', '2026-12-11'),
   ],
   notices: [
+    'Use text-to-audio for dialogue, music, ambience and sound effects in one mixed track. Generate separate tracks with separate prompts. Existing text-to-speech requests remain supported.',
     'Documented ByteDance Seed Audio 1.5 multimodal audio synthesis schema across official BytePlus ModelArk Singapore (dola-seed-audio-1-5-261128) and fal (bytedance/seed-audio-1.5/text-to-audio) at $0.15 / minute ($0.0025 / output-second), up to 6 minutes per request. Supports zero-shot voice cloning from 1–6 reference audio clips (2–30s WAV/MP3 each, <= 15 MB) or 1 reference image (mutually exclusive with audio references). Live execution and settled billing remain unverified.',
   ],
 };
@@ -1613,9 +1616,10 @@ defs['elevenlabs/eleven-v4'] = {
   defaults: { outputFormat: 'mp3' },
   capabilities: structuredClone(audioCapabilities),
   promptRequired: true,
-  promptMaximum: 10_000,
+  promptMaximum: 100_000,
   verification: 'documented',
   sources: [
+    source('https://elevenlabs.io/docs/changelog', '2026-12-22'),
     source('https://elevenlabs.io/docs/overview/models', '2026-12-14'),
     source('https://elevenlabs.io/docs/api-reference/text-to-speech/convert', '2026-12-14'),
     source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
@@ -1623,7 +1627,7 @@ defs['elevenlabs/eleven-v4'] = {
     source('https://dev.pika.art/models/elevenlabs/eleven-v4/text-to-speech', '2026-12-09'),
   ],
   notices: [
-    'Official ElevenLabs Eleven v4 route ($0.08/1k; max 10,000 chars; standard preset voices, MP3) is live-verified (2026-12-14); Runway ($0.05/1k; max 2,500 chars), fal ($0.08/1k; max 5,000 chars), and Pika ($0.084/1k; max 10,000 chars) remain documented.',
+    'Official ElevenLabs Eleven v4 route ($0.08/1k; standard preset voices, MP3) was live-verified on 2026-12-14. The 100,000 character limit is documented. Runway ($0.05/1k; max 2,500 chars), fal ($0.08/1k; max 5,000 chars), and Pika ($0.084/1k; max 10,000 chars), and Atlas Cloud (max 10,000 chars) remain documented.',
   ],
 };
 
@@ -1635,9 +1639,10 @@ defs['elevenlabs/eleven-v4-turbo'] = {
   defaults: { outputFormat: 'mp3' },
   capabilities: structuredClone(audioCapabilities),
   promptRequired: true,
-  promptMaximum: 10_000,
+  promptMaximum: 100_000,
   verification: 'documented',
   sources: [
+    source('https://elevenlabs.io/docs/changelog', '2026-12-22'),
     source('https://elevenlabs.io/docs/overview/models', '2026-12-14'),
     source('https://elevenlabs.io/docs/api-reference/text-to-speech/convert', '2026-12-14'),
     source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
@@ -1645,7 +1650,7 @@ defs['elevenlabs/eleven-v4-turbo'] = {
     source('https://dev.pika.art/models/elevenlabs/eleven-v4-turbo/text-to-speech', '2026-12-09'),
   ],
   notices: [
-    'Official ElevenLabs Eleven v4 Turbo route ($0.04/1k; max 10,000 chars; standard preset voices, MP3) is live-verified (2026-12-14); Runway ($0.03/1k; max 2,500 chars), fal ($0.04/1k; max 5,000 chars), and Pika ($0.042/1k; max 10,000 chars) remain documented.',
+    'Official ElevenLabs Eleven v4 Turbo route ($0.04/1k; standard preset voices, MP3) was live-verified on 2026-12-14. The 100,000 character limit is documented. Runway ($0.03/1k; max 2,500 chars), fal ($0.04/1k; max 5,000 chars), and Pika ($0.042/1k; max 10,000 chars), and Atlas Cloud (max 10,000 chars) remain documented.',
   ],
 };
 

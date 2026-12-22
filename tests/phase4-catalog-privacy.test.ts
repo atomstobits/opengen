@@ -175,6 +175,7 @@ describe('WS 4.1 — Curated Collections API & UI', () => {
       'image-to-video',
       'audio-enabled-video',
       'reference-consistent-video',
+      'text-to-audio',
       'text-to-speech',
       'open-weights',
     ]);

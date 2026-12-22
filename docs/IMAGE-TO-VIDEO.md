@@ -1,6 +1,6 @@
 # Image to video with an owned reference
 
-Reviewed 2026-12-02. This guide describes the canonical API and CLI workflow with a private reference image (also published on the unified docs site at `/docs/guides/image-to-video` and `/docs/guides/image-to-video.md` with a top-of-page `## Agent Prompt` and live catalog Supported Models table, alongside guides for all 10 catalog operations at `/docs/guides/<operation>`). Use your configured OpenGen origin and inspect the exact model, configured route and published pricing before submitting. See [agent client setup and support evidence](https://opengen.dev/docs/clients) for dated client and deployment status.
+Reviewed 2026-12-02. This guide describes the canonical API and CLI workflow with a private reference image (also published on the unified docs site at `/docs/guides/image-to-video` and `/docs/guides/image-to-video.md` with a top-of-page `## Agent Prompt` and live catalog Supported Models table, alongside guides for all catalog operations at `/docs/guides/<operation>`). Use your configured OpenGen origin and inspect the exact model, configured route and published pricing before submitting. See [agent client setup and support evidence](https://opengen.dev/docs/clients) for dated client and deployment status.
 
 ## 1. Connect and diagnose
 

@@ -42,6 +42,8 @@ import type { OwnedAssetService } from './owned-assets.js';
 import type { OwnedOutputAccess } from './owned-output-access.js';
 import type { AssetStore } from './storage.js';
 import { detectInputMediaType } from './input-media.js';
+import { reverseVideoSchema } from '@media-router/contracts/generation';
+import { renderReuseIssue } from './reverse-video.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_LEASE_MS = 360_000;
@@ -635,6 +637,13 @@ export function validateMediaTaskInput(kind: MediaTaskKind, input: unknown): Med
   }
 
   if (kind === 'render') {
+    const policy = reverseVideoSchema.optional().safeParse(body.reverseVideo);
+    if (!policy.success)
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        'Invalid Reverse Video project or asset reuse list.',
+        400,
+      );
     const mode = body.mode;
     if (mode !== 'timeline' && mode !== 'composition') {
       throw new MediaTaskErrorResponse(
@@ -823,6 +832,7 @@ export function validateMediaTaskInput(kind: MediaTaskKind, input: unknown): Med
       assertSafeCompositionHtml(body.compositionHtml as string);
     }
     return {
+      ...(policy.data ? { reverseVideo: policy.data } : {}),
       mode,
       width: width as number,
       height: height as number,
@@ -1291,6 +1301,15 @@ export class MediaTaskService {
       await this.resolveSingleAssetRef(options.workspaceId, slot.id, slot.ref);
     }
 
+    if (options.kind === 'render') {
+      const issue = await renderReuseIssue(
+        this.pool,
+        options.workspaceId,
+        validatedInput as RenderCompositionRequest,
+      );
+      if (issue) throw new MediaTaskErrorResponse('reverse_video_reuse_denied', issue, 422);
+    }
+
     const id = randomUUID();
     const mode =
       options.kind === 'render'
@@ -1662,6 +1681,10 @@ export class MediaTaskService {
         if (shouldRegister && this.ownedAssets) {
           const owned = await this.ownedAssets.registerDerivedAsset(claimed.workspace_id, buffer, {
             mediaType: detected,
+            preparedFrom:
+              claimed.kind === 'prepare-clip'
+                ? (claimed.input as PrepareVideoClipRequest).asset
+                : undefined,
           });
           registeredAssetKey = owned.assetKey;
           registeredAssetKeys.push(owned.assetKey);

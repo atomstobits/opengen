@@ -104,7 +104,7 @@ function buildCurlCode(params: {
   apiDetailPath: string;
   sampleRequestJson: string;
   requiresAssetUpload: boolean;
-  assetMediaType?: 'image/png' | 'video/mp4';
+  assetMediaType?: 'image/png' | 'video/mp4' | 'audio/wav';
 }): string {
   const {
     originToken,
@@ -115,7 +115,8 @@ function buildCurlCode(params: {
     requiresAssetUpload,
     assetMediaType,
   } = params;
-  const assetExt = assetMediaType === 'video/mp4' ? 'mp4' : 'png';
+  const assetExt =
+    assetMediaType === 'video/mp4' ? 'mp4' : assetMediaType === 'audio/wav' ? 'wav' : 'png';
   const preferLine = modality === 'video' ? '' : '  -H "Prefer: wait=20" \\\n';
   const lines: string[] = [
     `export OPENGEN_API_URL="\${OPENGEN_API_URL:-${originToken}}"`,
@@ -362,7 +363,7 @@ function buildMcpCode(params: {
   modality: Model['modality'];
   sampleRequest: GenerateInput;
   requiresAssetUpload: boolean;
-  assetMediaType?: 'image/png' | 'video/mp4';
+  assetMediaType?: 'image/png' | 'video/mp4' | 'audio/wav';
 }): string {
   const {
     originToken,
@@ -440,7 +441,7 @@ function buildCliCode(params: {
   modality: Model['modality'];
   sampleRequestJson: string;
   requiresAssetUpload: boolean;
-  assetMediaType?: 'image/png' | 'video/mp4';
+  assetMediaType?: 'image/png' | 'video/mp4' | 'audio/wav';
 }): string {
   const {
     originToken,
@@ -451,7 +452,8 @@ function buildCliCode(params: {
     requiresAssetUpload,
     assetMediaType,
   } = params;
-  const assetExt = assetMediaType === 'video/mp4' ? 'mp4' : 'png';
+  const assetExt =
+    assetMediaType === 'video/mp4' ? 'mp4' : assetMediaType === 'audio/wav' ? 'wav' : 'png';
   const waitFlag = modality === 'video' ? '' : ' --wait 20';
 
   const lines: string[] = [
@@ -570,11 +572,13 @@ export function buildModelConnectGuideFromPages(
   const sampleRequest = profile.examples.request;
   const assetPlaceholders = [...profile.examples.placeholders];
   const requiresAssetUpload = assetPlaceholders.length > 0;
-  const assetMediaType: 'image/png' | 'video/mp4' | undefined = requiresAssetUpload
-    ? VIDEO_INPUT_OPERATIONS.has(operation) ||
-      assetPlaceholders.some((path) => path.includes('sourceVideo'))
-      ? 'video/mp4'
-      : 'image/png'
+  const assetMediaType: 'image/png' | 'video/mp4' | 'audio/wav' | undefined = requiresAssetUpload
+    ? sampleRequest.input.references?.[0]?.type === 'audio'
+      ? 'audio/wav'
+      : VIDEO_INPUT_OPERATIONS.has(operation) ||
+          assetPlaceholders.some((path) => path.includes('sourceVideo'))
+        ? 'video/mp4'
+        : 'image/png'
     : undefined;
 
   const hasActiveRoutes = activeRoutes.length > 0;
@@ -640,7 +644,7 @@ export function buildModelConnectGuideFromPages(
     steps.push({
       number: displayStep++,
       title: 'Upload private input media',
-      summary: `Upload your owned ${assetMediaType === 'video/mp4' ? 'source video' : 'source image'} privately (multipart <= 4 MiB or presigned PUT <= 100 MiB) and pass the returned assetKey instead of public URLs.`,
+      summary: `Upload your owned ${assetMediaType === 'video/mp4' ? 'source video' : assetMediaType === 'audio/wav' ? 'audio sample' : 'source image'} privately (multipart <= 4 MiB or presigned PUT <= 100 MiB) and pass the returned assetKey instead of public URLs.`,
       endpoint: 'POST /v1/assets',
       mcpTool: 'upload_asset',
       docLabel: assetsDoc.frontmatter.h1,

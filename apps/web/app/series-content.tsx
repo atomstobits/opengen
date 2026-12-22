@@ -17,6 +17,7 @@ import {
   useRouteMetrics,
   type LatencyPercentile,
 } from './ui';
+import { AudioCapabilities } from './audio-capabilities';
 import { playgroundHref } from './links';
 
 export type VariantCapabilitySummary = {
@@ -219,6 +220,12 @@ export function SeriesProviders({
                 </div>
               </div>
               <p className="variant-description">{model.description}</p>
+              <AudioCapabilities
+                model={model}
+                operations={routes
+                  .filter((r) => r.status !== 'retired')
+                  .flatMap((r) => r.operations)}
+              />
               {available ? (
                 <ProviderTable
                   key={filter}

@@ -420,7 +420,15 @@ async function loadRepoMetadata(rootDir) {
       'reference-to-video',
       'video-edit',
       'video-extend',
+      'text-to-audio',
       'text-to-speech',
+      'voice-cloning',
+      'voice-design',
+      'image-to-audio',
+      'video-dubbing',
+      'video-translation',
+      'audio-separation',
+      'text-to-dialogue',
     );
   }
 
@@ -937,7 +945,7 @@ export async function collectAndValidateDocs({
     );
   }
 
-  // Enforce 100% coverage of all 10 generationOperations at their canonical /docs/guides/<operation> paths
+  // Enforce 100% coverage of generationOperations at their canonical /docs/guides/<operation> paths
   for (const operation of metadata.operations) {
     const expectedPath = `/docs/guides/${operation}`;
     const covered = coveredOperations.get(operation);

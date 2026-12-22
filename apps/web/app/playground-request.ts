@@ -472,7 +472,15 @@ export function isPlaygroundDraft(value: unknown): value is GenerateInput {
       'reference-to-video',
       'video-edit',
       'video-extend',
+      'text-to-audio',
       'text-to-speech',
+      'voice-cloning',
+      'voice-design',
+      'image-to-audio',
+      'video-dubbing',
+      'video-translation',
+      'audio-separation',
+      'text-to-dialogue',
     ].includes(candidate.operation ?? '') &&
     generationArgumentSchema.safeParse(candidate.input).success &&
     (candidate.routing === undefined || routingSchema.safeParse(candidate.routing).success) &&

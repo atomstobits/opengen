@@ -29,7 +29,15 @@ export const pricingQuerySchema = z
         'reference-to-video',
         'video-edit',
         'video-extend',
+        'text-to-audio',
         'text-to-speech',
+        'voice-cloning',
+        'voice-design',
+        'image-to-audio',
+        'video-dubbing',
+        'video-translation',
+        'audio-separation',
+        'text-to-dialogue',
       ])
       .optional(),
   })

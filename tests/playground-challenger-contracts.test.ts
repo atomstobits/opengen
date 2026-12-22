@@ -141,12 +141,14 @@ function makePglitePool(db: PGlite): Pool {
   } as unknown as Pool;
 }
 
+import { audioTaskExample, isAudioTask } from '@media-router/contracts';
 function minimalValidInput(
   modelId: string,
   operation: Operation,
   options: { includeOptionalPrompt?: boolean } = {},
 ): GenerateInput['input'] {
   const def = getGenerationDefinition(modelId, operation)!;
+  if (isAudioTask(operation)) return audioTaskExample(operation);
   const input: Record<string, unknown> = {};
   if (
     def.promptRequired ||
@@ -171,8 +173,8 @@ function minimalValidInput(
   return input as GenerateInput['input'];
 }
 
-describe('1. Exhaustive 76-model / 182-pair schema, UI field, duration, source, promptExpansion & compatibility sweep', () => {
-  it('validates all 76 models and all 182 (modelId, operation) pairs across schema, parser, UI fields, and route compatibility', () => {
+describe('1. Exhaustive 76-model / 194-pair schema, UI field, duration, source, promptExpansion & compatibility sweep', () => {
+  it('validates all 76 models and all 194 (modelId, operation) pairs across schema, parser, UI fields, and route compatibility', () => {
     expect(generationModelIds).toHaveLength(76);
 
     let pairCount = 0;
@@ -298,7 +300,7 @@ describe('1. Exhaustive 76-model / 182-pair schema, UI field, duration, source, 
       }
     }
 
-    expect(pairCount).toBe(182);
+    expect(pairCount).toBe(194);
     expect(textOnlyCount).toBe(57);
     expect(activeVideoDurationPairs).toBe(96);
     expect(promptExpansionPairs).toBe(34);

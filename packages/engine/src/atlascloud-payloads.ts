@@ -1162,7 +1162,9 @@ export function resolveAtlasCloudOutputMeta(context: Pick<AdapterContext, 'route
     op === 'image-edit' ||
     op === 'image-upscale' ||
     op === 'background-remove';
-  const isAudioOp = op === 'text-to-speech';
+  const isAudioOp = ['text-to-speech', 'text-to-audio', 'voice-cloning', 'image-to-audio'].includes(
+    op,
+  );
   const expectedMediaKind: 'video' | 'image' | 'audio' = isImageOp
     ? 'image'
     : isAudioOp

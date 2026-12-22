@@ -52,8 +52,12 @@ export function createBytePlusAudioAdapter(
       !isBytePlusAudioModel(route.upstreamModelId)
     )
       return 'Unsupported BytePlus ModelArk audio deployment or model.';
-    if (input.operation !== 'text-to-speech')
-      return 'BytePlus ModelArk Seed Audio 1.5 supports text-to-speech only.';
+    if (
+      !['text-to-speech', 'text-to-audio', 'voice-cloning', 'image-to-audio'].includes(
+        input.operation,
+      )
+    )
+      return 'Unsupported Seed Audio operation for BytePlus.';
     const issue =
       adapterInputIssue(context, audioFields) ?? referenceTypeIssue(input, ['audio', 'image']);
     if (issue) return issue;
@@ -86,7 +90,7 @@ export function createBytePlusAudioAdapter(
 
   return {
     id: 'byteplus',
-    supportedOperations: ['text-to-speech'],
+    supportedOperations: ['text-to-audio', 'text-to-speech', 'voice-cloning', 'image-to-audio'],
     inputFields: () => audioFields,
     preflight,
     isConfigured: (route, deployment) =>

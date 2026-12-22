@@ -133,10 +133,12 @@ import {
   type ProviderResult,
 } from './adapters.js';
 import { createDefaultAdapters } from './providers.js';
+import { generationReuseIssue } from './reverse-video.js';
 import {
   GenerationValidationError,
   mapGenerationAssets,
   parseGenerationRequest,
+  reverseVideoPolicy,
 } from '@media-router/contracts/generation';
 import { AccountStore, type Principal } from './accounts.js';
 import {
@@ -3040,13 +3042,19 @@ export class Engine {
         );
       return { url: signed.url };
     });
-    return { ...input, input: args };
+    // Source policy stays on the frozen job. Providers and the pricing planner
+    // receive resolved URLs only after workspace and provenance checks.
+    const { reverseVideo: _policy, ...resolved } = input;
+    return { ...resolved, input: args };
   }
 
   private inputMediaHintsFromManifest(
     manifest: readonly import('./owned-assets.js').InputManifestEntry[] | null | undefined,
   ): InputMediaHints | undefined {
     if (!manifest?.length) return undefined;
+    const sourceAudioDurationSeconds = manifest.find(
+      (entry) => entry.type === 'audio',
+    )?.durationSeconds;
     let sourceVideoDurationSeconds: number | null | undefined;
     let sourceVideoDimensions: { width: number; height: number } | null | undefined;
     const referenceImageDimensions: Array<{ width: number; height: number } | null> = [];
@@ -3094,6 +3102,7 @@ export class Engine {
       }
     }
     if (
+      sourceAudioDurationSeconds === undefined &&
       sourceVideoDurationSeconds === undefined &&
       sourceVideoDimensions === undefined &&
       referenceImageDimensions.length === 0 &&
@@ -3103,6 +3112,7 @@ export class Engine {
       return undefined;
     }
     return {
+      ...(sourceAudioDurationSeconds !== undefined ? { sourceAudioDurationSeconds } : {}),
       ...(sourceVideoDurationSeconds !== undefined ? { sourceVideoDurationSeconds } : {}),
       ...(sourceVideoDimensions !== undefined ? { sourceVideoDimensions } : {}),
       ...(referenceImageDimensions.length > 0 ? { referenceImageDimensions } : {}),
@@ -3888,7 +3898,15 @@ export class Engine {
         'Encrypted original provider credentials must be configured before generation.',
         503,
       );
-    const canonical = this.normalizeInput(input);
+    const policy = reverseVideoPolicy({ ...input, metadata });
+    const canonical = this.normalizeInput(
+      policy ? { ...input, reverseVideo: policy, metadata } : input,
+    );
+    if (policy) {
+      delete canonical.metadata;
+      const issue = await generationReuseIssue(this.pool, workspaceId, canonical);
+      if (issue) throw new EngineError('reverse_video_reuse_denied', issue, 422);
+    }
     if (canonical.queueStartDeadlineAt)
       canonical.queueStartDeadlineAt = new Date(canonical.queueStartDeadlineAt).toISOString();
     const initial = options.principal
@@ -5853,7 +5871,6 @@ export class Engine {
       typeof row.input.input.duration !== 'number';
     const isSeedAudio =
       row.input.modelId === 'bytedance/seed-audio-1.5' &&
-      row.input.operation === 'text-to-speech' &&
       (row.route_snapshot.adapter === 'byteplus' ||
         row.route_snapshot.adapter === 'fal' ||
         row.route_snapshot.adapter === 'atlascloud');
@@ -5929,7 +5946,11 @@ export class Engine {
           };
         }
       }
-      if (isAtlasSequentialSeedream && Array.isArray(row.outputs) && row.outputs.length > 0) {
+      if (
+        (isAtlasSequentialSeedream || row.input.operation === 'audio-separation') &&
+        Array.isArray(row.outputs) &&
+        row.outputs.length > 0
+      ) {
         fallbackInputMedia = {
           ...fallbackInputMedia,
           deliveredOutputCount: row.outputs.length,
@@ -6417,6 +6438,7 @@ export class Engine {
                   kind: 'url' as const,
                   url: output.url,
                   mediaType: output.mediaType,
+                  stem: output.stem,
                   expiresAt: output.expiresAt,
                   refreshable: Boolean(scope.upstreamId && scope.providerConnectionId),
                 },
