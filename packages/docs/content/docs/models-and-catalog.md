@@ -161,7 +161,7 @@ Check the exact generation profile, `capabilities.audioTasks`, `capabilities.aud
 
 ## Curated factual collections (10 slugs)
 
-Collections are computed deterministically from live catalog metadata via `GET /v1/collections` and `GET /v1/collections/{slug}` (or MCP `find_models({ listCollections: true })` / `find_models({ collection: "<slug>" })`):
+Collections are computed deterministically from live catalog metadata via `GET /v1/collections` and `GET /v1/collections/{slug}` (or MCP `find_models({ listCollections: true })` / `find_models({ collection: "<slug>" })`). REST returns full detail. MCP returns one short row per model, so an assistant can read the whole list:
 
 - `fast-image` — Image variants explicitly designated Flash, Klein, Lite, Turbo, or Highspeed.
 - `image-editing` — Image models supporting `image-edit`.

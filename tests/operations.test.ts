@@ -313,9 +313,9 @@ describe('MCP typed tools reuse native handlers', () => {
         name: 'find_models',
         arguments: { query: 'Kling 4.0' },
       });
-      expect(data(search).models.every((m: { name: string }) => m.name.includes('Kling'))).toBe(
-        true,
-      );
+      const { models } = search.structuredContent as { models: Array<{ name: string }> };
+      expect(models.length).toBeGreaterThan(0);
+      expect(models.every((model) => model.name.includes('Kling'))).toBe(true);
     } finally {
       await client.close();
     }

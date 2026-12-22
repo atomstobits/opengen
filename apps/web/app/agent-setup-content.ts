@@ -1,4 +1,9 @@
-import { publicPriceCheck, publicSetupPrompt, setupEstimate } from './agent-setup-prompt';
+import {
+  firstImageStep,
+  publicPriceCheck,
+  publicSetupPrompt,
+  setupEstimate,
+} from './agent-setup-prompt';
 import { agentClients, findAgentClient } from './docs/clients/clients';
 
 export type SetupMode = 'price' | 'workspace';
@@ -180,10 +185,10 @@ export function setupInstruction(origin: string, choice: SetupChoice): Instructi
     text:
       guide +
       (workspace
-        ? `Help me connect my workspace at ${origin}/mcp. Reuse existing access. Ask before changing settings. Let me authorize in the browser and select the workspace. Verify balance after consent. Never ask for secrets, generate or add credit.`
+        ? `Help me connect my workspace at ${origin}/mcp. Reuse existing access. Ask before changing settings. Let me authorize in the browser and select the workspace. Verify balance after consent. Then, with the prompt “${setupEstimate.input.prompt}”, ${firstImageStep()} Never ask for secrets or add credit.`
         : publicSetupPrompt(origin)),
     next: workspace
-      ? 'Approve the workspace in your browser. Verify access before using it.'
-      : 'Expect a comparison for a 5-second, 720p Seedance 2.5 clip. No sign-in or charge. Choose Set up MCP if the tools are missing.',
+      ? 'Approve the workspace in your browser. Your agent then offers one image and waits for your yes.'
+      : 'First you get a free price check, with no sign-in. Then your agent offers to connect and make one image. It waits for your yes and stops if the image is not free.',
   };
 }

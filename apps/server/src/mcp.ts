@@ -26,6 +26,7 @@ import {
   type GenerationIssue,
   type GenerationProfile,
   type Job,
+  type Operation,
   type OperationId,
   type PublicPrivacyDisclosure,
   type Route,
@@ -50,13 +51,14 @@ import {
   catalog,
   catalogSearchFiltersSchema,
   generationProfiles,
-  getCollectionDetail,
+  getCollection,
   getModelRoutes,
   getSeriesDetail,
   getSeriesForModel,
   listCollections,
   listRoutePricing,
   resolveRoute,
+  searchedOperations,
   searchCatalog,
   withRoutePrivacyDisclosure,
 } from '@media-router/catalog';
@@ -249,6 +251,158 @@ function compactPricingSummary(entry: RoutePricing) {
   };
 }
 
+const modelSearchNext =
+  'Call get_model with one id for its inputs, routes and privacy facts. Call estimate_cost for the price of an exact request.';
+
+type ModelSearchFilters = Parameters<typeof searchCatalog>[1] & object;
+
+/**
+ * One short row per match: name, operations and the lowest published price. Schemas, routes and
+ * full tariffs stay in get_model, so a broad search never outgrows what an assistant can read.
+ *
+ * A model can cost several times more for one operation than for another, so a price is always for
+ * an operation the search is about, on a route that offers it. The price names its operations when
+ * it does not cover all those listed.
+ */
+function compactModelMatches(
+  models: ReturnType<typeof searchCatalog>,
+  filters: ModelSearchFilters = {},
+) {
+  const routesById = new Map(catalog.routes.map((route) => [route.id, route]));
+  const pricingFor = (operation?: Operation) => {
+    const byModel = new Map<string, RoutePricing[]>();
+    for (const entry of listRoutePricing(
+      {
+        ...(filters.providerId ? { providerId: filters.providerId } : {}),
+        ...(filters.region ? { endpointRegion: filters.region } : {}),
+        ...(operation ? { operation } : {}),
+      },
+      catalog,
+    )) {
+      // A custom voice ID only works on xAI's own route.
+      if (
+        filters.capability === 'custom-voice-id' &&
+        routesById.get(entry.routeId)?.adapter !== 'xai'
+      )
+        continue;
+      const entries = byModel.get(entry.modelId);
+      if (entries) entries.push(entry);
+      else byModel.set(entry.modelId, [entry]);
+    }
+    return byModel;
+  };
+  const allPricing = pricingFor();
+  const pricingByOperation = new Map<Operation, ReturnType<typeof pricingFor>>();
+  return models.map((model) => {
+    const operations = [
+      ...new Set((allPricing.get(model.id) ?? []).flatMap((entry) => entry.operations)),
+    ];
+    // Prices in different units cannot be compared, so keep the lowest of each.
+    const lowestByUnit = new Map<
+      string,
+      {
+        usdMicros: number;
+        unit: string;
+        operations: Operation[];
+        resolution?: string;
+        approximate?: true;
+        routeId: string;
+        status: string;
+      }
+    >();
+    let routed = false;
+    const unlistedPrices: Operation[] = [];
+    for (const operation of searchedOperations(model, filters)) {
+      let pricing = pricingByOperation.get(operation);
+      if (!pricing) pricingByOperation.set(operation, (pricing = pricingFor(operation)));
+      for (const entry of pricing.get(model.id) ?? []) {
+        routed = true;
+        const rates = entry.rates.length
+          ? entry.rates
+          : (entry.publishedPricing?.outputRates ?? []);
+        if (!rates.length && !unlistedPrices.includes(operation)) unlistedPrices.push(operation);
+        for (const rate of rates) {
+          const current = lowestByUnit.get(rate.unit);
+          if (current && current.usdMicros <= rate.usdMicros) {
+            // The same route at the same price: one price for both operations.
+            if (
+              current.usdMicros === rate.usdMicros &&
+              current.routeId === entry.routeId &&
+              !current.operations.includes(operation)
+            )
+              current.operations.push(operation);
+            continue;
+          }
+          lowestByUnit.set(rate.unit, {
+            usdMicros: rate.usdMicros,
+            unit: rate.unit,
+            operations: [operation],
+            ...(rate.resolution ? { resolution: rate.resolution } : {}),
+            ...('approximate' in rate && rate.approximate ? { approximate: true as const } : {}),
+            routeId: entry.routeId,
+            status: entry.status,
+          });
+        }
+      }
+    }
+    return {
+      id: model.id,
+      name: model.name,
+      creator: model.creator,
+      modality: model.modality,
+      operations,
+      ...(model.lifecycle ? { lifecycle: model.lifecycle } : {}),
+      startingPrices: [...lowestByUnit.values()].map(({ operations: priced, ...rate }) => ({
+        ...rate,
+        ...(priced.length < operations.length ? { operations: priced } : {}),
+      })),
+      // The catalog knows the operation, but no matching route offers it.
+      ...(routed ? {} : { noMatchingRoute: true as const }),
+      // A route with no listed price can be the cheapest one. Only an estimate shows it.
+      ...(unlistedPrices.length ? { unlistedPrices } : {}),
+    };
+  });
+}
+
+function renderModelMatchesText(
+  heading: string,
+  models: ReturnType<typeof compactModelMatches>,
+): string {
+  if (!models.length)
+    return `# ${heading}\n\nNo models match. Remove a filter or try find_models with listCollections=true.`;
+  return [
+    `# ${heading}`,
+    '',
+    ...models.map((model) => {
+      const price = model.startingPrices
+        .map(
+          (rate) =>
+            `From ${rate.approximate ? 'about ' : ''}${formatMcpMicros(rate.usdMicros)} per ${rate.unit}` +
+            (rate.resolution ? ` at ${rate.resolution}` : '') +
+            (rate.operations ? ` (${rate.operations.join(', ')})` : ''),
+        )
+        .join(' or ');
+      const summary = model.operations.length
+        ? `${model.operations.join(', ')}. ${price || (model.noMatchingRoute ? 'no route for this search' : 'price unknown')}`
+        : 'no route available';
+      const { lifecycle } = model;
+      return [
+        `- \`${model.id}\` ${model.name} (${model.modality}): ${summary}`,
+        ...(model.unlistedPrices
+          ? [`${model.unlistedPrices.join(', ')} has unlisted prices, check estimate_cost`]
+          : []),
+        ...(lifecycle
+          ? [
+              `${lifecycle.status}${lifecycle.shutdownOn ? `, shuts down ${lifecycle.shutdownOn}` : ''}`,
+            ]
+          : []),
+      ].join('; ');
+    }),
+    '',
+    `Next: ${modelSearchNext}`,
+  ].join('\n');
+}
+
 function compactGenerationProfile(profile: GenerationProfile) {
   return {
     modelId: profile.modelId,
@@ -374,16 +528,18 @@ const previewToolMeta = {
 };
 
 const fullInstructions =
-  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model (accepts id or modelId; compact by default, pass detail="full" for complete raw JSON Schemas), verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; use recommendedMaxCostMicros (the required hold can exceed estimatedCostMicros) and confirm the route and spend cap before submitting. If balance reports availableMicros === 0 (or generate returns 402 insufficient_balance) and the user is not using BYOK: when a top-up tool (such as topUpTool) is advertised, ALWAYS call that top-up tool directly to generate a direct checkout/handoff link instead of sending the user to a raw /billing page (which hits a sign-in wall inside embedded desktop/mobile browsers); only fall back to billingUrl when no top-up tool is advertised (or configure BYOK keys at /app/providers) before retrying. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models; for slower 1–4 min video models omit waitMs or keep it short). If a generation fails before provider acceptance due to rate limits or upstream quota limits and returns structuredError.alternativeRoute, you may propose switching to that alternative routeId (confirming any updated maxCostMicros) with a fresh idempotencyKey. Each generate call renders one inline preview card (auto-updating in place while running in MCP Apps hosts with serverTools; otherwise check progress with job_get). For input media prefer upload_asset with source="url" (public HTTPS import) or source="job_output" (reuse a prior output), upload_attachment (ChatGPT chat attachments), or any advertised browser upload link tool for hosted chat clients without outbound HTTP PUT access (such as Claude Desktop/Mobile); use source="presign_prepare"+"presign_complete" ONLY in local/shell agents with outbound HTTP PUT access (Cursor, Claude Code, CLI), and keep source="base64" <= 64 KiB as a last resort. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, or recover a generation without spawning extra preview cards, call job_get with id (plus optional waitMs up to 40000 and afterRevision to long-poll with live progress until delivered; follow recommendedWaitMs and typicalDurationSeconds, avoid tight-looping back-to-back, and do NOT call job_cancel while a job is within its typical duration or when cancellable is false) or with idempotencyKey to recover a lost submission response without resubmitting. When the user asks to view, play, or refresh the inline preview card for an existing job ID, call job_preview once with id. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get (or job_preview for the card) with the same ID. Never submit a second generation to resume or recover an existing job.';
+  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model (accepts id or modelId; compact by default, pass detail="full" for complete raw JSON Schemas), verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; use recommendedMaxCostMicros (the required hold can exceed estimatedCostMicros) and confirm the route and spend cap before submitting. A request whose estimate_cost returns a selectedRouteId with recommendedMaxCostMicros 0 needs no credit, so offer it even at a $0 balance and submit it with maxCostMicros 0. Otherwise, if balance reports availableMicros === 0 (or generate returns 402 insufficient_balance) and the user is not using BYOK: when a top-up tool (such as topUpTool) is advertised, ALWAYS call that top-up tool directly to generate a direct checkout/handoff link instead of sending the user to a raw /billing page (which hits a sign-in wall inside embedded desktop/mobile browsers); only fall back to billingUrl when no top-up tool is advertised (or configure BYOK keys at /app/providers) before retrying. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models; for slower 1–4 min video models omit waitMs or keep it short). If a generation fails before provider acceptance due to rate limits or upstream quota limits and returns structuredError.alternativeRoute, you may propose switching to that alternative routeId (confirming any updated maxCostMicros) with a fresh idempotencyKey. Each generate call renders one inline preview card (auto-updating in place while running in MCP Apps hosts with serverTools; otherwise check progress with job_get). For input media prefer upload_asset with source="url" (public HTTPS import) or source="job_output" (reuse a prior output), upload_attachment (ChatGPT chat attachments), or any advertised browser upload link tool for hosted chat clients without outbound HTTP PUT access (such as Claude Desktop/Mobile); use source="presign_prepare"+"presign_complete" ONLY in local/shell agents with outbound HTTP PUT access (Cursor, Claude Code, CLI), and keep source="base64" <= 64 KiB as a last resort. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, or recover a generation without spawning extra preview cards, call job_get with id (plus optional waitMs up to 40000 and afterRevision to long-poll with live progress until delivered; follow recommendedWaitMs and typicalDurationSeconds, avoid tight-looping back-to-back, and do NOT call job_cancel while a job is within its typical duration or when cancellable is false) or with idempotencyKey to recover a lost submission response without resubmitting. When the user asks to view, play, or refresh the inline preview card for an existing job ID, call job_preview once with id. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get (or job_preview for the card) with the same ID. Never submit a second generation to resume or recover an existing job.';
 
 function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): string {
   const cleanOrigin = publicUrl?.replace(/\/$/, '');
   const mcpUrl = cleanOrigin ? `${cleanOrigin}/mcp` : '/mcp';
   const clientsUrl = cleanOrigin ? `${cleanOrigin}/docs/clients` : '/docs/clients';
   const keysUrl = cleanOrigin ? `${cleanOrigin}/app/keys` : '/app/keys';
+  const credit =
+    'A request that estimate_cost prices at $0 needs no credit. For paid requests, add prepaid credit or configure BYOK at 0% markup.';
   const upgradeGuidance = signInEnabled
-    ? `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} (supports automatic OAuth 2.1 DCR + PKCE browser sign-in — creates a free workspace with no manual API key; add prepaid credit or configure BYOK at 0% markup before generating; setup guides at ${clientsUrl}) or create a scoped workspace API key at ${keysUrl}.`
-    : `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} with a scoped workspace API key from ${keysUrl} (setup guides at ${clientsUrl}; configure BYOK at 0% markup or fund workspace credit before generating).`;
+    ? `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} (supports automatic OAuth 2.1 DCR + PKCE browser sign-in — creates a free workspace with no manual API key; setup guides at ${clientsUrl}) or create a scoped workspace API key at ${keysUrl}. ${credit}`
+    : `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} with a scoped workspace API key from ${keysUrl} (setup guides at ${clientsUrl}). ${credit}`;
   return (
     'Read-only OpenGen MCP server — helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and other supported exact image, video, and audio models across official and partner providers (keeping unknown or usage-dependent rates explicit; purely pay-as-you-go, no subscription, 0% direct markup). Public catalog discovery (find_models, get_model, estimate_cost, search_docs, and opengen:// resources) works with zero authentication — unauthenticated tools/list advertises only those 4 public tools. Supply an OpenGen Bearer token or OAuth grant with read scope to unlock all 11 read-only tools (adding balance, analytics, job_get, job_preview, jobs_list, assets_list, and media_task_get); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. ' +
     upgradeGuidance
@@ -1887,7 +2043,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Find Media Models'),
           description:
-            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-audio (music, ambience, effects and dialogue), text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole/capability to search models. Read-only.',
+            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-audio (music, ambience, effects and dialogue), text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole/capability to search models. Returns one short row per model with its operations and lowest published price. Call get_model with an id for inputs, routes and privacy facts. Read-only.',
           inputSchema: {
             query: z
               .string()
@@ -1903,98 +2059,67 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         },
         async ({ query, listCollections: wantCollections, ...filters }) => {
           if (wantCollections) {
-            return result({ collections: listCollections(catalog) });
-          }
-          if (filters.collection) {
-            const detail = getCollectionDetail(filters.collection, catalog);
-            if (!detail) {
-              return {
-                ...result({
-                  error: {
-                    code: 'collection_not_found',
-                    message: `Collection "${filters.collection}" was not found.`,
-                  },
-                }),
-                isError: true,
-              };
-            }
-            const hasExtraFilters =
-              Boolean(query?.trim()) ||
-              Boolean(filters.modality) ||
-              Boolean(filters.familyId) ||
-              Boolean(filters.providerId) ||
-              Boolean(filters.region) ||
-              Boolean(filters.operation) ||
-              Boolean(filters.inputRole) ||
-              Boolean(filters.capability);
-            if (!hasExtraFilters) {
-              return result({
-                ...detail,
-                models: detail.models.map((item) => ({
-                  ...item,
-                  generationProfiles: generationProfiles(item.id),
-                })),
-              });
-            }
-            const matching = searchCatalog(query ?? '', filters);
-            const matchingIds = new Set(matching.map((item) => item.id));
-            const deploymentsById = new Map(
-              catalog.deployments.map((deployment) => [deployment.id, deployment]),
+            const collections = listCollections(catalog);
+            return compactResult(
+              { collections },
+              [
+                '# Model collections',
+                '',
+                ...collections.map(
+                  (item) => `- \`${item.slug}\` ${item.name} (${item.modelCount} models)`,
+                ),
+                '',
+                'Next: call find_models with collection set to one slug.',
+              ].join('\n'),
             );
-            const filteredRoutes = detail.routes.filter((route) => {
-              if (!matchingIds.has(route.modelId)) return false;
-              if (filters.capability === 'custom-voice-id' && route.adapter !== 'xai') return false;
-              const deployment = deploymentsById.get(route.deploymentId);
-              if (filters.providerId && deployment?.providerId !== filters.providerId) return false;
-              if (filters.region && deployment?.endpointRegion !== filters.region) return false;
-              if (filters.operation && !route.operations.includes(filters.operation)) return false;
-              if (
-                filters.capability &&
-                !route.operations.some(
-                  (op) =>
-                    (!filters.operation || op === filters.operation) &&
-                    generationProfiles(route.modelId).some(
-                      (p) =>
-                        p.operation === op &&
-                        p.capabilities.audioTasks?.includes(filters.capability!),
-                    ),
-                )
-              )
-                return false;
-              return true;
-            });
-            return result({
-              collection: {
-                slug: detail.slug,
-                name: detail.name,
-                description: detail.description,
-                criteria: detail.criteria,
-                modalities: detail.modalities,
-                modelCount: matching.length,
-              },
-              models: matching.map((item) => ({
-                ...item,
-                generationProfiles: generationProfiles(item.id),
-              })),
-              routes: filteredRoutes.map((route) =>
-                withAudioOperationEvidence(route, filters.operation),
-              ),
-            });
           }
-          const matches = searchCatalog(query ?? '', filters);
-          const isUnfiltered =
-            !query?.trim() &&
-            !filters.modality &&
-            !filters.familyId &&
-            !filters.providerId &&
-            !filters.region &&
-            !filters.operation &&
-            !filters.inputRole &&
-            !filters.capability;
-          return result({
-            models: matches,
-            ...(isUnfiltered ? { collections: listCollections(catalog) } : {}),
-          });
+          const collection = filters.collection
+            ? getCollection(filters.collection, catalog)
+            : undefined;
+          if (filters.collection && !collection) {
+            return {
+              ...result({
+                error: {
+                  code: 'collection_not_found',
+                  message: `Collection "${filters.collection}" was not found.`,
+                },
+              }),
+              isError: true,
+            };
+          }
+          const models = compactModelMatches(searchCatalog(query ?? '', filters), filters);
+          const isUnfiltered = !query?.trim() && !Object.values(filters).some(Boolean);
+          return compactResult(
+            {
+              ...(collection
+                ? {
+                    collection: {
+                      slug: collection.slug,
+                      name: collection.name,
+                      description: collection.description,
+                      criteria: collection.criteria,
+                      modalities: collection.modalities,
+                      modelCount: models.length,
+                    },
+                  }
+                : {}),
+              models,
+              ...(isUnfiltered
+                ? {
+                    collections: listCollections(catalog).map(({ slug, name, modelCount }) => ({
+                      slug,
+                      name,
+                      modelCount,
+                    })),
+                  }
+                : {}),
+              next: modelSearchNext,
+            },
+            renderModelMatchesText(
+              `${collection ? `${collection.name}: ` : ''}${models.length} ${models.length === 1 ? 'model' : 'models'}`,
+              models,
+            ),
+          );
         },
       );
 
@@ -2003,7 +2128,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Inspect Model Schema & Pricing'),
           description:
-            'Inspect one exact model, series, or route in a single call. Accepts id (canonical) or modelId (alias). Defaults to detail="compact" (concise input fields, defaults, capabilities, example payload, routes, privacy facts, and single-source starting pricing under ~15 KB); pass detail="full" (or read resource opengen://models/{provider}/{model}) for full raw Draft 2020-12 JSON Schemas and complete publishedPricing matrices. Read-only.',
+            'Inspect one exact model, series, or route in a single call. Accepts id (canonical) or modelId (alias). Defaults to detail="compact" (concise input fields, defaults, capabilities, example payload, routes, privacy facts, and single-source starting pricing, about 10 KB for most models); pass detail="full" (or read resource opengen://models/{provider}/{model}) for full raw Draft 2020-12 JSON Schemas and complete publishedPricing matrices. Read-only.',
           inputSchema: {
             id: z
               .string()
@@ -2470,7 +2595,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Check Workspace Balance'),
             description:
-              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. When availableMicros === 0 and a topUpTool is returned, call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Read-only.',
+              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a request that estimate_cost prices at $0. For paid requests, when availableMicros === 0 and a topUpTool is returned, call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Read-only.',
             inputSchema: {},
           },
           async () => {
@@ -2539,8 +2664,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     fundingRequired: true,
                     nextAction:
                       typeof directPaymentExtras.billingUrl === 'string'
-                        ? `Available balance is $0.00. Add prepaid credit at ${directPaymentExtras.billingUrl} or connect BYOK provider keys at ${providersUrl} before running managed generations.`
-                        : `Available balance is $0.00. Ask your gateway operator for workspace credit or connect BYOK provider keys at ${providersUrl} before generating.`,
+                        ? `Available balance is $0.00. A request that estimate_cost prices at $0 can still run. For paid requests, add prepaid credit at ${directPaymentExtras.billingUrl} or connect BYOK provider keys at ${providersUrl}.`
+                        : `Available balance is $0.00. A request that estimate_cost prices at $0 can still run. For paid requests, ask your gateway operator for workspace credit or connect BYOK provider keys at ${providersUrl} before generating.`,
                   }
                 : {};
             const payload: Record<string, unknown> = {

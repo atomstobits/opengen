@@ -23,11 +23,11 @@ mcpTopic: quickstart
 
 OpenGen supports three authentication transports, all strictly scoped to a single workspace:
 
-| Method                      | Token or Cookie                                 | Intended Caller                                                          | Lifecycle & Revocation                                                                                                                 |
-| --------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Workspace API key           | `Authorization: Bearer og_sk_<64-hex>`          | Server backends, CI jobs, scripts, non-OAuth agents                      | Created in `/app/keys`; supports explicit scopes, expiry, routing policy, and monthly spend cap; revocable anytime                     |
-| OAuth 2.1 (DCR + S256 PKCE) | `Authorization: Bearer og_mcp_a_<43-base64url>` | Hosted assistants, coding agents, IDEs, `@opengen-dev/cli`               | 1-hour access token TTL; 30-day grant with refresh-token rotation (`og_mcp_r_...`); revocable via `POST /oauth/revoke` or `/app/apps`  |
-| Browser session cookie      | `Cookie: og_session=<opaque>`                   | OpenGen web console (`/app`, `/playground`, and `/billing` on hosted EE) | `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, 12-hour TTL; signed in via standard OIDC (plus GitHub OAuth and Email OTP on hosted EE) |
+| Method                      | Token or Cookie                                 | Intended Caller                                                          | Lifecycle & Revocation                                                                                                                                                         |
+| --------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Workspace API key           | `Authorization: Bearer og_sk_<64-hex>`          | Server backends, CI jobs, scripts, non-OAuth agents                      | Created in `/app/keys`; supports explicit scopes, expiry, routing policy, and monthly spend cap; revocable anytime                                                             |
+| OAuth 2.1 (DCR + S256 PKCE) | `Authorization: Bearer og_mcp_a_<43-base64url>` | Hosted assistants, coding agents, IDEs, `@opengen-dev/cli`               | 1-hour access token TTL; refresh-token rotation (`og_mcp_r_...`) renews the grant for 30 days, up to 180 days from approval; revocable via `POST /oauth/revoke` or `/app/apps` |
+| Browser session cookie      | `Cookie: og_session=<opaque>`                   | OpenGen web console (`/app`, `/playground`, and `/billing` on hosted EE) | `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, 12-hour TTL; signed in via standard OIDC (plus GitHub OAuth and Email OTP on hosted EE)                                         |
 
 > [!IMPORTANT]
 > Upstream supplier keys (OpenAI, fal, Alibaba, BytePlus, Replicate, etc.) are **never** OpenGen authentication credentials. For Bring Your Own Key (`"billing": "byok"`), store encrypted supplier keys per regional deployment in `/app/providers`, then call OpenGen with your OpenGen workspace token.
@@ -81,7 +81,7 @@ opengen status
 
 Each workspace API key can optionally bind:
 
-- **Expiration (`expiresAt`)**: expired keys immediately fail with `401 unauthorized`.
+- **Expiration (`expiresAt`)**: expired keys immediately fail with `401 unauthorized`. A workspace administrator can move the expiry of an active key in `/app/keys` without changing its secret; an expired or revoked key can't be brought back.
 - **Monthly spend cap (`monthlyCapMicros`)**: hard integer micro-USD ceiling per key.
 - **Governance routing policy (`policyId`)**: restricts allowed models, serving providers, endpoint regions, and per-request `maxCostMicros`. Request-level `routing` parameters can only narrow an attached policy, never broaden it.
 
@@ -116,7 +116,7 @@ OpenGen implements OAuth 2.1 with Dynamic Client Registration (RFC 7591), S256 P
 - `GET /.well-known/mcp/server-card.json`, `GET /.well-known/mcp.json`, `GET /.well-known/api-catalog` (RFC 9727 `application/linkset+json`), and `GET /.well-known/glama.json` — zero-auth discovery manifests linking directly to OpenGen's MCP remotes, OAuth metadata, `/openapi.json`, and `/docs/mcp`.
 - `POST /oauth/register` — public client registration (`1–10` redirect URIs; supports public HTTPS callbacks, RFC 8252 literal HTTP loopback `http://127.0.0.1` / `http://[::1]` with ephemeral positive ports, and exact `http://localhost:<port>/` callbacks).
 - `GET /oauth/authorize` — browser authorization endpoint requiring `response_type=code` and `code_challenge_method=S256`.
-- `POST /oauth/token` — exchanges `authorization_code` or rotates `refresh_token` (`1` hour access token TTL, `30` day grant lifetime).
+- `POST /oauth/token` — exchanges `authorization_code` or rotates `refresh_token` (`1` hour access token TTL). Each successful refresh renews the grant for `30` days, up to `180` days from approval; after that, or after `30` days without a refresh, the user authorizes the client again.
 - `POST /oauth/revoke` — revokes an access or refresh token (grants can also be revoked individually in `/app/apps`).
 
 ### RFC 8707 audience isolation

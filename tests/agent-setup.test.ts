@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { publicSetupPrompt, setupEstimate } from '../apps/web/app/agent-setup-prompt';
+import { firstImage, publicSetupPrompt, setupEstimate } from '../apps/web/app/agent-setup-prompt';
+import { estimateGenerationPricing } from '../packages/catalog/src/index';
 import {
   setupClients,
   setupInstruction,
@@ -30,7 +31,6 @@ describe('agent setup', () => {
       publicSetupPrompt(origin),
     );
     expect(publicSetupPrompt(origin)).toContain(origin + '/setup.md');
-    expect(publicSetupPrompt(origin)).toMatch(/Stop before login or generation/);
     expect(publicSetupPrompt(origin)).toContain(origin + '/mcp/readonly');
     for (const step of ['prompt', 'verify'] as const) {
       const { text } = setupInstruction(origin, { mode: 'price', client: 'auto', step });
@@ -51,6 +51,61 @@ describe('agent setup', () => {
     expect(JSON.parse(text.split("--data '")[1]!.slice(0, -1))).toEqual(setupEstimate);
   });
 
+  it('carries on from the price check to one approved image', () => {
+    const prompt = publicSetupPrompt(origin);
+    // The old text ended every copied prompt before anyone could connect.
+    expect(prompt).not.toMatch(/stop before login/i);
+    const order = [
+      'estimate_cost for ' + setupEstimate.modelId,
+      `offer to connect ${origin}/mcp`,
+      'wait while I approve',
+      'estimate_cost for ' + firstImage.modelId,
+      'maxCostMicros 0',
+      'after I say yes',
+    ].map((part) => [part, prompt.indexOf(part)] as const);
+    for (const [part, at] of order) expect(at, part).toBeGreaterThan(-1);
+    expect(order.map(([, at]) => at)).toEqual(order.map(([, at]) => at).toSorted((a, b) => a - b));
+    // A price above zero never turns into a charge from a copied prompt.
+    expect(prompt).toMatch(/costs anything, tell me the price and stop/);
+    expect(prompt).toMatch(/Never ask for (?:my )?passwords or keys/);
+    expect(prompt.length).toBeLessThan(1100);
+  });
+
+  it('sends a connected user on to the image after a restart', async () => {
+    vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
+    const guide = await GET().text();
+    const resume = guide.split('\n').find((line) => line.includes('After a restart'))!;
+    expect(guide).toContain('## Make one image');
+    expect(resume).toContain(`connected to ${origin}/mcp`);
+    expect(resume).toContain('Make one image');
+    expect(resume).toContain('repeat the public estimate');
+  });
+
+  it('names a first image the catalog can really price', () => {
+    const { maxCostMicros, ...request } = firstImage;
+    expect(maxCostMicros).toBe(0);
+    const prices = estimateGenerationPricing(request).candidates.map((c) => c.estimatedCostMicros);
+    expect(prices.some((price) => price !== null && price > 0)).toBe(true);
+  });
+
+  it('tells the same story in the dialog and the setup guide', async () => {
+    vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
+    const guide = await GET().text();
+    expect(guide).toContain('## Make one image');
+    expect(guide).toContain('"maxCostMicros": 0');
+    expect(guide).not.toMatch(/^Verify access with read-only calls\. Do not generate/m);
+    expect(guide).toMatch(/wait for (?:a clear|their) yes/i);
+    const price = setupInstruction(origin, { mode: 'price', client: 'auto', step: 'prompt' });
+    expect(price.next).toMatch(/offers to connect/);
+    const workspace = setupInstruction(origin, {
+      mode: 'workspace',
+      client: 'claude',
+      step: 'prompt',
+    });
+    expect(workspace.text).toContain('estimate_cost for ' + firstImage.modelId);
+    expect(workspace.text).toContain('after I say yes');
+  });
+
   it.each(setupClients)('keeps the anonymous path uncredentialed for $name', ({ slug: client }) => {
     if (client !== 'auto')
       expect(agentClients.some((c) => clientGuide(client) === '/docs/clients/' + c.slug)).toBe(
@@ -61,7 +116,10 @@ describe('agent setup', () => {
       expect(text).not.toMatch(
         /opengen\.dev|opengen login|mcp login|--auth oauth|Authorization:|\/v1\/doctor|\/v1\/generations|undefined/i,
       );
-      expect(text).not.toMatch(/https:\/\/gateway\.example:8443\/mcp(?!\/readonly)/);
+      // Only the copied prompt may name the signed-in endpoint, and only as an offer.
+      expect(text.replace(`offer to connect ${origin}/mcp `, '')).not.toMatch(
+        /https:\/\/gateway\.example:8443\/mcp(?!\/readonly)/,
+      );
       if (!supportsWorkspace(client) && step !== 'api') {
         expect(setupInstruction(origin, { mode: 'workspace', client, step }).text).toBe(text);
       }

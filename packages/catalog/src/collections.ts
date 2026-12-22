@@ -6,6 +6,7 @@ import type {
   GenerationDefinition,
   Model,
   ModelSeries,
+  Operation,
 } from '@media-router/contracts';
 import { catalog as defaultCatalog } from './data';
 import { withRoutePrivacyDisclosure } from './privacy';
@@ -17,7 +18,9 @@ interface CollectionDefinition {
   name: string;
   description: string;
   criteria: string;
-  matches: (model: Model, definitions: readonly GenerationDefinition[]) => boolean;
+  matches: (model: Model) => boolean;
+  /** Set when the collection is about certain operations: the model needs at least one of them. */
+  matchesOperation?: (definition: GenerationDefinition) => boolean;
 }
 
 const FAST_VARIANT_TOKEN = /(?:^|[-/])(flash|klein|lite|turbo|highspeed)(?:$|[-/])/i;
@@ -38,8 +41,8 @@ const collectionDefinitions: readonly CollectionDefinition[] = [
     description:
       'Image models with a registered image-edit operation for reference-conditioned edits and variations.',
     criteria: 'Documented image-edit operation in the canonical generation registry.',
-    matches: (model, definitions) =>
-      model.modality === 'image' && definitions.some((def) => def.operation === 'image-edit'),
+    matches: (model) => model.modality === 'image',
+    matchesOperation: (def) => def.operation === 'image-edit',
   },
   {
     slug: 'image-utilities',
@@ -48,19 +51,17 @@ const collectionDefinitions: readonly CollectionDefinition[] = [
       'Specialized image transformation models for upscaling and transparent background removal.',
     criteria:
       'Documented image-upscale or background-remove operation in the canonical generation registry.',
-    matches: (model, definitions) =>
-      model.modality === 'image' &&
-      definitions.some(
-        (def) => def.operation === 'image-upscale' || def.operation === 'background-remove',
-      ),
+    matches: (model) => model.modality === 'image',
+    matchesOperation: (def) =>
+      def.operation === 'image-upscale' || def.operation === 'background-remove',
   },
   {
     slug: 'text-to-video',
     name: 'Text to Video',
     description: 'Video models supporting direct text-to-video generation across regional routes.',
     criteria: 'Documented text-to-video operation in the canonical generation registry.',
-    matches: (model, definitions) =>
-      model.modality === 'video' && definitions.some((def) => def.operation === 'text-to-video'),
+    matches: (model) => model.modality === 'video',
+    matchesOperation: (def) => def.operation === 'text-to-video',
   },
   {
     slug: 'image-to-video',
@@ -68,8 +69,8 @@ const collectionDefinitions: readonly CollectionDefinition[] = [
     description:
       'Video models supporting first-frame, last-frame, or keyframe image-to-video conditioning.',
     criteria: 'Documented image-to-video operation in the canonical generation registry.',
-    matches: (model, definitions) =>
-      model.modality === 'video' && definitions.some((def) => def.operation === 'image-to-video'),
+    matches: (model) => model.modality === 'video',
+    matchesOperation: (def) => def.operation === 'image-to-video',
   },
   {
     slug: 'audio-enabled-video',
@@ -78,11 +79,9 @@ const collectionDefinitions: readonly CollectionDefinition[] = [
       'Video models with documented switchable or always-on synchronized native audio generation.',
     criteria:
       'modality === "video" and capabilities.audio is "switchable" or "always-on" in the canonical generation registry.',
-    matches: (model, definitions) =>
-      model.modality === 'video' &&
-      definitions.some(
-        (def) => def.capabilities.audio === 'switchable' || def.capabilities.audio === 'always-on',
-      ),
+    matches: (model) => model.modality === 'video',
+    matchesOperation: (def) =>
+      def.capabilities.audio === 'switchable' || def.capabilities.audio === 'always-on',
   },
   {
     slug: 'reference-consistent-video',
@@ -90,25 +89,24 @@ const collectionDefinitions: readonly CollectionDefinition[] = [
     description:
       'Video models supporting reference-to-video conditioning with subject, image, video, audio, or element references.',
     criteria: 'Documented reference-to-video operation in the canonical generation registry.',
-    matches: (model, definitions) =>
-      model.modality === 'video' &&
-      definitions.some((def) => def.operation === 'reference-to-video'),
+    matches: (model) => model.modality === 'video',
+    matchesOperation: (def) => def.operation === 'reference-to-video',
   },
   {
     slug: 'text-to-audio',
     name: 'Text to Audio',
     description: 'Generate music, ambience, sound effects and dialogue from a written prompt.',
     criteria: 'Documented text-to-audio operation in the canonical generation registry.',
-    matches: (model, definitions) =>
-      model.modality === 'audio' && definitions.some((def) => def.operation === 'text-to-audio'),
+    matches: (model) => model.modality === 'audio',
+    matchesOperation: (def) => def.operation === 'text-to-audio',
   },
   {
     slug: 'text-to-speech',
     name: 'Text to Speech',
     description: 'Audio speech synthesis models supporting the text-to-speech operation.',
     criteria: 'Documented text-to-speech operation in the canonical generation registry.',
-    matches: (model, definitions) =>
-      model.modality === 'audio' && definitions.some((def) => def.operation === 'text-to-speech'),
+    matches: (model) => model.modality === 'audio',
+    matchesOperation: (def) => def.operation === 'text-to-speech',
   },
   {
     slug: 'open-weights',
@@ -131,8 +129,11 @@ function summarize(
   definition: CollectionDefinition,
   sourceCatalog: Pick<Catalog, 'models'>,
 ): CatalogCollectionSummary {
-  const matched = sourceCatalog.models.filter((model) =>
-    definition.matches(model, modelDefinitionsFor(model.id)),
+  const matched = sourceCatalog.models.filter(
+    (model) =>
+      definition.matches(model) &&
+      (!definition.matchesOperation ||
+        modelDefinitionsFor(model.id).some(definition.matchesOperation)),
   );
   const modalities = [...new Set(matched.map((model) => model.modality))];
   return {
@@ -160,6 +161,14 @@ export function getCollection(
 ): CatalogCollectionSummary | undefined {
   const definition = collectionDefinitions.find((item) => item.slug === slug);
   return definition ? summarize(definition, sourceCatalog) : undefined;
+}
+
+/** The operations of one model that a collection is about, or all of them when it is not. */
+export function collectionOperations(slug: string, modelId: string): Operation[] {
+  const about = collectionDefinitions.find((item) => item.slug === slug)?.matchesOperation;
+  return modelDefinitionsFor(modelId)
+    .filter((definition) => !about || about(definition))
+    .map((definition) => definition.operation);
 }
 
 /** Returns full collection detail (models, series, and privacy-disclosed routes) for one slug. */

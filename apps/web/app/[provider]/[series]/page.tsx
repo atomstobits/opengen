@@ -5,6 +5,7 @@ import {
   buildOperationGuideLinks,
   type ModelConnectGuide,
 } from '@media-router/docs';
+import { Fragment } from 'react';
 import type { Metadata } from 'next';
 import { notFound, redirect, permanentRedirect } from 'next/navigation';
 import {
@@ -229,7 +230,7 @@ export default async function ModelSeriesPage({ params }: Props) {
 
   const seriesDocOperations = sortOperations(routes.flatMap((route) => route.operations));
   const seriesGuideLinks = buildOperationGuideLinks(seriesDocOperations);
-  const editorialGuide = webEdition.getSeriesEditorialGuide?.(series.id) ?? null;
+  const editorialGuides = webEdition.getSeriesEditorialGuides?.(series.id) ?? [];
   const firstFrameModelIds = [
     ...new Set(
       routes
@@ -403,9 +404,16 @@ export default async function ModelSeriesPage({ params }: Props) {
                 <p data-testid="series-about-pricing-summary">
                   {pricingSummary.proseSentences.join(' ')}
                 </p>
-                {editorialGuide && (
-                  <p className="detail-note" data-testid="series-editorial-guide">
-                    Deep-dive comparison: <a href={editorialGuide.href}>{editorialGuide.label}</a>.
+                {editorialGuides.length > 0 && (
+                  <p className="detail-note" data-testid="series-editorial-guides">
+                    Price guides and comparisons:{' '}
+                    {editorialGuides.map((guide, index) => (
+                      <Fragment key={guide.href}>
+                        {index > 0 && ', '}
+                        <a href={guide.href}>{guide.label}</a>
+                      </Fragment>
+                    ))}
+                    .
                   </p>
                 )}
                 <p>

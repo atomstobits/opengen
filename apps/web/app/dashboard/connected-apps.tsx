@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiResponseError, readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 import { hasWorkspaceAuthority, privateWorkspaceHeaders } from './activity-view';
+import { connectionExpiry } from './connection-expiry';
 import { notifyBrowserSessionChanged } from '../gateway-access';
 type Grant = {
   id: string;
@@ -10,6 +11,7 @@ type Grant = {
   resource?: string | null;
   created_at: string;
   expires_at: string;
+  ends_with_key?: boolean;
   revoked_at: string | null;
 };
 
@@ -204,7 +206,9 @@ function AppAuthorizations({
                   <small>
                     {grant.revoked_at
                       ? 'Revoked'
-                      : `Expires ${new Date(grant.expires_at).toLocaleString()}`}
+                      : connectionExpiry(grant, Date.now(), (value) =>
+                          new Date(value).toLocaleString(),
+                        )}
                   </small>
                 </div>
                 {!grant.revoked_at && (

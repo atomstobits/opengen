@@ -1980,6 +1980,132 @@ test('Activity CSV export follows X-Next-Cursor pagination and Manage key blocks
   expect(state.unexpected).toEqual([]);
 });
 
+test('a key can be extended from Manage without replacing it, and an expired key cannot', async ({
+  page,
+}) => {
+  const day = 86_400_000;
+  const activeId = '10000000-0000-4000-8000-000000000881';
+  const expiredId = '10000000-0000-4000-8000-000000000882';
+  const names: Record<string, string> = { [activeId]: 'Active key', [expiredId]: 'Ended key' };
+  const expiry: Record<string, string> = {
+    [activeId]: new Date(Date.now() + 2 * day).toISOString(),
+    [expiredId]: '2020-01-01T00:00:00.000Z',
+  };
+  const changes: Record<string, unknown>[] = [];
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/session')
+      return route.fulfill({
+        json: {
+          authenticated: true,
+          workspaceId: 'key-expiry',
+          recoveryScope: 'key-expiry-owner',
+          role: 'admin',
+          scopes: adminScopes,
+          canSwitchWorkspace: true,
+          oidcEnabled: true,
+          identity: { issuer: 'https://accounts.google.com', subject: 'fixture-owner' },
+        },
+      });
+    if (request.method() === 'PATCH' && path === `/api/keys/${activeId}`) {
+      const body = request.postDataJSON() as { name: string; expiresAt?: string };
+      changes.push(body);
+      names[activeId] = body.name;
+      if (body.expiresAt) expiry[activeId] = body.expiresAt;
+      return route.fulfill({ json: { id: activeId } });
+    }
+    if (path === '/api/keys')
+      return route.fulfill({
+        json: {
+          data: Object.keys(names).map((id) => ({
+            id,
+            name: names[id],
+            scopes: ['read', 'generate'],
+            policy_id: null,
+            expires_at: expiry[id],
+            revoked_at: null,
+            created_at: '2019-12-01T00:00:00Z',
+          })),
+        },
+      });
+    if (path === '/api/governance/keys')
+      return route.fulfill({
+        json: {
+          data: Object.keys(names).map((id) => ({
+            id,
+            name: names[id],
+            secretVersion: 1,
+            monthlyCapMicros: null,
+            revokedAt: null,
+            expiresAt: expiry[id],
+          })),
+        },
+      });
+    if (path === '/api/oauth/grants')
+      return route.fulfill({
+        json: {
+          data: [
+            ['Idle editor', -10, 20],
+            ['Old editor', -170, 10],
+          ].map(([client_name, approved, ends]) => ({
+            id: `grant-${client_name}`,
+            client_name,
+            scopes: ['read'],
+            created_at: new Date(Date.now() + Number(approved) * day).toISOString(),
+            expires_at: new Date(Date.now() + Number(ends) * day).toISOString(),
+            revoked_at: null,
+          })),
+        },
+      });
+    return route.fulfill({ json: { data: [] } });
+  });
+
+  await page.goto('/app/keys');
+  await expect(page.locator('tr', { hasText: 'Idle editor' })).toContainText('if not used');
+  await expect(page.locator('tr', { hasText: 'Old editor' })).toContainText('Reconnect by');
+
+  await page
+    .locator('tr', { hasText: 'Active key' })
+    .getByRole('button', { name: 'Manage', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Manage key', exact: true });
+  const select = dialog.getByRole('combobox', { name: 'Key expiry', exact: true });
+  const save = dialog.getByRole('button', { name: 'Save key settings', exact: true });
+
+  // Saving another setting leaves the expiry out of the request.
+  await expect(select).toHaveValue('keep');
+  await dialog.getByLabel('Key name', { exact: true }).fill('Renamed key');
+  await save.click();
+  await expect.poll(() => changes.length).toBe(1);
+  expect(changes[0]).toEqual({ name: 'Renamed key', monthlyCapMicros: null });
+
+  await select.selectOption('90');
+  const before = Date.now();
+  await save.click();
+  await expect.poll(() => changes.length).toBe(2);
+  const extended = Date.parse(String(changes[1]!.expiresAt));
+  expect(Math.abs(extended - (before + 90 * day))).toBeLessThan(60_000);
+  await expect(select).toHaveValue('keep');
+  await expect(select.locator('option').first()).toContainText(
+    String(new Date(extended).getFullYear()),
+  );
+
+  await select.selectOption('custom');
+  await dialog.getByLabel(/^Expiry date/).fill('2020-01-01T00:00');
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('in the future');
+  expect(changes).toHaveLength(2);
+
+  await dialog.getByRole('button', { name: 'Close manage key dialog', exact: true }).click();
+  await page
+    .locator('tr', { hasText: 'Ended key' })
+    .getByRole('button', { name: 'Manage', exact: true })
+    .click();
+  await expect(select).toBeDisabled();
+  await expect(dialog).toContainText('Create a new key instead');
+});
+
 test('expired credentials, combobox activedescendant, modal focus management, and stale provider reload behave accurately', async ({
   page,
 }) => {

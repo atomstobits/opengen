@@ -158,16 +158,20 @@ describe('Audio discovery and workflow contracts', () => {
       expect(m.structuredContent.models.map((x: { id: string }) => x.id).sort()).toEqual(
         ids('voice-cloning'),
       );
-      expect(rest.json().data).toEqual(m.structuredContent.models);
+      const matchIds = (rows: Array<{ id: string }>) => rows.map((row) => row.id);
+      expect(matchIds(rest.json().data)).toEqual(matchIds(m.structuredContent.models));
       for (const operation of ['text-to-speech', 'text-to-dialogue'] as const) {
         const matches = await mcp('tools/call', {
           name: 'find_models',
           arguments: { collection: 'text-to-speech', providerId: 'elevenlabs', operation },
         });
-        const v4 = matches.structuredContent.routes.find(
-          (route: { modelId: string }) => route.modelId === 'elevenlabs/eleven-v4',
+        const v4 = matches.structuredContent.models.find(
+          (model: { id: string }) => model.id === 'elevenlabs/eleven-v4',
         );
-        expect(v4.status).toBe(operation === 'text-to-speech' ? 'live-verified' : 'documented');
+        // The evidence shown is for the requested operation, not for the route as a whole.
+        expect(v4.startingPrices[0].status).toBe(
+          operation === 'text-to-speech' ? 'live-verified' : 'documented',
+        );
       }
       const retiring = getModelDetail('openai/gpt-4o-mini-tts')!;
       const byRoute = await mcp('tools/call', {

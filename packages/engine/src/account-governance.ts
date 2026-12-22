@@ -153,11 +153,14 @@ export class AccountGovernanceStore {
   async updateKey(
     actor: GovernancePrincipal,
     id: string,
-    patch: { name?: string; monthlyCapMicros?: number | null },
+    patch: { name?: string; monthlyCapMicros?: number | null; expiresAt?: string | null },
   ) {
     const fields = Object.keys(patch);
-    if (!fields.length || fields.some((field) => !['name', 'monthlyCapMicros'].includes(field)))
-      throw invalid('Provide a key name or managed monthly cap.');
+    if (
+      !fields.length ||
+      fields.some((field) => !['name', 'monthlyCapMicros', 'expiresAt'].includes(field))
+    )
+      throw invalid('Provide a key name, managed monthly cap or expiry.');
     const name = patch.name;
     if (
       name !== undefined &&
@@ -170,10 +173,18 @@ export class AccountGovernanceStore {
     const cap = patch.monthlyCapMicros;
     if (cap !== undefined && cap !== null && (!Number.isSafeInteger(cap) || cap < 0))
       throw invalid('Monthly cap must be nonnegative integer micro-USD or null.');
+    const expiresAt = patch.expiresAt;
+    if (
+      expiresAt !== undefined &&
+      expiresAt !== null &&
+      // Written so that an unreadable date, which parses to NaN, is refused too.
+      (typeof expiresAt !== 'string' || !(Date.parse(expiresAt) > Date.now()))
+    )
+      throw invalid('Key expiry must be in the future, or null for no expiry.');
     return this.transaction(actor, async (client) => {
       const key = (
         await client.query(
-          "SELECT id,name,monthly_cap_micros FROM mr_api_keys WHERE workspace_id=$1 AND id=$2 AND key_kind='api' FOR UPDATE",
+          "SELECT id,name,monthly_cap_micros,expires_at,revoked_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp()) AS active FROM mr_api_keys WHERE workspace_id=$1 AND id=$2 AND key_kind='api' FOR UPDATE",
           [actor.workspaceId, id],
         )
       ).rows[0];
@@ -182,6 +193,18 @@ export class AccountGovernanceStore {
           code: 'key_unavailable',
           statusCode: 404,
         });
+      // Extending is for keys still in use. An ended key stays ended, as it does for rotation.
+      if (expiresAt !== undefined && !key.active)
+        throw Object.assign(
+          new Error('This key has expired or was revoked. Create a new key instead.'),
+          { code: 'key_inactive', statusCode: 409 },
+        );
+      if (expiresAt !== undefined)
+        await client.query('UPDATE mr_api_keys SET expires_at=$3 WHERE workspace_id=$1 AND id=$2', [
+          actor.workspaceId,
+          id,
+          expiresAt,
+        ]);
       if (name !== undefined)
         await client.query('UPDATE mr_api_keys SET name=$3 WHERE workspace_id=$1 AND id=$2', [
           actor.workspaceId,
@@ -199,6 +222,10 @@ export class AccountGovernanceStore {
               ? null
               : Number(key.monthly_cap_micros)
             : cap,
+        expiresAt:
+          expiresAt === undefined
+            ? (key.expires_at?.toISOString() ?? null)
+            : expiresAt && new Date(expiresAt).toISOString(),
       };
     });
   }

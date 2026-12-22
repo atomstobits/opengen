@@ -1261,12 +1261,17 @@ export interface SitemapEntry {
   lastModified?: string;
 }
 
-/** Canonical public pages with truthful source/review dates: variants, aliases and operational URLs stay excluded. */
+/**
+ * Canonical public pages; variants, aliases and operational URLs stay excluded. A page gets a date
+ * only from its own content. Google ignores a sitemap's dates once it finds they are not accurate,
+ * so a page without a date of its own is listed without one.
+ */
 export function sitemapEntries(): SitemapEntry[] {
   const latestCatalogDate = latestIsoDate(modelSeries.map((series) => seriesReviewDate(series)));
-  const latestDocsDate = latestIsoDate(DOC_PAGES.map((page) => page.frontmatter.reviewedAt));
-  const latestSiteDate = latestIsoDate([latestCatalogDate, latestDocsDate, AGENT_EVIDENCE_DATE]);
   const curatedExamples = getCuratedExamplesSync();
+  const latestExampleDate = latestIsoDate(
+    curatedExamples.map((example) => normalizeIsoDateOnly(example.publishedAt)),
+  );
   const skillExampleDateBySlug = new Map<string, string | undefined>();
   const skillPages: SitemapEntry[] = [];
   const allSkillExampleDates: (string | undefined)[] = [];
@@ -1282,33 +1287,22 @@ export function sitemapEntries(): SitemapEntry[] {
           lastModified: normalizeIsoDateOnly(ex.publishedAt),
         });
     }
-    skillExampleDateBySlug.set(slug, latestIsoDate([latestDocsDate, ...dates]) ?? latestSiteDate);
+    skillExampleDateBySlug.set(slug, latestIsoDate(dates));
   }
-  const skillsHubLastModified =
-    latestIsoDate([latestDocsDate, ...allSkillExampleDates]) ?? latestSiteDate;
+  const skillsHubLastModified = latestIsoDate(allSkillExampleDates);
 
   const rawEntries: SitemapEntry[] = [
-    { path: '/', ...(latestSiteDate ? { lastModified: latestSiteDate } : {}) },
+    { path: '/', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) },
     { path: '/models', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) },
     ...(curatedExamples.length > 0
-      ? [{ path: '/examples', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) }]
+      ? [{ path: '/examples', ...(latestExampleDate ? { lastModified: latestExampleDate } : {}) }]
       : []),
     { path: '/providers', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) },
     ...(webEdition.features.pricingPage
       ? [{ path: '/pricing', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) }]
       : []),
-    {
-      path: '/about',
-      ...((latestDocsDate ?? latestSiteDate)
-        ? { lastModified: latestDocsDate ?? latestSiteDate }
-        : {}),
-    },
-    {
-      path: '/contact',
-      ...((latestDocsDate ?? latestSiteDate)
-        ? { lastModified: latestDocsDate ?? latestSiteDate }
-        : {}),
-    },
+    { path: '/about' },
+    { path: '/contact' },
     ...modelProviders.map((provider) => {
       const reviewed = providerReviewDate(provider.id);
       return { path: `/${provider.id}`, ...(reviewed ? { lastModified: reviewed } : {}) };
@@ -1321,18 +1315,8 @@ export function sitemapEntries(): SitemapEntry[] {
       path: `/${preview.id}`,
       ...(preview.source.checkedAt ? { lastModified: preview.source.checkedAt } : {}),
     })),
-    {
-      path: '/docs',
-      ...((latestDocsDate ?? AGENT_EVIDENCE_DATE)
-        ? { lastModified: latestDocsDate ?? AGENT_EVIDENCE_DATE }
-        : {}),
-    },
-    {
-      path: '/docs/api',
-      ...((latestDocsDate ?? latestCatalogDate)
-        ? { lastModified: latestDocsDate ?? latestCatalogDate }
-        : {}),
-    },
+    { path: '/docs' },
+    { path: '/docs/api' },
     ...DOC_PAGES.map((page) => ({
       path: page.frontmatter.path,
       ...(page.frontmatter.reviewedAt ? { lastModified: page.frontmatter.reviewedAt } : {}),
@@ -1359,11 +1343,10 @@ export function sitemapEntries(): SitemapEntry[] {
       };
     }),
     ...curatedExamples.map((example) => {
-      const series = getSeriesForModel(example.modelId);
-      const reviewed = (series ? seriesReviewDate(series) : undefined) ?? latestCatalogDate;
+      const published = normalizeIsoDateOnly(example.publishedAt);
       return {
         path: `/examples/${exampleSlug(example)}`,
-        ...(reviewed ? { lastModified: reviewed } : {}),
+        ...(published ? { lastModified: published } : {}),
       };
     }),
   ];
@@ -1448,6 +1431,18 @@ export function HomeOverview() {
           'li',
           { key: series.id },
           createElement('a', { href: `/${series.id}` }, series.name),
+        ),
+      ),
+    ),
+    createElement('h3', null, 'Set up your assistant'),
+    createElement(
+      'ul',
+      { className: 'operation-tags' },
+      ...agentClients.map((client) =>
+        createElement(
+          'li',
+          { key: client.slug },
+          createElement('a', { href: `/docs/clients/${client.slug}` }, client.name),
         ),
       ),
     ),
