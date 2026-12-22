@@ -1038,11 +1038,11 @@ const published: Record<string, PublishedPricing> = {
     pricingAuditDate,
     approxImageRates(
       [
-        ['1K', 7_800],
+        ['1K', 19_000],
         ['2K', 19_000],
         ['4K', 76_000],
       ],
-      'Image-output token ceiling equivalent (2,048 / 5,000 / 20,000 tokens at $3.80 / 1M); text/prompt-enhancement ($2.30/1M) and reference-image ($1.50/1M) tokens add cost.',
+      'Image-output token ceiling equivalent (5,000 / 5,000 / 20,000 tokens at $3.80 / 1M); text/prompt-enhancement ($2.30/1M) and reference-image ($1.50/1M) tokens add cost.',
     ),
   ),
   'minimax-undisclosed|minimax/h3-image-highspeed': tariff(
@@ -1055,11 +1055,11 @@ const published: Record<string, PublishedPricing> = {
     pricingAuditDate,
     approxImageRates(
       [
-        ['1K', 15_600],
+        ['1K', 38_000],
         ['2K', 38_000],
         ['4K', 152_000],
       ],
-      'Image-output token ceiling equivalent (2,048 / 5,000 / 20,000 tokens at $7.60 / 1M); text/prompt-enhancement ($2.30/1M) and reference-image ($3.00/1M) tokens add cost.',
+      'Image-output token ceiling equivalent (5,000 / 5,000 / 20,000 tokens at $7.60 / 1M); text/prompt-enhancement ($2.30/1M) and reference-image ($3.00/1M) tokens add cost.',
     ),
   ),
 
@@ -1632,11 +1632,11 @@ const published: Record<string, PublishedPricing> = {
     recheckedAt,
     approxImageRates(
       [
-        ['1K', 7_800],
+        ['1K', 19_000],
         ['2K', 19_000],
         ['4K', 76_000],
       ],
-      'Image-output token ceiling equivalent (2,048 / 5,000 / 20,000 tokens at $3.80 / 1M); prompt/enhancement ($2.30/1M) and reference-image ($1.50/1M) tokens add cost.',
+      'Image-output token ceiling equivalent (5,000 / 5,000 / 20,000 tokens at $3.80 / 1M); prompt/enhancement ($2.30/1M) and reference-image ($1.50/1M) tokens add cost.',
     ),
   ),
   'fal-undisclosed|minimax/h3-image-highspeed': tariff(
@@ -1648,11 +1648,11 @@ const published: Record<string, PublishedPricing> = {
     recheckedAt,
     approxImageRates(
       [
-        ['1K', 15_600],
+        ['1K', 38_000],
         ['2K', 38_000],
         ['4K', 152_000],
       ],
-      'Image-output token ceiling equivalent (2,048 / 5,000 / 20,000 tokens at $7.60 / 1M); prompt/enhancement ($2.30/1M) and reference-image ($3.00/1M) tokens add cost.',
+      'Image-output token ceiling equivalent (5,000 / 5,000 / 20,000 tokens at $7.60 / 1M); prompt/enhancement ($2.30/1M) and reference-image ($3.00/1M) tokens add cost.',
     ),
   ),
   'fal-undisclosed|kling/kling-4.5-preview': tariff(

@@ -1849,39 +1849,42 @@ export const atlasCloudRoutes: Route[] = [
         [
           ['1K', 20_000],
           ['2K', 20_000],
-          ['4K', 20_000],
+          ['4K', 40_000],
         ],
         { operation: 'text-to-image' },
       ),
       ...fixedRates(
         'image',
         [
-          ['1K', 43_000],
-          ['2K', 43_000],
+          ['1K', 23_000],
+          ['2K', 23_000],
           ['4K', 43_000],
         ],
         { operation: 'image-edit' },
       ),
     ],
     publishedPricing: tariff(
-      'Developer tier (-50%): $0.02/pic (text-to-image), $0.043/pic (image-edit).',
+      'Developer tier (-50%), per image up to 4.25 MP / above: $0.02 / $0.04 (text-to-image), $0.023 / $0.043 (image-edit).',
       atlasCloudPricingUrl,
-      ['Flat per-image developer tariff across supported output dimensions.'],
+      [
+        '1K and 2K outputs bill the lower price; 4K and source-ratio ("auto") outputs bill the higher one.',
+        'Each reference image beyond the first adds $0.003 per output image.',
+      ],
       [
         ...fixedRates(
           'image',
           [
             ['1K', 20_000],
             ['2K', 20_000],
-            ['4K', 20_000],
+            ['4K', 40_000],
           ],
           { operation: 'text-to-image' },
         ),
         ...fixedRates(
           'image',
           [
-            ['1K', 43_000],
-            ['2K', 43_000],
+            ['1K', 23_000],
+            ['2K', 23_000],
             ['4K', 43_000],
           ],
           { operation: 'image-edit' },
@@ -1889,7 +1892,7 @@ export const atlasCloudRoutes: Route[] = [
       ],
     ),
     pricingNote:
-      'Published Atlas Cloud MiniMax H3 Image Developer flat tariff (-50%): $0.02/pic (t2i), $0.043/pic (edit).',
+      'Published Atlas Cloud MiniMax H3 Image Developer tariff (-50%): $0.02 up to 4.25 MP or $0.04 above (t2i); $0.023 or $0.043 (edit), plus $0.003 per extra reference.',
     sourceNote:
       'Documented Atlas Cloud MiniMax H3 Image Developer async endpoints. Live execution remains unverified.',
   }),

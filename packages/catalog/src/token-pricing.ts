@@ -315,19 +315,30 @@ const falOmni12PerSecondNanoUsd: Record<'360p' | '720p' | '1080p' | '4K', bigint
 };
 
 const minimaxImageOutputCeiling: Record<'1K' | '2K' | '4K', number> = {
-  '1K': 2_048,
+  '1K': 5_000,
   '2K': 5_000,
   '4K': 20_000,
 };
-const minimaxImageOutputTypical: Record<'1K' | '2K' | '4K', number> = {
-  '1K': 1_024,
-  '2K': 2_500,
-  '4K': 10_000,
+const minimaxImageTierPixels: Record<'1K' | '2K' | '4K', number> = {
+  '1K': 1024 * 1024,
+  '2K': 2048 * 2048,
+  '4K': 4096 * 4096,
 };
+// MiniMax bills one output token per 1,024 pixels: its API reference reports 4,080 tokens for
+// 2720x1536 and 16,320 for 5440x3072. A smaller size is rendered on a 2048x2048 canvas and resized
+// (`min_generation_area` in the MiniMax-H3-Image README), so 1K costs the same as 2K. MiniMax's
+// published 1K costs and two settled fal samples (2026-12-16) match that. A settled 1K run with
+// prompt expansion off billed about half of it.
+const MINIMAX_IMAGE_PIXELS_PER_TOKEN = 1_024;
+const MINIMAX_IMAGE_MIN_OUTPUT_TOKENS = 4_096;
+const MINIMAX_IMAGE_MIN_OUTPUT_TOKENS_UNEXPANDED = 2_048;
 const MINIMAX_PROMPT_ENHANCE_CEILING = 16_384;
-const MINIMAX_PROMPT_ENHANCE_TYPICAL = 256;
 const MINIMAX_IMAGE_INPUT_TOKEN_CEILING = 20_000;
-const MINIMAX_IMAGE_INPUT_TOKEN_TYPICAL = 512;
+// Averages fitted to the 18 example costs on MiniMax's pricing page (read 2026-12-22), which use
+// 1024x1024 references. Prompt enhancement is billed as text input and grows with each reference.
+const MINIMAX_PROMPT_ENHANCE_TYPICAL = 2_550;
+const MINIMAX_PROMPT_ENHANCE_TYPICAL_PER_REFERENCE = 1_000;
+const MINIMAX_IMAGE_INPUT_TOKEN_TYPICAL = 1_850;
 
 const byteplusSeedanceMaxPixels2x: Record<'480p' | '720p' | '1080p' | '4k', number> = {
   '480p': 428_544,
@@ -1603,11 +1614,21 @@ function falGoogleOmni12BoundedQuote(
   };
 }
 
-function minimaxImageTierCeiling(args: GenerateInput['input']): {
+function minimaxImageOutputTokens(
+  args: GenerateInput['input'],
+  expansionDisabled: boolean,
+): {
   tierLabel: string;
   perImageOutputTokens: number;
   typicalPerImageOutputTokens: number;
 } | null {
+  const typicalTokensForArea = (area: number) =>
+    Math.max(
+      expansionDisabled
+        ? MINIMAX_IMAGE_MIN_OUTPUT_TOKENS_UNEXPANDED
+        : MINIMAX_IMAGE_MIN_OUTPUT_TOKENS,
+      Math.ceil(area / MINIMAX_IMAGE_PIXELS_PER_TOKEN),
+    );
   if (args.size) {
     const { width, height } = args.size;
     if (
@@ -1623,28 +1644,23 @@ function minimaxImageTierCeiling(args: GenerateInput['input']): {
       return null;
     const area = width * height;
     const tokens =
-      area <= 1_100_000
-        ? minimaxImageOutputCeiling['1K']
-        : area <= 4_500_000
-          ? minimaxImageOutputCeiling['2K']
-          : Math.max(minimaxImageOutputCeiling['4K'], Math.ceil(area / 800));
-    const typicalTokens =
-      area <= 1_100_000
-        ? minimaxImageOutputTypical['1K']
-        : area <= 4_500_000
-          ? minimaxImageOutputTypical['2K']
-          : Math.min(tokens, Math.max(minimaxImageOutputTypical['4K'], Math.ceil(area / 1_600)));
+      area <= 4_500_000
+        ? minimaxImageOutputCeiling['2K']
+        : Math.max(minimaxImageOutputCeiling['4K'], Math.ceil(area / 800));
     return {
       tierLabel: `${width}x${height}`,
       perImageOutputTokens: tokens,
-      typicalPerImageOutputTokens: typicalTokens,
+      typicalPerImageOutputTokens: typicalTokensForArea(area),
     };
   }
   const tier = (args.resolution ?? '2K').toUpperCase() as '1K' | '2K' | '4K';
   const perImageOutputTokens = minimaxImageOutputCeiling[tier];
-  const typicalPerImageOutputTokens = minimaxImageOutputTypical[tier];
-  if (!perImageOutputTokens || !typicalPerImageOutputTokens) return null;
-  return { tierLabel: tier, perImageOutputTokens, typicalPerImageOutputTokens };
+  if (!perImageOutputTokens) return null;
+  return {
+    tierLabel: tier,
+    perImageOutputTokens,
+    typicalPerImageOutputTokens: typicalTokensForArea(minimaxImageTierPixels[tier]),
+  };
 }
 
 function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
@@ -1662,7 +1678,13 @@ function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTo
 
   const isHighspeed = route.modelId === 'minimax/h3-image-highspeed';
   const args = input.input;
-  const resolved = minimaxImageTierCeiling(args);
+  // Image edits always apply prompt enhancement; only text-to-image can turn it off.
+  const expansionDisabled =
+    input.operation === 'text-to-image' &&
+    (args.promptExpansion === false ||
+      args.promptExpansion === 'none' ||
+      args.promptExpansion === 'disabled');
+  const resolved = minimaxImageOutputTokens(args, expansionDisabled);
   if (!resolved) return null;
 
   const count = args.count ?? 1;
@@ -1674,10 +1696,6 @@ function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTo
   )
     return null;
 
-  const expansionDisabled =
-    args.promptExpansion === false ||
-    args.promptExpansion === 'none' ||
-    args.promptExpansion === 'disabled';
   if (
     isDirect &&
     input.operation === 'text-to-image' &&
@@ -1691,9 +1709,11 @@ function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTo
   const refImageCount = args.references?.length ?? 0;
   if (input.operation === 'image-edit' && refImageCount < 1) return null;
 
+  // Input tokens are billed for each output image: MiniMax's edit reference reports exactly twice
+  // the text and image input tokens for n = 2.
   const textTokens =
-    maxTextTokens(args.prompt) + (expansionDisabled ? 0 : MINIMAX_PROMPT_ENHANCE_CEILING);
-  const inputImageTokens = refImageCount * MINIMAX_IMAGE_INPUT_TOKEN_CEILING;
+    count * (maxTextTokens(args.prompt) + (expansionDisabled ? 0 : MINIMAX_PROMPT_ENHANCE_CEILING));
+  const inputImageTokens = count * refImageCount * MINIMAX_IMAGE_INPUT_TOKEN_CEILING;
   const outputTokens = count * resolved.perImageOutputTokens;
   const imageInNano = isHighspeed ? 3_000n : 1_500n;
   const imageOutNano = isHighspeed ? 7_600n : 3_800n;
@@ -1705,9 +1725,15 @@ function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTo
   const reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
   if (reservationMicros === null) return null;
 
+  // fal generates all images "from one expanded prompt"; MiniMax expands it for each image.
   const normalTextTokens =
-    typicalTextTokens(args.prompt) + (expansionDisabled ? 0 : MINIMAX_PROMPT_ENHANCE_TYPICAL);
-  const normalInputImageTokens = refImageCount * MINIMAX_IMAGE_INPUT_TOKEN_TYPICAL;
+    (isFal ? 1 : count) *
+    (typicalTextTokens(args.prompt) +
+      (expansionDisabled
+        ? 0
+        : MINIMAX_PROMPT_ENHANCE_TYPICAL +
+          refImageCount * MINIMAX_PROMPT_ENHANCE_TYPICAL_PER_REFERENCE));
+  const normalInputImageTokens = count * refImageCount * MINIMAX_IMAGE_INPUT_TOKEN_TYPICAL;
   const normalOutputTokens = count * resolved.typicalPerImageOutputTokens;
   const normalNanoUsd =
     BigInt(normalTextTokens) * 2_300n +
@@ -1964,20 +1990,21 @@ function atlasCloudMiniMaxImageBoundedQuote(
   const reserveExtraMp = Math.max(0, (resolvedSize.reservationPixels - 2048 * 2048) / 1_000_000);
   const tierLabel = resolvedSize.tierLabel;
 
+  // Atlas Cloud estimates a fixed per-image base plus the prompt's own tokens, then settles on the
+  // reported tokens, which include prompt expansion. Edits always expand the prompt.
   const expansionDisabled =
-    input.operation === 'image-edit' ||
-    args.promptExpansion === false ||
-    args.promptExpansion === 'none' ||
-    args.promptExpansion === 'disabled';
+    input.operation === 'text-to-image' &&
+    (args.promptExpansion === false ||
+      args.promptExpansion === 'none' ||
+      args.promptExpansion === 'disabled');
   const extraRefs = input.operation === 'image-edit' ? Math.max(0, refImages - 1) : 0;
   const typicalImageMicros = (basePerPicMicros + Math.ceil(typicalExtraMp * extraMpMicros)) * count;
   const reserveImageMicros = (basePerPicMicros + Math.ceil(reserveExtraMp * extraMpMicros)) * count;
-  const refMicros = extraRefs * extraRefMicros;
+  const refMicros = extraRefs * extraRefMicros * count;
 
   const maxTokens =
-    maxTextTokens(args.prompt) + (expansionDisabled ? 0 : MINIMAX_PROMPT_ENHANCE_CEILING);
-  const typicalTokens =
-    typicalTextTokens(args.prompt) + (expansionDisabled ? 0 : MINIMAX_PROMPT_ENHANCE_TYPICAL);
+    count * (maxTextTokens(args.prompt) + (expansionDisabled ? 0 : MINIMAX_PROMPT_ENHANCE_CEILING));
+  const typicalTokens = count * typicalTextTokens(args.prompt);
   const reserveTextMicros = nanoToMicrosCeil(BigInt(maxTokens) * 2_070n);
   const typicalTextMicros = nanoToMicrosCeil(BigInt(typicalTokens) * 2_070n);
   if (reserveTextMicros === null || typicalTextMicros === null) return null;
