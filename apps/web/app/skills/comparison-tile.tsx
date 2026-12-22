@@ -112,7 +112,7 @@ export function ComparisonMasonryTile({
           aria-haspopup="dialog"
           disabled={disabled}
           aria-label={
-            onUseBrief || vertical
+            vertical
               ? 'Play original and ' + ex.title + (metric ? ' · ' + metric.description : '')
               : 'Inspect side-by-side comparison · Original' +
                 (tag ? ' ' + tag : '') +
@@ -158,48 +158,38 @@ export function ComparisonMasonryTile({
           <ExpandCornersSvg />
         </button>
         <div className={styles.tileOverlay}>
-          {onUseBrief || vertical ? (
-            <>
-              <div className={styles.tileIdentity}>
-                <h3 className={styles.tileHeading}>
-                  <a
-                    className={styles.tileTitle}
-                    href={watchPath(ex.id)}
-                    tabIndex={isClone ? -1 : 0}
-                    title={ex.title}
-                  >
-                    {ex.title}
-                  </a>
-                </h3>
-                <div className={styles.hubFacts}>
-                  <span>
-                    {vertical && <span>{formatHandle(ex.source.authorHandle)} · </span>}
-                    {lengthLabel(ex)} · {ex.workflow.shotCount} shots
-                  </span>
-                </div>
-              </div>
+          <div className={styles.tileIdentity}>
+            <h3 className={styles.tileHeading}>
               <a
-                className={styles.hubUse}
-                href={composerPath(ex.id)}
+                className={styles.tileTitle}
+                href={watchPath(ex.id)}
                 tabIndex={isClone ? -1 : 0}
-                aria-label={'Use example · ' + ex.title}
-                onClick={(ev) => {
-                  if (!onUseBrief || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-                  ev.preventDefault();
-                  onUseBrief(ex);
-                }}
+                title={ex.title}
               >
-                Use <span aria-hidden="true">example →</span>
+                {ex.title}
               </a>
-            </>
-          ) : (
-            <div className={styles.tileIdentity}>
-              <strong className={styles.tileTitle}>{ex.title}</strong>
-              <span className={styles.tileMeta}>
-                {formatHandle(ex.source.authorHandle)} · {lengthLabel(ex)} · {aspect}
+            </h3>
+            <div className={styles.hubFacts}>
+              <span className={styles.tileHandle}>{formatHandle(ex.source.authorHandle)}</span>
+              <span>
+                · {lengthLabel(ex)} · {ex.workflow.shotCount}{' '}
+                {ex.workflow.shotCount === 1 ? 'shot' : 'shots'}
               </span>
             </div>
-          )}
+          </div>
+          <a
+            className={styles.hubUse}
+            href={composerPath(ex.id)}
+            tabIndex={isClone ? -1 : 0}
+            aria-label={'Use example · ' + ex.title}
+            onClick={(ev) => {
+              if (!onUseBrief || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+              ev.preventDefault();
+              onUseBrief(ex);
+            }}
+          >
+            Use example <span aria-hidden="true">→</span>
+          </a>
         </div>
       </div>
     </article>
