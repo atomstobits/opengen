@@ -244,7 +244,7 @@ export function ReverseVideoExamples({
     <ComparisonMasonryTile
       key={item.key}
       item={item}
-      onUseBrief={hub ? onUseBrief : undefined}
+      onUseBrief={onUseBrief}
       onOpenDetail={openDetail}
       immediate={i === 0}
       allowMotion={ready && autoplay && inViewport && !suspended}

@@ -225,7 +225,7 @@
 
 /* Keep a common row height while preserving each pair's framing. */
 .masonryRows {
-  --tile-h: 224px;
+  --tile-h: clamp(240px, 20vw, 288px);
   --tile-gap: 6px;
   display: flex;
   flex-direction: column;
@@ -326,7 +326,7 @@
 }
 
 .tileSplitGrid {
-  display: inline-grid;
+  display: grid;
   grid-template-columns: auto auto;
   gap: 1px;
   background: rgba(246, 243, 236, 0.14);
@@ -348,7 +348,7 @@
 
 /* Reserve room above and below the landscape pair for attribution and actions. */
 .tileSplitGrid[data-aspect='16:9'] .tileHalf {
-  width: min(calc(var(--tile-h) * 1.18), 45vw);
+  width: min(calc(var(--tile-h) * 1.5), 45vw);
   aspect-ratio: auto;
 }
 .masonryCard[data-aspect='16:9'] .tilePoster,
@@ -424,52 +424,76 @@
 .tileOverlay {
   pointer-events: none;
   position: absolute;
-  inset: 0;
+  inset: auto 0 0;
   z-index: 2;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  padding: 8px 9px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  padding: 32px 10px 9px;
+  background: linear-gradient(transparent, #010c09eb);
 }
-
 .tileIdentity {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
   min-width: 0;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+  text-shadow: 0 1px 3px #000b;
 }
-
-.tileTitle {
-  font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.25;
-  color: rgba(255, 255, 255, 0.92);
+.tileHeading {
+  margin: 0;
+  font: inherit;
+}
+.tileHeading .tileTitle {
+  display: block;
+  font: 620 14px/1.32 var(--sans);
   letter-spacing: -0.01em;
+  color: #fff;
+  pointer-events: auto;
+}
+.tileTitle,
+.tileHandle {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.tileMeta {
-  font-family: var(--mono);
-  font-size: 10px;
-  color: rgba(238, 242, 235, 0.78);
+.hubFacts {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 1px;
+  white-space: nowrap;
+  font: 480 11px/1.45 var(--sans);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  opacity: 0;
-  max-height: 0;
-  transition:
-    opacity 150ms ease,
-    max-height 150ms ease;
+  color: #eee;
 }
-
-.masonryTile:is(:hover, :focus-within) .tileMeta {
-  opacity: 1;
-  max-height: 18px;
+.hubFacts span:last-child {
+  flex: none;
+}
+.tileOverlay .hubUse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px 11px;
+  min-height: 32px;
+  font: 650 12px/1.25 var(--sans);
+  text-decoration: none;
+  border-radius: 99px;
+  white-space: nowrap;
+  pointer-events: auto;
+  color: var(--on-light);
+  background: var(--panel-stat);
+}
+.tileOverlay .hubUse:hover {
+  background: #f2ffc1;
+}
+.hubUse:focus-visible,
+.tileTitle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.tileTitle:hover,
+.allExamples:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Exact 38/62 Playground studio grid */
@@ -1748,7 +1772,6 @@
     display: none;
   }
   .masonryRows {
-    --tile-h: 172px;
     --tile-gap: 5px;
   }
   .tileSplitGrid[data-aspect='9:16'] .tileHalfOrigPrefix {
@@ -1790,70 +1813,8 @@
   font: 670 19px/1.22 var(--heading);
   letter-spacing: -0.035em;
 }
-.showcase[data-hub] .tileSplitGrid {
-  display: grid;
-}
 .showcase[data-hub] .masonryTrack {
   contain: layout;
-}
-.showcase[data-hub] .tileOverlay {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px;
-  align-items: end;
-  padding: 29px 10px 9px;
-  inset: auto 0 0;
-  background: linear-gradient(transparent, #010c09de);
-}
-.showcase[data-hub] .tileTitle,
-.hubUse,
-.allExamples {
-  pointer-events: auto;
-}
-.showcase[data-hub] .tileTitle {
-  font-weight: 620;
-  color: #fff;
-  font-size: 12.5px;
-}
-.showcase[data-hub] .tileTitle:hover,
-.allExamples:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.hubFacts {
-  display: flex;
-  gap: 8px;
-  color: #eee;
-  font: 480 11px/1.45 var(--sans);
-  font-variant-numeric: tabular-nums;
-}
-.hubFacts strong {
-  color: var(--panel-stat);
-  font-weight: 620;
-}
-.hubUse {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 7px 11px;
-  min-height: 32px;
-  flex-shrink: 0;
-  font: 650 12px/1.25 var(--sans);
-  text-decoration: none;
-  border-radius: 99px;
-  white-space: nowrap;
-  text-shadow: none;
-  color: var(--on-light);
-  background: var(--panel-stat);
-}
-.hubUse:hover {
-  color: var(--canvas);
-  background: var(--panel-stat);
-}
-.hubUse:focus-visible,
-.showcase[data-hub] .tileTitle:focus-visible {
-  outline: 2px solid var(--panel-stat);
-  outline-offset: 1px;
 }
 .allExamples {
   display: inline-flex;
@@ -1865,7 +1826,6 @@
 }
 @media (max-width: 650px) {
   .showcase[data-hub] .masonryRows {
-    --tile-h: 172px;
     --tile-gap: 5px;
   }
   .showcase[data-hub] .showcaseTopBar {
@@ -1884,29 +1844,6 @@
   .allExamples {
     font-size: 14px;
   }
-  .showcase[data-hub] .tileOverlay {
-    padding: 25px 7px 7px;
-    gap: 4px;
-  }
-  .showcase[data-hub] .tileTitle {
-    font-size: 12px;
-  }
-  .hubUse {
-    font-size: 11px;
-    padding: 6px 7px;
-    gap: 3px;
-  }
-  .hubFacts {
-    font-size: 10px;
-    gap: 5px;
-  }
-  .showcase[data-hub] .masonryCard[data-aspect='9:16'] .tileTitle {
-    font-size: 11.5px;
-  }
-  .showcase[data-hub] .masonryCard[data-aspect='9:16'] .hubFacts {
-    font-size: 9.5px;
-    gap: 4px;
-  }
 }
 @media (max-width: 370px) {
   .showcase[data-hub] .showcaseDot {
@@ -1920,25 +1857,6 @@
   }
   .allExamples {
     font-size: 13px;
-  }
-  .showcase[data-hub] .masonryRows {
-    --tile-h: min(166px, calc(50vw - 16px));
-  }
-}
-.hubFacts {
-  white-space: nowrap;
-}
-@media (max-width: 650px) {
-  .showcase[data-hub] .masonryCard[data-aspect='9:16'] .hubUse {
-    padding: 6px 7px;
-  }
-  .showcase[data-hub] .masonryCard[data-aspect='9:16'] .hubUse span {
-    display: none;
-  }
-  .showcase[data-hub] .masonryCard[data-aspect='9:16'] .hubFacts {
-    font: 500 10px/1.45 var(--sans);
-    gap: 6px;
-    letter-spacing: -0.01em;
   }
 }
 .tileHalfPill:has(.originalCount) {
@@ -1977,111 +1895,104 @@
     width: 11px;
   }
 }
-.tileHeading {
-  margin: 0;
-  min-width: 0;
-  font: inherit;
-}
-.tileHeading .tileTitle {
-  display: block;
-  max-width: 100%;
-}
-.waterfall[data-hub] {
-  columns: 3;
-  column-gap: 6px;
+
+/* Keep the same two-line overlay in the reel, full gallery and related cards.
+   Only the typography and padding tighten on narrower pairs. */
+.tileOverlay {
   container-type: inline-size;
 }
-.waterfall[data-hub] .masonryCard {
-  display: inline-block;
-  width: 100%;
-  break-inside: avoid;
-  vertical-align: top;
-  margin: 0 0 6px;
-}
-.waterfall .tileCoverBtn {
-  width: 100%;
-  display: block;
-  margin: 0;
-}
-.waterfall .tileSplitGrid {
-  width: 100%;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.waterfall .tileSplitGrid[data-aspect] .tileHalf {
-  width: 100%;
-  height: auto;
-}
-.waterfall .tileSplitGrid[data-aspect='16:9'] .tileHalf {
-  aspect-ratio: 1.24;
-  min-height: 136px;
-}
-.waterfall .tileSplitGrid[data-aspect='9:16'] .tileHalf {
-  aspect-ratio: 9/16;
-}
-.waterfall[data-hub] .tileOverlay {
-  padding: 26px 10px 9px;
-  background: linear-gradient(transparent, #010c09e8);
-}
-.waterfall[data-hub] .hubFacts {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.waterfall[data-hub] .tileTitle {
-  font-size: 14px;
-  line-height: 1.32;
-}
-.waterfall[data-hub] .tileExpandIcon {
-  bottom: 48px;
-  top: auto;
-}
-.waterfall[data-hub] .masonryTile {
-  border: 1px solid var(--line);
-  border-radius: 11px;
-}
-.waterfall[data-hub] .masonryTile:is(:hover, :focus-within) {
-  border-color: var(--panel-stat);
-}
-.waterfall[data-hub][data-count='1'] .masonryCard {
-  max-width: 630px;
-}
-@media (max-width: 1040px) {
-  .waterfall[data-hub] {
-    columns: 2;
+@container (max-width: 345px) {
+  .tileHeading .tileTitle {
+    font-size: 12.5px;
   }
-}
-@media (max-width: 760px) {
-  .waterfall[data-hub] {
-    columns: 1;
+  .hubFacts {
+    font-size: 10.5px;
+    gap: 3px;
   }
-}
-@media (max-width: 400px) {
-  .waterfall[data-hub] .tileTitle {
-    font-size: 12px;
-  }
-  .waterfall[data-hub] .tileOverlay {
-    padding: 15px 7px 6px;
+  .tileOverlay .hubUse {
+    padding-inline: 8px;
+    font-size: 11px;
   }
 }
 
-.waterfall[data-hub] .hubUse {
-  color: var(--on-light);
-  font-size: 12px;
-  font-weight: 650;
-  gap: 4px;
+/* The gallery uses stable tracks. The pair fills the card including the
+   area under the gradient. Filtering never changes the track dimensions. */
+.waterfall[data-hub] {
+  --gap: 6px;
+  --columns: 1;
+  --track: clamp(280px, (100cqw + var(--gap)) / var(--columns) - var(--gap), 540px);
+  --portrait-height: clamp(280px, var(--track) * 0.94 + 4px, 504px);
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, var(--track)));
+  grid-auto-flow: dense;
+  grid-auto-rows: calc((var(--portrait-height) + var(--gap)) / 15);
+  column-gap: var(--gap);
+  justify-content: center;
 }
-.waterfall[data-hub] .hubUse:hover {
-  background: #f2ffc1;
+.waterfall .masonryCard {
+  margin-bottom: var(--gap);
+  grid-row: span 8;
 }
-.waterfall[data-hub] .tileHeading .tileTitle {
-  color: #fff;
+.waterfall .masonryCard[data-aspect='9:16'] {
+  grid-row: span 15;
+  height: var(--portrait-height);
 }
-.waterfall[data-hub] .masonryCard[data-aspect='16:9'] .tileHalfPill:has(.originalCount) {
+.waterfall .masonryCard[data-aspect='16:9'] {
+  grid-row: span 7;
+}
+.waterfall .masonryTile,
+.waterfall .tileCoverBtn,
+.waterfall .tileSplitGrid,
+.waterfall .tileSplitGrid[data-aspect] .tileHalf {
+  width: 100%;
+  height: 100%;
+}
+.waterfall .tileSplitGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.waterfall .tilePoster,
+.waterfall [data-comparison-preview] video {
+  object-fit: contain;
+}
+.waterfall .masonryCard[data-aspect='9:16'] .tilePoster,
+.waterfall .masonryCard[data-aspect='9:16'] [data-comparison-preview] video {
+  object-position: top;
+}
+.waterfall [data-comparison-preview] video[data-playing] {
+  background: #040d0a;
+}
+.waterfall .tileExpandIcon {
+  bottom: 50px;
+  top: auto;
+}
+.waterfall .masonryTile {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.waterfall .masonryTile:is(:hover, :focus-within) {
+  border-color: var(--panel-stat);
+}
+.waterfall .tileHalfPill:has(.originalCount) {
   display: flex;
   align-items: center;
   gap: 3px;
   flex-wrap: wrap;
 }
-.waterfall[data-hub] .masonryCard[data-aspect='16:9'] .originalCount {
+.waterfall .originalCount {
   margin: 0;
+}
+/* Each portrait comparison needs room for two 175px frames. */
+@container comparison-gallery (min-width: 706px) {
+  .waterfall[data-hub] {
+    --columns: 2;
+  }
+  .waterfall .masonryCard[data-aspect='16:9'] {
+    grid-column: span 2;
+    grid-row: span 9;
+  }
+}
+@container comparison-gallery (min-width: 1062px) {
+  .waterfall[data-hub] {
+    --columns: 3;
+  }
 }

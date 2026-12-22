@@ -593,16 +593,62 @@ for (const phone of [false, true]) {
       await page.getByRole('link', { name: /View more/ }).click();
       const gallery = page.locator('#examples article video').first();
       await expect(gallery).toBeVisible();
-      const columns = await page
-        .locator('#examples [data-hub]')
-        .evaluate((el) => getComputedStyle(el).columnCount);
-      expect(columns).toBe(phone ? '1' : '3');
+      const grid = page.locator('#examples [data-hub]');
+      const sizeOf = (aspect: string) =>
+        grid
+          .locator('article[data-aspect="' + aspect + '"]')
+          .first()
+          .evaluate((el) => {
+            const { width, height } = el.getBoundingClientRect();
+            return { width, height };
+          });
+      const portrait = await sizeOf('9:16');
+      const square = await sizeOf('1:1');
+      const landscape = await sizeOf('16:9');
+      expect(portrait.width).toBeGreaterThanOrEqual(350);
+      expect(portrait.width).toBeLessThanOrEqual(540);
+      expect(portrait.height).toBeGreaterThanOrEqual(330);
+      expect(portrait.height).toBeLessThanOrEqual(504);
+      expect(portrait.height).toBeGreaterThan(square.height);
+      const gridWidth = await grid.evaluate((el) => el.getBoundingClientRect().width);
+      const occupied = (count: number) => count * portrait.width + (count - 1) * 6;
+      expect(Math.abs(occupied(phone ? 1 : 3) - gridWidth)).toBeLessThan(1);
+      expect(Math.abs(square.width - portrait.width)).toBeLessThan(1);
+      expect(Math.abs(landscape.width - occupied(phone ? 1 : 2))).toBeLessThan(1);
+      // Check every shape with real content, including the portrait cards below the fold.
+      const overlays = await grid.locator('article').evaluateAll((cards) =>
+        cards.map((card) => {
+          const area = card.querySelector('button')!.getBoundingClientRect();
+          const title = card.querySelector('h3')!;
+          const facts = title.nextElementSibling as HTMLElement;
+          const action = card.querySelector<HTMLAnchorElement>('a[aria-label^="Use example"]')!;
+          const info = facts.getBoundingClientRect();
+          const cta = action.getBoundingClientRect();
+          return {
+            meta: facts.textContent,
+            label: action.innerText,
+            overlaps: info.right > cta.left || title.getBoundingClientRect().right > cta.left,
+            bottom: area.bottom - info.bottom,
+            right: area.right - cta.right,
+          };
+        }),
+      );
+      for (const overlay of overlays) {
+        expect(overlay.meta).toMatch(/@.+· .+s · \d+ shots?/);
+        expect(overlay.label).toMatch(/Use example\s*→/);
+        expect(overlay.overlaps).toBe(false);
+        expect(overlay.bottom).toBeGreaterThanOrEqual(0);
+        expect(overlay.bottom).toBeLessThan(16);
+        expect(overlay.right).toBeGreaterThanOrEqual(0);
+        expect(overlay.right).toBeLessThan(16);
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         phone ? 390 : 1440,
       );
       await pause.click();
       await expect(gallery).toHaveCount(0);
       await page.getByRole('button', { name: 'Replicas' }).click();
+      expect(await sizeOf('9:16')).toEqual(portrait);
       await expect(play).toBeVisible();
       await expect(gallery).toHaveCount(0);
       await play.click();
