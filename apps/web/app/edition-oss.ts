@@ -31,6 +31,7 @@ export const webEdition: WebEdition = {
   extraLlmsCoreLinks: () => [],
   extraLlmsSections: [],
   getSeriesEditorialGuides: () => [],
+  getDocsEditorialGuides: () => [],
   getSkillExamplesSync: () => [],
   readLegalPresentation: () => DEFAULT_LEGAL_PRESENTATION,
   getHeroComparisonsSafe: () => [],

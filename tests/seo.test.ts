@@ -49,6 +49,7 @@ import {
   sitemapPaths,
 } from '../apps/web/app/seo';
 import { webEdition } from '@opengen/web-edition';
+import { buildSeriesPricingSummary } from '../apps/web/app/series-pricing-summary';
 import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
 import sitemap, { dynamic as sitemapDynamic } from '../apps/web/app/sitemap';
 import robots from '../apps/web/app/robots';
@@ -757,6 +758,42 @@ describe('truthful server-rendered evidence', () => {
       /href="\/v1\/models\/schema\?[^"]+"[^>]*rel="nofollow"|rel="nofollow"[^>]*href="\/v1\/models\/schema\?/,
     );
   });
+
+  it('answers "How much does X cost?" with the starting price in HTML, Markdown and structured data', async () => {
+    for (const series of modelSeries) {
+      const summary = buildSeriesPricingSummary(series);
+      const [answer, ...comparison] = summary.proseSentences;
+      expect(summary.lowest, series.id).not.toBeNull();
+      expect(answer).toContain(summary.lowest!.unitPriceLabel);
+
+      const html = renderToStaticMarkup(
+        await pages.ModelSeriesPage({
+          params: Promise.resolve({
+            provider: series.id.split('/')[0]!,
+            series: series.id.split('/')[1]!,
+          }),
+        }),
+      );
+      const text = (value: string) =>
+        renderToStaticMarkup(createElement('i', null, value)).slice(3, -4);
+      expect(html, series.id).toContain(
+        `<h3>How much does ${text(series.name)} cost?</h3><p data-testid="series-about-price">${text(answer!)}</p>`,
+      );
+      // The comparison follows under its own question and does not repeat the price.
+      expect(html, series.id).toContain(
+        `<p data-testid="series-about-pricing-summary">${text(comparison.join(' '))}</p>`,
+      );
+      expect(html.split(text(answer!))).toHaveLength(2);
+
+      const markdown = renderSeriesMarkdown(series, 'https://opengen.dev');
+      expect(markdown, series.id).toContain(`## How much does ${series.name} cost?\n\n${answer}\n`);
+      expect(markdown.split(answer!)).toHaveLength(2);
+
+      expect(JSON.stringify(seriesStructuredData(series)), series.id).toContain(
+        `pricing from ${summary.lowest!.compactUnitPrice}`,
+      );
+    }
+  }, 60_000);
 
   it('groups interleaved deployments by serving provider and preserves their route IDs', () => {
     const first = getRoute('fal-undisclosed/bytedance-seedance-2.0')!;
