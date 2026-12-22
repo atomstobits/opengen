@@ -6,6 +6,8 @@ export interface StartingRate {
   usdMicros: number;
   unit: Rate['unit'];
   resolution?: string;
+  /** Set when the route charges by quality. The lowest price is then far below a default request. */
+  quality?: ListedRate['quality'];
   approximate?: true;
   /** Percent off the list price, already taken off usdMicros. */
   discountPercent?: number;
@@ -116,6 +118,7 @@ export function startingRates(
       usdMicros: estimated ?? rate.usdMicros,
       unit: rate.unit,
       ...(rate.resolution ? { resolution: rate.resolution } : {}),
+      ...(rate.quality ? { quality: rate.quality } : {}),
       ...(rate.approximate ? { approximate: true as const } : {}),
     };
   });

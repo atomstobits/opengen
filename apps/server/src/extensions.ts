@@ -133,6 +133,23 @@ export interface ServerBalanceExtrasContext {
   readonly reservedMicros?: number;
 }
 
+export interface ServerCreditRefusalContext extends ServerBalanceExtrasContext {
+  /**
+   * Who reads the refusal. A REST reply uses only `messagePrefix` and `freeOffer`: advice that names
+   * MCP tools means nothing there.
+   */
+  readonly surface: 'mcp' | 'rest';
+}
+
+/** A request this workspace may still make for free. The caller checks its estimate first. */
+export interface ServerFreeOffer {
+  readonly modelId: string;
+  readonly operation: Operation;
+  readonly routeId: string;
+  /** Null when the server could not find out how many are left. */
+  readonly remainingFreeUnits: number | null;
+}
+
 /**
  * A standing offer on some catalog routes. It must be true whoever asks: an offer that only some
  * accounts get goes in `freeNote`, never in a price.
@@ -186,9 +203,12 @@ export interface ServerExtension {
   getMcpInstructions?(ctx: McpInstructionsContext): string | undefined;
   /** Optional extra fields merged into MCP balance tool output (e.g. hosted top-up tool, billing URL, min top-up, and optional textSummary lead line). */
   getBalanceExtras?(ctx: ServerBalanceExtrasContext): ServerExtras | Promise<ServerExtras>;
-  /** Optional extra fields/hint merged into MCP 402 insufficient_balance tool errors (e.g. create_topup_link guidance). */
+  /**
+   * Optional extra fields for a 402 insufficient_balance error. MCP merges them all (e.g.
+   * create_topup_link guidance). REST takes only `messagePrefix` and `freeOffer`.
+   */
   getInsufficientBalanceExtras?(
-    ctx: ServerBalanceExtrasContext,
+    ctx: ServerCreditRefusalContext,
   ): ServerExtras | Promise<ServerExtras>;
   /** Optional standing offers, so MCP model search shows the price an estimate would. */
   getRouteOffers?(): readonly ServerRouteOffer[];
@@ -258,7 +278,7 @@ export function collectExtensionMcpInstructions(
 
 export async function mergeExtensionInsufficientBalanceExtras(
   extensions: readonly ServerExtension[] | undefined,
-  ctx: ServerBalanceExtrasContext,
+  ctx: ServerCreditRefusalContext,
 ): Promise<Record<string, unknown>> {
   if (!extensions?.length) return {};
   const merged: Record<string, unknown> = {};

@@ -122,6 +122,9 @@ interface Context {
   requireEngine(): EngineLike;
 }
 
+/** The x-opengen-client header on the calls MCP makes to this server's own REST routes. */
+export const MCP_CLIENT = 'opengen-mcp';
+
 const readOnly = {
   readOnlyHint: true,
   destructiveHint: false,
@@ -213,26 +216,32 @@ function compactRouteSummary(route: Route & { privacyDisclosure?: PublicPrivacyD
   };
 }
 
-function compactPricingSummary(entry: RoutePricing) {
-  const fixedRates = entry.rates;
-  const outputRates = entry.publishedPricing?.outputRates ?? [];
-  const candidateRates = fixedRates.length ? fixedRates : outputRates;
-  let startingRate: {
-    usdMicros: number;
-    unit: string;
-    resolution?: string;
-    approximate?: true;
-  } | null = null;
-  for (const rate of candidateRates) {
-    if (!startingRate || rate.usdMicros < startingRate.usdMicros) {
-      startingRate = {
-        usdMicros: rate.usdMicros,
-        unit: rate.unit,
-        ...(rate.resolution ? { resolution: rate.resolution } : {}),
-        ...('approximate' in rate && rate.approximate ? { approximate: true as const } : {}),
-      };
-    }
-  }
+/** One price in words, the same in a search and in get_model. */
+function priceText(rate: StartingRate & { operations?: readonly Operation[] }): string {
+  return (
+    `${rate.approximate ? 'about ' : ''}${formatMcpMicros(rate.usdMicros)} per ${rate.unit}` +
+    (rate.resolution ? ` at ${rate.resolution}` : '') +
+    (rate.quality ? `, ${rate.quality} quality` : '') +
+    (rate.discountPercent ? `, ${rate.discountPercent}% off list` : '') +
+    (rate.operations ? ` (${rate.operations.join(', ')})` : '')
+  );
+}
+
+function compactPricingSummary(entry: RoutePricing, offers: readonly ServerRouteOffer[]) {
+  // The prices a search compares, so that get_model never shows another one for the same route.
+  let lowest: (StartingRate & { operations: Operation[] }) | null = null;
+  for (const operation of entry.operations)
+    for (const priced of listRoutePricing({ routeId: entry.routeId, operation }, catalog))
+      for (const rate of startingRates(priced, operation, offers)) {
+        if (!lowest || rate.usdMicros < lowest.usdMicros)
+          lowest = { ...rate, operations: [operation] };
+        else if (
+          rate.usdMicros === lowest.usdMicros &&
+          rate.unit === lowest.unit &&
+          !lowest.operations.includes(operation)
+        )
+          lowest.operations.push(operation);
+      }
   return {
     routeId: entry.routeId,
     modelId: entry.modelId,
@@ -244,11 +253,17 @@ function compactPricingSummary(entry: RoutePricing) {
     status: entry.status,
     operations: entry.operations,
     currency: entry.currency,
-    startingRateMicros: startingRate?.usdMicros ?? null,
-    startingRateUnit: startingRate?.unit ?? null,
-    ...(startingRate?.approximate ? { startingRateApproximate: true as const } : {}),
+    startingRateMicros: lowest?.usdMicros ?? null,
+    startingRateUnit: lowest?.unit ?? null,
+    ...(lowest?.resolution ? { startingRateResolution: lowest.resolution } : {}),
+    ...(lowest?.quality ? { startingRateQuality: lowest.quality } : {}),
+    ...(lowest?.approximate ? { startingRateApproximate: true as const } : {}),
+    ...(lowest?.discountPercent ? { startingRateDiscountPercent: lowest.discountPercent } : {}),
+    ...(lowest && lowest.operations.length < entry.operations.length
+      ? { startingRateOperations: lowest.operations }
+      : {}),
     summary: entry.publishedPricing?.summary ?? null,
-    ...(fixedRates.length ? { rates: fixedRates } : {}),
+    ...(entry.rates.length ? { rates: entry.rates } : {}),
     sourceUrl: entry.pricingSource.url,
     checkedAt: entry.pricingSource.checkedAt,
   };
@@ -407,15 +422,7 @@ function renderModelMatchesText(
     `# ${heading}`,
     '',
     ...models.map((model) => {
-      const price = model.startingPrices
-        .map(
-          (rate) =>
-            `From ${rate.approximate ? 'about ' : ''}${formatMcpMicros(rate.usdMicros)} per ${rate.unit}` +
-            (rate.resolution ? ` at ${rate.resolution}` : '') +
-            (rate.discountPercent ? `, ${rate.discountPercent}% off list` : '') +
-            (rate.operations ? ` (${rate.operations.join(', ')})` : ''),
-        )
-        .join(' or ');
+      const price = model.startingPrices.map((rate) => `From ${priceText(rate)}`).join(' or ');
       const summary = model.operations.length
         ? `${model.operations.join(', ')}. ${price || (model.noMatchingRoute ? 'no route for this search' : 'price unknown')}`
         : 'no route available';
@@ -495,14 +502,22 @@ function renderCompactModelText(params: {
     }
   }
   if (params.pricing.length > 0) {
-    lines.push('', '## Routes & Published Pricing');
+    lines.push('', '## Routes & Starting Prices');
     const privacyByRoute = new Map(
       params.routes.map((route) => [route.id, route.privacyDisclosure]),
     );
     for (const entry of params.pricing.slice(0, 12)) {
       const priceLabel =
-        entry.startingRateMicros !== null
-          ? `from ${formatMcpMicros(entry.startingRateMicros)}/${entry.startingRateUnit ?? 'unit'}`
+        entry.startingRateMicros !== null && entry.startingRateUnit !== null
+          ? `from ${priceText({
+              usdMicros: entry.startingRateMicros,
+              unit: entry.startingRateUnit,
+              resolution: entry.startingRateResolution,
+              quality: entry.startingRateQuality,
+              approximate: entry.startingRateApproximate,
+              discountPercent: entry.startingRateDiscountPercent,
+              operations: entry.startingRateOperations,
+            })}`
           : entry.summary
             ? entry.summary.slice(0, 120)
             : 'unknown';
@@ -1856,7 +1871,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 : {}),
               ...(idempotencyKey === undefined ? {} : { 'idempotency-key': idempotencyKey }),
               ...extraHeaders,
-              'x-opengen-client': 'opengen-mcp',
+              'x-opengen-client': MCP_CLIENT,
             },
             ...(payload === undefined ? {} : { payload }),
           });
@@ -1900,6 +1915,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             }
             const workspaceId = errorPrincipal?.workspaceId;
             const extExtras = await mergeExtensionInsufficientBalanceExtras(context.extensions, {
+              surface: 'mcp',
               publicUrl: context.publicUrl,
               workspaceId,
               principal: errorPrincipal,
@@ -2089,7 +2105,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Find Media Models'),
           description:
-            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-audio (music, ambience, effects and dialogue), text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole/capability to search models. Returns one short row per model with its operations and lowest starting price, as estimate_cost would give it for a small request. Call get_model with an id for inputs, routes and privacy facts. Read-only.',
+            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-audio (music, ambience, effects and dialogue), text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole/capability to search models. Returns one short row per model with its operations and lowest starting price, as estimate_cost would give it for a small request at the resolution and quality it names. Call get_model with an id for inputs, routes and privacy facts. Read-only.',
           inputSchema: {
             query: z
               .string()
@@ -2178,7 +2194,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Inspect Model Schema & Pricing'),
           description:
-            'Inspect one exact model, series, or route in a single call. Accepts id (canonical) or modelId (alias). Defaults to detail="compact" (concise input fields, defaults, capabilities, example payload, routes, privacy facts, and single-source starting pricing, about 10 KB for most models); pass detail="full" (or read resource opengen://models/{provider}/{model}) for full raw Draft 2020-12 JSON Schemas and complete publishedPricing matrices. Read-only.',
+            'Inspect one exact model, series, or route in a single call. Accepts id (canonical) or modelId (alias). Defaults to detail="compact" (concise input fields, defaults, capabilities, example payload, routes, privacy facts, and the same starting prices as find_models, about 10 KB for most models); pass detail="full" (or read resource opengen://models/{provider}/{model}) for full raw Draft 2020-12 JSON Schemas and complete publishedPricing matrices. Read-only.',
           inputSchema: {
             id: z
               .string()
@@ -2232,6 +2248,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             };
           }
           const fullDetail = detail === 'full';
+          const offers = collectExtensionRouteOffers(context.extensions);
           const normalizedId = canonicalModelId(id);
           const model = catalog.models.find(
             (item) => item.id === normalizedId || item.aliases.includes(id),
@@ -2277,10 +2294,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             }
             const compactProfiles = profiles.map(compactGenerationProfile);
             const compactRoutes = routes.map(compactRouteSummary);
-            const compactPricing = pricing.map(compactPricingSummary);
-            const free = freeOffersFor(collectExtensionRouteOffers(context.extensions)).filter(
-              (offer) => offer.modelIds.includes(model.id),
-            );
+            const compactPricing = pricing.map((entry) => compactPricingSummary(entry, offers));
+            const free = freeOffersFor(offers).filter((offer) => offer.modelIds.includes(model.id));
             const compactPayload = {
               detail: 'compact' as const,
               model: {
@@ -2379,7 +2394,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               ? compactModels.find((item) => item.id === matchedModel.id)
               : undefined;
             const compactRoutes = routes.map(compactRouteSummary);
-            const compactPricing = pricing.map(compactPricingSummary);
+            const compactPricing = pricing.map((entry) => compactPricingSummary(entry, offers));
             const compactPayload = {
               detail: 'compact' as const,
               company: {
@@ -2452,7 +2467,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             }
             const compactProfiles = profiles.map(compactGenerationProfile);
             const compactRoute = compactRouteSummary(disclosedRoute);
-            const compactPricing = pricing.map(compactPricingSummary);
+            const compactPricing = pricing.map((entry) => compactPricingSummary(entry, offers));
             const compactPayload = {
               detail: 'compact' as const,
               route: compactRoute,

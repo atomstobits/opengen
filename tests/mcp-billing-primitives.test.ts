@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import Ajv2020 from 'ajv/dist/2020.js';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createEngine, revalidateGovernanceAuthority } from '@media-router/engine';
@@ -270,6 +271,148 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
     } finally {
       await app.close();
     }
+  });
+
+  describe('a refusal for missing credit', () => {
+    const refusal =
+      'Insufficient available credit: need $0.05, have $0.00. Top up at https://opengen.example/billing.';
+    const freeOffer = {
+      modelId: 'kling/kling-image-4.0',
+      operation: 'text-to-image' as const,
+      routeId: 'kling-ap-southeast-1/kling-kling-image-4.0',
+      remainingFreeUnits: 2,
+    };
+    const refuse = vi.fn(async () => {
+      throw Object.assign(new Error(refusal), { statusCode: 402, code: 'insufficient_balance' });
+    });
+    const authorization = 'Bearer oss-test-bootstrap-token';
+    const generation = {
+      modelId: 'openai/gpt-image-2',
+      operation: 'text-to-image',
+      input: { prompt: 'Ceramic mug', resolution: '1K' },
+    };
+    const start = (extensions: ServerExtension[]) =>
+      buildApp({
+        engine: {
+          submit: refuse,
+          submitComparison: refuse,
+          lookupComparison: refuse,
+          getComparison: refuse,
+          listComparisons: refuse,
+        } as unknown as Parameters<typeof buildApp>[0]['engine'],
+        publicUrl: 'https://opengen.example',
+        apiToken: 'oss-test-bootstrap-token',
+        workspaceId: 'ws-refused',
+        extensions,
+        env: { NODE_ENV: 'test' },
+      });
+    const post = (app: Awaited<ReturnType<typeof start>>, url: string, payload: object) =>
+      app.inject({
+        method: 'POST',
+        url,
+        headers: { authorization, 'idempotency-key': 'refused-1' },
+        payload,
+      });
+
+    it('starts with the free offer over REST, without the tools that only MCP has', async () => {
+      const seen: Array<{ surface: string; workspaceId?: string }> = [];
+      const app = await start([
+        {
+          id: 'test-free-offer',
+          getInsufficientBalanceExtras({ surface, workspaceId, principal }) {
+            seen.push({ surface, workspaceId });
+            expect(principal?.workspaceId).toBe('ws-refused');
+            return {
+              messagePrefix: 'You have 2 free images.',
+              messageSuffix: 'Call create_topup_link.',
+              hint: 'Call create_topup_link.',
+              topUpTool: 'create_topup_link',
+              freeOffer,
+            };
+          },
+        },
+      ]);
+      try {
+        const comparison = {
+          prompt: 'Ceramic mug',
+          routeIds: ['openai-undisclosed/openai-gpt-image-2', freeOffer.routeId],
+        };
+        for (const [url, payload] of [
+          ['/v1/generations', generation],
+          ['/v1/comparisons', comparison],
+        ] as const) {
+          const response = await post(app, url, payload);
+          expect(response.statusCode).toBe(402);
+          expect(response.json(), url).toEqual({
+            error: {
+              code: 'insufficient_balance',
+              message: `You have 2 free images. ${refusal}`,
+              freeOffer,
+            },
+          });
+        }
+        expect(seen).toEqual([
+          { surface: 'rest', workspaceId: 'ws-refused' },
+          { surface: 'rest', workspaceId: 'ws-refused' },
+        ]);
+        const { components } = (await app.inject('/openapi.json')).json();
+        const documented = components.schemas.Error.properties.error.properties.freeOffer;
+        expect(documented.required.toSorted()).toEqual(Object.keys(freeOffer).toSorted());
+        const accepts = new Ajv2020({ strict: false }).compile(documented);
+        expect(accepts(freeOffer)).toBe(true);
+        expect(accepts({ ...freeOffer, remainingFreeUnits: null })).toBe(true);
+        expect(accepts({ ...freeOffer, remainingFreeUnits: '2' })).toBe(false);
+
+        // MCP calls the same route inside the server, so it must not get the advice twice.
+        seen.length = 0;
+        const response = await app.inject({
+          method: 'POST',
+          url: '/mcp',
+          headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+            authorization,
+          },
+          payload: {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: {
+              name: 'generate',
+              arguments: { idempotencyKey: 'refused-mcp', ...generation },
+            },
+          },
+        });
+        expect(response.json().result.structuredContent.error).toMatchObject({
+          message: `You have 2 free images. ${refusal} Call create_topup_link.`,
+          topUpTool: 'create_topup_link',
+        });
+        expect(seen).toEqual([{ surface: 'mcp', workspaceId: 'ws-refused' }]);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('stays as it is over REST when no extension answers, or when one fails', async () => {
+      const failing: ServerExtension = {
+        id: 'test-failing-offer',
+        async getInsufficientBalanceExtras() {
+          throw new Error('lookup failed');
+        },
+      };
+      for (const extensions of [[], [{ id: 'test-silent' }], [failing]]) {
+        const app = await start(extensions);
+        try {
+          const response = await post(app, '/v1/generations', generation);
+          expect(response.statusCode).toBe(402);
+          expect(response.json()).toEqual({
+            error: { code: 'insufficient_balance', message: refusal },
+          });
+        } finally {
+          await app.close();
+        }
+      }
+    });
   });
 
   it('registers and forwards /auth/billing-handoff and forwards User-Agent on /auth/login', async () => {

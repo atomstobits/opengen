@@ -14,13 +14,23 @@ type Price = {
   unit: string;
   operations?: string[];
   resolution?: string;
+  quality?: string;
   approximate?: true;
   discountPercent?: number;
   routeId: string;
 };
+/** One route in a get_model reply. */
+type RoutePrice = {
+  routeId: string;
+  modelId: string;
+  startingRateMicros: number | null;
+  startingRateUnit: string | null;
+  startingRateDiscountPercent?: number;
+};
 type Body = {
   models: Array<{ id: string; startingPrices: Price[] }>;
   offers?: Array<{ modelIds: string[]; note: string }>;
+  pricing: RoutePrice[];
 };
 
 async function call(app: Awaited<ReturnType<typeof buildApp>>, name: string, args: object) {
@@ -83,6 +93,65 @@ function cheapestEstimate(modelId: string, operation: Operation) {
   return lowest;
 }
 
+/** What the row says, sent back as a request: its route, resolution and quality. */
+function estimateOfRow(modelId: string, operation: Operation, row: Price) {
+  const example = generationProfiles(modelId).find((entry) => entry.operation === operation)!
+    .examples.request.input;
+  // Some routes need an aspect ratio, and others refuse one.
+  for (const extra of [{}, { aspectRatio: '16:9' }]) {
+    const input = {
+      prompt: 'A quiet shore',
+      ...example,
+      ...(row.resolution ? { resolution: row.resolution } : {}),
+      ...(row.quality ? { quality: row.quality } : {}),
+      ...extra,
+    };
+    try {
+      const { candidates } = estimateGenerationPricing({
+        modelId,
+        operation,
+        input,
+        billing: 'managed',
+        routeId: row.routeId,
+      } as Parameters<typeof estimateGenerationPricing>[0]);
+      const candidate = candidates.find((entry) => entry.routeId === row.routeId);
+      if (!candidate || candidate.issues?.length || candidate.estimatedCostMicros === null)
+        continue;
+      const seconds = typeof example.duration === 'number' ? example.duration : 1;
+      return Math.round(candidate.estimatedCostMicros / seconds);
+    } catch {
+      continue; // The route does not sell this combination.
+    }
+  }
+  return undefined;
+}
+
+const estimatedOperations: Operation[] = [
+  'text-to-image',
+  'image-edit',
+  'text-to-video',
+  'image-to-video',
+  'reference-to-video',
+];
+/** Priced by the length or size of a file or text that a search has not seen. */
+const listedOperations = [...new Set(catalog.routes.flatMap((route) => route.operations))].filter(
+  (operation) => !estimatedOperations.includes(operation),
+);
+
+/** The lowest rate per unit straight from the catalog, at a resolution the route offers. */
+function lowestPublished(modelId: string, operation: Operation) {
+  const lowest: Record<string, number> = {};
+  for (const route of listRoutePricing({ modelId, operation })) {
+    const offered = route.resolutions.map((resolution) => resolution.toLowerCase());
+    for (const rate of [...route.rates, ...(route.publishedPricing?.outputRates ?? [])]) {
+      if (rate.resolution && offered.length && !offered.includes(rate.resolution.toLowerCase()))
+        continue;
+      lowest[rate.unit] = Math.min(lowest[rate.unit] ?? Infinity, rate.usdMicros);
+    }
+  }
+  return lowest;
+}
+
 describe('model search prices', () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
   beforeAll(async () => {
@@ -125,6 +194,77 @@ describe('model search prices', () => {
     },
   );
 
+  it.each(['text-to-image', 'image-edit', 'text-to-video'] as const)(
+    'says which resolution and quality a price is for in %s',
+    async (operation) => {
+      const { body, text } = await search(app, { operation });
+      const unit = operation === 'text-to-video' ? 'output-second' : 'image';
+      const wrong: string[] = [];
+      let compared = 0;
+      for (const model of body.models) {
+        const shown = model.startingPrices.find((price) => price.unit === unit);
+        const estimate = shown && estimateOfRow(model.id, operation, shown);
+        if (!shown || estimate === undefined) continue;
+        compared += 1;
+        if (shown.usdMicros !== estimate)
+          wrong.push(`${model.id}: shows ${shown.usdMicros}, that request costs ${estimate}`);
+        const line = text.split('\n').find((row) => row.includes('`' + model.id + '`'))!;
+        if (shown.quality) expect(line, model.id).toContain(`, ${shown.quality} quality`);
+      }
+      expect(wrong).toEqual([]);
+      expect(compared).toBeGreaterThan(body.models.length * 0.8);
+    },
+  );
+
+  it('does not pass off a low-quality price as the ordinary one', async () => {
+    const { text } = await search(app, { query: 'openai/gpt-image-2', operation: 'text-to-image' });
+    expect(text).toMatch(
+      /`openai\/gpt-image-2` .*From about \$[\d.]+ per image at 1K, low quality/,
+    );
+  });
+
+  it.each(listedOperations)('shows the lowest published rate for %s', async (operation) => {
+    const { body } = await search(app, { operation });
+    expect(body.models.length).toBeGreaterThan(0);
+    for (const model of body.models)
+      expect(
+        Object.fromEntries(model.startingPrices.map((price) => [price.unit, price.usdMicros])),
+        model.id,
+      ).toEqual(lowestPublished(model.id, operation));
+  });
+
+  it('shows speech prices that an estimate for 1,000 characters gives', async () => {
+    let compared = 0;
+    for (const operation of listedOperations) {
+      const { body } = await search(app, { operation });
+      for (const model of body.models) {
+        const shown = model.startingPrices.find((price) => price.unit === 'character-1k');
+        if (!shown) continue;
+        const { input } = generationProfiles(model.id).find(
+          (entry) => entry.operation === operation,
+        )!.examples.request;
+        let estimate;
+        try {
+          estimate = estimateGenerationPricing({
+            modelId: model.id,
+            operation,
+            input: { ...input, prompt: 'a'.repeat(1_000) },
+            billing: 'managed',
+            routeId: shown.routeId,
+          } as Parameters<typeof estimateGenerationPricing>[0]);
+        } catch {
+          continue; // The model takes a shorter text, or a script instead of a prompt.
+        }
+        if (estimate.lowestEstimatedCostMicros === null) continue;
+        compared += 1;
+        expect(estimate.lowestEstimatedCostMicros, `${model.id} ${operation}`).toBe(
+          shown.usdMicros,
+        );
+      }
+    }
+    expect(compared).toBeGreaterThan(5);
+  });
+
   describe('with an operator’s offers', () => {
     const routeId = 'kling-ap-southeast-1/kling-kling-image-4.0';
     const id = 'kling/kling-image-4.0';
@@ -152,6 +292,56 @@ describe('model search prices', () => {
       const plain = await search(app, { query: id, operation: 'text-to-image' });
       expect(plain.body.models[0]!.startingPrices[0]!.routeId).not.toBe(routeId);
       expect(plain.text).not.toContain('off list');
+    });
+
+    it.each([
+      'text-to-image',
+      'image-edit',
+      'image-upscale',
+      'text-to-video',
+      'video-edit',
+    ] as const)(
+      'gives the same lowest price in get_model as in a search for %s',
+      async (operation) => {
+        const { body } = await search(offering, { operation });
+        for (const model of body.models) {
+          const { pricing } = (await call(offering, 'get_model', { id: model.id, operation })).body;
+          for (const price of model.startingPrices) {
+            const route = pricing.find((entry) => entry.routeId === price.routeId)!;
+            expect(route, model.id).toMatchObject({
+              startingRateMicros: price.usdMicros,
+              startingRateUnit: price.unit,
+              ...(price.discountPercent
+                ? { startingRateDiscountPercent: price.discountPercent }
+                : {}),
+            });
+            for (const other of pricing)
+              if (other.modelId === model.id && other.startingRateUnit === price.unit)
+                expect(
+                  other.startingRateMicros,
+                  `${model.id} ${other.routeId}`,
+                ).toBeGreaterThanOrEqual(price.usdMicros);
+          }
+        }
+      },
+    );
+
+    it('says in get_model that the discount is already taken off', async () => {
+      const { body, text } = await call(offering, 'get_model', { id });
+      expect(text).toMatch(
+        /kling-kling-image-4\.0` .*from \$0\.0315 per image at 2K, 50% off list/,
+      );
+      const others = body.pricing.filter((entry) => entry.routeId !== routeId);
+      expect(others.length).toBeGreaterThan(0);
+      for (const entry of others) expect(entry.startingRateDiscountPercent).toBeUndefined();
+      const plain = await call(app, 'get_model', { id });
+      expect(plain.text).toMatch(/kling-kling-image-4\.0` .*from \$0\.063 per image at 2K/);
+      expect(plain.text).not.toContain('off list');
+    });
+
+    it('names the operation in get_model when a price covers only some of them', async () => {
+      const { text } = await call(app, 'get_model', { id: 'bfl/flux-3-video' });
+      expect(text).toMatch(/bfl-flux-3-video` .*from \$0\.03 per output-second \(video-edit\)/);
     });
 
     it('never puts a free offer in a price, but names it beside the model it covers', async () => {
