@@ -87,7 +87,9 @@ test('phone prompts appear only in the dialog and survive the Playground handoff
   expect(text.length).toBeGreaterThan(0);
   await page.keyboard.press('Escape');
   await expect(section.locator('article p:visible')).toHaveCount(0);
+  // The Playground drops example= from its address once it has loaded, so watch for it from the click.
+  const opened = page.waitForURL(/\/playground\?.*example=/, { waitUntil: 'commit' });
   await card.getByRole('link', { name: /Try in Playground/ }).click();
-  await expect(page).toHaveURL(/\/playground\?.*example=/);
+  await opened;
   await expect(page.locator('textarea[name="prompt"]')).toHaveValue(text);
 });
