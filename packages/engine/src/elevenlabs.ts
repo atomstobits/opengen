@@ -1,3 +1,4 @@
+import { promptCharacterCount } from '@media-router/contracts/generation';
 import { parseDialogue } from '@media-router/contracts';
 import type { GenerationArguments } from '@media-router/contracts';
 import {
@@ -179,7 +180,7 @@ export function createElevenLabsAdapter(
     if (!args.prompt || args.prompt.trim().length === 0) {
       return 'ElevenLabs text-to-speech requires non-empty text.';
     }
-    if (args.prompt.length > spec.maxPrompt) {
+    if (promptCharacterCount(input.modelId, input.operation, args.prompt) > spec.maxPrompt) {
       return `ElevenLabs ${route.upstreamModelId} accepts at most ${spec.maxPrompt.toLocaleString('en-US')} characters per request.`;
     }
     if (args.outputFormat !== undefined && args.outputFormat !== 'mp3') {

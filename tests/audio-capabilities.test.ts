@@ -148,6 +148,25 @@ describe('Audio discovery and workflow contracts', () => {
         ids('voice-cloning'),
       );
       expect(rest.json().data).toEqual(m.structuredContent.models);
+      for (const operation of ['text-to-speech', 'text-to-dialogue'] as const) {
+        const matches = await mcp('tools/call', {
+          name: 'find_models',
+          arguments: { collection: 'text-to-speech', providerId: 'elevenlabs', operation },
+        });
+        const v4 = matches.structuredContent.routes.find(
+          (route: { modelId: string }) => route.modelId === 'elevenlabs/eleven-v4',
+        );
+        expect(v4.status).toBe(operation === 'text-to-speech' ? 'live-verified' : 'documented');
+      }
+      const retiring = getModelDetail('openai/gpt-4o-mini-tts')!;
+      const byRoute = await mcp('tools/call', {
+        name: 'get_model',
+        arguments: { id: retiring.routes[0]!.id },
+      });
+      expect(byRoute.structuredContent.model).toMatchObject({
+        lifecycle: retiring.model.lifecycle,
+        audioCapabilities: retiring.model.audioCapabilities,
+      });
       const d = await mcp('tools/call', {
         name: 'get_model',
         arguments: { id: seed, operation: 'video-translation' },

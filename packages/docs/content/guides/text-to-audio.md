@@ -33,6 +33,7 @@ Find models with `GET /v1/models?operation=text-to-audio` or MCP `find_models`. 
 
 ```bash tab="cURL"
 curl -sS "{{ORIGIN}}/v1/pricing/estimate" \
+  -H "Authorization: Bearer $OPENGEN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"modelId":"bytedance/seed-audio-1.5","operation":"text-to-audio","billing":"managed","input":{"prompt":"[Instrumental piano over gentle rain. No speech.]","outputFormat":"wav"}}'
 ```
@@ -61,6 +62,6 @@ opengen pricing --model bytedance/seed-audio-1.5 --operation text-to-audio
 
 With workspace access, verify eligibility and approve the selected regional route and spending limit. The hold can cover up to six minutes even for short prompts. The final charge depends on provider usage. Choose MP3 for a compact file or WAV for editing.
 
-Submit the same request to `POST /v1/generations` or MCP `generate` with the selected `routeId` and approved `maxCostMicros`. Persist an `Idempotency-Key` header or MCP `idempotencyKey` before sending. Use `GET /v1/jobs/{id}` or `job_get` to follow the original job. Keep output links private. See [generation lifecycle](/docs/generations) for recovery and delivery.
+Submit the same request to `POST /v1/generations` or MCP `generate` with the selected `routeId` and approved `maxCostMicros`. Persist an `Idempotency-Key` header or MCP `idempotencyKey` before sending. Use `GET /v1/generations/{id}` or `job_get` to follow the original job. Keep output links private. See [generation lifecycle](/docs/generations) for recovery and delivery.
 
 For a dedicated narrator or a specific voice preset, see [Text to speech](/docs/guides/text-to-speech).

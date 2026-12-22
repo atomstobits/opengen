@@ -638,6 +638,17 @@ const UNICODE_COUNTED_TTS_MODELS = new Set([
   'elevenlabs/multilingual-v2',
 ]);
 
+export function promptCharacterCount(
+  modelId: string,
+  operation: Operation,
+  text: string,
+  route?: Route,
+) {
+  if (operation !== 'text-to-speech') return text.length;
+  if (route && route.adapter !== 'elevenlabs' && route.adapter !== 'runway') return text.length;
+  return UNICODE_COUNTED_TTS_MODELS.has(modelId) ? unicodeCharacterCount(text) : text.length;
+}
+
 function inputIssues(
   request: GenerationRequest,
   definition: GenerationDefinition,
@@ -691,10 +702,7 @@ function inputIssues(
   if (definition.promptRequired && !draftFinalizationPromptExempt && !args.prompt?.trim())
     issue('required_argument', 'prompt', 'This model/operation requires a nonempty prompt.');
   if (args.prompt && definition.promptMaximum !== null) {
-    const promptLength =
-      request.operation === 'text-to-speech' && UNICODE_COUNTED_TTS_MODELS.has(request.modelId)
-        ? unicodeCharacterCount(args.prompt)
-        : args.prompt.length;
+    const promptLength = promptCharacterCount(request.modelId, request.operation, args.prompt);
     if (promptLength > definition.promptMaximum)
       issue(
         'invalid_value',

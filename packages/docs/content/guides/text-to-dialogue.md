@@ -28,6 +28,7 @@ Send this request to `POST /v1/pricing/estimate` or use the equivalent MCP tool.
 
 ```bash tab="cURL"
 curl -sS "{{ORIGIN}}/v1/pricing/estimate" \
+  -H "Authorization: Bearer $OPENGEN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"modelId":"elevenlabs/eleven-v3","operation":"text-to-dialogue","input":{"prompt":"George: What time is the train?\nSarah: It leaves at dawn."},"billing":"managed"}'
 ```

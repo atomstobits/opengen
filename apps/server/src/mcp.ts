@@ -1976,7 +1976,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ...item,
                 generationProfiles: generationProfiles(item.id),
               })),
-              routes: filteredRoutes,
+              routes: filteredRoutes.map((route) =>
+                withAudioOperationEvidence(route, filters.operation),
+              ),
             });
           }
           const matches = searchCatalog(query ?? '', filters);
@@ -2282,6 +2284,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                       name: routeModel.name,
                       creator: routeModel.creator,
                       modality: routeModel.modality,
+                      audioCapabilities: routeModel.audioCapabilities,
+                      lifecycle: routeModel.lifecycle,
                     },
                   }
                 : {}),

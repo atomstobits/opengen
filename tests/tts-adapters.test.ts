@@ -3537,6 +3537,21 @@ describe('Specialized audio tasks', () => {
       },
     });
   });
+  it.each(['eleven-v4', 'eleven-v4-turbo'])(
+    'counts Unicode code points for official %s speech',
+    (variant) => {
+      const adapter = createElevenLabsAdapter({
+        env: FULL_TTS_ENV,
+        storeOutput: makeStoreOutput().storeOutput,
+      });
+      const validate = (prompt: string) =>
+        adapter.preflight!(makeContext('elevenlabs-undisclosed/elevenlabs-' + variant, { prompt }));
+      expect(validate('a'.repeat(100_000))).toBeNull();
+      expect(validate('🎵'.repeat(100_000))).toBeNull();
+      expect(validate('🎵'.repeat(100_001))).toContain('100,000');
+    },
+  );
+
   it('bills spoken text only and submits a single multi-voice ElevenLabs dialogue', async () => {
     const ctx = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v3');
     ctx.input.operation = 'text-to-dialogue';

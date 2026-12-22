@@ -9,7 +9,12 @@ import { catalog, planGeneration, searchCatalog } from '@media-router/catalog';
 import { getPlaygroundFields } from '../apps/web/app/playground-fields';
 import { initialPlaygroundRequest, isPlaygroundDraft } from '../apps/web/app/playground-request';
 import { renderReuseIssue, generationReuseIssue } from '../packages/engine/src/reverse-video';
-import { privateReadyInputFixture, privateStorageFixture } from './helpers/private-storage';
+import {
+  privateInputBytesFixture,
+  privateReadyInputFixture,
+  privateStorageFixture,
+  privateOutputFixture,
+} from './helpers/private-storage';
 
 const project = 'reverse-plan:fixture';
 const policy = { project };
@@ -50,8 +55,28 @@ describe('Reverse Video source isolation', () => {
     vaultKey: 'ab'.repeat(32),
     storage: privateStorageFixture(),
     mediaRunner: {
-      execute: async () => {
-        throw new Error('No media runner calls in this test');
+      execute: async ({ kind }) => {
+        if (kind !== 'prepare-clip') throw new Error('Only local clip preparation is expected');
+        return {
+          result: {
+            operation: 'trim',
+            outputAssetIndex: 0,
+            width: 16,
+            height: 16,
+            durationSeconds: 0.2,
+          },
+          artifacts: [
+            {
+              kind: 'video',
+              mediaType: 'video/mp4',
+              bytes: privateInputBytesFixture('video/mp4').bytes,
+              width: 16,
+              height: 16,
+              durationSeconds: 0.2,
+            },
+          ],
+          telemetry: { wallMs: 1, outputSeconds: 0.2, mode: 'trim' },
+        };
       },
     },
     providerEnv: { OPENAI_API_KEY: 'sk-synthetic-test', BYTEPLUS_API_KEY: 'synthetic' },
@@ -188,6 +213,52 @@ describe('Reverse Video source isolation', () => {
         input: { ...req, reverseVideo: { project, reuseVisuals: ['frame'] } },
       }),
     ).rejects.toMatchObject({ code: 'idempotency_conflict' });
+  });
+  it('retains the generation project across trims without promoting an uploaded clip', async () => {
+    const trim = async (asset: { assetKey: string } | { jobId: string }) => {
+      const job = await engine.mediaTasks.submitTask({
+        workspaceId: 'local',
+        kind: 'prepare-clip',
+        idempotencyKey: randomUUID(),
+        input: { operation: 'trim', asset, startSeconds: 0, endSeconds: 0.2 },
+      });
+      expect(await engine.mediaTasks.workOnce()).toBe(true);
+      const done = await engine.mediaTasks.getTask('local', job.id);
+      expect(done?.status, done?.error?.message).toBe('succeeded');
+      const result = done?.result;
+      if (!result || !('assetKey' in result) || !result.assetKey)
+        throw new Error('Missing prepared clip');
+      return { assetKey: result.assetKey };
+    };
+    const render = (asset: { assetKey: string }, selectedProject = project) =>
+      engine.mediaTasks.submitTask({
+        workspaceId: 'local',
+        kind: 'render',
+        idempotencyKey: randomUUID(),
+        input: {
+          reverseVideo: { project: selectedProject },
+          mode: 'timeline',
+          width: 1280,
+          height: 720,
+          durationSeconds: 1,
+          clips: [{ id: 'v', asset }],
+        },
+      });
+    const source = await privateReadyInputFixture(engine, 'local', 'video/mp4');
+    await expect(render(await trim({ assetKey: source.assetKey }))).rejects.toMatchObject({
+      code: 'reverse_video_reuse_denied',
+    });
+    const output = await privateOutputFixture(engine.storage!, imageJob);
+    await db.query('UPDATE mr_jobs SET outputs=$1 WHERE workspace_id=$2 AND id=$3', [
+      JSON.stringify([output]),
+      'local',
+      imageJob,
+    ]);
+    const clip = await trim(await trim({ jobId: imageJob }));
+    await expect(render(clip, 'reverse-plan:other')).rejects.toMatchObject({
+      code: 'reverse_video_reuse_denied',
+    });
+    await expect(render(clip)).resolves.toMatchObject({ status: 'queued' });
   });
   it('rejects a source clip before queuing a render and only admits the approved channel', async () => {
     const uploaded = await privateReadyInputFixture(engine, 'local', 'video/mp4');

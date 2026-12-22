@@ -28,6 +28,7 @@ Send this request to `POST /v1/pricing/estimate` or use the equivalent MCP tool.
 
 ```bash tab="cURL"
 curl -sS "{{ORIGIN}}/v1/pricing/estimate" \
+  -H "Authorization: Bearer $OPENGEN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"modelId":"qwen/qwen3-tts","operation":"voice-design","input":{"prompt":"The morning train leaves in five minutes.","systemPrompt":"Warm adult storyteller, rounded vowels and a slow pace."},"billing":"managed"}'
 ```

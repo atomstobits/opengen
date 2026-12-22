@@ -318,16 +318,16 @@ function GuideForm({
           estimateLabel={
             <div className={css.total} aria-live="polite">
               <span>
-                {audio && draft.edited
-                  ? 'Maximum hold'
-                  : draft.catalogCost
-                    ? 'Catalog estimate'
+                {draft.catalogCost != null
+                  ? 'Catalog estimate'
+                  : audio && draft.edited && draft.limit != null
+                    ? 'Maximum hold'
                     : rateOnly
                       ? 'Rate'
                       : 'Estimate'}
               </span>
               <strong>
-                {draft.catalogCost
+                {draft.catalogCost != null
                   ? formatUsdMicros(draft.catalogCost)
                   : draft.cost == null
                     ? '—'

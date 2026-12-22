@@ -1644,7 +1644,7 @@ test('Back restores the exact model after an anchor selection while section jump
   await expect(connect).toHaveAttribute('data-model-id', 'minimax/h3-lite');
 });
 
-test('a speech edit separates published rate, total and cap and rejects unselected pins', async ({
+test('a Seed Audio edit separates published rate, total and cap and rejects unselected pins', async ({
   page,
 }) => {
   await page.route('**/v1/pricing/estimate', async (r) => {
@@ -1665,7 +1665,8 @@ test('a speech edit separates published rate, total and cap and rejects unselect
   });
   await page.goto('/bytedance/seed-audio-1.5#connect');
   const c = page.getByTestId('series-connect');
-  const text = c.getByRole('textbox', { name: 'Speech text' });
+  await expect(c).toHaveAttribute('data-operation', 'text-to-audio');
+  const text = c.getByRole('textbox', { name: 'Prompt' });
   await text.fill('A new line of narration.');
   await expect(c).toContainText('Published rate $0.0025/s');
   await expect(c.getByText('$0.13', { exact: true })).toBeVisible();

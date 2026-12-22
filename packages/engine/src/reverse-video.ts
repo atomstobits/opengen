@@ -10,9 +10,8 @@ import { collectGenerationAssets, reverseVideoPolicy } from '@media-router/contr
 type DB = Pick<Pool, 'query'>;
 type Origin = { key: string; media_type: string | null; policy: ReverseVideoPolicy | null };
 
-// Import and prepare-clip outputs have no generation parent. Only the job_output
-// registration path records both a job and an output index. Never infer provenance
-// from the file name, prompt, client tags, or a claimed "generated" flag.
+// Only job outputs and their single-source preparations carry both identifiers.
+// Imported media, including its trims, has no generation parent.
 async function origins(db: DB, workspaceId: string, refs: MediaAssetRef[]) {
   const keys = refs.flatMap((r) => ('assetKey' in r ? [r.assetKey] : []));
   const ids = refs.flatMap((r) => ('jobId' in r ? [r.jobId] : []));

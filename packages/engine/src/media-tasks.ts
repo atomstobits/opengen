@@ -1681,6 +1681,10 @@ export class MediaTaskService {
         if (shouldRegister && this.ownedAssets) {
           const owned = await this.ownedAssets.registerDerivedAsset(claimed.workspace_id, buffer, {
             mediaType: detected,
+            preparedFrom:
+              claimed.kind === 'prepare-clip'
+                ? (claimed.input as PrepareVideoClipRequest).asset
+                : undefined,
           });
           registeredAssetKey = owned.assetKey;
           registeredAssetKeys.push(owned.assetKey);

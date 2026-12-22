@@ -17,7 +17,7 @@ import type {
   Operation,
   Route,
 } from '@media-router/contracts';
-import { getGenerationDefinition } from '@media-router/contracts/generation';
+import { getGenerationDefinition, promptCharacterCount } from '@media-router/contracts/generation';
 import { usePlaygroundAuthority } from './playground-authority';
 import {
   ReferenceUpload,
@@ -154,6 +154,7 @@ function inferReferenceTypeFromMediaType(
 const EMPTY_REFERENCES: MediaReference[] = [];
 
 function ReferencesEditor({
+  label = 'References',
   value = EMPTY_REFERENCES,
   modelId,
   operation,
@@ -172,6 +173,7 @@ function ReferencesEditor({
   rememberFile,
   onOpenWorkspacePicker,
 }: {
+  label?: string;
   value?: MediaReference[];
   modelId: string;
   operation: Operation;
@@ -339,12 +341,12 @@ function ReferencesEditor({
     >
       <div className={styles.label}>
         <span className={styles.labelTitleGroup}>
-          <span>References</span>
+          <span>{label}</span>
           {description && (
             <button
               type="button"
               className={styles.infoBtn}
-              aria-label="About References"
+              aria-label={'About ' + label}
               title={description}
               aria-expanded={infoOpen}
               onClick={() => setInfoOpen((open) => !open)}
@@ -621,6 +623,9 @@ export function CanonicalControls({
   );
   const prefix = useId();
   const definition = getGenerationDefinition(modelId, operation);
+  const routePromptMax = fields.find((field) => field.name === 'prompt')?.schema.maxLength;
+  const promptLimit =
+    typeof routePromptMax === 'number' ? routePromptMax : definition?.promptMaximum;
   const [filenames, setFilenames] = useState<Record<string, string>>({});
   const [localPreviews, setLocalPreviews] = useState<AssetPreviewMap>({});
   const [openTooltip, setOpenTooltip] = useState<ArgumentName | null>(null);
@@ -722,9 +727,8 @@ export function CanonicalControls({
       promptSelection.current,
     );
     if (
-      definition?.promptMaximum !== null &&
-      definition?.promptMaximum !== undefined &&
-      text.length > definition.promptMaximum
+      promptLimit != null &&
+      promptCharacterCount(modelId, operation, text, route) > promptLimit
     ) {
       return;
     }
@@ -773,6 +777,7 @@ export function CanonicalControls({
       return (
         <ReferencesEditor
           key={name}
+          label={fieldLabel}
           modelId={modelId}
           operation={operation}
           required={field.required}
@@ -935,12 +940,11 @@ export function CanonicalControls({
     const isSliderControl =
       !choices && sliderNumericFields.has(name) && (name !== 'count' || (field.maximum ?? 1) > 1);
 
-    const promptMax =
-      name === 'prompt'
-        ? (definition?.promptMaximum ??
-          (typeof field.schema.maxLength === 'number' ? field.schema.maxLength : 32_000))
-        : undefined;
-    const promptLen = name === 'prompt' && typeof current === 'string' ? current.length : 0;
+    const promptMax = name === 'prompt' ? (promptLimit ?? 32_000) : undefined;
+    const promptLen =
+      name === 'prompt' && typeof current === 'string'
+        ? promptCharacterCount(modelId, operation, current, route)
+        : 0;
     const promptRatio = promptMax && promptMax > 0 ? promptLen / promptMax : 0;
 
     const isAlwaysOnAudio = name === 'audio' && audioMode === 'always-on';

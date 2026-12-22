@@ -28,6 +28,7 @@ Register the authorized input with `upload_asset` and replace the placeholder wi
 
 ```bash tab="cURL"
 curl -sS "{{ORIGIN}}/v1/pricing/estimate" \
+  -H "Authorization: Bearer $OPENGEN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"modelId":"bytedance/seed-audio-1.5","operation":"video-translation","input":{"sourceVideo":{"assetKey":"REPLACE_WITH_OWNED_ASSET_KEY"},"targetLanguage":"fr"},"billing":"managed"}'
 ```

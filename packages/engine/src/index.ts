@@ -6438,6 +6438,7 @@ export class Engine {
                   kind: 'url' as const,
                   url: output.url,
                   mediaType: output.mediaType,
+                  stem: output.stem,
                   expiresAt: output.expiresAt,
                   refreshable: Boolean(scope.upstreamId && scope.providerConnectionId),
                 },
