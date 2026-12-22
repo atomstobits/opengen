@@ -17,14 +17,14 @@ agentPrompt: |
 keywords: [image-upscale API, Clarity Upscaler API, AI image upscaling, megapixel pricing, OpenGen]
 schemaType: HowTo
 supportedOperation: image-upscale
-reviewedAt: 2026-12-16
+reviewedAt: 2026-12-22
 mcpTopic: generation
 ---
 
 OpenGen separates detail-preserving upscaling into its own `image-upscale` operation backed by **model-specific `generationProfiles` schemas**: [Clarity Upscaler](/clarity/clarity-upscaler) (`clarity/clarity-upscaler`) uses numeric `scale` (`1`–`4`), optional creativity `strength` (`0`–`1`), and megapixel billing, whereas [Nano Banana 3](/google/nano-banana-3) (`google/nano-banana-3`) uses resolution-tier direct upsampling (`2K`/`4K`/`8K` `resolution` without `scale` or `strength`). Always inspect `GET /v1/models/{provider}/{model}?operation=image-upscale` (or MCP `get_model` with `detail: "full"`) for the target model's exact schema.
 
 > [!NOTE]
-> Verify route executability before promising a live run. `fal-undisclosed/clarity-clarity-upscaler` (`fal-ai/clarity-upscaler`) carries an active execution adapter (`status: "documented"`) supporting both `"billing": "managed"` (conservative megapixel reservation settled against actual delivered output dimensions) and `"billing": "byok"`, and [Nano Banana 3](/google/nano-banana-3) (`google/nano-banana-3`) supports executable resolution-tier direct upsampling (`2K`, `4K`, or `8K`) on Google, fal (both live-verified for `1K` `text-to-image`, while `image-upscale` remains `documented`), and Atlas Cloud (`atlascloud-undisclosed/google-nano-banana-3`, `status: "documented"`, `$0.02584` 2K / `$0.05734` 4K / `$0.17084` 8K) with both `"billing": "managed"` and `"billing": "byok"`. Always inspect `GET /v1/models/{provider}/{model}?operation=image-upscale` and `workspaceEligibility` from `POST /v1/pricing/estimate`.
+> Verify route executability before promising a live run. `fal-undisclosed/clarity-clarity-upscaler` (`fal-ai/clarity-upscaler`) carries an active execution adapter (`status: "documented"`) supporting both `"billing": "managed"` (conservative megapixel reservation settled against actual delivered output dimensions) and `"billing": "byok"`, and [Nano Banana 3](/google/nano-banana-3) (`google/nano-banana-3`) supports executable resolution-tier direct upsampling (`2K`, `4K`, or `8K`) on Google, fal (both live-verified for `1K` `text-to-image`, while `image-upscale` remains `documented`), and Atlas Cloud (`atlascloud-undisclosed/google-nano-banana-3`, `status: "documented"`, `$0.03876` 2K / `$0.08601` 4K / `$0.25626` 8K) with both `"billing": "managed"` and `"billing": "byok"`. Always inspect `GET /v1/models/{provider}/{model}?operation=image-upscale` and `workspaceEligibility` from `POST /v1/pricing/estimate`.
 
 ## 1. Inspect the upscaler schema and pricing
 
