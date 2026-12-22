@@ -89,6 +89,7 @@ export function SkillGallery({ examples }: { examples: readonly Example[] }) {
                 type="button"
                 disabled={!ready}
                 className={g.preview}
+                data-aspect={ex.source.aspectRatio}
                 aria-label={'Play original and ' + ex.title}
                 aria-haspopup="dialog"
                 onClick={(e) => {

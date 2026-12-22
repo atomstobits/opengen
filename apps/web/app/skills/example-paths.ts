@@ -71,6 +71,9 @@ const labels = new Map([
   ['alibaba/happy-wan', 'HappyWan'],
   ['openai/gpt-image-2', 'GPT Image 2'],
   ['bytedance/seedance-2.5', 'Seedance 2.5'],
+  ['bytedance/seedance-2.6', 'Seedance 2.6'],
+  ['google/nano-banana-3', 'Nano Banana 3'],
+  ['bytedance/seed-audio-1.5', 'Seed Audio 1.5'],
   ['elevenlabs/eleven-v4-turbo', 'Eleven v4 Turbo'],
 ]);
 export const exampleModelName = (id: string) => labels.get(id) ?? id;

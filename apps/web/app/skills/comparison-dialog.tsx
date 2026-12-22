@@ -9,7 +9,6 @@ import {
   formatPublishedDate,
   platformLabel,
   sharedExampleDuration,
-  normalizeDisplayAspect,
   formatHandle,
 } from './comparison-format';
 type AudioChannel = 'mute' | 'left' | 'right';
@@ -275,7 +274,7 @@ export function ComparisonDetailDialog({
   }, [example.workflow.brief]);
 
   const safePostUrl = isSafeHttpUrl(example.source.postUrl) ? example.source.postUrl : null;
-  const displayAspect = normalizeDisplayAspect(example.source.aspectRatio);
+  const displayAspect = example.source.aspectRatio;
   const effectiveDuration = duration > 0 ? duration : fallbackDuration;
   const metric = sourceMetric(example);
   const renderLabel =
@@ -574,7 +573,7 @@ export function ComparisonDetailDialog({
                 </dd>
               </div>
               <div className={styles.specCell}>
-                <dt>Diff QA</dt>
+                <dt>{example.metrics?.ssimMean === undefined ? 'Source format' : 'Diff QA'}</dt>
                 <dd>
                   <strong>
                     {example.metrics?.ssimMean !== undefined

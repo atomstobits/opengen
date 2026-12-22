@@ -9,7 +9,6 @@ import {
   formatPublishedDate,
   platformLabel,
   sharedExampleDuration,
-  normalizeDisplayAspect,
   formatHandle,
 } from './comparison-format';
 
@@ -124,7 +123,7 @@ function ComparisonMasonryTile({
   allowMotion: boolean;
 }) {
   const { example: ex, isClone } = item;
-  const aspect = normalizeDisplayAspect(ex.source.aspectRatio);
+  const aspect = ex.source.aspectRatio;
   const metric = sourceMetric(ex);
   const el = useRef<HTMLElement>(null);
   const [near, setNear] = useState(immediate);
