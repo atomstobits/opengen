@@ -34,7 +34,8 @@ export const agentClients: AgentClient[] = [
     name: 'ChatGPT',
     monogram: 'Cg',
     kind: 'Hosted assistant',
-    summary: 'Add a custom MCP plugin and authorize a paying workspace in your browser.',
+    summary:
+      'Make images, video and audio from your ChatGPT chats. Add OpenGen as a custom plugin and sign in.',
     approach: 'Hosted MCP with OAuth',
     steps: [
       'On ChatGPT web, open Plugins (chatgpt.com/plugins), select the plus button, then Add custom MCP server. If the option is missing, your plan or workspace doesn’t allow it yet. On Business, only admins and owners can add one.',
@@ -61,7 +62,8 @@ export const agentClients: AgentClient[] = [
     name: 'Claude',
     monogram: 'Cl',
     kind: 'Hosted assistant',
-    summary: 'Use a remote connector, with no local installer or provider credentials.',
+    summary:
+      'Make images, video and audio from your Claude chats. Add OpenGen as a connector, with nothing to install.',
     approach: 'Remote connector with OAuth',
     steps: [
       'Select Add to Claude above, or open claude.ai/customize/connectors and add a custom connector with https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL). A free Claude plan holds one custom connector. On Team and Enterprise, an owner adds it first at claude.ai/admin-settings/connectors.',
@@ -88,7 +90,8 @@ export const agentClients: AgentClient[] = [
     name: 'Claude Code',
     monogram: 'Cc',
     kind: 'Local agent',
-    summary: 'Register an HTTP MCP server, then use the client’s browser authorization.',
+    summary:
+      'Make images, video and audio from Claude Code. Add the MCP server with one command, then sign in.',
     approach: 'Remote HTTP MCP or OpenGen CLI',
     steps: [
       'Review the commands above before running them. The first adds OpenGen to Claude Code for all your projects. Leave out --scope user to add it to the current project only.',
@@ -116,7 +119,8 @@ export const agentClients: AgentClient[] = [
     name: 'Cursor',
     monogram: 'Cu',
     kind: 'Local agent',
-    summary: 'Preview a URL-only MCP configuration and authorize through Cursor.',
+    summary:
+      'Make images, video and audio from Cursor. Add OpenGen to your MCP settings, then sign in.',
     approach: 'Streamable HTTP MCP or OpenGen CLI',
     steps: [
       'Select Add to Cursor above and confirm. To do it by hand, open Cursor’s Customize page, or review a change to your chosen mcp.json.',
@@ -139,7 +143,8 @@ export const agentClients: AgentClient[] = [
     name: 'Codex',
     monogram: 'Cx',
     kind: 'Local agent',
-    summary: 'Add a Streamable HTTP server and use OAuth login with read/generate scopes.',
+    summary:
+      'Make images, video and audio from Codex. Add the MCP server with one command, then sign in.',
     approach: 'Native MCP OAuth or OpenGen CLI',
     steps: [
       'Review the command above. It changes the MCP configuration shared by the Codex CLI, the IDE extension and the ChatGPT desktop app.',
@@ -170,7 +175,8 @@ export const agentClients: AgentClient[] = [
     name: 'Muse',
     monogram: 'Mu',
     kind: 'Local agent',
-    summary: 'Add a Streamable HTTP MCP server in Muse Code with native OAuth.',
+    summary:
+      'Make images, video and audio from Muse Code. Add the MCP server in your terminal, then sign in.',
     approach: 'Streamable HTTP MCP (OAuth DCR)',
     steps: [
       'In a terminal, run the add and login commands above (or merge the mcpServers entry with "schema_version": 1 into ~/.config/muse/settings.json). Use --headless on remote or SSH sessions.',
@@ -218,7 +224,7 @@ export const agentClients: AgentClient[] = [
     monogram: 'Oc',
     kind: 'Local agent',
     summary:
-      'Use the client’s MCP settings and browser authorization; verify the connection separately.',
+      'Make images, video and audio from OpenClaw. Add the MCP server in your terminal, then sign in.',
     approach: 'Streamable HTTP MCP or OpenGen CLI',
     steps: [
       'Run the commands above. Or in OpenClaw’s Control UI, open Settings → MCP and add a Streamable HTTP server with https://opengen.dev/mcp (or your self-hosted OpenGen gateway’s /mcp URL).',
@@ -238,7 +244,8 @@ export const agentClients: AgentClient[] = [
     name: 'Hermes Agent',
     monogram: 'He',
     kind: 'Local agent',
-    summary: 'Register the remote OAuth MCP server with the Hermes CLI or config.yaml.',
+    summary:
+      'Make images, video and audio from Hermes Agent. Add the MCP server with its CLI, then sign in.',
     approach: 'HTTP MCP with OAuth or OpenGen CLI',
     steps: [
       'Run the Hermes CLI command above, or select Add to Hermes Desktop above, confirm in the app and select Authorize. You can also merge the mcp_servers entry into Hermes config.yaml without replacing other configuration.',
@@ -273,7 +280,8 @@ export const agentClients: AgentClient[] = [
     name: 'OpenCode',
     monogram: 'Op',
     kind: 'Local agent',
-    summary: 'Configure a remote MCP server and complete the client’s OAuth flow.',
+    summary:
+      'Make images, video and audio from OpenCode. Add the MCP server in your terminal, then sign in.',
     approach: 'Remote MCP OAuth or OpenGen CLI',
     steps: [
       'Run the commands above. OpenCode 2 adds OpenGen to the current project; add --global to the first command to use it everywhere. To edit settings instead, merge the remote entry below into opencode.json.',
@@ -301,7 +309,8 @@ export const agentClients: AgentClient[] = [
     name: 'pi',
     monogram: 'pi',
     kind: 'Local agent',
-    summary: 'Add the remote MCP server with pi’s own command and sign in from your browser.',
+    summary:
+      'Make images, video and audio from pi. Add the MCP server with pi’s own command, then sign in.',
     approach: 'Native MCP OAuth or OpenGen CLI',
     steps: [
       'Run the commands above with pi 0.99 or later. The first saves OpenGen for all your projects; add --local to save it in the current project only.',
@@ -347,7 +356,7 @@ export const agentClients: AgentClient[] = [
     monogram: 'Gb',
     kind: 'Hosted assistant',
     summary:
-      'Add OpenGen as a custom Remote HTTPS MCP connector in Grok Bot or the Grok Build CLI.',
+      'Make images, video and audio from Grok Bot. Add OpenGen as a custom connector, then sign in.',
     approach: 'Custom Remote HTTPS MCP (OAuth DCR)',
     steps: [
       'In the Grok Bot desktop app, open Connect apps, scroll to the bottom and select Add a custom connector.',
@@ -383,7 +392,8 @@ export const agentClients: AgentClient[] = [
     monogram: '>_',
     kind: 'CLI / API',
     reviewedAt: '2026-11-30',
-    summary: 'Use the portable CLI with browser login, or create one scoped workspace API key.',
+    summary:
+      'Make images, video and audio from your terminal or code. Sign in with the CLI, or create an API key.',
     approach: 'OpenGen browser PKCE login / scoped API key',
     steps: [
       'Install @opengen-dev/cli into an isolated prefix on Node 22.12 or later (npm install --prefix "$HOME/.opengen/cli" @opengen-dev/cli --ignore-scripts --no-audit --no-fund), or install from the checksum-verified offline release bundle, then add "$HOME/.opengen/cli/node_modules/.bin" to your PATH.',
@@ -391,7 +401,7 @@ export const agentClients: AgentClient[] = [
       'For a backend API integration, create a separate expiring read/generate key in Workspace → API keys (/app/keys). Save it once as OPENGEN_API_KEY in your secret manager and send it only in the Authorization header.',
     ],
     caution:
-      'Published @opengen-dev/cli 0.1.4 (2026-12-02) completed clean isolated npm install and live unauthenticated pricing/collections/catalog get against https://opengen.dev. Published @opengen-dev/cli 0.1.2 (2026-11-28) completed clean isolated npm install, live browser opengen login (read/generate), authenticated doctor/balance/catalog search, and opengen logout with server revocation against https://opengen.dev. Source apps/cli 0.1.2 at 484d99f (2026-11-30) verified unauthenticated pricing (178 routes)/catalog/deployments/operations, live browser PKCE login, authenticated status/balance/models.schema, a bounded live openai/gpt-image-2 text-to-image generation (1K, low quality; $0.005985 settled) via generate → job wait → job get → job recover --idempotency-key, and first-party /media PNG delivery (?utm_source=test resilient). Authenticated login, long-lived CLI token refresh, upload/edit flows, and paid generation on published @opengen-dev/cli 0.1.4 (and post-publish 0.1.3) remain separately unverified. New personal workspaces start with $0 managed credit. Do not pass tokens in command arguments, URLs or checked-in files.',
+      'Published @opengen-dev/cli 0.1.4 (2026-12-02) completed clean isolated npm install and live unauthenticated pricing/collections/catalog get against https://opengen.dev. Published @opengen-dev/cli 0.1.2 (2026-11-28) completed clean isolated npm install, live browser opengen login (read/generate), authenticated doctor/balance/catalog search, and opengen logout with server revocation against https://opengen.dev. Source apps/cli 0.1.2 at 484d99f (2026-11-30) verified unauthenticated pricing (178 routes)/catalog/deployments/operations, live browser PKCE login, authenticated status/balance/models.schema, a bounded live openai/gpt-image-2 text-to-image generation (1K, low quality; $0.005985 settled) via generate → job wait → job get → job recover --idempotency-key, and first-party /media PNG delivery (?utm_source=test resilient). Authenticated login, long-lived CLI token refresh, upload/edit flows, and paid generation on published @opengen-dev/cli 0.1.4 (and post-publish 0.1.3) remain separately unverified. Do not pass tokens in command arguments, URLs or checked-in files.',
     verification: {
       cardLabel: 'Live browser login + generation verified',
       badge: 'LIVE GENERATION VERIFIED',

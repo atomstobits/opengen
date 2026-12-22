@@ -54,7 +54,6 @@ import {
   AGENT_REVIEW_DATE,
   UNTESTED_APPS_NOTE,
   agentClients,
-  agentSetupPrompt,
   findAgentClient,
   type AgentClient,
 } from './docs/clients/clients';
@@ -64,6 +63,9 @@ import {
   otherAppAction,
   renderConnectActionsMarkdown,
 } from './docs/clients/connect-actions';
+import { buildClientAgentPrompt } from './docs/clients/client-markdown';
+import { clientExample, freeImageMarkdown } from './docs/clients/first-image';
+import { relatedArticlesMarkdown, withRelatedArticles } from './docs/related-articles';
 import { webEdition } from '@opengen/web-edition';
 import type { SkillShowcaseExample } from './edition-contract';
 import { parsePublishedInstantMs, sortByPublishedAtDesc } from './skills/skill-examples-sort';
@@ -608,7 +610,7 @@ export function resolveMarkdownRoute(
         return {
           explicitMd,
           canonicalPath: page.frontmatter.path,
-          render: () => renderDocPageMarkdown(page, siteOrigin()),
+          render: () => renderDocPageMarkdown(withRelatedArticles(page), siteOrigin()),
         };
       }
       return null;
@@ -742,7 +744,7 @@ export function resolveMarkdownRoute(
         return {
           explicitMd,
           canonicalPath: guide.frontmatter.path,
-          render: () => renderDocPageMarkdown(guide, siteOrigin()),
+          render: () => renderDocPageMarkdown(withRelatedArticles(guide), siteOrigin()),
         };
       }
       return null;
@@ -1085,6 +1087,8 @@ export function renderClientsIndexMarkdown(origin?: string): string {
     })
     .join('\n');
 
+  const articles = relatedArticlesMarkdown('/docs/clients', base);
+
   return `# Agent Clients & Setup Evidence
 
 > Connect hosted assistants, local coding agents, and shell runtimes to OpenGen via remote HTTP MCP (OAuth 2.1 DCR + PKCE), zero-auth read-only MCP (\`/mcp/readonly\`), or \`@opengen-dev/cli\`. Latest live verification evidence recorded ${AGENT_EVIDENCE_DATE}; primary client documentation reviewed ${AGENT_REVIEW_DATE}. Documentation is not a live interoperability guarantee.
@@ -1099,7 +1103,9 @@ ${renderWhenToUseOpenGenMarkdown(base)}
 
 \`\`\`text
 ${publicSetupPrompt(base)}
-\`\`\`
+\`\`\`${freeImageMarkdown(base)
+    .map((line) => `\n${line}`)
+    .join('')}
 
 ## Support & Verification Matrix
 
@@ -1118,7 +1124,7 @@ ${agentClients
   )
   .join('\n')}
 
-## Related Links
+${articles && `${articles}\n\n`}## Related Links
 
 - [MCP Integration Guide](${base}/docs/mcp.md)
 - [Quickstart Guide](${base}/docs/quickstart.md)
@@ -1135,7 +1141,7 @@ export function renderClientDetailMarkdown(client: AgentClient, origin?: string)
     : 'DOCUMENTED ONLY (LIVE INTEROPERABILITY UNVERIFIED)';
   const actions = actionsForGuide(client.slug, base);
   const primarySnippet = client.snippet?.(base);
-  const secondarySnippet = client.secondarySnippet?.(base);
+  const secondarySnippet = clientExample(client, base);
   const sourceHref = resolveHref(client.source.url, base);
 
   const snippetSections: string[] = [];
@@ -1167,10 +1173,9 @@ export function renderClientDetailMarkdown(client: AgentClient, origin?: string)
     '## Agent Prompt',
     '',
     '```text',
-    client.publicDiscoveryOnly
-      ? agentSetupPrompt(client, base)
-      : `Walk the user through connecting ${client.name} to OpenGen (${base}/mcp for authenticated read+generate OAuth, ${base}/mcp/readonly for zero-auth catalog discovery, or @opengen-dev/cli for shell workflows) following ${base}/docs/clients/${client.slug}.md. Review configuration commands before running them, keep credentials out of prompts and version control, and use find_models for public discovery or verify workspace access after sign-in with balance or opengen doctor. Stop before generation.`,
+    buildClientAgentPrompt(client).replaceAll('{{ORIGIN}}', base),
     '```',
+    ...(client.publicDiscoveryOnly ? [] : freeImageMarkdown(base, client)),
     '',
     '## Setup Steps',
     '',
@@ -1185,9 +1190,11 @@ export function renderClientDetailMarkdown(client: AgentClient, origin?: string)
   if (client.verification) {
     lines.push(`**Recorded evidence:** ${client.verification.detailEvidence}`, '');
   }
+  const articles = relatedArticlesMarkdown(`/docs/clients/${client.slug}`, base);
   lines.push(
     `**Important boundaries:** ${client.caution}`,
     '',
+    ...(articles ? [articles, ''] : []),
     '## Related Links',
     '',
     `- [All Agent Clients & Support Matrix](${base}/docs/clients.md)`,
@@ -1476,6 +1483,7 @@ Every variant retains its exact execution identity; OpenGen never merges derivat
 
 export interface SeriesMarkdownShell {
   headerLines: string;
+  priceAnswerSection: string;
   pricingSection: string;
   variantsSection: string;
   extraSeriesGuideLinksByKey: Record<string, string>;
@@ -1497,10 +1505,12 @@ export function renderSeriesMarkdownShell(
       return `| ${escapeMdCell(providerLabel)} | ${escapeMdCell(row.unitPriceLabel)} | ${escapeMdCell(row.costPer1kLabel)} | ${escapeMdCell(row.regionLabel)} |`;
     })
     .join('\n');
+  const [priceAnswer, ...priceComparison] = pricingSummary.proseSentences;
+  const priceAnswerSection = `## How much does ${series.name} cost?\n\n${priceAnswer}`;
   const pricingSection = [
     '## Pricing at a Glance',
     '',
-    pricingSummary.proseSentences.join(' '),
+    priceComparison.join(' '),
     '',
     `| Provider | Unit Price | ${escapeMdCell(pricingSummary.costPer1kColumnHeader)} | Region |`,
     '| --- | --- | --- | --- |',
@@ -1615,6 +1625,7 @@ export function renderSeriesMarkdownShell(
       `- **Canonical HTML:** ${base}/${series.id}`,
       `- **Markdown Twin:** ${base}/${series.id}.md`,
     ].join('\n'),
+    priceAnswerSection,
     pricingSection,
     variantsSection: `## Exact Model Variants (${detail.models.length})\n\n${variantBlocks.join('\n\n')}`,
     extraSeriesGuideLinksByKey,
@@ -1736,6 +1747,8 @@ export function renderSeriesMarkdown(
     dynamicMeta,
     '',
     ...(aliasBanner ? [aliasBanner.trimEnd(), ''] : []),
+    shell.priceAnswerSection,
+    '',
     '## Agent Prompt',
     '',
     '```text',

@@ -1,9 +1,10 @@
-import { webEdition } from '@opengen/web-edition';
 import { Footer } from '../../ui';
 import { JsonLd, pageMetadata, siteOrigin } from '../../seo';
 import { AgentPromptBox } from '../agent-prompt-box';
 import { buildCollectionPageJsonLd } from '../docs-jsonld';
 import { DocsShell } from '../docs-shell';
+import { renderInlineMarkdown } from '../markdown-article';
+import { RelatedArticles } from '../related-articles-list';
 import { buildClientsHubAgentPrompt, renderClientsHubMarkdown } from './client-markdown';
 import {
   AGENT_EVIDENCE_DATE,
@@ -13,6 +14,7 @@ import {
 } from './clients';
 import { connectActions, otherAppAction } from './connect-actions';
 import { ConnectCard, ConnectDetails } from './connect-cards';
+import { freeImageNote } from './first-image';
 import connect from './connect-cards.module.css';
 import styles from './setup.module.css';
 import { CopyButton } from '../../ui';
@@ -38,6 +40,7 @@ const onThisPage = [
 
 export default function DocsClientsPage() {
   const origin = siteOrigin();
+  const imageNote = freeImageNote();
   const actions = connectActions(origin);
   const apps = actions.filter((action) => action.place === 'app');
   const terminal = actions.filter((action) => action.place === 'terminal');
@@ -187,18 +190,10 @@ export default function DocsClientsPage() {
               clients remain unverified.
             </p>
             <p>
-              {webEdition.features.billing ? (
-                <>
-                  New personal workspaces start with $0 managed credit — model discovery is free.{' '}
-                  <a href="/billing">Add workspace credit ↗</a> or connect your own provider keys
-                  when you are ready to generate.
-                </>
-              ) : (
-                <>
-                  Model discovery is free. Connect your own provider keys (BYOK) or configure
-                  workspace credentials on your gateway when you are ready to generate.
-                </>
-              )}
+              Model discovery is free.{' '}
+              {imageNote
+                ? renderInlineMarkdown(imageNote, origin)
+                : 'Connect your own provider keys (BYOK) or configure workspace credentials on your gateway when you are ready to generate.'}
             </p>
             <a href="#support-matrix">See the support matrix ↓</a>
             <p>
@@ -255,6 +250,7 @@ export default function DocsClientsPage() {
               third-party client. {UNTESTED_APPS_NOTE}
             </p>
           </section>
+          <RelatedArticles path="/docs/clients" className={styles.articles} />
         </main>
       </DocsShell>
       <Footer />

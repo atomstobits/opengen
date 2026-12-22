@@ -235,6 +235,11 @@ export interface WebEditionLinkItem {
   readonly description?: string;
 }
 
+export interface WebEditionDocsLink extends WebEditionLinkItem {
+  /** Heading id the link belongs under. Without one it goes at the end of the page. */
+  readonly section?: string;
+}
+
 export interface WebEditionLlmsSection {
   readonly title: string;
   readonly links: readonly WebEditionLinkItem[];
@@ -366,6 +371,8 @@ export interface WebEdition {
   readonly extraLlmsCoreLinks?: (origin: string) => readonly WebEditionLlmsLink[];
   readonly extraLlmsSections?: readonly WebEditionLlmsSection[];
   readonly getSeriesEditorialGuides?: (seriesId: string) => readonly WebEditionLinkItem[];
+  /** Articles for a docs page, such as `/docs/faq` or `/docs/clients/claude`. */
+  readonly getDocsEditorialGuides?: (path: string) => readonly WebEditionDocsLink[];
   readonly paymentWebhookPath?: string;
   readonly resolveWebhookPath?: (provider: string) => string | undefined;
   readonly isExactRegisteredPath?: (
