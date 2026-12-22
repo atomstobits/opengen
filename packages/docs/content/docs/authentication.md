@@ -13,7 +13,20 @@ agentPrompt: |
   2. For public discovery (GET {{ORIGIN}}/v1/models, /v1/pricing, /openapi.json, or {{ORIGIN}}/mcp/readonly public tools), no token is needed.
   3. For private reads (GET {{ORIGIN}}/v1/balance, /v1/analytics, /v1/generations, /v1/assets), confirm read scope. For paid submissions, uploads, cancellations, or deletions, confirm generate scope and verify budget via POST {{ORIGIN}}/v1/pricing/estimate before submitting with an Idempotency-Key.
   4. When using OAuth on {{ORIGIN}}/mcp or {{ORIGIN}}/mcp/readonly, discover metadata at /.well-known/oauth-protected-resource/mcp (or /mcp/readonly) and /.well-known/oauth-authorization-server.
-keywords: [authentication, api keys, bearer, oauth 2.1, dcr, pkce, scopes, rfc 9728, byok]
+keywords:
+  - authentication
+  - api keys
+  - get an api key
+  - create an api key
+  - sign in
+  - log in
+  - bearer
+  - oauth 2.1
+  - dcr
+  - pkce
+  - scopes
+  - rfc 9728
+  - byok
 schemaType: TechArticle
 reviewedAt: 2026-12-20
 mcpTopic: quickstart

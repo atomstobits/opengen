@@ -13,7 +13,17 @@ agentPrompt: |
   2. Never treat a 404 lookup on an in-flight request as proof of rejection, and NEVER submit a replacement job when status is submission-unknown or structuredError.recovery is "operator".
   3. Inspect RateLimit, RateLimit-Policy, and Retry-After headers on 429 responses before backing off; only retry read/status polls automatically, or replay POST with the exact persisted Idempotency-Key and byte-identical payload.
   4. On 400 invalid_generation, read error.issues[] and inspect GET {{ORIGIN}}/v1/models/{provider}/{model} (or MCP get_model with detail="full") to correct unsupported arguments before asking the user to re-confirm budget.
-keywords: [errors, error codes, rate limit, retry-after, submission-unknown, recovery]
+keywords:
+  - errors
+  - error codes
+  - rate limit
+  - retry-after
+  - submission-unknown
+  - recovery
+  - too many requests
+  - timeout
+  - timed out
+  - generation failed
 schemaType: TechArticle
 reviewedAt: 2026-12-02
 mcpTopic: recovery

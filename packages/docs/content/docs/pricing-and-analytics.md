@@ -12,9 +12,25 @@ agentPrompt: |
   1. Read single-source published rates via GET {{ORIGIN}}/v1/pricing (or MCP resource opengen://pricing); treat Pricing at a Glance in Markdown as catalog list rates and Quick estimate in HTML as sample pricing. Remember 1 USD = 1,000,000 micro-USD, and null/Unknown means unknown or unsettled — never treat it as free or $0.
   2. Always run stateless POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) with the exact generation payload and check GET {{ORIGIN}}/v1/balance (or MCP balance) before asking the user to approve a maxCostMicros spend ceiling.
   3. Pass maxCostMicros and private metadata ({ project, tags }) on POST {{ORIGIN}}/v1/generations (with a persisted Idempotency-Key), then monitor settledMicros, heldMicros, byKey, byTag, and p50Ms/p95Ms latency cohorts via GET {{ORIGIN}}/v1/analytics or MCP analytics.
-keywords: [pricing, micro-usd, estimate_cost, balance, analytics, cohorts, byok, spend cap]
+keywords:
+  - pricing
+  - how much
+  - cost
+  - pay
+  - add credit
+  - top up
+  - subscription
+  - micro-usd
+  - estimate_cost
+  - balance
+  - analytics
+  - cohorts
+  - byok
+  - spend cap
+  - spending limit
+  - spent
 schemaType: TechArticle
-reviewedAt: 2026-12-15
+reviewedAt: 2026-12-22
 mcpTopic: analytics
 mcpTopics: [pricing, analytics]
 ---
@@ -27,6 +43,12 @@ Compare providers for the same model, operation and settings through MCP `estima
 - `recommendedMaxCostMicros` is the suggested spending limit for this request. It can exceed the estimated cost when usage varies. If it is missing, stop and check route eligibility.
 - `maxCostMicros` is the limit you approve before submitting. For example, `50000` allows up to $0.05.
 - `settledMicros` is the final charge once available. A pending settlement is not a free generation.
+
+## How do I pay or add credit?
+
+- **On hosted [opengen.dev](https://opengen.dev):** sign in, open [`/billing`](/billing) and add at least `$5` through Stripe. The card processing fee is shown before you pay. There is no subscription. A connected assistant can make a checkout link with the tool that `balance` returns as `topUpTool`.
+- **With your own provider account:** save its key in [`/app/providers`](/app/providers) and send `"billing": "byok"`. The provider bills you directly and no OpenGen credit is needed.
+- **On a self-hosted gateway:** ask the operator to grant credit with `POST /v1/workspaces/{id}/credits`.
 
 ## Single-source micro-USD pricing
 
