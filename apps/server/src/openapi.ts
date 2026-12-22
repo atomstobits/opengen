@@ -2233,6 +2233,16 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                   'qualifyingSpendMicros',
                 ],
               ),
+              freeOffer: {
+                ...object({
+                  modelId: string,
+                  operation: z.toJSONSchema(generationSchema.shape.operation),
+                  routeId: string,
+                  remainingFreeUnits: { type: ['integer', 'null'], minimum: 0 },
+                }),
+                description:
+                  'On 402 insufficient_balance, a request this workspace may still make for free. Estimate it with maxCostMicros 0 and check that the price is $0. remainingFreeUnits is null when the server could not count them.',
+              },
               jobStatus: string,
               elapsedSeconds: { ...integer, minimum: 0 },
               typicalDurationSeconds: object({

@@ -69,8 +69,7 @@ it('keeps job_get headless while attaching the private MCP result card only to g
       }),
     );
     expect(owner.getInstructions()).toContain('call job_get with id');
-    expect(owner.getInstructions()).toContain('job_preview');
-    expect(owner.getInstructions()).toContain('ALWAYS include clickable Open or Download links');
+    expect(owner.getInstructions()).toContain('Give the user every output link in your reply');
     expect(owner.getServerCapabilities()?.extensions?.['io.modelcontextprotocol/ui']).toEqual({
       mimeTypes: ['text/html;profile=mcp-app'],
     });
@@ -78,7 +77,11 @@ it('keeps job_get headless while attaching the private MCP result card only to g
     const lookup = tools.find((tool) => tool.name === 'job_get');
     const preview = tools.find((tool) => tool.name === 'job_preview');
     const generate = tools.find((tool) => tool.name === 'generate');
+    // The preview belongs to job_preview, and each result tool asks for the links in the reply.
+    expect(lookup?.description).toContain('use job_preview once');
     expect(lookup?.description).toContain('Always include clickable Open/Download output URLs');
+    expect(preview?.description).toContain('Always include clickable Open/Download output URLs');
+    expect(generate?.description).toContain('clickable Open or Download link for each output');
     const uiMetadata = {
       ui: { resourceUri: uri, preferredModelDisplayMode: 'inline' },
       'ui/resourceUri': uri,

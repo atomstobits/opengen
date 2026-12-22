@@ -352,10 +352,8 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
           'Account sign-in is not configured. Connect a scoped workspace key on the consent page.',
           503,
         );
-      const { request: requestId } = z
-        .object({ request: z.string() })
-        .strict()
-        .parse(request.query);
+      // Other keys are ignored: chat apps add their own to the links they show.
+      const { request: requestId } = z.object({ request: z.string() }).parse(request.query);
       if (!(await store().pendingAuthorization(requestId)))
         throw new McpOAuthError('invalid_request', 'Authorization request expired.');
       reply.setCookie('og_mcp_consent', requestId, {

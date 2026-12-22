@@ -736,6 +736,24 @@ describe('truthful server-rendered evidence', () => {
     });
   });
 
+  it('tells only self-hosted visitors that generation needs an installed gateway', () => {
+    const answer = () =>
+      renderToStaticMarkup(createElement(HomeOverview)).match(
+        /Can I generate through every listed provider\?<\/h3><p>(.*?)<\/p>/,
+      )![1]!;
+    expect(answer()).toContain('installed gateway');
+
+    const edition = webEdition as { features: typeof webEdition.features };
+    const { features } = edition;
+    try {
+      edition.features = { ...features, billing: true };
+      expect(answer()).not.toMatch(/gateway/i);
+      expect(answer()).toContain('prepaid credit or your own provider key');
+    } finally {
+      edition.features = features;
+    }
+  });
+
   it('renders factual overview answers and direct series links without client JavaScript', async () => {
     const overview = renderToStaticMarkup(createElement(HomeOverview));
     expect(overview).toContain('What is OpenGen?');
