@@ -6,7 +6,9 @@ OpenGen is an open-source alternative to calling [fal.ai](https://fal.ai) or [Re
 
 **[Sign up for free generations](https://opengen.dev/auth/login?returnTo=%2Fplayground)** · **[Add to Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=OpenGen&connectorUrl=https%3A%2F%2Fopengen.dev%2Fmcp)** · [Every other assistant](https://opengen.dev/docs/clients) · [Models and prices](https://opengen.dev/models) · [Docs](https://opengen.dev/docs)
 
-To add it to Claude Code, run:
+The free generations are 2 Kling Image 4 images for new accounts made with Google or GitHub.
+
+To add OpenGen to Claude Code, run:
 
 ```sh
 claude mcp add --transport http --scope user opengen https://opengen.dev/mcp
@@ -76,7 +78,7 @@ See what each provider charges for one model. You don't need an account:
 curl -s https://opengen.dev/bytedance/seedance-2.6.md | grep 'sec |'
 ```
 
-Every model page has a Markdown version like this one. Each price links to the provider's own page and shows the date we checked it. A price we can't work out stays unknown.
+Every model page has a Markdown version like this one. Further down the page, each route links to the provider's own price page with the date we checked it. A price we can't work out stays unknown.
 
 - **Quick estimate** on a [model page](https://opengen.dev/bytedance/seedance-2.6) opens with the lowest available sample and shows the settings behind that cost.
 - **Pricing at a Glance** on the [Markdown page](https://opengen.dev/bytedance/seedance-2.6.md) compares published starting list rates by provider. These unit rates can differ from the cost of a complete sample.
@@ -97,7 +99,7 @@ The command line client is [`@opengen-dev/cli`](https://www.npmjs.com/package/@o
 
 ## How OpenGen differs from fal.ai and Replicate
 
-fal and Replicate run models in their own cloud, and you can deploy your own model there. OpenGen runs no models. It gives you one request format across providers, shows their published prices side by side, and can run on your own server.
+fal and Replicate host models, and you can deploy your own there. fal approves each account for that first. OpenGen runs no models. It gives you one request format across providers, shows their published prices side by side, and can run on your own server.
 
 Use fal or Replicate directly if one provider is enough or you want to deploy your own model. Use OpenGen if you want to compare or switch providers, or keep the gateway yourself.
 
@@ -112,7 +114,12 @@ npm run setup:local
 docker compose --env-file .env -f deploy/compose.yaml up --build --detach --wait
 ```
 
-Then open <http://127.0.0.1:4320>. You can browse models and prices without any provider key. To generate, add your provider keys and a private S3-compatible storage bucket. See [deployment](docs/DEPLOYMENT.md) and [operations](docs/OPERATIONS.md).
+Then open <http://127.0.0.1:4320>. You can browse models and prices without any provider key. To generate, you also need a private S3-compatible storage bucket and one of these:
+
+- provider keys in `.env`, plus credit that you grant to your workspace
+- provider keys saved in the app, which needs no credit
+
+The [self-hosting guide](https://opengen.dev/docs/guides/self-hosting) covers both, and sign-in. See also [deployment](docs/DEPLOYMENT.md) and [operations](docs/OPERATIONS.md).
 
 | Where it runs                       | Who pays the provider             |
 | ----------------------------------- | --------------------------------- |
@@ -136,22 +143,24 @@ A listed route is not always a tested one. Each route is marked live-verified or
 
 ### Is OpenGen free and open source?
 
-The code here is open source under Apache-2.0, with no license fee to run it on your own server. You still pay for your server, your storage and what the providers charge. The hosted version at opengen.dev has no subscription.
+The code here is open source under Apache-2.0, with no license fee to run it on your own server. You still pay for your server, your storage and what the providers charge. The hosted version at opengen.dev has no subscription. It adds billing, team and sign-in features that aren't in this repository.
 
 ### What do I pay on the hosted version?
 
-Looking up models and prices costs nothing and needs no account. To generate, add a prepaid balance or use your own provider keys. Card processing fees are shown before you pay. With your own keys, the provider bills you directly.
+Looking up models and prices costs nothing and needs no account. New accounts made with Google or GitHub get 2 free Kling Image 4 images. After that, add a prepaid balance or use your own provider keys. Card processing fees are shown before you pay. With your own keys, the provider bills you directly.
 
 ### Are my prompts and results private?
 
-They stay in your workspace. There is no public gallery. The provider you choose does receive your prompt and files. Each model page shows what we know about where that provider processes and stores them, and says so when we don't know.
+Only your workspace can see them, unless you share a result link. On opengen.dev, download what you want to keep: stored files can be deleted after seven days.
+
+The provider that runs the job receives your prompt and files. Unless you pin a route, OpenGen may choose that provider or switch to a backup. Each model page shows what we know about where that provider processes and stores them, and says so when we don't know.
 
 ## For AI agents
 
 - What it is: one API and MCP server for image, video and audio generation across providers. OpenGen does not host models.
 - Look up models and prices without signing in: `https://opengen.dev/mcp/readonly`
 - Connect and make a first image, step by step: <https://opengen.dev/setup.md>
-- Every public page, as Markdown: <https://opengen.dev/llms.txt>
+- Index of the main public pages, with Markdown links: <https://opengen.dev/llms.txt>
 
 ## Contributing, security and license
 

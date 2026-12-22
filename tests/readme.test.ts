@@ -26,7 +26,8 @@ describe('README', () => {
     expect(opening).toContain('alternative to calling [fal.ai](https://fal.ai) or [Replicate]');
     // The two "alternative" topics are only fair while this is said up front.
     expect(opening).toContain('OpenGen does not run models itself');
-    // Same words as the site's own sign-up button. If the offer ends, both have to change.
+    // Same words as the site's own sign-up button. The site drops the offer by itself when the
+    // server's end date passes. Nothing here notices that, so change the README the same day.
     const signup = signupOffer.match(/generationSignupLabel = '([^']+)'/)![1];
     expect(opening).toContain(`[${signup}](${origin}/auth/login`);
     const claude = connectActions(origin).find(({ name }) => name === 'Claude')!.link!;
