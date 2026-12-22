@@ -1,87 +1,128 @@
-# OpenGen ([opengen.dev](https://opengen.dev))
+# OpenGen: open-source API gateway and MCP server for AI image, video and audio generation
 
-An independent, Apache-2.0 image, video, and audio API gateway, native MCP server, and source-linked pricing catalog for Seedance, Nano Banana, GPT Image, MiniMax, Gemini, Kling, Wan, Muse Video, Seedream, FLUX, ElevenLabs, and more — **purely pay-as-you-go with no subscription** and 0% markup on direct routes. Compare official providers (BytePlus, Google Gemini, OpenAI, Black Forest Labs / BFL, Alibaba Cloud, MiniMax, Kling AI, xAI, ElevenLabs, Meta) and multi-model aggregators (fal, Replicate, Runway, Pika, Atlas Cloud) on source-linked published pricing and observed latency and reliability (keeping unknown or usage-dependent rates explicit), then run configured routes through HTTP, MCP, [`@opengen-dev/cli`](https://www.npmjs.com/package/@opengen-dev/cli), or the private browser workspace.
+Make images, video and audio with many models through one API. Use OpenGen from Claude, ChatGPT, Codex or another assistant over MCP, from your code over REST, or from the command line.
 
-- **Live catalog & docs:** [opengen.dev](https://opengen.dev) · [Model Catalog](https://opengen.dev/models) · [Provider Directory](https://opengen.dev/providers) · [MCP Docs](https://opengen.dev/docs/mcp) · [llms.txt](https://opengen.dev/llms.txt) · [Atom Feed](https://opengen.dev/feed.xml)
-- **Zero-auth MCP discovery:** connect `https://opengen.dev/mcp/readonly` (no login required for `find_models`, `get_model`, `estimate_cost`, `search_docs`) or `https://opengen.dev/mcp` (OAuth 2.1 / Bearer token) to generate.
-- **Popular live pricing comparisons:** [Seedance 2.6](https://opengen.dev/bytedance/seedance-2.6) · [Seedance 2.5](https://opengen.dev/bytedance/seedance-2.5) · [Kling 4.5](https://opengen.dev/kling/kling-4.5) · [Nano Banana 3](https://opengen.dev/google/nano-banana-3) · [GPT Image 2.6](https://opengen.dev/openai/gpt-image-2.6) · [MiniMax H3](https://opengen.dev/minimax/h3) · [Wan 3.0](https://opengen.dev/alibaba/wan-3.0) · [Kling 4.0](https://opengen.dev/kling/kling-4.0)
+OpenGen is an open-source alternative to calling [fal.ai](https://fal.ai) or [Replicate](https://replicate.com) directly. Compare published prices by provider, then self-host it with your own provider keys or use [opengen.dev](https://opengen.dev). OpenGen does not run models itself. It sends each job to a provider, and fal and Replicate are two of them.
 
-**Open-source `0.1.4` (Apache-2.0 Open Core).** User prompts, media, receipts and labels remain workspace-private; there is no public generation gallery or share toggle. The self-hostable OSS Core implements the full catalog, single-source developer docs (`packages/docs`), canonical HTTP/MCP gateway (including Remote MCP OAuth 2.1 and zero-auth `/mcp/readonly`), all 14 provider adapters, immutable owned inputs, original-job delivery recovery, Ed25519-signed per-request webhooks, trusted admission/budgets/capacity, and private Playground/Activity/settings with fixture coverage. Source publication, live provider route verification and managed service activation are separate gates; dated provider/runtime observations do not establish full model/region/client coverage. See [release gates](docs/RELEASE.md), [self-hosting deployment](docs/DEPLOYMENT.md), and [self-hosting operations](docs/OPERATIONS.md).
+**[Sign up for free generations](https://opengen.dev/auth/login?returnTo=%2Fplayground)** · **[Add to Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=OpenGen&connectorUrl=https%3A%2F%2Fopengen.dev%2Fmcp)** · [Every other assistant](https://opengen.dev/docs/clients) · [Models and prices](https://opengen.dev/models) · [Docs](https://opengen.dev/docs)
 
-Start with the [HTTP/MCP feature reference](docs/FEATURE-API-REFERENCE.md), [owned input lifecycle](docs/OWNED-ASSETS.md) and [image-to-video guide](docs/IMAGE-TO-VIDEO.md). No new SDK is needed. SDK distribution/new language bindings/framework adapters are deferred; the existing source-workspace client receives compatibility maintenance only.
-
-## Run the catalog and public API
-
-Requires Node.js 22.12+ and npm. No provider key, database, payment service or external authentication is needed to browse the catalog and inspect model schemas.
+To add it to Claude Code, run:
 
 ```sh
-npm ci
-npm run dev:api
+claude mcp add --transport http --scope user opengen https://opengen.dev/mcp
+claude mcp login opengen
 ```
 
-In a second terminal:
+## Connect Claude, ChatGPT, Claude Code, Codex and other assistants
+
+`https://opengen.dev/mcp` signs you in through your browser and can generate. `https://opengen.dev/mcp/readonly` needs no account and only looks up models, prices and docs.
+
+<!-- BEGIN:CONNECT -->
+
+**[Add to Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=OpenGen&connectorUrl=https%3A%2F%2Fopengen.dev%2Fmcp)** · **[Add to LM Studio](https://lmstudio.ai/install-mcp?name=opengen&config=eyJ1cmwiOiJodHRwczovL29wZW5nZW4uZGV2L21jcCJ9)**
+
+[Buttons and steps](https://opengen.dev/docs/clients) for ChatGPT, Cursor, VS Code, Grok, Grok Bot, Goose, Zed, JetBrains IDEs, Devin Desktop (formerly Windsurf) and any other app that takes an MCP address.
+
+In a terminal:
 
 ```sh
-npm run dev
+# Claude Code
+claude mcp add --transport http --scope user opengen https://opengen.dev/mcp
+claude mcp login opengen
+
+# Codex
+codex mcp add opengen --url https://opengen.dev/mcp
+
+# Muse Code
+muse mcp add opengen --url https://opengen.dev/mcp --user
+muse mcp login opengen
+
+# Hermes Agent
+hermes mcp add opengen --url https://opengen.dev/mcp --auth oauth
+
+# OpenCode
+opencode mcp add opengen --url https://opengen.dev/mcp
+opencode mcp auth opengen
+
+# OpenClaw
+openclaw mcp add opengen --url https://opengen.dev/mcp --transport streamable-http --auth oauth
+openclaw mcp login opengen
+
+# pi
+pi mcp add opengen --url https://opengen.dev/mcp
+pi mcp login opengen
+
+# Grok Build CLI
+grok mcp add --transport http opengen https://opengen.dev/mcp
+
+# Google Antigravity
+agy mcp add --type http opengen https://opengen.dev/mcp
+
+# Gemini CLI
+gemini mcp add --scope user --transport http opengen https://opengen.dev/mcp
 ```
 
-Open [the catalog](http://127.0.0.1:4320) or [the docs hub](http://127.0.0.1:4320/docs) (every public page — `/`, `/docs/**`, `/[provider]`, `/[provider]/[series]`, `/about`, and `/contact` — serves an explicit `.md` twin such as `/docs/quickstart.md` or `/openai/gpt-image-2.md` and honors `Accept: text/markdown` with `Vary: Accept`; every `/docs/**` page and every `/[provider]/[series]` model page includes an actionable `## Agent Prompt`, and every `/[provider]/[series]` model page also includes single-source connect instructions linking back to `/docs/**`). The API is at `http://127.0.0.1:4310`; Streamable HTTP MCP is at `/mcp` and zero-auth `/mcp/readonly`. Install the published portable CLI from npm ([@opengen-dev/cli](https://www.npmjs.com/package/@opengen-dev/cli)) or run `npm run cli -- <command>` from a checkout.
+<!-- END:CONNECT -->
 
-Browse [providers](http://127.0.0.1:4320/providers), [ByteDance](http://127.0.0.1:4320/bytedance), [Seedance 2.5](http://127.0.0.1:4320/bytedance/seedance-2.5), or [MiniMax H3](http://127.0.0.1:4320/minimax/h3). Each series page lists exact variants and their regional serving routes. H3 derivatives retain fal or Pika authorship.
-
-- **Quick estimate** on the web page opens with the lowest available text-only sample and shows the settings behind that cost. A link to a specific variant keeps it selected. Where speech is billed by duration, the page shows the rate per output second. Some operations require your own media before an estimate is available.
-- **Pricing at a Glance** on the [Markdown page](http://127.0.0.1:4320/minimax/h3.md) (`/{provider}/{series}.md`) compares published starting list rates by provider. These unit rates can differ from the cost of a complete sample.
-
-Use **Show guides** for operation guides, JSON Schema and Markdown. Before generating, check the exact inputs and route with `POST /v1/pricing/estimate` or MCP `estimate_cost` and approve a spending limit.
-
-```sh
-npm run cli -- catalog search 'wan 3.0'
-npm run cli -- catalog get alibaba/wan-3.0
-npm run cli -- routes --model alibaba/wan-3.0
-npm run cli -- pricing --model alibaba/wan-3.0
-```
-
-Generation requests put common and typed model-specific arguments in one `input` object. Model identity, operation, routing, billing and budgets stay on the outer request. Owned media use `{"assetKey": "OWNED_INPUT_KEY"}` in an explicit role such as `input.firstFrame`; external media use `{"url": "https://media.example.com/source.png"}`. Inspect the exact model/operation schema through `GET /v1/models/schema` or MCP `get_model` before submitting.
-
-The API supports public model/collection/route discovery, published rate inspection, stateless cost estimation (`POST /v1/pricing/estimate`), and observed provider-attempt metrics with separate end-to-end job timing. Metrics remain unknown without installation observations. Unknown prices remain null. Regions and scope labels are provider documentation, not proof of residency or live account access.
-
-`GET /v1/models` (filterable by `q`, `modality`, `providerId`, `region`, `familyId`, `operation`, `inputRole`, and `collection`) returns compact model summaries without embedded `generationProfiles` by default—pass `?expand=schemas` to include full `generationProfiles`, or call `GET /v1/models/{provider}/{model}` / `GET /v1/models/schema` for single-model schemas, regional routes, privacy disclosures, and published pricing. Together with `GET /v1/collections`, `GET /v1/collections/{slug}`, `GET /v1/routes`, `GET /v1/pricing`, `POST /v1/pricing/estimate`, `POST /v1/pricing/estimate/batch`, `POST /v1/media/{inspect,prepare-clip,render,diff}`, `GET /v1/media/tasks/lookup`, `GET /v1/media/tasks/{id}`, `DELETE /v1/assets` (`?key=<assetKey>` or JSON `{ key }`), and `GET /v1/analytics`, these form the public 31-endpoint REST contract across 7 tags (legacy `/v1/companies` API routes are removed). Unauthenticated `200 OK` `GET`/`HEAD` responses on public catalog routes and `/openapi.json` carry public CDN caching (`Cache-Control: public, max-age=60, s-maxage=300`) and CORS (`Access-Control-Allow-Origin: *`), while authenticated requests and private routes (`GET /v1/analytics`, `/v1/balance`, `/v1/assets*`, `/v1/generations*`, `/v1/media*`, `/health`, `/mcp*`) remain `no-store`. `/v1/*` REST responses emit standard RFC `RateLimit` and `RateLimit-Policy` headers (forwarded through the web proxy, alongside `Retry-After` on `429`). MCP `find_models`, `get_model`, `estimate_cost`, `search_docs` (backed directly by single-source `@media-router/docs`), and `analytics` (plus CLI `catalog search` / `catalog get`) share the same catalog, docs, and analytics contract.
-
-## Enable durable jobs
-
-1. Run `npm run setup:local` to create a private `.env` with random local database/gateway/vault/session secrets. It refuses to overwrite existing configuration and prints no values.
-2. Configure PostgreSQL and review the local settings; see [the self-hosting runbook](docs/OPERATIONS.md).
-3. Set `MR_INITIAL_BALANCE_MICROS` deliberately (1,000,000 micro-USD = $1); it only applies when a workspace is first created. It is operator-granted credit, not a payment integration.
-4. Configure credentials for the exact provider region you intend to use. Alibaba requires a matching region, workspace endpoint URL and API key. BytePlus uses its Singapore key.
-5. Start `npm run dev:api` and `npm run worker`. Schema initialization is idempotent.
-
-The installation token is an operator bootstrap credential. The account layer adds workspace-scoped API keys, saved policies, encrypted provider connections, revocable browser sessions, optional single-OIDC sign-in, and operator reconciliation. Production identity/authorization verification remains a release gate; keep any managed backend private until its deployment gates pass.
-
-Generation is an explicit authenticated action. Send `Authorization: Bearer <workspace-key>` and `Idempotency-Key: <stable-key>` to `POST /v1/generations`. Use `generate` scope for admission and `read` scope for later retrieval. Store the returned job ID and poll `GET /v1/generations/{id}`. Reusing a key with a changed request returns a conflict. A submission of unknown acceptance keeps its reservation and requires reconciliation rather than a blind paid retry. See [authentication and funding](docs/AUTH.md) for operator bootstrap, scoped keys, browser/OAuth configuration and replay-safe operator credit.
-
-The browser supports HttpOnly sessions; a self-hosted operator can bootstrap a session privately, while a configured OIDC provider supplies normal sign-in. The frontend proxy forwards the caller identity and never injects an operator token for anonymous visitors. Operator-funded provider secrets stay server-side. BYOK values are submitted privately to the API, encrypted at rest and never returned by connection-list APIs.
-
-## MCP
+These follow each maker's own instructions. The [connect page](https://opengen.dev/docs/clients) shows which assistants we have tested and when.
 
 [![OpenGen MCP server](https://glama.ai/mcp/servers/atomstobits/opengen/badges/score.svg)](https://glama.ai/mcp/servers/atomstobits/opengen)
 
-Browse OpenGen's MCP tools, inspect its Glama quality score, or test the hosted Streamable HTTP server online via [Glama MCP](https://glama.ai/mcp/servers/atomstobits/opengen) and [MCP Inspector](https://glama.ai/mcp/inspector).
+## Compare AI image and video API prices by provider
 
-Try read-only model/pricing discovery with **zero login** via `https://opengen.dev/mcp/readonly` (or `http://127.0.0.1:4310/mcp/readonly` locally), or connect `https://opengen.dev/mcp` (or `http://127.0.0.1:4310/mcp`) with OAuth 2.1 DCR + PKCE or an OpenGen Bearer token to generate. Both endpoints support CORS (`Access-Control-Allow-Origin: *`) and default `curl`/`fetch` `Accept` headers (`*/*`, `application/json`, or omitted) without `406 Not Acceptable`.
+See what each provider charges for one model. You don't need an account:
 
-- **Zero-auth discovery (`/mcp/readonly`, unauthenticated — 4 public tools):** `tools/list` exposes only the 4 public discovery tools (`find_models`, `get_model`, `estimate_cost`, `search_docs`) plus public `opengen://` resources and prompts. Directly calling a workspace-private read tool without auth returns HTTP `401` with RFC 9728 `WWW-Authenticate` metadata pointing to `/.well-known/oauth-protected-resource/mcp/readonly` (`scope="read"`), and under-scoped tokens receive HTTP `403` `insufficient_scope`.
-- **Authenticated read-only (`/mcp/readonly` with `read` auth — 11 read-only tools):** adds `balance`, `analytics`, `job_get`, `job_preview`, `jobs_list`, `assets_list`, and `media_task_get`.
-- **Full OAuth/Bearer (`/mcp` — all 21 tools):** adds `generate`, `job_cancel`, `purge_job_outputs`, `upload_asset`, `upload_attachment`, `delete_asset`, `inspect_video`, `prepare_video_clip`, `render_composition`, and `diff_video`. Published route pricing is also exposed via the `opengen://pricing` MCP resource (and per-model schema/routes/pricing via `opengen://models/{provider}/{model}`, plus feature skill documents via `opengen://skills/{slug}`). `generate` and server-side media tools require a stable `idempotencyKey`. No generic `call` escape hatch or arbitrary upstream URL proxy is exposed. Developer docs live single-source in `packages/docs/content/` (`docs/` + `guides/`), compiling to `/docs/**` (hub, concept/reference pages such as `/docs/quickstart`, `/docs/mcp`, `/docs/media-processing`, `/docs/webhooks`, `/docs/api`, agent client guides at `/docs/clients` and `/docs/clients/<slug>`, and guides for all catalog operations at `/docs/guides/<operation>` — including `/docs/guides/image-to-video` — with live `@media-router/catalog` Supported Models links and top-of-page `## Agent Prompt`), site-wide `.md` twins (including `/skills.md` and `/skills/reverse-video.md`), `Accept: text/markdown` (`Vary: Accept`), `/llms.txt`, `/docs/llms.txt`, `/llms-full.txt`, `/skill.md`, `/skills/reverse-video/SKILL.md`, `/about`, and `/contact`. Inspect `/openapi.json` on the gateway for the public 31-endpoint REST schema across 7 tags, or install the published portable CLI from [npmjs.com/@opengen-dev/cli](https://www.npmjs.com/package/@opengen-dev/cli). See [webhooks and alerts](docs/WEBHOOKS.md) for per-request Ed25519-signed events (`/.well-known/webhook-jwks.json`) and [output/provenance](docs/PROVENANCE.md) for private archival and optional C2PA verification boundaries.
+```sh
+curl -s https://opengen.dev/bytedance/seedance-2.6.md | grep 'sec |'
+```
 
-## SDK and examples
+Every model page has a Markdown version like this one. Each price links to the provider's own page and shows the date we checked it. A price we can't work out stays unknown.
 
-The [TypeScript SDK](packages/sdk/README.md) is a private source-workspace package, not an npm publication. It reuses the native generation and job contracts and never automatically retries a paid submission. [Executable examples](examples/README.md) cover REST discovery, MCP discovery and private-receipt generation/recovery. Legacy OpenAI-style compatibility routes have been removed in favor of the canonical `POST /v1/generations` API (see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)).
+- **Quick estimate** on a [model page](https://opengen.dev/bytedance/seedance-2.6) opens with the lowest available sample and shows the settings behind that cost.
+- **Pricing at a Glance** on the [Markdown page](https://opengen.dev/bytedance/seedance-2.6.md) compares published starting list rates by provider. These unit rates can differ from the cost of a complete sample.
 
-## Regional catalog
+For the price of an exact request, ask for an estimate. It costs nothing:
 
-Company, regional deployment and exact model route have separate identities. Wan 3.0 Standard and Prime have six documented Alibaba regions each. Price, capability, credential requirements and observations belong to each route; an endpoint in Frankfurt with Global scope does not imply EU-only inference.
+```sh
+curl -s https://opengen.dev/v1/pricing/estimate \
+  -H 'Content-Type: application/json' \
+  -d '{"modelId":"bytedance/seedance-2.6","operation":"text-to-video","input":{"prompt":"A paper boat drifts across a pond","duration":5,"resolution":"720p"}}'
+```
 
-### Supported models
+## Generate over REST or the command line
+
+To generate, you need a key from [your workspace](https://opengen.dev/app/keys) and a spending limit for each request. The [quickstart](https://opengen.dev/docs/quickstart) has examples for cURL, TypeScript and Python. The [API reference](https://opengen.dev/docs/api) lists every endpoint, and the [HTTP and MCP feature reference](docs/FEATURE-API-REFERENCE.md) shows how they match the tools.
+
+The command line client is [`@opengen-dev/cli`](https://www.npmjs.com/package/@opengen-dev/cli) on npm and needs Node.js 22.12 or later. See [its README](apps/cli/README.md) and the [examples](examples/README.md).
+
+## How OpenGen differs from fal.ai and Replicate
+
+fal and Replicate run models in their own cloud, and you can deploy your own model there. OpenGen runs no models. It gives you one request format across providers, shows their published prices side by side, and can run on your own server.
+
+Use fal or Replicate directly if one provider is enough or you want to deploy your own model. Use OpenGen if you want to compare or switch providers, or keep the gateway yourself.
+
+## Self-host with Docker Compose
+
+You need Docker and Node.js 22.12 or later:
+
+```sh
+git clone https://github.com/atomstobits/opengen.git
+cd opengen
+npm run setup:local
+docker compose --env-file .env -f deploy/compose.yaml up --build --detach --wait
+```
+
+Then open <http://127.0.0.1:4320>. You can browse models and prices without any provider key. To generate, add your provider keys and a private S3-compatible storage bucket. See [deployment](docs/DEPLOYMENT.md) and [operations](docs/OPERATIONS.md).
+
+| Where it runs                       | Who pays the provider             |
+| ----------------------------------- | --------------------------------- |
+| opengen.dev, with prepaid balance   | OpenGen, from your balance        |
+| opengen.dev, with your own keys     | You, on your own provider account |
+| Your own server, with your own keys | You, on your own provider account |
+
+## Supported models
+
+A listed route is not always a tested one. Each route is marked live-verified or documented, so run an estimate before you spend.
 
 <!-- BEGIN:SUPPORTED_MODELS -->
 
@@ -91,35 +132,29 @@ Company, regional deployment and exact model route have separate identities. Wan
 
 <!-- END:SUPPORTED_MODELS -->
 
-Exact source and license evidence lives in the catalog. Most non-Alibaba regional audits remain pending.
+## Common questions
 
-## Verification
+### Is OpenGen free and open source?
 
-```sh
-npm run typecheck
-npm run catalog:check
-node scripts/build-docs.mjs --check
-node scripts/build-readme-catalog.mjs --check
-node scripts/build-onboarding.mjs --check
-npm test
-npm run build
-node packages/engine/scripts/test-pglite.mjs
-```
+The code here is open source under Apache-2.0, with no license fee to run it on your own server. You still pay for your server, your storage and what the providers charge. The hosted version at opengen.dev has no subscription.
 
-SQL integration tests run against `TEST_DATABASE_URL` when set. The PGlite script runs real PostgreSQL SQL in a local WASM/socket process using injected no-network provider fixtures, then shuts it down. It does not prove native multi-connection PostgreSQL concurrency. CI runs the same invariants against a native PostgreSQL service.
+### What do I pay on the hosted version?
 
-Browser tests live in `apps/web/e2e`; start the API and web services, then run `npx playwright test --config apps/web/playwright.config.ts`. They do not trigger paid generation.
+Looking up models and prices costs nothing and needs no account. To generate, add a prepaid balance or use your own provider keys. Card processing fees are shown before you pay. With your own keys, the provider bills you directly.
 
-## Self-hosting and contributions
+### Are my prompts and results private?
 
-OpenGen's Apache-2.0 OSS Core runs completely standalone (`OPENGEN_EDITION=oss`) with PostgreSQL, S3-compatible private object storage, and operator-granted credit (`MR_INITIAL_BALANCE_MICROS` / `POST /v1/workspaces/{id}/credits`) or BYOK — no external payment processor or unpublished application module is required.
+They stay in your workspace. There is no public gallery. The provider you choose does receive your prompt and files. Each model page shows what we know about where that provider processes and stores them, and says so when we don't know.
 
-`deploy/compose.yaml` provides PostgreSQL, API, worker and web with loopback-only ports and separate secret boundaries. Run `npm run setup:local`, then `docker compose --env-file .env -f deploy/compose.yaml up --build --detach --wait`. Follow [deployment](docs/DEPLOYMENT.md) and [operations](docs/OPERATIONS.md) for topology, private backups, restore, upgrades and credential handling. Container and native-PostgreSQL CI must pass on the exact release commit before claiming those procedures are verified.
+## For AI agents
 
-Keep facts and executable support separate. An added manifest is not a live integration. New adapters need request/response fixtures, regional credential tests and idempotency/unknown-outcome coverage. Publish neither invented metrics nor customer prompts. Read [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) before contributing. Follow [SECURITY.md](SECURITY.md) for private reports and [the release checklist](docs/RELEASE.md) before publication.
+- What it is: one API and MCP server for image, video and audio generation across providers. OpenGen does not host models.
+- Look up models and prices without signing in: `https://opengen.dev/mcp/readonly`
+- Connect and make a first image, step by step: <https://opengen.dev/setup.md>
+- Every public page, as Markdown: <https://opengen.dev/llms.txt>
 
-The visual language is inspired by [treg](https://treg.to/). This repository uses original code, catalog records and branding; it does not include treg source or assets.
+## Contributing, security and license
 
-## License
+Read [CONTRIBUTING.md](CONTRIBUTING.md) to run OpenGen from source, [AGENTS.md](AGENTS.md) for the rules the code follows, and [CHANGELOG.md](CHANGELOG.md) for releases. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
-Standard unmodified Apache-2.0 (`LICENSE`) for the public OpenGen OSS Core. Model weights and provider services retain their own licenses and terms.
+OpenGen is licensed under [Apache-2.0](LICENSE). Models and provider services keep their own licenses and terms.
