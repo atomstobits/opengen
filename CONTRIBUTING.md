@@ -8,7 +8,9 @@ By submitting a pull request or patch, you certify that you have the right to su
 
 ## Local development
 
-Use Node.js 22.12+ and `npm ci`. Run `npm run dev:api` and `npm run dev` in separate terminals for the public catalog. Provider credentials and a database are unnecessary for catalog development. See [README.md](README.md) and [operations](docs/OPERATIONS.md) for durable jobs and containers.
+Use Node.js 22.12+ and `npm ci`. Run `npm run dev:api` and `npm run dev` in separate terminals for the public catalog. Provider credentials and a database are unnecessary for catalog development.
+
+To run generation jobs from source, run `npm run setup:local` to create a private `.env`, start PostgreSQL, then run `npm run dev:api` and `npm run worker`. Set `MR_INITIAL_BALANCE_MICROS` (1,000,000 is $1) before the first start if you want the workspace to begin with credit. See [operations](docs/OPERATIONS.md) for containers.
 
 Keep changes small and explicit. REST, MCP, CLI and web must use the same application rules. Add abstractions only when they remove meaningful duplication. Never send a paid request from a unit/browser test.
 

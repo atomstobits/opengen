@@ -9,6 +9,8 @@ const CANONICAL_ORIGIN = 'https://opengen.dev';
 
 export const SUPPORTED_MODELS_START = '<!-- BEGIN:SUPPORTED_MODELS -->';
 export const SUPPORTED_MODELS_END = '<!-- END:SUPPORTED_MODELS -->';
+export const CONNECT_START = '<!-- BEGIN:CONNECT -->';
+export const CONNECT_END = '<!-- END:CONNECT -->';
 export const README_TARGETS = ['README.md', 'apps/cli/README.md'];
 
 const MODALITY_GROUPS = [
@@ -23,6 +25,7 @@ export async function loadLiveCatalog(rootDir = defaultRoot) {
       contents: `
         export { catalog } from './packages/catalog/src/data.ts';
         export { modelSeries } from './packages/catalog/src/series-meta.ts';
+        export { connectActions } from './apps/web/app/docs/clients/connect-actions.ts';
       `,
       resolveDir: rootDir,
       loader: 'ts',
@@ -69,33 +72,67 @@ export function renderSupportedModelsMarkdown(
   return [SUPPORTED_MODELS_START, '', ...lines, '', SUPPORTED_MODELS_END].join('\n');
 }
 
+/**
+ * How to add OpenGen to each assistant, from the same list the connect page uses. GitHub removes
+ * links that open an app directly, so those assistants are named and sent to the connect page.
+ */
+export function renderConnectMarkdown(actions) {
+  const oneClick = actions.filter(
+    (action) => action.link?.adds && action.link.href.startsWith('https://'),
+  );
+  const commands = actions.filter(
+    (action) => action.place === 'terminal' && action.name !== 'OpenGen CLI',
+  );
+  // Instinct has no documented way to connect yet.
+  const onThePage = actions.filter(
+    (action) => action.place === 'app' && !oneClick.includes(action) && action.name !== 'Instinct',
+  );
+  return [
+    CONNECT_START,
+    '',
+    oneClick.map(({ link }) => `**[${link.label}](${link.href})**`).join(' · '),
+    '',
+    `[Buttons and steps](${CANONICAL_ORIGIN}/docs/clients) for ${onThePage.map(({ name }) => name).join(', ')} and any other app that takes an MCP address.`,
+    '',
+    'In a terminal:',
+    '',
+    '```sh',
+    commands.map(({ name, copy }) => `# ${name}\n${copy.text}`).join('\n\n'),
+    '```',
+    '',
+    CONNECT_END,
+  ].join('\n');
+}
+
 export function replaceSupportedModelsBlock(source, renderedBlock, fileLabel = 'README.md') {
+  return replaceBlock(
+    source,
+    renderedBlock,
+    fileLabel,
+    SUPPORTED_MODELS_START,
+    SUPPORTED_MODELS_END,
+  );
+}
+
+function replaceBlock(source, renderedBlock, fileLabel, start, end) {
   const normalized = source.replace(/\r\n?/g, '\n');
-  const startIdx = normalized.indexOf(SUPPORTED_MODELS_START);
-  const endIdx = normalized.indexOf(SUPPORTED_MODELS_END);
+  const startIdx = normalized.indexOf(start);
+  const endIdx = normalized.indexOf(end);
 
   if (startIdx === -1 || endIdx === -1) {
-    throw new Error(
-      `${fileLabel}: missing ${SUPPORTED_MODELS_START} / ${SUPPORTED_MODELS_END} markers.`,
-    );
+    throw new Error(`${fileLabel}: missing ${start} / ${end} markers.`);
   }
   if (endIdx < startIdx) {
-    throw new Error(
-      `${fileLabel}: ${SUPPORTED_MODELS_END} appears before ${SUPPORTED_MODELS_START}.`,
-    );
+    throw new Error(`${fileLabel}: ${end} appears before ${start}.`);
   }
-  if (normalized.indexOf(SUPPORTED_MODELS_START, startIdx + SUPPORTED_MODELS_START.length) !== -1) {
-    throw new Error(`${fileLabel}: duplicate ${SUPPORTED_MODELS_START} marker.`);
+  if (normalized.indexOf(start, startIdx + start.length) !== -1) {
+    throw new Error(`${fileLabel}: duplicate ${start} marker.`);
   }
-  if (normalized.indexOf(SUPPORTED_MODELS_END, endIdx + SUPPORTED_MODELS_END.length) !== -1) {
-    throw new Error(`${fileLabel}: duplicate ${SUPPORTED_MODELS_END} marker.`);
+  if (normalized.indexOf(end, endIdx + end.length) !== -1) {
+    throw new Error(`${fileLabel}: duplicate ${end} marker.`);
   }
 
-  return (
-    normalized.slice(0, startIdx) +
-    renderedBlock +
-    normalized.slice(endIdx + SUPPORTED_MODELS_END.length)
-  );
+  return normalized.slice(0, startIdx) + renderedBlock + normalized.slice(endIdx + end.length);
 }
 
 export async function syncReadmeCatalog({
@@ -103,15 +140,18 @@ export async function syncReadmeCatalog({
   check = false,
   targets = README_TARGETS,
 } = {}) {
-  const { catalog, modelSeries } = await loadLiveCatalog(rootDir);
+  const { catalog, modelSeries, connectActions } = await loadLiveCatalog(rootDir);
   const renderedBlock = renderSupportedModelsMarkdown(modelSeries, catalog.models);
+  const connectBlock = renderConnectMarkdown(connectActions(CANONICAL_ORIGIN));
   const stale = [];
   const updated = [];
 
   for (const relativeTarget of targets) {
     const targetPath = resolve(rootDir, relativeTarget);
     const actual = (await readFile(targetPath, 'utf8')).replace(/\r\n?/g, '\n');
-    const expected = replaceSupportedModelsBlock(actual, renderedBlock, relativeTarget);
+    let expected = replaceSupportedModelsBlock(actual, renderedBlock, relativeTarget);
+    if (relativeTarget === 'README.md' || expected.includes(CONNECT_START))
+      expected = replaceBlock(expected, connectBlock, relativeTarget, CONNECT_START, CONNECT_END);
     if (actual !== expected) {
       if (check) {
         stale.push(relativeTarget);
@@ -124,7 +164,7 @@ export async function syncReadmeCatalog({
 
   if (check && stale.length > 0) {
     throw new Error(
-      `Supported model links are stale in: ${stale.join(', ')}. Run "node scripts/build-readme-catalog.mjs" to update.`,
+      `Supported model links are stale in: ${stale.join(', ')} (or its connect commands are). Run "node scripts/build-readme-catalog.mjs" to update.`,
     );
   }
 
