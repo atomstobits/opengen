@@ -1,4 +1,4 @@
-import type { GenerationArguments, Operation, Source } from './index';
+import type { GenerationArguments, Operation } from './index';
 
 export const seedAudioId = 'bytedance/seed-audio-1.5';
 export const translationLanguages = [
@@ -55,26 +55,6 @@ export const audioCapabilityIds = [
   'low-latency',
 ] as const;
 export type AudioCapability = (typeof audioCapabilityIds)[number];
-export interface AudioLifecycle {
-  status: 'deprecated';
-  shutdownOn?: string;
-  recommendation: string;
-  source: Source;
-}
-const lifecycle: Record<string, AudioLifecycle> = {
-  'openai/gpt-4o-mini-tts': {
-    status: 'deprecated',
-    shutdownOn: '2027-01-06',
-    recommendation:
-      'OpenAI recommends GPT Realtime 2.1 Mini. Migration requires a different API workflow.',
-    source: { url: 'https://developers.openai.com/api/docs/deprecations', checkedAt: '2026-12-22' },
-  },
-  'elevenlabs/turbo-v2.5': {
-    status: 'deprecated',
-    recommendation: 'ElevenLabs recommends Eleven Flash v2.5 for new requests.',
-    source: { url: 'https://elevenlabs.io/docs/overview/models', checkedAt: '2026-12-22' },
-  },
-};
 const audioTraits: Record<string, AudioCapability[]> = {
   'openai/gpt-4o-mini-tts': ['voice-direction'],
   'minimax/speech-02-hd': [],
@@ -104,14 +84,10 @@ const audioTraits: Record<string, AudioCapability[]> = {
   'elevenlabs/turbo-v2.5': ['low-latency'],
   'elevenlabs/flash-v2.5': ['low-latency'],
 };
-export function audioModelInfo(id: string): {
-  audioCapabilities?: AudioCapability[];
-  lifecycle?: AudioLifecycle;
-} {
+export function audioModelInfo(id: string): { audioCapabilities?: AudioCapability[] } {
   const traits = audioTraits[id];
   if (!traits) return {};
-  const audioCapabilities: AudioCapability[] = ['speech', 'narration', ...traits];
-  return { audioCapabilities, ...(lifecycle[id] ? { lifecycle: lifecycle[id] } : {}) };
+  return { audioCapabilities: ['speech', 'narration', ...traits] };
 }
 export function audioCapabilityLabel(capability: AudioCapability) {
   if (capability === 'custom-voice-id') return 'Custom voice ID · direct xAI';

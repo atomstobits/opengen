@@ -95,7 +95,7 @@ it('keeps job_get headless while attaching the private MCP result card only to g
     expect(resource).toMatchObject({
       uri,
       mimeType: 'text/html;profile=mcp-app',
-      _meta: { ui: { csp: { resourceDomains: [storage] } } },
+      _meta: { ui: { csp: { resourceDomains: [storage, 'https://assets.claude.ai'] } } },
     });
     expect(JSON.stringify(resource)).not.toContain(video.url);
     expect((resource as { text: string }).text).toContain('/^\\d{4}-\\d{2}-\\d{2}$/');
@@ -115,6 +115,8 @@ it('keeps job_get headless while attaching the private MCP result card only to g
       openGenPreview: {
         jobId: id,
         modelId: 'bytedance/seedance-2.5',
+        modelName: 'Seedance 2.5',
+        modality: 'video',
         routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
         status: 'available',
         media: [video],
@@ -133,6 +135,8 @@ it('keeps job_get headless while attaching the private MCP result card only to g
       openGenPreview: {
         jobId: id,
         modelId: 'bytedance/seedance-2.5',
+        modelName: 'Seedance 2.5',
+        modality: 'video',
         routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
         status: 'available',
         media: [video],
@@ -162,6 +166,8 @@ it('keeps job_get headless while attaching the private MCP result card only to g
     expect(filtered._meta?.openGenPreview).toEqual({
       jobId: id,
       modelId: 'bytedance/seedance-2.5',
+      modelName: 'Seedance 2.5',
+      modality: 'video',
       routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
       status: 'available',
       media: [video],
@@ -173,6 +179,8 @@ it('keeps job_get headless while attaching the private MCP result card only to g
     expect(pending._meta?.openGenPreview).toEqual({
       jobId: id,
       modelId: 'bytedance/seedance-2.5',
+      modelName: 'Seedance 2.5',
+      modality: 'video',
       routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
       status: 'pending',
       media: [],
@@ -192,6 +200,8 @@ it('keeps job_get headless while attaching the private MCP result card only to g
       expect(incomplete._meta?.openGenPreview).toEqual({
         jobId: id,
         modelId: 'bytedance/seedance-2.5',
+        modelName: 'Seedance 2.5',
+        modality: 'video',
         routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
         status: expectedStatus,
         media: [],
@@ -299,7 +309,9 @@ it('promotes verified first-party /media capability URLs in MCP job_get and job_
     expect(resource).toMatchObject({
       uri,
       mimeType: 'text/html;profile=mcp-app',
-      _meta: { ui: { csp: { resourceDomains: [publicOrigin, storage] } } },
+      _meta: {
+        ui: { csp: { resourceDomains: [publicOrigin, storage, 'https://assets.claude.ai'] } },
+      },
     });
 
     const visible = await owner.callTool({ name: 'job_get', arguments: { id } });
@@ -311,7 +323,7 @@ it('promotes verified first-party /media capability URLs in MCP job_get and job_
       openGenPreview: {
         jobId: id,
         status: 'available',
-        media: [validOutput],
+        media: [{ ...validOutput, downloadUrl: `${validOutput.url}/download` }],
       },
     });
 
@@ -322,7 +334,7 @@ it('promotes verified first-party /media capability URLs in MCP job_get and job_
       openGenPreview: {
         jobId: id,
         status: 'available',
-        media: [validOutput],
+        media: [{ ...validOutput, downloadUrl: `${validOutput.url}/download` }],
       },
     });
   } finally {
@@ -449,7 +461,11 @@ it('always attaches _meta.openGenPreview on generate (waitMs:0 and wait fallback
       openGenPreview: {
         jobId: id,
         modelId: 'bytedance/seedance-2.5',
+        modelName: 'Seedance 2.5',
+        modality: 'video',
         routeId,
+        charge: { upToMicros: 2_959_632 },
+        elapsedSeconds: expect.any(Number),
         status: 'queued',
         media: [],
       },
@@ -533,11 +549,15 @@ it('always attaches _meta.openGenPreview on generate (waitMs:0 and wait fallback
     expect(String((polled.structuredContent as Record<string, unknown>).pollGuidance)).toContain(
       'waitMs=40000',
     );
+    // The compact status does not say who pays, so it gives the card no price.
     expect(polled._meta).toEqual({
       openGenPreview: {
         jobId: id,
         modelId: 'bytedance/seedance-2.5',
+        modelName: 'Seedance 2.5',
+        modality: 'video',
         routeId,
+        elapsedSeconds: expect.any(Number),
         status: 'running',
         providerPhase: 'processing',
         percent: 42,
@@ -562,6 +582,7 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
   vi.useFakeTimers();
   try {
     const { elements, posted, documentObj, send: dispatchMessage } = openPreviewCard();
+    const state = () => (elements.preview.dataset as Record<string, string>).state;
 
     // 1. Handshake sends ui/initialize; host responds advertising serverTools + dark theme.
     expect(posted[0]?.message).toMatchObject({ jsonrpc: '2.0', id: 1, method: 'ui/initialize' });
@@ -584,9 +605,9 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
       params: { arguments: { modelId: 'bytedance/seedance-2.5' } },
     });
     expect(elements.model.textContent).toBe('bytedance/seedance-2.5');
-    expect(elements.status.textContent).toContain('Submitting');
+    expect(elements.status.textContent).toBe('Starting');
 
-    // 3. tool-result with running job shows model, short jobId, Processing badge, and schedules in-place job_get self-poll.
+    // 3. tool-result with running job shows the model and progress, and schedules in-place job_get self-poll.
     const jobId = '7fa8f56b-48da-4315-88ce-fc076dddbae2';
     dispatchMessage({
       jsonrpc: '2.0',
@@ -604,10 +625,8 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
         },
       },
     });
-    expect(elements.badge.textContent).toBe('Processing');
-    expect(elements['job-id'].textContent).toBe('· 7fa8f56b');
-    expect(elements.status.textContent).toContain('Generating (35%)');
-    expect(elements.status.textContent).toContain('Updating automatically');
+    expect(state()).toBe('active');
+    expect(elements.status.textContent).toBe('Generating, 35%');
 
     // Advance 4s -> card emits tools/call('job_get', { id: jobId, uiPoll: true }).
     vi.advanceTimersByTime(4_000);
@@ -690,17 +709,17 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
         },
       },
     });
-    expect(elements.badge.textContent).toBe('Ready');
-    expect(elements.status.textContent).toBe('Your result is ready.');
+    expect(state()).toBe('ready');
+    expect(elements.status.textContent).toBe('Your video is ready.');
     expect((elements.media.children as unknown[]).length).toBe(1);
     const pollCountAfterDone = posted.filter((p) => p.message.method === 'tools/call').length;
     vi.advanceTimersByTime(30_000);
     expect(posted.filter((p) => p.message.method === 'tools/call').length).toBe(pollCountAfterDone);
 
     // 4b. When the delivered link expires and Refresh returns insufficient_scope (generate-only token),
-    // manual Refresh preserves the Expired badge.
+    // manual Refresh still says the link expired.
     vi.advanceTimersByTime(300_000);
-    expect(elements.badge.textContent).toBe('Expired');
+    expect(state()).toBe('expired');
     expect(elements.refresh.hidden).toBe(false);
     (elements.refresh.click as () => void)();
     const refreshCall = posted.filter((p) => p.message.method === 'tools/call').at(-1);
@@ -716,7 +735,7 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
         structuredContent: { error: { code: 'insufficient_scope', message: 'Missing read scope' } },
       },
     });
-    expect(elements.badge.textContent).toBe('Expired');
+    expect(state()).toBe('expired');
     expect(elements.status.textContent).toContain('read permission');
     expect(elements.status.textContent).not.toContain('still processing');
     expect(elements.refresh.hidden).toBe(true);
@@ -740,7 +759,7 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
         },
       },
     });
-    expect(elements.badge.textContent).toBe('Processing');
+    expect(state()).toBe('active');
     expect((elements.media.children as unknown[]).length).toBe(0);
 
     // 6. Teardown cleans up all timers cleanly.
