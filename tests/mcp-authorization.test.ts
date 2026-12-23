@@ -1154,9 +1154,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
           `UPDATE mr_mcp_oauth_clients SET created_at=now()-$2::int*interval '24 hours' WHERE id=$1`,
           [id, days],
         );
-      const begin = async (clientId: string) =>
+      const begin = async (clientId: string, store = f.store) =>
         (
-          await f.store.beginAuthorization(
+          await store.beginAuthorization(
             {
               clientId,
               redirectUri: callback,
@@ -1261,6 +1261,64 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
           expect(await f.exists(id)).toBe(true);
         } finally {
           signIn.release();
+          await f.engine.close();
+        }
+      },
+    );
+    it.skipIf(process.env.TEST_NATIVE_POSTGRES !== '1')(
+      'keeps a record that is looked up for a sign-in just before the clean-up',
+      async () => {
+        const f = await records();
+        // Another app registers after the sign-in has found the record and before it is saved.
+        const interrupted = <T extends object>(target: T): T =>
+          new Proxy(target, {
+            get(object, key) {
+              const value = Reflect.get(object, key);
+              if (typeof value !== 'function') return value;
+              return async (...args: unknown[]) => {
+                if (key === 'query' && /^INSERT INTO mr_mcp_oauth_requests/.test(String(args[0])))
+                  await f.register('Next app');
+                const result = await value.apply(object, args);
+                return key === 'connect' ? interrupted(result) : result;
+              };
+            },
+          });
+        try {
+          const id = await f.register('Starting to sign in');
+          await f.age(id, 15);
+          const store = new McpOAuthStore(interrupted(f.engine.pool), f.engine.accounts, {
+            issuer,
+          });
+          await expect(f.begin(id, store)).resolves.toMatch(/^og_req_/);
+          expect(await f.exists(id)).toBe(true);
+        } finally {
+          await f.engine.close();
+        }
+      },
+    );
+    it.skipIf(process.env.TEST_NATIVE_POSTGRES !== '1')(
+      'says to connect again when the clean-up is already removing the record',
+      async () => {
+        const f = await records();
+        const cleanUp = await f.engine.pool.connect();
+        try {
+          const id = await f.register('Too late');
+          await cleanUp.query('BEGIN');
+          await cleanUp.query('DELETE FROM mr_mcp_oauth_clients WHERE id=$1', [id]);
+          const outcome = f.begin(id).catch((error: unknown) => error);
+          await expect
+            .poll(async () => {
+              const waiting = await f.engine.pool.query('SELECT 1 FROM pg_locks WHERE NOT granted');
+              return waiting.rowCount;
+            })
+            .toBeGreaterThan(0);
+          await cleanUp.query('COMMIT');
+          expect(await outcome).toMatchObject({
+            code: 'invalid_request',
+            message: expect.stringContaining('connect it again'),
+          });
+        } finally {
+          cleanUp.release();
           await f.engine.close();
         }
       },

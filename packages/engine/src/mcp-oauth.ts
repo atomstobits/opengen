@@ -398,42 +398,46 @@ export class McpOAuthStore {
         'invalid_request',
         'Authorization code with an S256 PKCE challenge is required.',
       );
-    const row = (
-      await this.pool.query('SELECT id,redirect_uris FROM mr_mcp_oauth_clients WHERE id=$1', [
-        input.clientId,
-      ])
-    ).rows[0];
-    if (!row)
-      throw new McpOAuthError(
-        'invalid_request',
-        `This app is not registered with OpenGen. A registration nobody approves is removed after ${mcpUnapprovedClientDays} days. Remove OpenGen from the app, then connect it again.`,
-      );
-    if (!matchesRegisteredRedirect(row.redirect_uris, input.redirectUri))
-      throw new McpOAuthError('invalid_request', 'The exact redirect URI is not registered.');
-    const scopes = oauthScopes(
-      input.scope ?? (targetResource === this.readonlyResource ? 'read' : 'read generate'),
-    );
-    if (targetResource === this.readonlyResource && scopes.some((scope) => scope !== 'read'))
-      throw new McpOAuthError(
-        'invalid_scope',
-        'The read-only MCP resource only supports the read scope.',
-      );
     const id = opaque('og_req_');
     await this.pool.query(
       'DELETE FROM mr_mcp_oauth_requests WHERE expires_at<now() AND id NOT IN (SELECT request_id FROM mr_mcp_oauth_codes)',
     );
-    await this.pool.query(
-      `INSERT INTO mr_mcp_oauth_requests(id,client_id,redirect_uri,scopes,state,challenge,resource,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()+interval '10 minutes')`,
-      [
-        id,
-        input.clientId,
-        input.redirectUri,
-        JSON.stringify(scopes),
-        input.state ?? null,
-        input.codeChallenge,
-        targetResource,
-      ],
-    );
+    await this.transaction(async (client) => {
+      // Holds the app record until the sign-in is saved, so removeUnapprovedClients skips it.
+      const row = (
+        await client.query(
+          'SELECT id,redirect_uris FROM mr_mcp_oauth_clients WHERE id=$1 FOR KEY SHARE',
+          [input.clientId],
+        )
+      ).rows[0];
+      if (!row)
+        throw new McpOAuthError(
+          'invalid_request',
+          `This app is not registered with OpenGen. A registration nobody approves is removed after ${mcpUnapprovedClientDays} days. Remove OpenGen from the app, then connect it again.`,
+        );
+      if (!matchesRegisteredRedirect(row.redirect_uris, input.redirectUri))
+        throw new McpOAuthError('invalid_request', 'The exact redirect URI is not registered.');
+      const scopes = oauthScopes(
+        input.scope ?? (targetResource === this.readonlyResource ? 'read' : 'read generate'),
+      );
+      if (targetResource === this.readonlyResource && scopes.some((scope) => scope !== 'read'))
+        throw new McpOAuthError(
+          'invalid_scope',
+          'The read-only MCP resource only supports the read scope.',
+        );
+      await client.query(
+        `INSERT INTO mr_mcp_oauth_requests(id,client_id,redirect_uri,scopes,state,challenge,resource,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()+interval '10 minutes')`,
+        [
+          id,
+          input.clientId,
+          input.redirectUri,
+          JSON.stringify(scopes),
+          input.state ?? null,
+          input.codeChallenge,
+          targetResource,
+        ],
+      );
+    });
     return {
       requestId: id,
       consentUrl: `${this.issuer}/oauth/consent?request=${encodeURIComponent(id)}`,
