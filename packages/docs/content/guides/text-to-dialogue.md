@@ -8,7 +8,7 @@ h1: Write a script for multiple speakers
 description: Write a script for multiple speakers using the OpenGen API or MCP. Check supported inputs, regional routes and the spend limit before submitting.
 summary: Write a script for multiple speakers with the text-to-dialogue operation. Discover compatible models, estimate your cost and retrieve the private result.
 agentPrompt: |
-  Help me write a script for multiple speakers on OpenGen ({{ORIGIN}}). Use find_models with operation="text-to-dialogue", inspect the selected model with get_model and detail="full", check balance and estimate_cost, and show me the provider route and required hold. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
+  Help me write a script for multiple speakers on OpenGen ({{ORIGIN}}). Use find_models with operation="text-to-dialogue", inspect the selected model with get_model and detail="full", and run estimate_cost. Show me the provider route, the price and the required hold. Check balance only if the price is above $0. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
 keywords:
   - text-to-dialogue
   - Multi-speaker dialogue

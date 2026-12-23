@@ -2,6 +2,7 @@ import { catalog, modelProviders, modelSeries, previewModelSeries } from '@media
 import { agentEntry, skillCatalog } from '@media-router/contracts';
 import { listDocsBySection, renderWhenToUseOpenGenMarkdown } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
+import { mcpTools } from '../.well-known/discovery';
 import { CLI_NPM_PACKAGE_URL } from '../agentic-markdown';
 import { agentClients } from '../docs/clients/clients';
 import { canonicalUrl, siteOrigin } from '../seo';
@@ -119,7 +120,7 @@ ${pricingLine}${billingLine}${extraCoreLines}- [About OpenGen](${canonicalUrl('/
 - [Pricing API](${canonicalUrl('/v1/pricing')}) and stateless [Cost Estimator](${canonicalUrl('/v1/pricing/estimate')}) (batch 1–20: \`POST /v1/pricing/estimate/batch\`)
 - [Assets API](${canonicalUrl('/v1/assets')}) (\`POST /v1/assets\`, \`GET /v1/assets\`, \`DELETE /v1/assets?key=\`)
 - [Workspace Analytics API](${canonicalUrl('/v1/analytics')}) (\`GET /v1/analytics\` — spend, usage, and latency cohorts; MCP \`analytics\`)
-- [Zero-auth Read-Only MCP](${canonicalUrl('/mcp/readonly')}) (try read-only model/pricing discovery with zero login — 4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`; supply \`read\` auth to unlock all 11 read-only tools including \`analytics\`, \`balance\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`, \`media_task_get\`) or connect [Full MCP](${canonicalUrl('/mcp')}) with OAuth to generate (21 tools)
+- [Zero-auth Read-Only MCP](${canonicalUrl('/mcp/readonly')}) (try read-only model/pricing discovery with zero login — 4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`; supply \`read\` auth to unlock all 11 read-only tools including \`analytics\`, \`balance\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`, \`media_task_get\`) or connect [Full MCP](${canonicalUrl('/mcp')}) with OAuth to generate (${mcpTools().length} tools)
 - [Sitemap](${canonicalUrl('/sitemap.xml')})
 - [Atom feed](${canonicalUrl('/feed.xml')})
 

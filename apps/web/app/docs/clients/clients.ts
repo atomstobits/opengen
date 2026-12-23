@@ -361,7 +361,7 @@ export const agentClients: AgentClient[] = [
     steps: [
       'In the Grok Bot desktop app, open Connect apps, scroll to the bottom and select Add a custom connector.',
       'Enter OpenGen as the Name, choose Remote HTTPS as the Type and enter https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL) as the Server URL. Leave the HTTP headers and Client ID empty to use OAuth dynamic client registration, then select Add plugin. On the web version we tested on 2026-11-30, select Add MCP Server instead, leave Headers blank and select Add MCP.',
-      'If the app shows Needs auth, select Authenticate. Complete OpenGen browser sign-in and workspace consent, verify OpenGen appears Connected with the expected MCP tools, and check balance and get_model before approving a bounded generation.',
+      'If the app shows Needs auth, select Authenticate. Complete OpenGen browser sign-in and workspace consent, verify OpenGen appears Connected with the expected MCP tools, and use get_model and estimate_cost before approving a bounded generation. Check balance only if the price is above $0.',
     ],
     caution:
       'No OpenGen marketplace plugin is published for Grok Bot. Grok Bot web completed live OAuth DCR + PKCE workspace consent, live refresh-token rotation (POST /oauth/token 200, balance succeeded >6h later without manual re-auth on 484d99f), 6/6 MCP tool discovery, balance and catalog_get, a live bounded openai/gpt-image-2 text-to-image generation (1K, low quality; $0.006 settled from a $0.03 hold), and clickable first-party /media PNG fallback link delivery against https://opengen.dev/mcp on 2026-11-30. Other models and operations, the Grok desktop app, and Grok CLI remain separately unverified.',
@@ -417,7 +417,7 @@ export const agentClients: AgentClient[] = [
     }),
     secondarySnippet: () => ({
       label: 'Submit once with a persisted idempotency key',
-      code: `cat <<'EOF' > request.json\n{\n  "modelId": "openai/gpt-image-2",\n  "operation": "text-to-image",\n  "input": {\n    "prompt": "A matte ceramic teapot on dark slate, studio lighting",\n    "resolution": "1K",\n    "quality": "low"\n  },\n  "billing": "managed",\n  "maxCostMicros": 50000\n}\nEOF\n\n# After confirming route, published rate and balance (save OPENGEN_IDEMPOTENCY_KEY once and reuse it on retry):\nopengen generate --input request.json --idempotency-key "\${OPENGEN_IDEMPOTENCY_KEY:?Set and save a unique ID before submitting}"`,
+      code: `cat <<'EOF' > request.json\n{\n  "modelId": "openai/gpt-image-2",\n  "operation": "text-to-image",\n  "input": {\n    "prompt": "A matte ceramic teapot on dark slate, studio lighting",\n    "resolution": "1K",\n    "quality": "low"\n  },\n  "billing": "managed",\n  "maxCostMicros": 50000\n}\nEOF\n\nopengen pricing estimate --input request.json\n\n# After confirming the route and price, and your balance if the price is above $0 (save OPENGEN_IDEMPOTENCY_KEY once and reuse it on retry):\nopengen generate --input request.json --idempotency-key "\${OPENGEN_IDEMPOTENCY_KEY:?Set and save a unique ID before submitting}"`,
     }),
   },
 ];
@@ -443,7 +443,7 @@ export function buildClientSetupTitle(client: Pick<AgentClient, 'slug' | 'name'>
  * Returns the universal copy-paste setup prompt shown at the top of Agents & AI Tools.
  */
 export function universalAgentSetupPrompt(origin: string): string {
-  return `Set up OpenGen using ${origin}/llms.txt (MCP server: ${origin}/mcp). Connect my workspace with OAuth, check my available balance, and show me a model I can run.`;
+  return `Set up OpenGen using ${origin}/llms.txt (MCP server: ${origin}/mcp). Connect my workspace with OAuth, then show me a model I can run and its price from estimate_cost. Check my balance only if that price is above $0. Ask before you generate.`;
 }
 
 /**
@@ -462,15 +462,15 @@ export function agentSetupPrompt(client: AgentClient, origin: string): string {
   }
   switch (client.slug) {
     case 'chatgpt':
-      return `Help me connect OpenGen to ChatGPT using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom OAuth MCP plugin, then check my workspace balance.`;
+      return `Help me connect OpenGen to ChatGPT using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom OAuth MCP plugin, then confirm which workspace is connected.`;
     case 'claude':
-      return `Help me connect OpenGen to Claude using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom remote OAuth connector, then check my workspace balance.`;
+      return `Help me connect OpenGen to Claude using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom remote OAuth connector, then confirm which workspace is connected.`;
     case 'claude-code':
-      return `Set up OpenGen in Claude Code following ${guideUrl}: add the HTTP MCP server at ${mcpUrl}, guide me through OAuth login, and verify my workspace balance.`;
+      return `Set up OpenGen in Claude Code following ${guideUrl}: add the HTTP MCP server at ${mcpUrl}, guide me through OAuth login, and confirm which workspace is connected.`;
     case 'cursor':
-      return `Set up OpenGen in Cursor following ${guideUrl}: add ${mcpUrl} to my MCP config without overwriting other servers, guide me through OAuth sign-in, and check my workspace balance.`;
+      return `Set up OpenGen in Cursor following ${guideUrl}: add ${mcpUrl} to my MCP config without overwriting other servers, guide me through OAuth sign-in, and confirm which workspace is connected.`;
     case 'codex':
-      return `Set up OpenGen in Codex following ${guideUrl}: register the Streamable HTTP MCP server at ${mcpUrl} with OAuth DCR, guide me through login, and verify my workspace balance.`;
+      return `Set up OpenGen in Codex following ${guideUrl}: register the Streamable HTTP MCP server at ${mcpUrl} with OAuth DCR, guide me through login, and confirm which workspace is connected.`;
     case 'muse':
       return `Set up OpenGen in Muse Code following ${guideUrl}: add ${mcpUrl} as a streamable-http MCP server, run OAuth login, and verify the OpenGen tools load.`;
     case 'openclaw':
@@ -482,10 +482,10 @@ export function agentSetupPrompt(client: AgentClient, origin: string): string {
     case 'pi':
       return `Set up OpenGen in pi following ${guideUrl}: add the MCP server at ${mcpUrl}, guide me through browser sign-in, and check pi mcp list.`;
     case 'grok-bot':
-      return `Help me connect OpenGen to Grok Bot using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom Remote HTTPS MCP connector with OAuth, then check my workspace balance.`;
+      return `Help me connect OpenGen to Grok Bot using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom Remote HTTPS MCP connector with OAuth, then confirm which workspace is connected.`;
     case 'cli':
       return `Set up the OpenGen CLI following ${guideUrl}: install @opengen-dev/cli, guide me through ${cliLogin}, and run opengen doctor.`;
     default:
-      return `Set up OpenGen in ${client.name} using ${guideUrl} (MCP server: ${mcpUrl}), complete OAuth login, and check my workspace balance.`;
+      return `Set up OpenGen in ${client.name} using ${guideUrl} (MCP server: ${mcpUrl}), complete OAuth login, and confirm which workspace is connected.`;
   }
 }

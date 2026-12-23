@@ -673,8 +673,8 @@ function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): s
   const credit =
     'A request that estimate_cost prices at $0 needs no credit. For paid requests, add prepaid credit or configure BYOK at 0% markup.';
   const upgradeGuidance = signInEnabled
-    ? `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} (supports automatic OAuth 2.1 DCR + PKCE browser sign-in — creates a free workspace with no manual API key; setup guides at ${clientsUrl}) or create a scoped workspace API key at ${keysUrl}. ${credit}`
-    : `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} with a scoped workspace API key from ${keysUrl} (setup guides at ${clientsUrl}). ${credit}`;
+    ? `Ready to generate media, upload files, or use a workspace? Connect your client to ${mcpUrl} (supports automatic OAuth 2.1 DCR + PKCE browser sign-in — creates a free workspace with no manual API key; setup guides at ${clientsUrl}) or create a scoped workspace API key at ${keysUrl}. ${credit}`
+    : `Ready to generate media, upload files, or use a workspace? Connect your client to ${mcpUrl} with a scoped workspace API key from ${keysUrl} (setup guides at ${clientsUrl}). ${credit}`;
   return (
     'Read-only OpenGen MCP server — helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and other supported exact image, video, and audio models across official and partner providers (keeping unknown or usage-dependent rates explicit; purely pay-as-you-go, no subscription, 0% direct markup). Public catalog discovery (find_models, get_model, estimate_cost, search_docs, and opengen:// resources) works with zero authentication — unauthenticated tools/list advertises only those 4 public tools. Supply an OpenGen Bearer token or OAuth grant with read scope to unlock all 11 read-only tools (adding balance, analytics, job_get, job_preview, jobs_list, assets_list, and media_task_get); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. ' +
     upgradeGuidance
@@ -1824,11 +1824,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 type: 'text',
                 text:
                   `Generate an image using OpenGen for prompt: ${JSON.stringify(prompt)}.\n` +
-                  `1. Check workspace balance with balance.\n` +
-                  `2. ${modelId ? `Inspect exact model "${modelId}" (schema, routes, privacy disclosures, pricing) with get_model.` : 'Use find_models(modality="image") to choose an exact model, then call get_model.'}\n` +
-                  `3. Run estimate_cost with the exact payload to verify route eligibility and recommendedMaxCostMicros before spending.\n` +
-                  `4. Confirm the route and spend cap with me, then call generate with a stable idempotencyKey and waitMs=20000.\n` +
-                  `5. Always include clickable Open/Download output URLs, expiresAt, and job ID in your reply.`,
+                  `1. ${modelId ? `Inspect exact model "${modelId}" (schema, routes, privacy disclosures, pricing) with get_model.` : 'Use find_models(modality="image") to choose an exact model, then call get_model.'}\n` +
+                  `2. Run estimate_cost with the exact payload to verify route eligibility and recommendedMaxCostMicros before spending. If it returns a selectedRouteId with recommendedMaxCostMicros 0, the image needs no credit. Check balance only if the price is above $0.\n` +
+                  `3. Confirm the route and spend cap with me, then call generate with a stable idempotencyKey and waitMs=20000.\n` +
+                  `4. Always include clickable Open/Download output URLs, expiresAt, and job ID in your reply.`,
               },
             },
           ],
@@ -1947,7 +1946,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   '\n' +
                   `1. Confirm rights/likeness permissions and scope before spending.\n` +
                   `2. Call inspect_video on the imported assetKey (and poll via media_task_get) to extract probe metadata, shot boundaries, contact sheet, audio beats, and transcript when available. Keep source trims, frames and audio for inspection only unless approved for reuse.\n` +
-                  `3. Map each planned image, video, and audio job to exact OpenGen models via find_models and get_model, then call balance and estimate_cost in batch mode ({ requests: [...] }) to show itemized routes, totalEstimatedCostMicros, and totalRecommendedMaxCostMicros. Wait for my explicit spend approval.\n` +
+                  `3. Map each planned image, video, and audio job to exact OpenGen models via find_models and get_model, then call estimate_cost in batch mode ({ requests: [...] }) to show itemized routes, totalEstimatedCostMicros, and totalRecommendedMaxCostMicros. Check balance only if the total is above $0. Wait for my explicit spend approval.\n` +
                   `4. Execute staged jobs tagged under one metadata.project with persisted idempotencyKeys and maxCostMicros (new image assets -> pilot shot -> remaining shots and audio, skipping only approved reuse), assemble/composite the final cut with render_composition (mode="timeline" or headless HTML/CSS/SVG mode="composition", never GSAP), optionally verify fidelity with diff_video, and report clickable Open/Download output links plus settled spend.`,
               },
             },

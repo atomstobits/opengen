@@ -905,7 +905,7 @@ test('MCP directory filters tools, connects arguments to the API and restores a 
   await tools.getByLabel('Search MCP tools').fill('nonexistent');
   await expect(tools.getByText('No matching tools.', { exact: false })).toBeVisible();
   await tools.getByRole('button', { name: 'Clear filters' }).click();
-  await expect(nav.getByRole('link')).toHaveCount(16);
+  await expect(nav.getByRole('link')).toHaveCount(21);
   await page.setViewportSize({ width: 390, height: 844 });
   await nav.getByRole('link', { name: /Start a generation/ }).click();
   await expect(panel).toHaveAttribute('id', 'generate');
