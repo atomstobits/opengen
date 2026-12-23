@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -381,6 +382,52 @@ describe('check.yml triggers and required CI checks alignment', () => {
       'secrets',
       'containers',
     ]);
+  });
+});
+
+describe('check.yml browser parts', () => {
+  const browserJob = checkWorkflow.slice(
+    checkWorkflow.indexOf('\n  browser:\n'),
+    checkWorkflow.indexOf('\n  verify:\n'),
+  );
+  const verifyJob = checkWorkflow.slice(
+    checkWorkflow.indexOf('\n  verify:\n'),
+    checkWorkflow.indexOf('\n  secrets:\n'),
+  );
+  const parts = (/\n {8}part: \[([\d, ]+)\]\n/.exec(browserJob)?.[1] ?? '').split(', ').map(Number);
+
+  it('gives every browser test file to exactly one part', () => {
+    expect(parts).toEqual(parts.map((_, index) => index + 1));
+    expect(browserJob.match(/--config apps\/web\/playwright\.config\.ts .*/g)).toEqual([
+      '--config apps/web/playwright.config.ts --shard=${{ matrix.part }}/${{ strategy.job-total }} --workers=1',
+    ]);
+  });
+
+  it('runs the phone tests once, in a part that exists', () => {
+    const conditions = [...browserJob.matchAll(/^ {8}if: (.*)$/gm)].map((match) => match[1] ?? '');
+    const partConditions = conditions.filter((condition) => condition !== 'failure()');
+    expect(partConditions).toHaveLength(1);
+    expect(parts.map((part) => `matrix.part == ${part}`)).toContain(partConditions[0]);
+    expect(browserJob.split('onboarding.playwright.config.ts --project=phone')).toHaveLength(2);
+  });
+
+  it('keeps the traces of every part that fails', () => {
+    expect(browserJob).toContain('fail-fast: false');
+    expect(browserJob).toContain('name: browser-traces-${{ matrix.part }}\n');
+  });
+
+  it('passes verify only when the backend and every browser part succeeded', () => {
+    expect(verifyJob).toContain('needs: [backend, browser]\n    if: always()\n');
+    expect(verifyJob).toContain('BACKEND: ${{ needs.backend.result }}\n');
+    expect(verifyJob).toContain('BROWSER: ${{ needs.browser.result }}\n');
+    const script = (verifyJob.split('run: |\n')[1] ?? '').replace(/^ {10}/gm, '');
+    const status = (BACKEND: string, BROWSER: string) =>
+      spawnSync('bash', ['-e', '-c', script], { env: { ...process.env, BACKEND, BROWSER } }).status;
+    expect(status('success', 'success')).toBe(0);
+    for (const result of ['failure', 'cancelled', 'skipped', '']) {
+      expect(status('success', result), `browser ${result}`).not.toBe(0);
+      expect(status(result, 'success'), `backend ${result}`).not.toBe(0);
+    }
   });
 });
 
