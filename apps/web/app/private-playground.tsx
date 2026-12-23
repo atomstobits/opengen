@@ -407,10 +407,14 @@ function clearSignInHandoff() {
   }
 }
 
-/** The person and workspace a signed-in draft belongs to. Unlike recoveryScope, it outlives a sign-in. */
+/**
+ * The person and workspace a signed-in draft belongs to. Unlike recoveryScope, it outlives a sign-in.
+ * Only a person can switch workspaces. A workspace key carries the membership of whoever made it, so
+ * nothing here tells two keys apart, and a draft written with one has no owner.
+ */
 const draftOwner = (session: BrowserSession): string | null =>
-  session.authenticated && session.workspaceId
-    ? JSON.stringify([session.workspaceId, session.membershipId ?? null])
+  session.authenticated && session.canSwitchWorkspace && session.workspaceId && session.membershipId
+    ? JSON.stringify([session.workspaceId, session.membershipId])
     : null;
 
 /** Keeps a draft for after sign-in. One written while signed in opens only for its owner. */
@@ -1676,8 +1680,9 @@ export function Playground({
     if (authorityPending) return;
     const owner = draftOwner(session);
     const expired = expiredDraft.current;
-    if (owner) writeSignInHandoff(draft, owner);
-    else if (expired && !(signedOutEdited.current && hasSignedOutDraft))
+    if (session.authenticated) {
+      if (owner) writeSignInHandoff(draft, owner);
+    } else if (expired && !(signedOutEdited.current && hasSignedOutDraft))
       writeSignInHandoff(expired.draft, expired.owner);
     else if (signedOutEdited.current || hasSignedOutDraft) writeSignInHandoff(draft);
   };

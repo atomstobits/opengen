@@ -7,7 +7,14 @@ const privatePrompt = 'A brass compass on linen.';
 
 /** A signed-in browser whose cookie the test can take away. */
 async function signedIn(page: Page) {
-  const gateway = { signedIn: true, submissions: 0, signIns: 1, workspaceId: 'private-test' };
+  const gateway = {
+    signedIn: true,
+    submissions: 0,
+    signIns: 1,
+    workspaceId: 'private-test',
+    // A workspace key signs in with the membership of the person who created it.
+    withKey: false,
+  };
   await page.route('**/api/session', (route) => {
     if (route.request().method() === 'DELETE') gateway.signedIn = false;
     return route.fulfill({
@@ -16,6 +23,7 @@ async function signedIn(page: Page) {
             authenticated: true,
             workspaceId: gateway.workspaceId,
             membershipId: `member-of-${gateway.workspaceId}`,
+            canSwitchWorkspace: !gateway.withKey,
             // Every sign-in gets a new one, also for the same person.
             recoveryScope: `sign-in-${gateway.signIns}`,
             scopes: ['read', 'generate'],
@@ -118,6 +126,21 @@ test('Playground: the kept draft is not shown to someone who signs in to another
   expect(
     await page.evaluate(() => sessionStorage.getItem('opengen.playground.v1:signin-handoff')),
   ).toBeNull();
+});
+
+test('Playground: a draft written with one workspace key is not shown to another key', async ({
+  page,
+}) => {
+  const gateway = await signedIn(page);
+  gateway.withKey = true;
+  await openPlayground(page);
+  await promptField(page).fill(privatePrompt);
+  await generate(page).click();
+  await expect(alert(page)).toHaveText(expired);
+
+  await signInAgain(page, gateway);
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  await expect(promptField(page)).toHaveValue('');
 });
 
 test('Playground: signing out on purpose is not an expired sign-in', async ({ page }) => {
