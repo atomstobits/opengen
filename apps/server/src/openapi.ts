@@ -640,7 +640,36 @@ function responseSchema(id: string): Schema {
   if (id === 'assets.delete')
     return object({ state: { const: 'deleted' }, inUse: { type: 'boolean' } });
   if (id === 'models.schema') return ref('GenerationProfile');
-  if (id === 'models.list') return envelope(ref('ModelSummary'));
+  if (id === 'models.list')
+    return object(
+      {
+        data: array(ref('ModelSummary')),
+        note: { ...string, description: 'How plain words such as "cheap video" were read.' },
+        suggestion: {
+          ...object(
+            {
+              kind: { enum: ['replacement', 'alternatives', 'outside-filters'] },
+              message: string,
+              source: object({ url: string, checkedAt: string }),
+              models: array(ref('ModelSummary')),
+            },
+            ['kind', 'message', 'models'],
+          ),
+          description:
+            'What to use instead when nothing matches. replacement: the maker of the model you asked for names these. alternatives: other models. outside-filters: matches without your filters.',
+        },
+        offers: {
+          ...array(
+            object({ modelIds: array(string), modelCount: integer, note: string }, [
+              'modelIds',
+              'note',
+            ]),
+          ),
+          description: 'Free generations and who gets them, for a search that asks what is free.',
+        },
+      },
+      ['data'],
+    );
   if (id === 'models.get') return ref('ModelDetail');
   if (id === 'pricing.list') return envelope(ref('RoutePricing'));
   if (id === 'pricing.estimate') return ref('PricingEstimate');
@@ -882,7 +911,12 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                 }
               : id === 'models.list' && name === 'limit'
                 ? { description: 'Return at most this many models, from 1 to 999. Omit for all.' }
-                : {}),
+                : id === 'models.list' && name === 'sort'
+                  ? {
+                      description:
+                        'price: lowest starting price first, in one group per media type and unit, because those prices do not compare. Omit for catalog order.',
+                    }
+                  : {}),
           schema,
         });
     } else if (inputJson.type === 'array') {
@@ -1043,7 +1077,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       ...(id === 'models.list'
         ? {
             description:
-              'List and search exact model variants. By default returns compact model summaries without embedded generationProfiles (fetch full schemas per model via GET /v1/models/{provider}/{model} or GET /v1/models/schema, or pass ?expand=schemas to embed generationProfiles). Supports optional keyword search (q, or alias query) and filters by modality, providerId, region, familyId, operation, inputRole, and curated collection slug. Pass limit to shorten the list; there are no pages.',
+              'List and search exact model variants. By default returns compact model summaries without embedded generationProfiles (fetch full schemas per model via GET /v1/models/{provider}/{model} or GET /v1/models/schema, or pass ?expand=schemas to embed generationProfiles). Supports optional keyword search (q, or alias query) and filters by modality, providerId, region, familyId, operation, inputRole, and curated collection slug. Plain words such as "cheap video" work too, and note says how they were read. When nothing matches, suggestion names what to use instead. Pass limit to shorten the list; there are no pages.',
           }
         : id === 'models.get'
           ? {
