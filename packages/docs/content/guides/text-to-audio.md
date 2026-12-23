@@ -8,7 +8,7 @@ h1: Generate music, sound effects and dialogue
 description: Use Seed Audio 1.5 through OpenGen MCP or REST to generate music, sound effects, ambience and dialogue as MP3 or WAV. Compare prices before you generate.
 summary: Describe a sound scene in a prompt. Seed Audio 1.5 generates a mixed audio track. Use separate requests for layers that need independent editing.
 agentPrompt: |
-  Help me generate audio through OpenGen ({{ORIGIN}}). Discover text-to-audio with find_models, inspect bytedance/seed-audio-1.5 with get_model and detail="full", then check balance and estimate_cost for my prompt. Show the selected route, estimated price and recommendedMaxCostMicros. Ask for approval before using generate. Save one idempotencyKey and resume with job_get.
+  Help me generate audio through OpenGen ({{ORIGIN}}). Discover text-to-audio with find_models, inspect bytedance/seed-audio-1.5 with get_model and detail="full", then run estimate_cost for my prompt. Show the selected route, estimated price and recommendedMaxCostMicros. Check balance only if the price is above $0. Ask for approval before using generate. Save one idempotencyKey and resume with job_get.
 keywords:
   - text-to-audio API
   - Seed Audio 1.5

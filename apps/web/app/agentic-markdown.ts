@@ -1,3 +1,4 @@
+import { mcpTools } from './.well-known/discovery';
 import { shareRedirects } from './share-links';
 import { publishedExamples } from './skills/published-examples';
 import { galleryPath, watchPath, composerPath, sourceMetric } from './skills/example-paths';
@@ -971,7 +972,10 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 ## MCP Servers & CLI
 
 - **Zero-auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) — try read-only model/pricing discovery with zero login (4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`, plus public \`opengen://\` resources); supply a \`read\` token or OAuth grant to unlock all 11 read-only tools (\`balance\`, \`analytics\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`, \`media_task_get\`; unauthenticated calls to workspace-private tools return HTTP \`401\` with RFC 9728 \`WWW-Authenticate\` metadata).
-- **Full MCP (OAuth 2.1 DCR + PKCE or Bearer key):** [${base}/mcp](${base}/mcp) — 21 focused typed tools adding \`generate\`, \`job_cancel\`, \`purge_job_outputs\`, \`upload_asset\`, \`upload_attachment\`, \`delete_asset\`, \`inspect_video\`, \`prepare_video_clip\`, \`render_composition\`, and \`diff_video\`.
+- **Full MCP (OAuth 2.1 DCR + PKCE or Bearer key):** [${base}/mcp](${base}/mcp) — ${mcpTools().length} focused typed tools adding ${mcpTools()
+    .filter((tool) => !tool.endpoints.includes('/mcp/readonly'))
+    .map((tool) => `\`${tool.name}\``)
+    .join(', ')}.
 - **Portable CLI (npm):** [@opengen-dev/cli](${CLI_NPM_PACKAGE_URL}) — Node 22.12+ CLI with browser PKCE login and offline bundle support.
 
 ## Key Links

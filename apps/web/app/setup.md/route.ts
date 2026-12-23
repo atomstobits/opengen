@@ -16,7 +16,7 @@ Start with read-only calls. Do not pay, upload or ask for secrets. Sign-in and g
 
 1. Reuse an existing connection to the intended gateway. Inspect the tools available in this session before adding a server. Preserve the user's model, operation, provider, region and input choices.
 2. For a first try or a price question, use Streamable HTTP at ${origin}/mcp/readonly without credentials. Skip optional login prompts. Anonymous tools are find_models, get_model, estimate_cost and search_docs. No balance check, API key or sign-in is needed.
-3. To make images or use a workspace, connect ${origin}/mcp with browser OAuth if configured. Offer this after the price check. Do it only when the user agrees. Let the user review permissions and select the workspace.${freeImages} If asked how the app registers, keep the option it detected. Verify with balance after authorization, or opengen doctor for the CLI. Confirm the intended workspace. A balance response alone does not prove generation permission.
+3. To make images or use a workspace, connect ${origin}/mcp with browser OAuth if configured. Offer this after the price check. Do it only when the user agrees. Let the user review permissions and select the workspace.${freeImages} If asked how the app registers, keep the option it detected. After authorization, use balance only to confirm the intended workspace, or opengen doctor for the CLI. A balance response alone does not prove generation permission.
 
 ## If setup is needed
 

@@ -66,12 +66,17 @@ const tasks: Record<string, string> = {
   job_preview: 'Preview an output',
   jobs_list: 'Browse recent jobs',
   assets_list: 'Find uploaded files',
+  media_task_get: 'Check a media task',
   generate: 'Start a generation',
   job_cancel: 'Cancel a job',
   purge_job_outputs: 'Purge job outputs',
   upload_asset: 'Upload a file',
   upload_attachment: 'Save a chat attachment',
   delete_asset: 'Delete a file',
+  inspect_video: 'Inspect a video',
+  prepare_video_clip: 'Prepare a clip',
+  render_composition: 'Assemble a video',
+  diff_video: 'Compare two videos',
 };
 
 export function McpReference({ origin }: { origin: string }) {

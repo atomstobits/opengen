@@ -1,5 +1,6 @@
 import { catalog, listCollections, modelProviders, modelSeries } from '@media-router/catalog';
 import { generationOperations } from '@media-router/contracts/generation';
+import { webEdition } from '@opengen/web-edition';
 import webPackage from '../../package.json';
 import { siteOrigin } from '../origin';
 
@@ -40,6 +41,7 @@ export interface McpToolSummary {
   endpoints: readonly ('/mcp' | '/mcp/readonly')[];
 }
 
+/** The core tools, which every gateway has. */
 export const MCP_TOOLS: readonly McpToolSummary[] = [
   {
     name: 'find_models',
@@ -204,6 +206,12 @@ export const MCP_TOOLS: readonly McpToolSummary[] = [
     access: 'generate',
     endpoints: ['/mcp'],
   },
+];
+
+/** Every tool of this gateway: the core ones and those its edition adds. */
+export const mcpTools = (): readonly McpToolSummary[] => [
+  ...MCP_TOOLS,
+  ...(webEdition.extraMcpTools ?? []),
 ];
 
 export const MCP_RESOURCES = [
@@ -381,8 +389,9 @@ export function wellKnownOptionsResponse(): Response {
 export function buildMcpServerCard(origin = siteOrigin()) {
   const version = serviceVersion();
   const coverage = getCatalogCoverage();
-  const publicToolsCount = MCP_TOOLS.filter((tool) => tool.access === 'public').length;
-  const readonlyToolsCount = MCP_TOOLS.filter((tool) =>
+  const tools = mcpTools();
+  const publicToolsCount = tools.filter((tool) => tool.access === 'public').length;
+  const readonlyToolsCount = tools.filter((tool) =>
     tool.endpoints.some((endpoint) => endpoint === '/mcp/readonly'),
   ).length;
 
@@ -441,7 +450,7 @@ export function buildMcpServerCard(origin = siteOrigin()) {
           oauthAuthorizationServer: `${origin}/.well-known/oauth-authorization-server`,
           scopes: ['read', 'generate'],
         },
-        toolCount: MCP_TOOLS.length,
+        toolCount: tools.length,
       },
       {
         type: 'streamable-http',
@@ -491,7 +500,7 @@ export function buildMcpServerCard(origin = siteOrigin()) {
       },
     },
     catalog: coverage,
-    tools: MCP_TOOLS.map((tool) => ({
+    tools: tools.map((tool) => ({
       name: tool.name,
       title: tool.title,
       description: tool.description,

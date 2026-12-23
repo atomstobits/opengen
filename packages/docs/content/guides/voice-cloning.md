@@ -8,7 +8,7 @@ h1: Clone an authorized voice
 description: Clone an authorized voice using the OpenGen API or MCP. Check supported inputs, regional routes and the spend limit before submitting.
 summary: Clone an authorized voice with the voice-cloning operation. Discover compatible models, estimate your cost and retrieve the private result.
 agentPrompt: |
-  Help me clone an authorized voice on OpenGen ({{ORIGIN}}). Use find_models with operation="voice-cloning", inspect the selected model with get_model and detail="full", check balance and estimate_cost, and show me the provider route and required hold. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
+  Help me clone an authorized voice on OpenGen ({{ORIGIN}}). Use find_models with operation="voice-cloning", inspect the selected model with get_model and detail="full", and run estimate_cost. Show me the provider route, the price and the required hold. Check balance only if the price is above $0. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
 keywords: [voice-cloning, Voice cloning, qwen/qwen3-tts, MCP, API]
 schemaType: HowTo
 supportedOperation: voice-cloning

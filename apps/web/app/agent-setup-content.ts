@@ -168,7 +168,7 @@ export function setupInstruction(origin: string, choice: SetupChoice): Instructi
     return {
       title: 'Paste in a fresh session',
       text: workspace
-        ? 'Check the OpenGen tools available now. Use balance to confirm the authorized workspace. If it fails, give one recovery step. Never request secrets or spend money.'
+        ? 'Check the OpenGen tools available now. Use balance only to confirm the authorized workspace. If it fails, give one recovery step. Never request secrets or spend money.'
         : `Check this session for OpenGen tools. ${publicPriceCheck()} Include route IDs. If unavailable, say MCP is unverified. No login, edits or generation.`,
       next: workspace
         ? 'Balance proves workspace read access only. Check scopes before requesting generation.'
@@ -184,7 +184,7 @@ export function setupInstruction(origin: string, choice: SetupChoice): Instructi
     text:
       guide +
       (workspace
-        ? `Help me connect my workspace at ${origin}/mcp. Reuse existing access. Ask before changing settings. Let me authorize in the browser and select the workspace. Verify balance after consent. Then, with the prompt “${setupEstimate.input.prompt}”, ${firstImageStep()} Never ask for secrets or add credit.`
+        ? `Help me connect my workspace at ${origin}/mcp. Reuse existing access. Ask before changing settings. Let me authorize in the browser and select the workspace. After consent, use balance only to confirm the workspace. Then, with the prompt “${setupEstimate.input.prompt}”, ${firstImageStep()} Never ask for secrets or add credit.`
         : publicSetupPrompt(origin)),
     next: workspace
       ? 'Approve the workspace in your browser. Your agent then offers one image and waits for your yes.'
