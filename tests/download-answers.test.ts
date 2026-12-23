@@ -114,6 +114,12 @@ describe.each([
   });
 });
 
+it('keeps the reason when an output is cut off after its answer began', async () => {
+  const lastByteMissing: Answer = (socket) =>
+    socket.end(`${ok}Content-Length: 1000\r\n\r\n${'x'.repeat(999)}`);
+  expect(await outcome(output(lastByteMissing))).toEqual({ failed: 'aborted' });
+});
+
 describe('downloading an input', () => {
   it('still follows a redirect, and fails when the next server switches protocols', async () => {
     const moved = receiver(file(large));

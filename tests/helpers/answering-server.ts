@@ -34,8 +34,8 @@ export const outcome = <T>(
 
 /**
  * Anyone can choose an address that we send to or read from, so its server can answer with anything.
- * A real server answers here, byte for byte. Only the DNS answer and the socket's destination are
- * replaced: the code that sends or reads is what production uses.
+ * A real server answers here, byte for byte. The request goes to it over plain HTTP, without the
+ * TLS, DNS and header size options. The rest of the code that sends or reads is what production uses.
  */
 export function answeringServer() {
   const answers = new Map<string, Answer>();
