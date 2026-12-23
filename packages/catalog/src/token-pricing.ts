@@ -107,19 +107,18 @@ const gptImage25OutputTypical: Record<string, Record<'1K' | '2K' | '4K', number>
   low: { '1K': 196, '2K': 397, '4K': 371 },
   medium: { '1K': 439, '2K': 892, '4K': 865 },
   high: { '1K': 1_756, '2K': 3_568, '4K': 3_336 },
-  // xhigh is not published separately in GptImageTokenCalculator; midpoint between published high and max.
-  xhigh: { '1K': 3_512, '2K': 7_136, '4K': 6_672 },
+  xhigh: { '1K': 3_122, '2K': 6_343, '4K': 5_930 },
   max: { '1K': 7_024, '2K': 14_272, '4K': 13_344 },
   auto: { '1K': 439, '2K': 892, '4K': 865 },
 };
 
-// GPT Image 2.6 published canonical counts cover low (4.2x 2.5 low) and medium (3.3x 2.5 medium).
-// Higher unpublished qualities scale monotonically below gptImage26OutputCeiling.
+// The calculator gives 2.6 4.2 times the tokens of 2.5 at low quality and 3.3 times at medium.
+// From high upwards the two use the same number.
 const gptImage26OutputTypical: Record<string, Record<'1K' | '2K' | '4K', number>> = {
   low: { '1K': 823, '2K': 1_667, '4K': 1_558 },
   medium: { '1K': 1_449, '2K': 2_944, '4K': 2_855 },
-  high: { '1K': 3_512, '2K': 7_136, '4K': 6_672 },
-  xhigh: { '1K': 5_268, '2K': 10_704, '4K': 10_008 },
+  high: gptImage25OutputTypical.high!,
+  xhigh: gptImage25OutputTypical.xhigh!,
   max: { '1K': 7_024, '2K': 14_272, '4K': 13_344 },
   auto: { '1K': 1_449, '2K': 2_944, '4K': 2_855 },
 };
