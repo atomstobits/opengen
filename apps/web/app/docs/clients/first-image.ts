@@ -1,5 +1,5 @@
 import { webEdition } from '@opengen/web-edition';
-import { cliFreeImage, firstImage, firstImageStep, freeImages } from '../../agent-setup-prompt';
+import { firstImage, firstImageStep, freeImages } from '../../agent-setup-prompt';
 import { agentSetupPrompt, type AgentClient } from './clients';
 
 // The hosted site gives some new accounts free images, so its guides start with one. A self-hosted
@@ -7,22 +7,17 @@ import { agentSetupPrompt, type AgentClient } from './clients';
 const hosted = () => webEdition.features.billing;
 
 /** Whether a guide's first image is the free one. */
-export const startsFree = (client: AgentClient) =>
-  hosted() && !client.publicDiscoveryOnly && (client.slug !== 'cli' || cliFreeImage.published);
+export const startsFree = (client: AgentClient) => hosted() && !client.publicDiscoveryOnly;
 
 /** Who gets the free images and what to do otherwise. Null on a self-hosted copy. */
-export function freeImageNote(client?: AgentClient): string | null {
+export function freeImageNote(): string | null {
   if (!hosted()) return null;
-  const otherwise =
-    !client || startsFree(client)
-      ? 'If it isn’t, the image isn’t free for you.'
-      : 'You can use them from an [MCP client](/docs/clients) or the [Playground](/playground) today, but not from the CLI yet. The image in this guide isn’t free.';
-  return `${freeImages} ${otherwise} [Add workspace credit ↗](/billing) or connect [your own provider keys](/app/providers).`;
+  return `${freeImages} If it isn’t, the image isn’t free for you. [Add workspace credit ↗](/billing) or connect [your own provider keys](/app/providers).`;
 }
 
 /** The note as a paragraph for a Markdown copy, with full addresses. */
-export function freeImageMarkdown(origin: string, client?: AgentClient): string[] {
-  const note = freeImageNote(client);
+export function freeImageMarkdown(origin: string): string[] {
+  const note = freeImageNote();
   return note ? ['', note.replaceAll('](/', `](${origin}/`)] : [];
 }
 
@@ -44,7 +39,7 @@ export function firstPrompt(client: AgentClient, origin: string): string {
     : `Use my OpenGen workspace to ${price} estimate_cost. ${approval} generating.`;
 }
 
-/** A guide's second code example. The CLI one makes the free image where that works. */
+/** A guide's second code example. The CLI one makes the free image on the hosted site. */
 export function clientExample(client: AgentClient, origin: string) {
   if (client.slug !== 'cli' || !startsFree(client)) return client.secondarySnippet?.(origin);
   return {

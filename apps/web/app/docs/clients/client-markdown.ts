@@ -92,7 +92,7 @@ export function renderClientPageMarkdown(client: AgentClient, origin: string): s
     '```text',
     prompt,
     '```',
-    ...(client.publicDiscoveryOnly ? [] : freeImageMarkdown(cleanOrigin, client)),
+    ...(client.publicDiscoveryOnly ? [] : freeImageMarkdown(cleanOrigin)),
     '',
     `- Category: ${client.kind}`,
     `- Setup path: ${client.approach}`,
