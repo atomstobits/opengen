@@ -50,7 +50,7 @@ EOF
 
 opengen pricing estimate --input request.json
 
-# Only if the estimate is $0 (save OPENGEN_IDEMPOTENCY_KEY once and reuse it on retry):
+# After confirming that it costs $0 and that you want the image (save OPENGEN_IDEMPOTENCY_KEY once and reuse it on retry):
 opengen generate --input request.json --idempotency-key "\${OPENGEN_IDEMPOTENCY_KEY:?Set and save a unique ID before submitting}"`,
   };
 }
