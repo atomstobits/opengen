@@ -224,6 +224,18 @@ function compactRouteSummary(route: Route & { privacyDisclosure?: PublicPrivacyD
   };
 }
 
+/** One estimate in a line, for the text beside the full data. */
+function estimateLine(estimate: PricingEstimateResponse): string {
+  const selected = estimate.candidates.find((item) => item.routeId === estimate.selectedRouteId);
+  const costMicros = selected?.estimatedCostMicros ?? estimate.lowestEstimatedCostMicros;
+  return (
+    `${estimate.modelId} ${estimate.operation}: ` +
+    (estimate.selectedRouteId ? `route ${estimate.selectedRouteId}` : 'no route selected') +
+    (costMicros === null ? ', cost unknown' : `, estimated ${formatMcpMicros(costMicros)}`) +
+    `, maxCostMicros ${estimate.recommendedMaxCostMicros ?? 'unknown'}.`
+  );
+}
+
 /** One price in words, the same in a search and in get_model. */
 function priceText(rate: StartingRate & { operations?: readonly Operation[] }): string {
   return (
@@ -2639,7 +2651,12 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           response.isError ||
           !estimate ||
           eligibility?.sufficientBalance !== false ||
-          eligibility.hasActiveBillingHold
+          eligibility.hasActiveBillingHold ||
+          !('estimates' in estimate
+            ? estimate.workspaceEligibility?.allPolicyAllowed &&
+              estimate.workspaceEligibility.allExecutable
+            : estimate.workspaceEligibility?.policyAllowed &&
+              estimate.workspaceEligibility.executableCandidateCount > 0)
         ) {
           return response;
         }
@@ -2677,7 +2694,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         ]
           .filter((part) => typeof part === 'string' && part.trim())
           .join(' ');
-        return result({
+        const funded = {
           ...estimate,
           fundingRequired: true,
           ...(shortfallMicros !== undefined ? { shortfallMicros } : {}),
@@ -2686,7 +2703,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           ...(typeof topUpTool === 'string' ? { topUpTool } : { billingUrl }),
           ...(freeOffer !== undefined ? { freeOffer } : {}),
           nextAction,
-        });
+        };
+        const lines = batch
+          ? estimate.estimates.map((item, index) => `${index + 1}. ${estimateLine(item)}`)
+          : [estimateLine(estimate)];
+        return compactResult(funded, [...lines, nextAction].join('\n'));
       };
 
       server.registerTool(
