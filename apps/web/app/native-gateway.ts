@@ -14,15 +14,17 @@ import {
   resolveCatalogSearchTerm,
   modelProviders,
   modelSeries,
+  collectionNotFound,
+  getCollection,
   getCollectionDetail,
   getModelDetail,
   getModelRoutes,
   listCollections,
   listRoutePricing,
   modelNotFound,
-  searchCatalog,
   withRoutePrivacyDisclosure,
 } from '@media-router/catalog';
+import { findCatalogModels, searchHelp } from '@media-router/catalog/model-search';
 import { forward } from './proxy';
 import {
   GenerationValidationError,
@@ -100,11 +102,7 @@ export function localCatalog(request: Request): Response | undefined {
           },
           method,
         )
-      : publicJson(
-          { error: { code: 'collection_not_found', message: 'Collection not found.' } },
-          method,
-          404,
-        );
+      : publicJson(collectionNotFound(input[2]!), method, 404);
   }
   if (url.pathname === '/v1/models') {
     if ([...url.searchParams.keys()].length === 0) {
@@ -112,14 +110,16 @@ export function localCatalog(request: Request): Response | undefined {
     }
     const parsed = readCatalogQuery(catalogSearchQuerySchema, queryOf(url));
     if ('problem' in parsed) return invalidQuery(method, parsed.problem);
-    const { q: _q, query: _query, expand, limit, ...filters } = parsed.data;
+    const { q: _q, query: _query, expand, limit, sort, ...filters } = parsed.data;
     const searchTerm = resolveCatalogSearchTerm(parsed.data);
+    if (filters.collection && !getCollection(filters.collection, catalog))
+      return publicJson(collectionNotFound(filters.collection), method, 404);
     const hasFilters =
-      Boolean(searchTerm) || Object.values(filters).some((value) => value !== undefined);
-    const matching = (hasFilters ? searchCatalog(searchTerm, filters) : catalog.models).slice(
-      0,
-      limit,
-    );
+      Boolean(searchTerm || sort) || Object.values(filters).some((value) => value !== undefined);
+    const found = hasFilters
+      ? findCatalogModels(searchTerm, filters, { sort })
+      : { models: catalog.models, filters };
+    const matching = found.models.slice(0, limit);
     return publicJson(
       {
         data:
@@ -129,6 +129,7 @@ export function localCatalog(request: Request): Response | undefined {
                 generationProfiles: generationProfiles(model.id),
               }))
             : matching,
+        ...searchHelp(found),
       },
       method,
     );

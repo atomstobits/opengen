@@ -8,7 +8,7 @@ import {
   type CatalogSearchFilters,
 } from '../packages/catalog/src/index';
 import { buildApp } from '../apps/server/src/app';
-import { startingRates } from '../apps/server/src/starting-prices';
+import { startingRates } from '../packages/catalog/src/starting-prices';
 
 // An assistant has to read every reply. These limits are bytes on the wire, including the text
 // copy. If a change needs more room, shorten the reply or add a filter before raising a limit.

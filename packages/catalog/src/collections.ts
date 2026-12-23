@@ -163,6 +163,53 @@ export function getCollection(
   return definition ? summarize(definition, sourceCatalog) : undefined;
 }
 
+/** How alike two slugs are, from 0 to 1, by the pairs of letters they share. */
+function likeness(a: string, b: string): number {
+  const pairs = (value: string) =>
+    Array.from({ length: Math.max(0, value.length - 1) }, (_, index) =>
+      value.slice(index, index + 2),
+    );
+  const rest = pairs(b);
+  const total = pairs(a).length + rest.length;
+  let shared = 0;
+  for (const pair of pairs(a)) {
+    const index = rest.indexOf(pair);
+    if (index < 0) continue;
+    rest.splice(index, 1);
+    shared += 1;
+  }
+  return total ? (2 * shared) / total : 0;
+}
+
+/**
+ * The error for a slug that names no collection, with every valid slug, the closest first. The name
+ * of an operation is closest to the collection that shares most models with that operation.
+ */
+export function collectionNotFound(slug: string) {
+  const operation = generationOperations.find((item) => item === slug);
+  const wanted = defaultCatalog.models.filter(
+    ({ id }) => operation && getGenerationDefinition(id, operation),
+  );
+  const closeness = (item: CollectionDefinition) => {
+    if (!operation) return likeness(slug.toLowerCase(), item.slug);
+    const { modelIds } = summarize(item, defaultCatalog);
+    const both = wanted.filter(({ id }) => modelIds.includes(id)).length;
+    return both / (wanted.length + modelIds.length - both);
+  };
+  const collections = collectionDefinitions
+    .map((item) => ({ slug: item.slug, closeness: closeness(item) }))
+    .sort((a, b) => b.closeness - a.closeness)
+    .map((item) => item.slug);
+  const name = /^[a-z0-9-]{1,80}$/i.test(slug) ? `Collection "${slug}"` : 'This collection';
+  return {
+    error: {
+      code: 'collection_not_found',
+      message: `${name} was not found.${operation ? ` It is an operation, so search for models with operation="${operation}" instead.` : ''} Collections, closest first: ${collections.join(', ')}.`,
+      collections,
+    },
+  };
+}
+
 /** The operations of one model that a collection is about, or all of them when it is not. */
 export function collectionOperations(slug: string, modelId: string): Operation[] {
   const about = collectionDefinitions.find((item) => item.slug === slug)?.matchesOperation;

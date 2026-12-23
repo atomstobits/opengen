@@ -22,6 +22,8 @@ import {
   skillCatalog,
   typicalDurationForModality,
   type ActiveJobPollGuidance,
+  catalogModelsSortSchema,
+  type CatalogModelsSort,
   type GenerateInput,
   type GenerationIssue,
   type GenerationProfile,
@@ -52,6 +54,7 @@ import { z } from 'zod';
 import {
   catalog,
   catalogSearchFiltersSchema,
+  collectionNotFound,
   generationProfiles,
   getCollection,
   getModelRoutes,
@@ -64,6 +67,13 @@ import {
   searchCatalog,
   withRoutePrivacyDisclosure,
 } from '@media-router/catalog';
+import {
+  startingPrices,
+  startingRates,
+  type StartingRate,
+} from '@media-router/catalog/starting-prices';
+import { findCatalogModels, type ModelSuggestion } from '@media-router/catalog/model-search';
+import { describeUnsoldModel, findUnsoldModel } from '@media-router/catalog/unsold-models';
 import type { EngineLike } from './app.js';
 import {
   INLINE_UPLOAD_MAX_BYTES,
@@ -93,7 +103,6 @@ import {
   type ServerExtension,
   type ServerRouteOffer,
 } from './extensions.js';
-import { startingRates, type StartingRate } from './starting-prices.js';
 import { generationSchema } from './validation.js';
 import {
   mediaDiffSchema,
@@ -297,80 +306,16 @@ type ModelSearchFilters = Parameters<typeof searchCatalog>[1] & object;
 /**
  * One short row per match: name, operations and the lowest starting price. Schemas, routes and
  * full tariffs stay in get_model, so a broad search never outgrows what an assistant can read.
- *
- * A model can cost several times more for one operation than for another, so a price is always for
- * an operation the search is about, on a route that offers it. The price names its operations when
- * it does not cover all those listed.
+ * A price names its operations when it does not cover all those listed.
  */
 function compactModelMatches(
   models: ReturnType<typeof searchCatalog>,
   filters: ModelSearchFilters = {},
   offers: readonly ServerRouteOffer[] = [],
 ) {
-  const routesById = new Map(catalog.routes.map((route) => [route.id, route]));
-  const pricingFor = (operation?: Operation) => {
-    const byModel = new Map<string, RoutePricing[]>();
-    for (const entry of listRoutePricing(
-      {
-        ...(filters.providerId ? { providerId: filters.providerId } : {}),
-        ...(filters.region ? { endpointRegion: filters.region } : {}),
-        ...(operation ? { operation } : {}),
-      },
-      catalog,
-    )) {
-      // A custom voice ID only works on xAI's own route.
-      if (
-        filters.capability === 'custom-voice-id' &&
-        routesById.get(entry.routeId)?.adapter !== 'xai'
-      )
-        continue;
-      const entries = byModel.get(entry.modelId);
-      if (entries) entries.push(entry);
-      else byModel.set(entry.modelId, [entry]);
-    }
-    return byModel;
-  };
-  const allPricing = pricingFor();
-  const pricingByOperation = new Map<Operation, ReturnType<typeof pricingFor>>();
+  const found = startingPrices(models, filters, offers);
   return models.map((model) => {
-    const operations = [
-      ...new Set((allPricing.get(model.id) ?? []).flatMap((entry) => entry.operations)),
-    ];
-    // Prices in different units cannot be compared, so keep the lowest of each.
-    const lowestByUnit = new Map<
-      string,
-      StartingRate & { operations: Operation[]; routeId: string; status: string }
-    >();
-    let routed = false;
-    const unlistedPrices: Operation[] = [];
-    for (const operation of searchedOperations(model, filters)) {
-      let pricing = pricingByOperation.get(operation);
-      if (!pricing) pricingByOperation.set(operation, (pricing = pricingFor(operation)));
-      for (const entry of pricing.get(model.id) ?? []) {
-        routed = true;
-        const rates = startingRates(entry, operation, offers);
-        if (!rates.length && !unlistedPrices.includes(operation)) unlistedPrices.push(operation);
-        for (const rate of rates) {
-          const current = lowestByUnit.get(rate.unit);
-          if (current && current.usdMicros <= rate.usdMicros) {
-            // The same route at the same price: one price for both operations.
-            if (
-              current.usdMicros === rate.usdMicros &&
-              current.routeId === entry.routeId &&
-              !current.operations.includes(operation)
-            )
-              current.operations.push(operation);
-            continue;
-          }
-          lowestByUnit.set(rate.unit, {
-            ...rate,
-            operations: [operation],
-            routeId: entry.routeId,
-            status: entry.status,
-          });
-        }
-      }
-    }
+    const { prices, operations, routed, unlisted } = found.get(model.id)!;
     return {
       id: model.id,
       name: model.name,
@@ -378,14 +323,14 @@ function compactModelMatches(
       modality: model.modality,
       operations,
       ...(model.lifecycle ? { lifecycle: model.lifecycle } : {}),
-      startingPrices: [...lowestByUnit.values()].map(({ operations: priced, ...rate }) => ({
+      startingPrices: prices.map(({ operations: priced, ...rate }) => ({
         ...rate,
         ...(priced.length < operations.length ? { operations: priced } : {}),
       })),
       // The catalog knows the operation, but no matching route offers it.
       ...(routed ? {} : { noMatchingRoute: true as const }),
       // A route with no known price can be the cheapest one. Only an exact estimate shows it.
-      ...(unlistedPrices.length ? { unlistedPrices } : {}),
+      ...(unlisted.length ? { unlistedPrices: unlisted } : {}),
     };
   });
 }
@@ -468,41 +413,63 @@ function offersOnRoutes(
   );
 }
 
-/** Search the catalog. No model has "free" in its name, so that word finds the free offers. */
-function findModels(
+/**
+ * Search the catalog for MCP and REST. No model has "free" in its name, so that word finds the free
+ * offers.
+ */
+export function findModels(
   query: string,
   filters: ModelSearchFilters,
   offers: readonly ServerRouteOffer[],
+  sort?: CatalogModelsSort,
 ) {
-  const free = freeOffersFor(offers, filters);
-  let matches = searchCatalog(query, filters);
+  const options = { sort, discounts: offers };
+  let found = findCatalogModels(query, filters, options);
   let notes: string[] = [];
   const rest = query
     .replace(/(?<![\w-])free(?![\w-])/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!matches.length && rest !== query.replace(/\s+/g, ' ').trim()) {
-    const covered = new Set(free.flatMap((offer) => offer.modelIds));
-    // The other words count when they find a model. Words such as "image generation" find none.
-    matches = searchCatalog(searchCatalog(rest).length ? rest : '', filters).filter((model) =>
-      covered.has(model.id),
+  const asksFree =
+    rest !== query.replace(/\s+/g, ' ').trim() && !searchCatalog(query, filters).length;
+  if (asksFree) {
+    // The other words count when they mean something. Words such as "stuff" do not.
+    const others = findCatalogModels(rest, filters, options);
+    const meant =
+      others.models.length || searchCatalog(rest).length || findUnsoldModel(rest)
+        ? others
+        : findCatalogModels('', filters, options);
+    const covered = new Set(
+      freeOffersFor(offers, meant.filters).flatMap((offer) => offer.modelIds),
     );
+    const models = meant.models.filter((model) => covered.has(model.id));
     // The search asked what is free, so it still says so when the filters leave nothing.
-    if (!matches.length)
+    if (models.length) found = { models, filters: meant.filters };
+    else
       notes = freeOffersFor(offers)
         .slice(0, offerNoteLimit)
         .map((offer) => `Outside this search: ${offer.note}`);
   }
-  const found = offersInReply(free, new Set(matches.map((model) => model.id)));
-  return { matches, free: found, notes: [...found.map((offer) => offer.note), ...notes] };
+  // The words may have named an operation that an offer does not cover.
+  const shown = offersInReply(
+    freeOffersFor(offers, found.filters),
+    new Set(found.models.map((model) => model.id)),
+  );
+  return {
+    ...found,
+    asksFree,
+    offers: shown,
+    notes: [...shown.map((offer) => offer.note), ...notes],
+  };
 }
 
 function renderModelMatchesText(
   heading: string,
   models: ReturnType<typeof compactModelMatches>,
   notes: readonly string[] = [],
+  suggestion?: Pick<ModelSuggestion, 'message' | 'source'>,
 ): string {
-  if (!models.length)
+  if (!models.length && !suggestion)
     return [
       `# ${heading}`,
       '',
@@ -512,6 +479,15 @@ function renderModelMatchesText(
   return [
     `# ${heading}`,
     '',
+    ...(suggestion
+      ? [
+          `No models match. ${suggestion.message}`,
+          ...(suggestion.source
+            ? [`Source: ${suggestion.source.url} (checked ${suggestion.source.checkedAt})`]
+            : []),
+          '',
+        ]
+      : []),
     ...models.map((model) => {
       const price = model.startingPrices.map((rate) => `From ${priceText(rate)}`).join(' or ');
       const summary = model.operations.length
@@ -2228,7 +2204,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Find Media Models'),
           description:
-            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-audio (music, ambience, effects and dialogue), text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole/capability to search models. Returns one short row per model with its operations and lowest starting price, as estimate_cost would give it for a small request at the resolution and quality it names. Call get_model with an id for inputs, routes and privacy facts. Read-only.',
+            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-audio (music, ambience, effects and dialogue), text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole/capability to search models. Returns one short row per model with its operations and lowest starting price, as estimate_cost would give it for a small request at the resolution and quality it names. Call get_model with an id for inputs, routes and privacy facts. When nothing matches, suggestion names what to use instead. Read-only.',
           inputSchema: {
             query: z
               .string()
@@ -2240,9 +2216,14 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .optional()
               .describe('Set true to list all curated factual model collections.'),
             ...catalogSearchFiltersSchema.shape,
+            sort: catalogModelsSortSchema
+              .optional()
+              .describe(
+                'price: lowest starting price first, in one group per media type and unit. Omit for catalog order.',
+              ),
           },
         },
-        async ({ query, listCollections: wantCollections, ...filters }) => {
+        async ({ query, listCollections: wantCollections, sort, ...filters }) => {
           if (wantCollections) {
             const collections = listCollections(catalog);
             return compactResult(
@@ -2262,19 +2243,18 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             ? getCollection(filters.collection, catalog)
             : undefined;
           if (filters.collection && !collection) {
-            return {
-              ...result({
-                error: {
-                  code: 'collection_not_found',
-                  message: `Collection "${filters.collection}" was not found.`,
-                },
-              }),
-              isError: true,
-            };
+            const notFound = collectionNotFound(filters.collection);
+            return { ...compactResult(notFound, notFound.error.message), isError: true };
           }
           const offers = collectExtensionRouteOffers(context.extensions);
-          const { matches, free, notes } = findModels(query ?? '', filters, offers);
-          const models = compactModelMatches(matches, filters, offers);
+          const found = findModels(query ?? '', filters, offers, sort);
+          const models = compactModelMatches(found.models, found.filters, offers);
+          const suggestion = found.suggestion && {
+            kind: found.suggestion.kind,
+            message: found.suggestion.message,
+            ...(found.suggestion.source ? { source: found.suggestion.source } : {}),
+            models: compactModelMatches(found.suggestion.models, found.suggestion.filters, offers),
+          };
           const isUnfiltered = !query?.trim() && !Object.values(filters).some(Boolean);
           return compactResult(
             {
@@ -2291,7 +2271,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   }
                 : {}),
               models,
-              ...(free.length ? { offers: free } : {}),
+              ...(found.note ? { note: found.note } : {}),
+              ...(suggestion ? { suggestion } : {}),
+              ...(found.offers.length ? { offers: found.offers } : {}),
               ...(isUnfiltered
                 ? {
                     collections: listCollections(catalog).map(({ slug, name, modelCount }) => ({
@@ -2305,8 +2287,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             },
             renderModelMatchesText(
               `${collection ? `${collection.name}: ` : ''}${models.length} ${models.length === 1 ? 'model' : 'models'}`,
-              models,
-              notes,
+              suggestion?.models ?? models,
+              [...(found.note ? [found.note] : []), ...found.notes],
+              suggestion,
             ),
           );
         },
@@ -2629,11 +2612,12 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               }),
             );
           }
+          const unsold = findUnsoldModel(id);
           return {
             ...result({
               error: {
                 code: 'not_found',
-                message: `Model, series, or route "${id}" was not found. Call find_models({ query }) to discover valid exact model IDs.`,
+                message: `Model, series, or route "${id}" was not found.${unsold ? ` ${describeUnsoldModel(unsold)}` : ''} Call find_models({ query }) to discover valid exact model IDs.`,
               },
             }),
             isError: true,

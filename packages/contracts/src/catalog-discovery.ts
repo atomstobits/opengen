@@ -59,12 +59,15 @@ export const catalogSearchFiltersSchema = z
   .strict();
 export const catalogModelsExpandSchema = z.enum(['schemas']);
 export type CatalogModelsExpand = z.infer<typeof catalogModelsExpandSchema>;
+export const catalogModelsSortSchema = z.enum(['price']);
+export type CatalogModelsSort = z.infer<typeof catalogModelsSortSchema>;
 const limitRule = 'Pass a whole number from 1 to 999.';
 export const catalogSearchQuerySchema = catalogSearchFiltersSchema
   .extend({
     q: z.string().max(200).optional(),
     query: z.string().max(200).optional(),
     expand: catalogModelsExpandSchema.optional(),
+    sort: catalogModelsSortSchema.optional(),
     limit: z.coerce
       .number(limitRule)
       .int(limitRule)
