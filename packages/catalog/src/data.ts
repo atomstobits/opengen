@@ -1,4 +1,4 @@
-import { audioModelInfo } from '@media-router/contracts';
+import { audioModelInfo, modelLifecycle } from '@media-router/contracts';
 import { addAudioOperations } from './audio-routes';
 import type {
   Catalog,
@@ -232,6 +232,7 @@ function model(
     creator,
     authorProviderIds: [...modelAuthors[creator]],
     ...audioModelInfo(id),
+    ...modelLifecycle(id),
     familyId,
     modality,
     aliases: [],
