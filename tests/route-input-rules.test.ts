@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { catalog, planGeneration } from '@media-router/catalog';
 import type { GenerateInput, Route } from '@media-router/contracts';
@@ -127,6 +129,19 @@ describe('Rules for what a supplier accepts', () => {
     expect(fields(value as Partial<RouteInputRule>, good)).toEqual([]);
   });
 
+  it('counts an emoji as one character, as suppliers do', () => {
+    const [issue] = ruleIssues(
+      'Supplier',
+      rule({ prompt: { max: 3 } }),
+      request({ prompt: '🌧🌧🌧🌧' }),
+    );
+    expect(issue).toMatchObject({ limit: 3, received: 4 });
+    expect(fields({ prompt: { max: 3 } }, { prompt: '🌧🌧🌧' })).toEqual([]);
+    expect(fields({ prompt: { min: 3 } }, { prompt: '🌧🌧' })).toEqual(['input.prompt']);
+    expect(fields({ negativePromptMax: 3 }, { negativePrompt: '🌧🌧🌧' })).toEqual([]);
+    expect(fields({ shotPromptMax: 3 }, { shots: [{ prompt: '🌧🌧🌧' }] })).toEqual([]);
+  });
+
   it('does not ask for a prompt that a draft already has', () => {
     expect(fields({ prompt: { required: true } }, { draftJobId: 'x' })).toEqual([]);
   });
@@ -216,6 +231,42 @@ describe('Rules for the files a supplier accepts', () => {
     const value = { paths: ['sourceVideo'] as const, video: { maxSeconds: 5 } };
     expect(message(value, { durationSeconds: 9 })).toBeNull();
     expect(message(value, { path: 'sourceVideo', durationSeconds: 9 })).not.toBeNull();
+  });
+
+  // Vitest turns a constant that is read too early into undefined, where Node refuses to start.
+  it('loads in Node outside the test runner', () => {
+    const file = new URL('../packages/engine/src/input-media-rules.ts', import.meta.url);
+    const script = `await import(${JSON.stringify(file.href)}); console.log('loaded');`;
+    const output = execFileSync(
+      process.execPath,
+      ['--import', 'tsx', '--input-type=module', '-e', script],
+      { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', stdio: 'pipe' },
+    );
+    expect(output).toContain('loaded');
+  }, 60_000);
+
+  it('gives every size limit as a number', () => {
+    for (const rules of Object.values(inputMediaRules))
+      for (const { modelIds, image, video, audio } of rules!)
+        for (const limits of [image, video, audio])
+          for (const [name, limit] of Object.entries(limits ?? {}))
+            if (typeof limit === 'number')
+              expect(Number.isFinite(limit), `${modelIds.join(', ')} ${name}`).toBe(true);
+  });
+
+  it('refuses a picture that is too large for the supplier', () => {
+    const pika = route('pika', 'kling/kling-4.0', 'reference-to-video');
+    const megabytes = (value: number) =>
+      inputMediaIssue(pika, 'reference-to-video', [
+        file({
+          path: 'elements[0].images[0]',
+          type: 'image',
+          mediaType: 'image/png',
+          byteLength: value * 1024 * 1024,
+        }),
+      ])?.message ?? null;
+    expect(megabytes(10)).toBeNull();
+    expect(megabytes(11)).toMatch(/up to 10 MB\. input\.elements\[0\]\.images\[0\] has 11 MB/);
   });
 
   it('finds the rule for a route', () => {

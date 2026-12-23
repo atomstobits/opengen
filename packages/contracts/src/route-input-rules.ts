@@ -96,6 +96,8 @@ export const supplierNames: Record<Adapter, string> = {
 };
 
 const count = (value: number) => value.toLocaleString('en-US');
+/** Suppliers count characters, where `length` counts an emoji as two. */
+const characters = (text: string) => [...text].length;
 const otherAlphabet = /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u;
 
 export function ruleIssues(
@@ -117,6 +119,7 @@ export function ruleIssues(
   if (rule.prompt && !args.draftJobId) {
     const { required, min = 0, max = Infinity, maxNonEnglish } = rule.prompt;
     const limit = maxNonEnglish && otherAlphabet.test(prompt) ? Math.min(max, maxNonEnglish) : max;
+    const received = characters(prompt);
     if (!prompt.trim()) {
       if (required)
         add(
@@ -124,25 +127,25 @@ export function ruleIssues(
           'prompt',
           `${supplier} needs a prompt for ${request.operation} with this model.`,
         );
-    } else if (prompt.length < min)
+    } else if (received < min)
       add(
         'invalid_value',
         'prompt',
         `${supplier} needs a prompt of at least ${count(min)} characters.`,
-        { limit: min, received: prompt.length },
+        { limit: min, received },
       );
-    else if (prompt.length > limit)
+    else if (received > limit)
       add(
         'invalid_value',
         'prompt',
         `${supplier} takes prompts of up to ${count(limit)} characters for this model${
           limit === max ? '' : ' when they are not in English'
-        }. This one has ${count(prompt.length)}.`,
-        { limit, received: prompt.length },
+        }. This one has ${count(received)}.`,
+        { limit, received },
       );
   }
 
-  const negative = args.negativePrompt?.length ?? 0;
+  const negative = characters(args.negativePrompt ?? '');
   if (rule.negativePromptMax !== undefined && negative > rule.negativePromptMax)
     add(
       'invalid_value',
@@ -151,14 +154,16 @@ export function ruleIssues(
       { limit: rule.negativePromptMax, received: negative },
     );
 
-  for (const [index, shot] of (args.shots ?? []).entries())
-    if (rule.shotPromptMax !== undefined && shot.prompt.length > rule.shotPromptMax)
+  for (const [index, shot] of (args.shots ?? []).entries()) {
+    const received = characters(shot.prompt);
+    if (rule.shotPromptMax !== undefined && received > rule.shotPromptMax)
       add(
         'invalid_value',
         `shots[${index}].prompt`,
         `${supplier} takes up to ${count(rule.shotPromptMax)} characters for each shot.`,
-        { limit: rule.shotPromptMax, received: shot.prompt.length },
+        { limit: rule.shotPromptMax, received },
       );
+  }
 
   if (
     rule.seed &&

@@ -1,4 +1,5 @@
-import { megabyte, type InputMediaRule } from '../input-media-rules.js';
+import type { InputMediaRule } from '../input-media-rules.js';
+import { megabyte } from '../units.js';
 
 const checkedAt = '2026-12-23';
 

@@ -14,6 +14,7 @@ import { replicateMediaRules } from './input-media-rules/replicate.js';
 import { runwayMediaRules } from './input-media-rules/runway.js';
 import { xaiMediaRules } from './input-media-rules/xai.js';
 import type { InputManifestEntry } from './owned-assets.js';
+import { megabyte } from './units.js';
 
 export type MeasuredInput = Omit<InputManifestEntry, 'assetKey' | 'sha256'>;
 
@@ -82,7 +83,6 @@ export const inputMediaRules: Partial<Record<Adapter, readonly InputMediaRule[]>
 
 /** Encoders often add a frame or some padding, so a 15-second clip can measure 15.08. */
 const secondsOfGrace = 0.1;
-export const megabyte = 1024 * 1024;
 
 const plural: Partial<Record<ReferenceType, string>> = {
   image: 'images',

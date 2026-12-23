@@ -29,7 +29,7 @@ Every model exposes its own `generationProfiles` schema with distinct reference 
 
 - [HappyWan](/alibaba/happy-wan) (`alibaba/happy-wan` and `alibaba/happy-wan-prime`): documented across Singapore and Virginia Alibaba Model Studio deployments plus fal (standard) and Pika (standard and Prime), supporting up to `70` multimodal references (`50` images, `10` videos, `10` audio clips), `2`–`45` seconds (or `"auto"`), `480p`/`720p`/`1080p`, and switchable native audio.
 - [HappyHorse 1.1](/alibaba/happy-horse-1.1) (`alibaba/happy-horse-1.1`): active official routes across Alibaba Model Studio Singapore (`alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1`), Tokyo (`ap-northeast-1`), and Virginia (`us-east-1`)—each live-verified for `text-to-video` at `480p` / `3s`, while `reference-to-video` remains `documented`. Supports up to `9` image references, `3`–`15` seconds, `480p`/`720p`/`1080p`, and always-on synchronized audio.
-- [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`): active official route on `kling-ap-southeast-1/kling-kling-4.0` (live-verified for `text-to-video` at `720p` / `3s`; `reference-to-video` remains `documented`), supporting up to `10` images, `5` videos, and `3` audio clips (`15` total) plus structured `elements` (`id`, `description`, `images` or `video`, optional `voice`).
+- [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`): active official route on `kling-ap-southeast-1/kling-kling-4.0` (live-verified for `text-to-video` at `720p` / `3s`; `reference-to-video` remains `documented`), supporting up to `10` images, `5` videos, and `3` audio clips (`15` total). Structured `elements` (`id`, `images` or `video`) run on the fal, Pika and Atlas Cloud routes.
 - [Seedance 2.6](/bytedance/seedance-2.6) (`bytedance/seedance-2.6`): documented across BytePlus ModelArk Singapore, fal, Pika, and Runway routes; up to `30` images, `10` videos, and `10` audio clips (`50` combined), `4`–`30` seconds (or `"auto"`), `720p`/`1080p`/`4K`, switchable native audio (no `480p` or `draft`/`draftJobId`; Runway requires an explicit `aspectRatio` from `21:9`, `16:9`, `4:3`, `1:1`, `3:4`, or `9:16`).
 - [Seedance 2.5](/bytedance/seedance-2.5) (`bytedance/seedance-2.5`, `bytedance/seedance-2.5-flash`): executable across BytePlus ModelArk, fal, Pika, and Runway routes (plus Replicate on `bytedance/seedance-2.5`); up to `30` images, `10` videos, and `10` audio clips (`50` combined; `10`/`5`/`5` and `20` combined on Flash), `4`–`30` seconds (or `"auto"`), `480p`–`1080p` (`480p`/`720p` on Flash).
 - [Wan 3.0](/alibaba/wan-3.0) (`alibaba/wan-3.0`): active Singapore route `alibaba/ap-southeast-1/wan-3.0` (live-verified for `text-to-video` and `image-to-video` at `480p` / `2s`; `reference-to-video` remains `documented`), up to `10` images, `5` videos, `5` audio clips, and `1` document reference.
@@ -448,7 +448,9 @@ opengen generate --input r2v-request.json --idempotency-key "$IDEMPOTENCY_KEY" >
 
 ### Structured subject `elements` on Kling 4.0
 
-On [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`), you can group multi-angle images (or a reference video) under named `input.elements` entries so the prompt can address each subject explicitly:
+On [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`), you can group multi-angle images (or a reference video) under named `input.elements` entries so the prompt can address each subject explicitly. The fal, Pika and Atlas Cloud routes take `elements`. The direct Kling AI and Replicate routes do not.
+
+Send 2 to 4 pictures of each subject, the front view first. Pika needs at least two, and has no place for an element's `description` or `voice`. If you have one picture, send it in `input.references` instead.
 
 ```json
 {
@@ -459,7 +461,6 @@ On [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`), you can group multi-angle 
     "elements": [
       {
         "id": "Hero_Robot",
-        "description": "Small brushed-aluminum workshop robot with amber optics",
         "images": [
           { "assetKey": "inputs/YOUR_WORKSPACE/CHARACTER_FRONT_UUID.png" },
           { "assetKey": "inputs/YOUR_WORKSPACE/CHARACTER_SIDE_UUID.png" }
@@ -471,7 +472,6 @@ On [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`), you can group multi-angle 
     "aspectRatio": "16:9",
     "audio": true
   },
-  "routeId": "kling-ap-southeast-1/kling-kling-4.0",
   "billing": "managed"
 }
 ```
