@@ -13,6 +13,16 @@ export type HostMessage = Record<string, unknown> & {
  * answers the card unless the test calls `send`. Use fake timers before opening a card.
  */
 export function openPreviewCard() {
+  // Custom properties and other inline styles, as the browser would keep them.
+  const makeStyle = () => {
+    const values: Record<string, string> = {};
+    return {
+      values,
+      setProperty(name: string, value: string) {
+        values[name] = value;
+      },
+    };
+  };
   const openTag = '<script>';
   const scriptStart = jobResultHtml.indexOf(openTag);
   const scriptEnd = jobResultHtml.lastIndexOf('</script>');
@@ -41,17 +51,21 @@ export function openPreviewCard() {
       dataset: {} as Record<string, string>,
       attributes: {} as Record<string, string>,
       children: [] as Record<string, unknown>[],
+      parent: undefined as Record<string, unknown> | undefined,
+      style: makeStyle(),
       isConnected: true,
       get childElementCount() {
         return (this.children as unknown[]).length;
       },
       append(...nodes: Record<string, unknown>[]) {
+        for (const node of nodes) node.parent = this;
         (this.children as Record<string, unknown>[]).push(...nodes);
       },
       remove() {
         this.isConnected = false;
-        const idx = (elements.media.children as unknown[]).indexOf(this);
-        if (idx >= 0) (elements.media.children as unknown[]).splice(idx, 1);
+        const siblings = (this.parent as { children: unknown[] } | undefined)?.children;
+        const idx = siblings?.indexOf(this) ?? -1;
+        if (idx >= 0) siblings!.splice(idx, 1);
       },
       setAttribute(k: string, v: string) {
         (this.attributes as Record<string, string>)[k] = v;
@@ -69,8 +83,12 @@ export function openPreviewCard() {
         list.push(fn);
         listeners.set(type, list);
       },
+      /** Something happens to the element, such as a click or a video that has loaded. */
+      emit(type: string, event: Record<string, unknown> = {}) {
+        for (const fn of listeners.get(type) ?? []) fn({ preventDefault() {}, ...event });
+      },
       click() {
-        for (const fn of listeners.get('click') ?? []) fn({});
+        (this.emit as (type: string) => void)('click');
       },
     };
     return el;
@@ -78,15 +96,17 @@ export function openPreviewCard() {
 
   const elements = {
     preview: makeEl('main', 'preview'),
-    pill: makeEl('span', 'pill'),
-    badge: makeEl('span', 'badge'),
-    meta: makeEl('div', 'meta'),
-    model: makeEl('span', 'model'),
-    'job-id': makeEl('span', 'job-id'),
-    elapsed: makeEl('span', 'elapsed'),
-    refresh: makeEl('button', 'refresh'),
+    stage: makeEl('div', 'stage'),
     status: makeEl('p', 'status'),
+    elapsed: makeEl('p', 'elapsed'),
     media: makeEl('div', 'media'),
+    note: makeEl('p', 'note'),
+    model: makeEl('p', 'model'),
+    details: makeEl('p', 'details'),
+    actions: makeEl('div', 'actions'),
+    refresh: makeEl('button', 'refresh'),
+    retry: makeEl('button', 'retry'),
+    'host-fonts': makeEl('style', 'host-fonts'),
   };
   const posted: Array<{ message: HostMessage; targetOrigin: string }> = [];
   const windowListeners = new Map<string, Listener[]>();
@@ -109,7 +129,7 @@ export function openPreviewCard() {
     },
   };
   const documentObj = {
-    documentElement: { dataset: {} as Record<string, string> },
+    documentElement: { dataset: {} as Record<string, string>, style: makeStyle() },
     visibilityState: 'visible',
     getElementById: (id: string) => elements[id as keyof typeof elements] ?? null,
     createElement: (tag: string) => makeEl(tag),

@@ -6,129 +6,110 @@ export const jobResultHtml = String.raw`<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
-<title>OpenGen private preview</title>
+<title>OpenGen result</title>
+<style id="host-fonts"></style>
 <style>
   :root {
     color-scheme: light dark;
-    --canvas: #061c15;
-    --surface: #0c271e;
-    --surface-subtle: rgba(246, 243, 236, 0.05);
-    --ink: #faf8f2;
-    --muted: #e2dfd6;
-    --subtle: #b8c9bf;
-    --line: rgba(246, 243, 236, 0.22);
+    --ink: #f5f5f4;
+    --muted: #b4b4b0;
+    --line: rgba(255, 255, 255, 0.24);
+    --wait: rgba(255, 255, 255, 0.08);
     --accent: #d81757;
-    --on-accent: #ffffff;
-    --signal: #8ee5ea;
-    --ok: #6ee7b7;
-    --warn: #fbbf24;
-    --focus-ring: #f6f3ec;
+    --accent-hover: #c4124d;
   }
   @media (prefers-color-scheme: light) {
     :root:not([data-theme="dark"]) {
-      --canvas: #f4f7f5;
-      --surface: #ffffff;
-      --surface-subtle: rgba(12, 39, 30, 0.04);
-      --ink: #0c271e;
-      --muted: #354c43;
-      --subtle: #50695f;
-      --line: rgba(12, 39, 30, 0.16);
+      --ink: #1a1a19;
+      --muted: #5c5c58;
+      --line: rgba(0, 0, 0, 0.2);
+      --wait: rgba(0, 0, 0, 0.05);
       --accent: #c4124d;
-      --on-accent: #ffffff;
-      --signal: #0d7a82;
-      --ok: #0f766e;
-      --warn: #b45309;
-      --focus-ring: #0c271e;
+      --accent-hover: #a50f41;
     }
   }
   :root[data-theme="light"] {
-    --canvas: #f4f7f5;
-    --surface: #ffffff;
-    --surface-subtle: rgba(12, 39, 30, 0.04);
-    --ink: #0c271e;
-    --muted: #354c43;
-    --subtle: #50695f;
-    --line: rgba(12, 39, 30, 0.16);
+    --ink: #1a1a19;
+    --muted: #5c5c58;
+    --line: rgba(0, 0, 0, 0.2);
+    --wait: rgba(0, 0, 0, 0.05);
     --accent: #c4124d;
-    --on-accent: #ffffff;
-    --signal: #0d7a82;
-    --ok: #0f766e;
-    --warn: #b45309;
-    --focus-ring: #0c271e;
+    --accent-hover: #a50f41;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; color: var(--ink); font: 15px/1.45 "Avenir Next", "Segoe UI", sans-serif; }
-  main { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; flex-shrink: 0; }
-  .brand::before { content: ""; width: 8px; height: 8px; background: var(--accent); box-shadow: 3px 3px 0 var(--signal); }
-  .pill { display: inline-flex; align-items: center; gap: 6px; color: var(--subtle); font: 11px/1.25 ui-monospace, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
-  .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--subtle); display: none; }
-  .pill[data-tone="active"] { color: var(--signal); }
-  .pill[data-tone="active"] .dot { display: inline-block; background: var(--signal); animation: pulse 1.6s ease-in-out infinite; }
-  .pill[data-tone="ready"] { color: var(--ok); }
-  .pill[data-tone="ready"] .dot { display: inline-block; background: var(--ok); }
-  .pill[data-tone="warn"] { color: var(--warn); }
-  .pill[data-tone="warn"] .dot { display: inline-block; background: var(--warn); }
-  .pill[data-tone="error"] { color: var(--accent); }
-  .pill[data-tone="error"] .dot { display: inline-block; background: var(--accent); }
-  @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .4; transform: scale(.85); } }
-  @media (prefers-reduced-motion: reduce) { .pill[data-tone="active"] .dot { animation: none; } }
-  .meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 16px; background: var(--surface-subtle); border-bottom: 1px solid var(--line); font: 12px/1.35 ui-monospace, Menlo, monospace; color: var(--subtle); }
-  .meta[hidden] { display: none; }
-  .meta-info { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
-  .model { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .job-id, .elapsed { color: var(--subtle); white-space: nowrap; }
-  .refresh { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--ink); font: 12px/1.2 "Avenir Next", "Segoe UI", sans-serif; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  .refresh:hover:not(:disabled) { border-color: var(--signal); color: var(--signal); }
-  .refresh:disabled { opacity: .55; cursor: default; }
-  .refresh:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-  .refresh[hidden] { display: none; }
-  .body { padding: 14px 16px 16px; }
-  .status { margin: 0; color: var(--muted); }
-  .media { display: grid; gap: 14px; margin-top: 12px; max-height: 440px; overflow-y: auto; }
-  .media:empty { display: none; }
-  figure { margin: 0; min-width: 0; }
-  video, img { display: block; width: 100%; max-height: 360px; object-fit: contain; background: var(--canvas); border-radius: 8px; }
-  audio { display: block; width: 100%; border-radius: 8px; background: var(--canvas); }
-  figcaption { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
-  .kind { color: var(--muted); font-size: 13px; }
-  a { padding: 7px 12px; border-radius: 6px; color: var(--on-accent); background: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; }
-  a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: transparent; }
+  body { color: var(--color-text-primary, var(--ink)); font: 14px/1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif); }
+  p, figure { margin: 0; }
+  main {
+    --cap: 480px;
+    --ratio: 1.7778;
+    --box: min(100%, calc(var(--cap) * var(--ratio)));
+    --round: var(--border-radius-lg, 12px);
+    padding: max(3px, var(--inset-top, 0px)) max(3px, var(--inset-right, 0px)) max(3px, var(--inset-bottom, 0px)) max(3px, var(--inset-left, 0px));
+  }
+  .stage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: var(--box); aspect-ratio: var(--ratio); min-height: 96px; padding: 16px; border-radius: var(--round); background: var(--color-background-secondary, var(--wait)); text-align: center; }
+  main[data-kind="audio"] .stage, main:is([data-state="failed"], [data-state="cancelled"], [data-state="unknown"], [data-state="unavailable"]) .stage { width: 100%; aspect-ratio: auto; }
+  .stage[data-view="hidden"] { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .status { max-width: 36em; text-wrap: balance; }
+  .elapsed, .details, .note { color: var(--color-text-secondary, var(--muted)); font-size: 13px; }
+  .elapsed { font-variant-numeric: tabular-nums; }
+  .note { margin-top: 8px; }
+  .note:empty, .model:empty, .details:empty, .media:empty { display: none; }
+  video, img { display: block; width: var(--box); aspect-ratio: var(--ratio); object-fit: contain; border-radius: var(--round); background: var(--color-background-secondary, var(--wait)); }
+  audio { display: block; width: 100%; }
+  .media[data-many="true"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 12px; }
+  .media[data-many="true"] :is(video, img) { width: 100%; }
+  .media[data-many="true"] .button { margin-top: 8px; }
+  .foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; width: max(var(--box), min(100%, 240px)); margin-top: 10px; }
+  main:is([data-many="true"], [data-kind="audio"], [data-state="failed"], [data-state="cancelled"], [data-state="unknown"], [data-state="unavailable"]) .foot { width: 100%; }
+  .about { min-width: 0; }
+  .model { font-weight: var(--font-weight-medium, 500); overflow-wrap: anywhere; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .button { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 14px; border: 1px solid var(--color-border-primary, var(--line)); border-radius: var(--border-radius-md, 8px); background: transparent; color: inherit; font: inherit; font-weight: var(--font-weight-medium, 500); text-decoration: none; cursor: pointer; white-space: nowrap; }
+  .button:hover:not(:disabled) { background: var(--color-background-secondary, var(--wait)); }
+  .button.primary { border-color: transparent; background: var(--accent); color: #ffffff; }
+  .button.primary:hover { background: var(--accent-hover); }
+  .button:disabled { opacity: .6; cursor: default; }
+  .button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+  .button.primary:focus-visible { outline-color: var(--color-text-primary, var(--ink)); }
+  @media (pointer: coarse) { .button { min-height: 44px; } }
 </style>
 </head>
 <body>
-<main id="preview" aria-label="OpenGen private preview">
-  <header>
-    <span class="brand">OpenGen</span>
-    <span class="pill" id="pill"><span class="dot" aria-hidden="true"></span><span id="badge">Private result</span></span>
-  </header>
-  <div class="meta" id="meta" hidden>
-    <div class="meta-info">
-      <span class="model" id="model" hidden></span>
-      <span class="job-id" id="job-id" hidden></span>
-      <span class="elapsed" id="elapsed" hidden></span>
-    </div>
-    <button type="button" class="refresh" id="refresh" hidden>Refresh</button>
+<main id="preview" aria-label="OpenGen result">
+  <div class="stage" id="stage">
+    <p class="status" id="status" role="status">Loading</p>
+    <p class="elapsed" id="elapsed" hidden></p>
   </div>
-  <div class="body">
-    <p class="status" id="status" role="status">Waiting for the job result…</p>
-    <div class="media" id="media"></div>
+  <div class="media" id="media"></div>
+  <p class="note" id="note" role="status"></p>
+  <div class="foot">
+    <div class="about">
+      <p class="model" id="model"></p>
+      <p class="details" id="details"></p>
+    </div>
+    <div class="actions" id="actions">
+      <button type="button" class="button" id="refresh" hidden>Refresh</button>
+      <button type="button" class="button" id="retry" hidden>Try again</button>
+    </div>
   </div>
 </main>
 <script>
   (() => {
     const host = window.parent;
     const preview = document.getElementById('preview');
-    const pill = document.getElementById('pill');
-    const badge = document.getElementById('badge');
-    const metaRow = document.getElementById('meta');
-    const modelEl = document.getElementById('model');
-    const jobIdEl = document.getElementById('job-id');
-    const elapsedEl = document.getElementById('elapsed');
-    const refreshBtn = document.getElementById('refresh');
+    const stage = document.getElementById('stage');
     const status = document.getElementById('status');
+    const elapsedEl = document.getElementById('elapsed');
     const media = document.getElementById('media');
+    const note = document.getElementById('note');
+    const modelEl = document.getElementById('model');
+    const detailsEl = document.getElementById('details');
+    const actions = document.getElementById('actions');
+    const refreshBtn = document.getElementById('refresh');
+    const retryBtn = document.getElementById('retry');
+    const hostFonts = document.getElementById('host-fonts');
     const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
     const videoTypes = new Set(['video/mp4', 'video/webm']);
     const audioTypes = new Set(['audio/mpeg', 'audio/wav']);
@@ -146,13 +127,21 @@ export const jobResultHtml = String.raw`<!doctype html>
     let hostOrigin;
     let openLinks = false;
     let serverTools = false;
+    let canMessage = false;
+    let displayMode = 'inline';
+    let container = {};
     let nextId = 1;
     let openLinkId;
+    let retryId;
     let lastHeight = 0;
     let hasToolResult = false;
     let renderEpoch = 0;
     let currentJobId;
     let currentModelLabel;
+    let currentSettings = {};
+    let currentCharge;
+    let currentKind;
+    let mediaRatio;
     let awaitingResult = false;
     let pollTimer;
     let pollReplyTimer;
@@ -175,15 +164,92 @@ export const jobResultHtml = String.raw`<!doctype html>
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(reportSize) : null;
     observer?.observe(preview);
 
-    function applyTheme(theme) {
-      if (theme === 'light' || theme === 'dark') {
-        document.documentElement.dataset.theme = theme;
+    // Only the chat app's own design values: a card must not let it change anything else.
+    const hostVariable = /^--(?:color|font|border|shadow)-[a-z0-9-]+$/;
+    function applyHostContext(context) {
+      if (!context || typeof context !== 'object') return;
+      const root = document.documentElement;
+      if (context.theme === 'light' || context.theme === 'dark') {
+        root.dataset.theme = context.theme;
+        root.style.setProperty('color-scheme', context.theme);
       }
+      for (const [name, value] of Object.entries(context.styles?.variables ?? {})) {
+        if (hostVariable.test(name) && typeof value === 'string') root.style.setProperty(name, value);
+      }
+      if (typeof context.styles?.css?.fonts === 'string') hostFonts.textContent = context.styles.css.fonts;
+      for (const side of ['top', 'right', 'bottom', 'left']) {
+        const inset = context.safeAreaInsets?.[side];
+        if (Number.isFinite(inset) && inset >= 0) preview.style.setProperty('--inset-' + side, inset + 'px');
+      }
+      if (typeof context.displayMode === 'string') displayMode = context.displayMode;
+      if (context.containerDimensions && typeof context.containerDimensions === 'object') {
+        container = context.containerDimensions;
+      }
+      // Leave room under a tall video for its details and buttons.
+      const room = displayMode === 'fullscreen' ? container.height : container.maxHeight;
+      const limit = displayMode === 'fullscreen' ? 4000 : 480;
+      preview.style.setProperty(
+        '--cap',
+        Number.isFinite(room) && room > 0
+          ? Math.min(limit, Math.max(160, room - 96)) + 'px'
+          : displayMode === 'fullscreen'
+            ? 'calc(100vh - 96px)'
+            : limit + 'px',
+      );
     }
-    function setBadge(label, tone) {
-      badge.textContent = label;
-      if (tone) pill.dataset.tone = tone;
-      else delete pill.dataset.tone;
+    function show(state, message, options) {
+      preview.dataset.state = state;
+      stage.dataset.view = state === 'ready' ? 'hidden' : 'box';
+      status.textContent = message;
+      refreshBtn.hidden = !(options?.refresh && serverTools && currentJobId);
+      retryBtn.hidden = !(options?.retry && canMessage && currentJobId);
+      showDetails();
+    }
+    function isAmount(value) {
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+    }
+    const usd = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+    function price(micros) {
+      return '$' + usd.format(micros / 1000000);
+    }
+    function showDetails() {
+      const { duration, resolution } = currentSettings;
+      const details = [];
+      if (isAmount(duration) && duration > 0) details.push(duration + (duration === 1 ? ' second' : ' seconds'));
+      if (typeof resolution === 'string' && resolution) details.push(resolution);
+      // A job that made nothing says in its message what it cost.
+      if (!['failed', 'cancelled'].includes(preview.dataset.state)) {
+        if (isAmount(currentCharge?.finalMicros)) {
+          details.push(currentCharge.finalMicros === 0 ? 'free' : price(currentCharge.finalMicros));
+        } else if (isAmount(currentCharge?.upToMicros)) {
+          details.push(currentCharge.upToMicros === 0 ? 'free' : 'up to ' + price(currentCharge.upToMicros));
+        }
+      }
+      modelEl.textContent = currentModelLabel ?? '';
+      detailsEl.textContent = details.join(', ');
+    }
+    function chargeSentence() {
+      if (!isAmount(currentCharge?.finalMicros)) return '';
+      return currentCharge.finalMicros === 0
+        ? ' You weren’t charged.'
+        : ' You were charged ' + price(currentCharge.finalMicros) + '.';
+    }
+    function noun() {
+      return currentKind ?? 'result';
+    }
+    function setRatio(width, height) {
+      if (!(width > 0 && height > 0)) return;
+      const ratio = Math.min(4, Math.max(0.25, width / height));
+      preview.style.setProperty('--ratio', String(Number(ratio.toFixed(4))));
+    }
+    // Hold the space the finished media will take, so the chat does not move when it arrives.
+    function setExpectedShape() {
+      if (currentKind) preview.dataset.kind = currentKind;
+      if (mediaRatio) return;
+      const shape = /^([0-9]{1,4}):([0-9]{1,4})$/.exec(currentSettings.aspectRatio ?? '');
+      if (shape) setRatio(Number(shape[1]), Number(shape[2]));
+      else if (currentKind === 'image') setRatio(1, 1);
+      else setRatio(16, 9);
     }
     function formatElapsed(ms) {
       const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -199,8 +265,8 @@ export const jobResultHtml = String.raw`<!doctype html>
       elapsedEl.hidden = true;
       elapsedEl.textContent = '';
     }
-    function startClock() {
-      if (clockStartedAt === undefined) clockStartedAt = Date.now();
+    function startClock(elapsedMs = 0) {
+      if (clockStartedAt === undefined) clockStartedAt = Date.now() - elapsedMs;
       elapsedEl.textContent = formatElapsed(Date.now() - clockStartedAt);
       elapsedEl.hidden = false;
       if (clockTimer === undefined) {
@@ -224,23 +290,6 @@ export const jobResultHtml = String.raw`<!doctype html>
       }
       endCheck();
       awaitingResult = false;
-    }
-    function updateMetaRow(modelLabel, jobId, showRefresh) {
-      const hasModel = typeof modelLabel === 'string' && modelLabel.length > 0;
-      const hasJob = typeof jobId === 'string' && jobId.length > 0;
-      modelEl.textContent = hasModel ? modelLabel : '';
-      modelEl.hidden = !hasModel;
-      if (hasJob) {
-        jobIdEl.textContent = (hasModel ? '· ' : 'Job ') + jobId.slice(0, 8);
-        jobIdEl.title = jobId;
-        jobIdEl.hidden = false;
-      } else {
-        jobIdEl.textContent = '';
-        jobIdEl.removeAttribute('title');
-        jobIdEl.hidden = true;
-      }
-      refreshBtn.hidden = !(showRefresh && serverTools && currentJobId);
-      metaRow.hidden = !hasModel && !hasJob && elapsedEl.hidden && refreshBtn.hidden;
     }
     function clearMedia() {
       for (const dispose of cleanup) dispose();
@@ -277,8 +326,10 @@ export const jobResultHtml = String.raw`<!doctype html>
       if (errCode === 'insufficient_scope') {
         awaitingResult = false;
         stopClock();
-        updateMetaRow(currentModelLabel, currentJobId, false);
-        status.textContent = 'Automatic refresh requires read permission. Check this job in OpenGen.';
+        show(
+          preview.dataset.state,
+          'This connection can’t check on your ' + noun() + ' because it has no read permission. Open OpenGen to see it.',
+        );
         reportSize();
         return;
       }
@@ -286,10 +337,8 @@ export const jobResultHtml = String.raw`<!doctype html>
       if (fatal || pollErrors >= maxPollErrors) {
         if (fatal) awaitingResult = false;
         stopClock();
-        updateMetaRow(currentModelLabel, currentJobId, !fatal);
-        status.textContent = fatal
-          ? 'Preview unavailable. Check this job in OpenGen.'
-          : 'Auto-refresh paused. Click Refresh or check this job in OpenGen.';
+        if (fatal) show('unavailable', 'This card can’t reach your ' + noun() + '. Open OpenGen to see it.');
+        else show(preview.dataset.state, 'Updates paused. Refresh to check again.', { refresh: true });
         reportSize();
       } else {
         schedulePoll();
@@ -299,8 +348,7 @@ export const jobResultHtml = String.raw`<!doctype html>
       if (!serverTools || !currentJobId || pollRequestId !== undefined || pollTimer !== undefined) return;
       if (pollCount >= maxPolls) {
         stopClock();
-        updateMetaRow(currentModelLabel, currentJobId, true);
-        status.textContent = 'Still processing. Click Refresh or check this job in OpenGen.';
+        show(preview.dataset.state, 'Still generating. Refresh to check again.', { refresh: true });
         reportSize();
         return;
       }
@@ -339,150 +387,80 @@ export const jobResultHtml = String.raw`<!doctype html>
       };
     }
     function activeStatusCopy(data) {
-      const pct = typeof data.percent === 'number' && Number.isFinite(data.percent) ? ' (' + Math.round(data.percent) + '%)' : '';
-      let headline;
-      if (data.status === 'queued') headline = 'Queued for generation…';
-      else if (data.status === 'submitting') headline = 'Submitting to provider…';
-      else if (data.status === 'pending') headline = 'Generation complete — preparing private delivery…';
-      else if (data.providerPhase === 'queued') headline = 'Queued at provider…';
-      else headline = 'Generating' + pct + '…';
-      return serverTools && currentJobId
-        ? headline + ' Updating automatically.'
-        : headline + ' Check this job again when it finishes.';
+      const percent =
+        typeof data.percent === 'number' && Number.isFinite(data.percent) ? ', ' + Math.round(data.percent) + '%' : '';
+      const copy =
+        data.status === 'submitting'
+          ? 'Starting'
+          : data.status === 'pending'
+            ? 'Almost ready'
+            : data.status === 'queued' || data.providerPhase === 'queued'
+              ? 'Waiting to start'
+              : 'Generating' + percent;
+      return serverTools && currentJobId ? copy : copy + '. Ask in the chat to check on it.';
     }
-    function render(result, fromPoll) {
-      clearMedia();
-      hasToolResult = true;
-      if (!fromPoll) {
-        stopPolling();
-      }
-      const data = result?._meta?.openGenPreview ?? (!result?.isError ? deriveFallbackPreview(result) : null);
-      if (result?.isError || !data || !Array.isArray(data.media)) {
-        stopPolling();
-        stopClock();
-        setBadge('Unavailable', 'error');
-        updateMetaRow(currentModelLabel, currentJobId, false);
-        status.textContent = 'Preview unavailable. Check this job in OpenGen.';
-        return;
-      }
-
-      const nextJobId = typeof data.jobId === 'string' && uuidPattern.test(data.jobId) ? data.jobId : undefined;
-      if (nextJobId && nextJobId !== currentJobId) {
-        if (currentJobId !== undefined) currentModelLabel = undefined;
-        currentJobId = nextJobId;
-        pollCount = 0;
-        pollErrors = 0;
-        clockStartedAt = undefined;
-      }
-      const label =
-        typeof data.modelId === 'string' && data.modelId.trim()
-          ? data.modelId.trim()
-          : typeof data.routeId === 'string' && data.routeId.trim()
-            ? data.routeId.trim()
-            : currentModelLabel;
-      if (label) currentModelLabel = label;
-
-      if (activeStatuses.has(data.status)) {
-        const badgeLabel =
-          data.status === 'queued'
-            ? 'Queued'
-            : data.status === 'submitting'
-              ? 'Submitting'
-              : data.status === 'pending'
-                ? 'Delivering'
-                : 'Processing';
-        setBadge(badgeLabel, 'active');
-        startClock();
-        updateMetaRow(currentModelLabel, currentJobId, true);
-        status.textContent = activeStatusCopy(data);
-        awaitingResult = true;
-        schedulePoll();
-        return;
-      }
-
-      stopPolling();
-      stopClock();
-
-      if (data.status === 'submission-unknown') {
-        setBadge('Unresolved', 'warn');
-        updateMetaRow(currentModelLabel, currentJobId, true);
-        status.textContent = 'Job acceptance is unresolved. Check this job again.';
-        return;
-      }
-      if (!['available', 'ready', 'succeeded', 'partial'].includes(data.status)) {
-        if (data.status === 'expired') {
-          setBadge('Expired', 'warn');
-          status.textContent = 'This preview has expired.';
-        } else if (data.status === 'failed') {
-          setBadge('Failed', 'error');
-          status.textContent = 'This job has no delivered result.';
-        } else if (data.status === 'cancelled') {
-          setBadge('Cancelled', 'warn');
-          status.textContent = 'This generation was cancelled.';
-        } else {
-          setBadge('Unavailable', 'warn');
-          status.textContent = 'This job has no available preview.';
-        }
-        updateMetaRow(currentModelLabel, currentJobId, data.status === 'expired');
-        return;
-      }
-
-      for (const item of data.media.slice(0, 20)) {
-        if (typeof item?.url !== 'string' || typeof item.expiresAt !== 'string') continue;
-        const isVideo = videoTypes.has(item.mediaType);
-        const isAudio = audioTypes.has(item.mediaType);
-        if (!isVideo && !isAudio && !imageTypes.has(item.mediaType)) continue;
-        const expiresAt = Date.parse(item.expiresAt);
-        if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) continue;
-        let url;
-        try { url = new URL(item.url); } catch { continue; }
-        if (url.protocol !== 'https:' || url.username || url.password) continue;
-
+    /** A link from the server that this card may show, or null. */
+    function safeUrl(value) {
+      if (typeof value !== 'string') return null;
+      let url;
+      try { url = new URL(value); } catch { return null; }
+      return url.protocol === 'https:' && !url.username && !url.password ? url : null;
+    }
+    function showMedia(items) {
+      const many = items.length > 1;
+      preview.dataset.many = String(many);
+      media.dataset.many = String(many);
+      items.forEach((item, index) => {
+        const { url, downloadUrl, kind, expiresAt } = item;
         const figure = document.createElement('figure');
-        const asset = document.createElement(isVideo ? 'video' : isAudio ? 'audio' : 'img');
-        const caption = document.createElement('figcaption');
-        const kind = document.createElement('span');
+        const asset = document.createElement(kind === 'image' ? 'img' : kind);
         const link = document.createElement('a');
-        const labelText = isVideo ? 'Video' : isAudio ? 'Audio' : 'Image';
-        if (isVideo) {
-          asset.controls = true;
-          asset.playsInline = true;
-          asset.preload = 'metadata';
-          asset.setAttribute('aria-label', 'Generated video');
-        } else if (isAudio) {
-          asset.controls = true;
-          asset.preload = 'metadata';
-          asset.setAttribute('aria-label', 'Generated audio');
-        } else {
+        if (kind === 'image') {
           asset.alt = 'Generated image';
           asset.loading = 'lazy';
+        } else {
+          asset.controls = true;
+          asset.preload = 'metadata';
+          asset.setAttribute('aria-label', 'Generated ' + kind);
+          if (kind === 'video') asset.playsInline = true;
         }
+        function useRealShape(width, height) {
+          if (index !== 0 || !(width > 0 && height > 0)) return;
+          mediaRatio = width / height;
+          setRatio(width, height);
+        }
+        asset.addEventListener('loadedmetadata', () => useRealShape(asset.videoWidth, asset.videoHeight));
+        asset.addEventListener('load', () => useRealShape(asset.naturalWidth, asset.naturalHeight));
         asset.addEventListener('error', () => {
-          if (figure.isConnected) status.textContent = 'The preview could not load. You can open the file directly.';
+          if (figure.isConnected) note.textContent = 'The preview didn’t load. Use the button to get the file.';
         });
-        kind.className = 'kind';
-        kind.textContent = labelText;
-        link.href = url.href;
+        link.className = many ? 'button' : 'button primary';
+        link.href = (downloadUrl ?? url).href;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.textContent = 'Open ' + labelText.toLowerCase();
+        link.textContent = downloadUrl ? 'Download' : 'Open ' + kind;
+        if (many) link.setAttribute('aria-label', link.textContent + ' ' + (index + 1));
 
         function dispose() {
           clearTimeout(expiry);
           cleanup.delete(dispose);
           figure.remove();
+          link.remove();
           link.removeAttribute('href');
           asset.removeAttribute('src');
-          if (isVideo || isAudio) asset.load();
+          if (kind !== 'image') asset.load();
         }
         function expire() {
           dispose();
           if (!media.childElementCount) {
-            setBadge('Expired', 'warn');
-            updateMetaRow(currentModelLabel, currentJobId, true);
-            status.textContent = serverTools && currentJobId
-              ? 'This preview link has expired. Click Refresh to load a new link.'
-              : 'This preview link has expired. Check this job again.';
+            note.textContent = '';
+            show(
+              'expired',
+              serverTools && currentJobId
+                ? 'This link has expired. Refresh to load your ' + noun() + ' again.'
+                : 'This link has expired. Ask in the chat for a new one.',
+              { refresh: true },
+            );
             reportSize();
           }
         }
@@ -493,28 +471,119 @@ export const jobResultHtml = String.raw`<!doctype html>
           } else if (openLinks) {
             event.preventDefault();
             openLinkId = ++nextId;
-            post({ id: openLinkId, method: 'ui/open-link', params: { url: url.href } });
+            post({ id: openLinkId, method: 'ui/open-link', params: { url: link.href } });
           }
         });
         const expiry = setTimeout(expire, Math.min(expiresAt - Date.now(), 2147483647));
         cleanup.add(dispose);
-        caption.append(kind, link);
-        figure.append(asset, caption);
+        figure.append(asset);
+        (many ? figure : actions).append(link);
         media.append(figure);
         asset.src = url.href;
+      });
+    }
+    function render(result, fromPoll) {
+      clearMedia();
+      note.textContent = '';
+      hasToolResult = true;
+      if (!fromPoll) {
+        stopPolling();
+      }
+      const data = result?._meta?.openGenPreview ?? (!result?.isError ? deriveFallbackPreview(result) : null);
+      if (result?.isError || !data || !Array.isArray(data.media)) {
+        stopPolling();
+        stopClock();
+        show('unavailable', 'There is nothing to show here. The chat has the details.');
+        return;
       }
 
-      if (media.childElementCount) {
-        setBadge(data.status === 'partial' ? 'Partial' : 'Ready', 'ready');
-        updateMetaRow(currentModelLabel, currentJobId, false);
-        status.textContent = data.status === 'partial' ? 'Some results are available.' : 'Your result is ready.';
-      } else {
-        setBadge('Unavailable', 'warn');
-        updateMetaRow(currentModelLabel, currentJobId, true);
-        status.textContent = 'There is no current preview. Check this job in OpenGen.';
+      const nextJobId = typeof data.jobId === 'string' && uuidPattern.test(data.jobId) ? data.jobId : undefined;
+      if (nextJobId && nextJobId !== currentJobId) {
+        if (currentJobId !== undefined) {
+          currentModelLabel = undefined;
+          currentSettings = {};
+          currentCharge = undefined;
+          currentKind = undefined;
+          mediaRatio = undefined;
+        }
+        currentJobId = nextJobId;
+        pollCount = 0;
+        pollErrors = 0;
+        clockStartedAt = undefined;
       }
+      const label = [data.modelName, data.modelId, data.routeId].find(
+        (value) => typeof value === 'string' && value.trim(),
+      );
+      if (label) currentModelLabel = label.trim();
+      if (data.settings && typeof data.settings === 'object') currentSettings = data.settings;
+      if (data.charge && typeof data.charge === 'object') currentCharge = data.charge;
+      if (['video', 'image', 'audio'].includes(data.modality)) currentKind = data.modality;
+      setExpectedShape();
+
+      if (activeStatuses.has(data.status)) {
+        startClock(isAmount(data.elapsedSeconds) ? data.elapsedSeconds * 1000 : 0);
+        show('active', activeStatusCopy(data));
+        awaitingResult = true;
+        schedulePoll();
+        return;
+      }
+
+      stopPolling();
+      stopClock();
+
+      if (data.status === 'submission-unknown') {
+        show('unknown', 'OpenGen can’t tell yet whether this started. Refresh before you try again.', { refresh: true });
+        return;
+      }
+      if (data.status === 'failed') {
+        show('failed', 'This ' + noun() + ' couldn’t be finished.' + chargeSentence(), { retry: true });
+        return;
+      }
+      if (data.status === 'cancelled') {
+        show('cancelled', 'This ' + noun() + ' was cancelled.' + chargeSentence(), { retry: true });
+        return;
+      }
+      if (data.status === 'expired') {
+        show('expired', 'This ' + noun() + ' has expired.', { refresh: true });
+        return;
+      }
+
+      const delivered = ['available', 'ready', 'succeeded', 'partial'].includes(data.status);
+      const items = [];
+      for (const item of delivered ? data.media.slice(0, 20) : []) {
+        const kind = videoTypes.has(item?.mediaType)
+          ? 'video'
+          : audioTypes.has(item?.mediaType)
+            ? 'audio'
+            : imageTypes.has(item?.mediaType)
+              ? 'image'
+              : undefined;
+        const url = safeUrl(item?.url);
+        const expiresAt = Date.parse(item?.expiresAt);
+        if (!kind || !url || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) continue;
+        const saveUrl = safeUrl(item.downloadUrl);
+        items.push({ url, downloadUrl: saveUrl?.origin === url.origin ? saveUrl : undefined, kind, expiresAt });
+      }
+      if (items.length === 0) {
+        show('unavailable', 'There is no ' + noun() + ' to show here. The chat has the details.', { refresh: true });
+        return;
+      }
+      currentKind = items[0].kind;
+      setExpectedShape();
+      showMedia(items);
+      const plural = currentKind === 'audio' ? 'audio files' : currentKind + 's';
+      show('ready', items.length > 1 ? 'Your ' + plural + ' are ready.' : 'Your ' + noun() + ' is ready.');
+      if (data.status === 'partial') note.textContent = 'Only some of the results are available.';
     }
 
+    // Asks in the chat, where the person sees the new price before anything is spent.
+    retryBtn.addEventListener('click', () => {
+      if (!canMessage || !currentJobId || retryId !== undefined) return;
+      retryId = ++nextId;
+      const text =
+        'Try this ' + noun() + ' again (OpenGen job ' + currentJobId + '). Tell me the price and wait for my yes first.';
+      post({ id: retryId, method: 'ui/message', params: { role: 'user', content: [{ type: 'text', text }] } });
+    });
     refreshBtn.addEventListener('click', () => {
       requestJobRefresh(true);
     });
@@ -536,7 +605,7 @@ export const jobResultHtml = String.raw`<!doctype html>
     window.addEventListener('beforeunload', teardownAll);
 
     if (host === window) {
-      status.textContent = 'Open this preview from the OpenGen job tool.';
+      status.textContent = 'Open this from a chat that uses OpenGen.';
       return;
     }
     function receive(event) {
@@ -546,13 +615,14 @@ export const jobResultHtml = String.raw`<!doctype html>
         if (message.id !== 1) return;
         const version = message.result?.protocolVersion;
         if (message.error || typeof version !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(version)) {
-          status.textContent = 'Use the private result link in chat to open the file.';
+          status.textContent = 'Use the link in the chat to open the file.';
           return;
         }
         hostOrigin = event.origin;
         openLinks = !!message.result.hostCapabilities?.openLinks;
         serverTools = !!message.result.hostCapabilities?.serverTools;
-        applyTheme(message.result.hostContext?.theme);
+        canMessage = !!message.result.hostCapabilities?.message;
+        applyHostContext(message.result.hostContext);
         post({ method: 'ui/notifications/initialized', params: {} });
         reportSize();
         return;
@@ -561,17 +631,33 @@ export const jobResultHtml = String.raw`<!doctype html>
       if (message.method === 'ping' && (typeof message.id === 'number' || typeof message.id === 'string')) {
         post({ id: message.id, result: {} });
       } else if (message.method === 'ui/notifications/host-context-changed') {
-        applyTheme(message.params?.theme);
+        applyHostContext(message.params);
+        reportSize();
       } else if (message.method === 'ui/notifications/tool-input') {
         if (!hasToolResult) {
           const args = message.params?.arguments;
           const argModel = typeof args?.modelId === 'string' ? args.modelId.trim() : undefined;
           const argJobId = typeof args?.id === 'string' && uuidPattern.test(args.id) ? args.id : undefined;
+          const input = args?.input && typeof args.input === 'object' ? args.input : {};
+          const operation = typeof args?.operation === 'string' ? args.operation : '';
           if (argModel) currentModelLabel = argModel;
           if (argJobId) currentJobId = argJobId;
-          setBadge(argModel ? 'Submitting' : 'Loading', 'active');
-          updateMetaRow(currentModelLabel, currentJobId, false);
-          status.textContent = argModel ? 'Submitting generation…' : 'Loading job preview…';
+          // In 'image-to-video' only the last part says what the person will get.
+          const target = operation.split('-to-').pop();
+          currentKind = target.includes('video')
+            ? 'video'
+            : target.includes('image')
+              ? 'image'
+              : /audio|speech|dialogue|music/.test(target)
+                ? 'audio'
+                : undefined;
+          currentSettings = {
+            duration: input.duration,
+            resolution: input.resolution,
+            aspectRatio: typeof input.aspectRatio === 'string' ? input.aspectRatio : undefined,
+          };
+          setExpectedShape();
+          show('active', argModel ? 'Starting' : 'Loading');
           reportSize();
         }
       } else if (message.method === 'ui/notifications/tool-result') {
@@ -583,9 +669,7 @@ export const jobResultHtml = String.raw`<!doctype html>
         stopPolling();
         stopClock();
         clearMedia();
-        setBadge('Cancelled', 'warn');
-        updateMetaRow(currentModelLabel, currentJobId, false);
-        status.textContent = 'The preview request was cancelled.';
+        show('cancelled', 'This request was cancelled.');
         reportSize();
       } else if (message.method === 'ui/resource-teardown' && (typeof message.id === 'number' || typeof message.id === 'string')) {
         teardownAll();
@@ -593,7 +677,10 @@ export const jobResultHtml = String.raw`<!doctype html>
         post({ id: message.id, result: {} });
       } else if (openLinkId !== undefined && message.id === openLinkId) {
         openLinkId = undefined;
-        if (message.error) status.textContent = 'This host could not open the file.';
+        if (message.error || message.result?.isError) note.textContent = 'The chat app didn’t open the file. Use the link in the chat.';
+      } else if (retryId !== undefined && message.id === retryId) {
+        retryId = undefined;
+        if (message.error || message.result?.isError) note.textContent = 'Ask in the chat to try again.';
       } else if (pollRequestId !== undefined && message.id === pollRequestId) {
         endCheck();
         if (pollEpoch !== renderEpoch) return;
@@ -611,8 +698,8 @@ export const jobResultHtml = String.raw`<!doctype html>
       id: 1,
       method: 'ui/initialize',
       params: {
-        appInfo: { name: 'OpenGen private preview', version: '1.1.0' },
-        appCapabilities: {},
+        appInfo: { name: 'OpenGen result', version: '1.2.0' },
+        appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
         protocolVersion: '2026-01-26',
       },
     });
