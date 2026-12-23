@@ -1,4 +1,3 @@
-import vm from 'node:vm';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
@@ -9,7 +8,7 @@ import {
 } from '@media-router/engine';
 import { expect, it, vi } from 'vitest';
 import { buildApp, type EngineLike } from '../apps/server/src/app';
-import { jobResultHtml } from '../apps/server/src/mcp-job-preview';
+import { openPreviewCard } from './helpers/preview-card';
 
 it('keeps job_get headless while attaching the private MCP result card only to generate and job_preview', async () => {
   const id = 'acb44a4c-3cc8-4c24-a44c-8c78829d585d';
@@ -562,132 +561,7 @@ it('always attaches _meta.openGenPreview on generate (waitMs:0 and wait fallback
 it('executes the real jobResultHtml MCP App script end-to-end: tool-input, running self-poll via job_get, live swap to video, and teardown', () => {
   vi.useFakeTimers();
   try {
-    const openTag = '<script>';
-    const closeTag = '</script>';
-    const scriptStart = jobResultHtml.indexOf(openTag);
-    const scriptEnd = jobResultHtml.lastIndexOf(closeTag);
-    expect(scriptStart).toBeGreaterThan(-1);
-    expect(scriptEnd).toBeGreaterThan(scriptStart);
-    const scriptSource = jobResultHtml.slice(scriptStart + openTag.length, scriptEnd);
-
-    type Listener = (event: Record<string, unknown>) => void;
-    const makeEl = (tag: string, id?: string) => {
-      const listeners = new Map<string, Listener[]>();
-      const el: Record<string, unknown> = {
-        tagName: tag.toUpperCase(),
-        id: id ?? '',
-        hidden: false,
-        disabled: false,
-        textContent: '',
-        className: '',
-        title: '',
-        href: '',
-        src: '',
-        target: '',
-        rel: '',
-        controls: false,
-        playsInline: false,
-        preload: '',
-        alt: '',
-        loading: '',
-        dataset: {} as Record<string, string>,
-        attributes: {} as Record<string, string>,
-        children: [] as Record<string, unknown>[],
-        isConnected: true,
-        get childElementCount() {
-          return (this.children as unknown[]).length;
-        },
-        append(...nodes: Record<string, unknown>[]) {
-          (this.children as Record<string, unknown>[]).push(...nodes);
-        },
-        remove() {
-          this.isConnected = false;
-          const idx = (elements.media.children as unknown[]).indexOf(this);
-          if (idx >= 0) (elements.media.children as unknown[]).splice(idx, 1);
-        },
-        setAttribute(k: string, v: string) {
-          (this.attributes as Record<string, string>)[k] = v;
-        },
-        removeAttribute(k: string) {
-          delete (this.attributes as Record<string, string>)[k];
-          if (k === 'href') this.href = '';
-          if (k === 'src') this.src = '';
-          if (k === 'title') this.title = '';
-        },
-        load() {},
-        getBoundingClientRect: () => ({ height: 180 }),
-        addEventListener(type: string, fn: Listener) {
-          const list = listeners.get(type) ?? [];
-          list.push(fn);
-          listeners.set(type, list);
-        },
-        click() {
-          for (const fn of listeners.get('click') ?? []) fn({});
-        },
-      };
-      return el;
-    };
-
-    const elements = {
-      preview: makeEl('main', 'preview'),
-      pill: makeEl('span', 'pill'),
-      badge: makeEl('span', 'badge'),
-      meta: makeEl('div', 'meta'),
-      model: makeEl('span', 'model'),
-      'job-id': makeEl('span', 'job-id'),
-      elapsed: makeEl('span', 'elapsed'),
-      refresh: makeEl('button', 'refresh'),
-      status: makeEl('p', 'status'),
-      media: makeEl('div', 'media'),
-    };
-    const posted: Array<{ message: Record<string, unknown>; targetOrigin: string }> = [];
-    const windowListeners = new Map<string, Listener[]>();
-    const parentWindow = {
-      postMessage(message: Record<string, unknown>, targetOrigin: string) {
-        posted.push({ message, targetOrigin });
-      },
-    };
-    const windowObj: Record<string, unknown> = {
-      parent: parentWindow,
-      addEventListener(type: string, fn: Listener) {
-        const list = windowListeners.get(type) ?? [];
-        list.push(fn);
-        windowListeners.set(type, list);
-      },
-      removeEventListener(type: string, fn: Listener) {
-        const list = windowListeners.get(type) ?? [];
-        windowListeners.set(
-          type,
-          list.filter((entry) => entry !== fn),
-        );
-      },
-    };
-    const documentObj = {
-      documentElement: { dataset: {} as Record<string, string> },
-      getElementById: (id: string) => elements[id as keyof typeof elements] ?? null,
-      createElement: (tag: string) => makeEl(tag),
-    };
-    const dispatchMessage = (data: Record<string, unknown>, origin = 'https://host.example') => {
-      for (const fn of [...(windowListeners.get('message') ?? [])]) {
-        fn({ source: parentWindow, origin, data });
-      }
-    };
-
-    vm.runInNewContext(scriptSource, {
-      window: windowObj,
-      document: documentObj,
-      URL,
-      Set,
-      Date,
-      Math,
-      Number,
-      String,
-      Array,
-      setTimeout,
-      clearTimeout,
-      setInterval,
-      clearInterval,
-    });
+    const { elements, posted, documentObj, send: dispatchMessage } = openPreviewCard();
 
     // 1. Handshake sends ui/initialize; host responds advertising serverTools + dark theme.
     expect(posted[0]?.message).toMatchObject({ jsonrpc: '2.0', id: 1, method: 'ui/initialize' });
@@ -735,17 +609,16 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
     expect(elements.status.textContent).toContain('Generating (35%)');
     expect(elements.status.textContent).toContain('Updating automatically');
 
-    // Advance 4s -> card emits tools/call('job_get', { id: jobId, waitMs: 25000, uiPoll: true })!
+    // Advance 4s -> card emits tools/call('job_get', { id: jobId, uiPoll: true }).
     vi.advanceTimersByTime(4_000);
     const pollCall = posted.find((p) => p.message.method === 'tools/call');
     expect(pollCall?.message).toMatchObject({
       jsonrpc: '2.0',
       method: 'tools/call',
-      params: { name: 'job_get', arguments: { id: jobId, waitMs: 25000, uiPoll: true } },
+      params: { name: 'job_get', arguments: { id: jobId, uiPoll: true } },
     });
 
-    // 3b. Host replies with running status + revision -> next poll backs off to 15s and passes afterRevision!
-    const rev1 = 'a'.repeat(64);
+    // 3b. Host replies with running status -> the card asks again after 5s.
     dispatchMessage({
       jsonrpc: '2.0',
       id: pollCall!.message.id,
@@ -753,9 +626,6 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
         structuredContent: {
           id: jobId,
           status: 'running',
-          revision: rev1,
-          changed: false,
-          timedOut: true,
         },
         _meta: {
           openGenPreview: {
@@ -769,22 +639,17 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
         },
       },
     });
-    // Does not fire after 10s (old tight-poll delay).
-    vi.advanceTimersByTime(10_000);
+    vi.advanceTimersByTime(4_999);
     expect(posted.filter((p) => p.message.method === 'tools/call')).toHaveLength(1);
-    // Fires at 15s with afterRevision=rev1 + waitMs=25000 + uiPoll=true!
-    vi.advanceTimersByTime(5_000);
+    vi.advanceTimersByTime(1);
     const pollCall2 = posted.filter((p) => p.message.method === 'tools/call')[1];
     expect(pollCall2?.message).toMatchObject({
       jsonrpc: '2.0',
       method: 'tools/call',
-      params: {
-        name: 'job_get',
-        arguments: { id: jobId, waitMs: 25000, afterRevision: rev1, uiPoll: true },
-      },
+      params: { name: 'job_get', arguments: { id: jobId, uiPoll: true } },
     });
 
-    // 3c. Transient poll error backs off by 15s before retrying with the same afterRevision.
+    // 3c. Transient poll error backs off by 15s before retrying.
     dispatchMessage({
       jsonrpc: '2.0',
       id: pollCall2!.message.id,
@@ -800,10 +665,7 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
     expect(pollCall3?.message).toMatchObject({
       jsonrpc: '2.0',
       method: 'tools/call',
-      params: {
-        name: 'job_get',
-        arguments: { id: jobId, waitMs: 25000, afterRevision: rev1, uiPoll: true },
-      },
+      params: { name: 'job_get', arguments: { id: jobId, uiPoll: true } },
     });
 
     // 4. Host replies with finished video -> card swaps in-place to <video> and stops polling!
@@ -836,7 +698,7 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
     expect(posted.filter((p) => p.message.method === 'tools/call').length).toBe(pollCountAfterDone);
 
     // 4b. When the delivered link expires and Refresh returns insufficient_scope (generate-only token),
-    // manual Refresh omits waitMs/afterRevision for immediate refresh and preserves the Expired badge.
+    // manual Refresh preserves the Expired badge.
     vi.advanceTimersByTime(300_000);
     expect(elements.badge.textContent).toBe('Expired');
     expect(elements.refresh.hidden).toBe(false);

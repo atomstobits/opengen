@@ -134,11 +134,12 @@ export const jobResultHtml = String.raw`<!doctype html>
     const audioTypes = new Set(['audio/mpeg', 'audio/wav']);
     const activeStatuses = new Set(['pending', 'queued', 'submitting', 'running']);
     const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-    const revisionPattern = /^[a-f0-9]{64}$/;
-    const pollWaitMs = 25000;
-    const pollDelaysMs = [4000, 15000, 25000];
+    // Each check reads the current status and never waits for a change. Cards that held a 25 s check
+    // open stopped updating when a newer card appeared in the chat before the answer came.
+    const pollDelaysMs = [4000, 5000, 5000, 10000, 10000, 15000, 15000, 25000];
     const pollErrorDelaysMs = [15000, 25000];
-    const maxPolls = 30;
+    const pollReplyTimeoutMs = 20000;
+    const maxPolls = 40;
     const maxPollErrors = 3;
     const cleanup = new Set();
     let hostOrigin;
@@ -151,8 +152,9 @@ export const jobResultHtml = String.raw`<!doctype html>
     let renderEpoch = 0;
     let currentJobId;
     let currentModelLabel;
-    let lastRevision;
+    let awaitingResult = false;
     let pollTimer;
+    let pollReplyTimer;
     let pollRequestId;
     let pollEpoch = 0;
     let pollCount = 0;
@@ -208,13 +210,19 @@ export const jobResultHtml = String.raw`<!doctype html>
         }, 1000);
       }
     }
+    function endCheck() {
+      clearTimeout(pollReplyTimer);
+      pollReplyTimer = undefined;
+      pollRequestId = undefined;
+      refreshBtn.disabled = false;
+    }
     function stopPolling() {
       if (pollTimer !== undefined) {
         clearTimeout(pollTimer);
         pollTimer = undefined;
       }
-      pollRequestId = undefined;
-      refreshBtn.disabled = false;
+      endCheck();
+      awaitingResult = false;
     }
     function updateMetaRow(modelLabel, jobId, showRefresh) {
       const hasModel = typeof modelLabel === 'string' && modelLabel.length > 0;
@@ -236,19 +244,6 @@ export const jobResultHtml = String.raw`<!doctype html>
     function clearMedia() {
       for (const dispose of cleanup) dispose();
     }
-    function extractRevision(result) {
-      const candidates = [
-        result?._meta?.openGenPreview?.revision,
-        result?.structuredContent?.revision,
-        result?.structuredContent?.job?.revision,
-      ];
-      for (const candidate of candidates) {
-        if (typeof candidate === 'string' && revisionPattern.test(candidate)) {
-          return candidate;
-        }
-      }
-      return undefined;
-    }
     function requestJobRefresh(manual) {
       if (!serverTools || !currentJobId || pollRequestId !== undefined) return;
       if (pollTimer !== undefined) {
@@ -263,22 +258,41 @@ export const jobResultHtml = String.raw`<!doctype html>
       pollCount += 1;
       pollEpoch = renderEpoch;
       pollRequestId = ++nextId;
-      const args = manual
-        ? { id: currentJobId, uiPoll: true }
-        : {
-            id: currentJobId,
-            waitMs: pollWaitMs,
-            ...(lastRevision ? { afterRevision: lastRevision } : {}),
-            uiPoll: true,
-          };
+      pollReplyTimer = setTimeout(() => {
+        endCheck();
+        checkFailed();
+      }, pollReplyTimeoutMs);
       post({
         id: pollRequestId,
         method: 'tools/call',
         params: {
           name: 'job_get',
-          arguments: args,
+          arguments: { id: currentJobId, uiPoll: true },
         },
       });
+    }
+    function checkFailed(errCode) {
+      pollErrors += 1;
+      if (errCode === 'insufficient_scope') {
+        awaitingResult = false;
+        stopClock();
+        updateMetaRow(currentModelLabel, currentJobId, false);
+        status.textContent = 'Automatic refresh requires read permission. Check this job in OpenGen.';
+        reportSize();
+        return;
+      }
+      const fatal = ['unauthorized', 'policy_denied', 'not_found', 'job_not_found'].includes(errCode);
+      if (fatal || pollErrors >= maxPollErrors) {
+        if (fatal) awaitingResult = false;
+        stopClock();
+        updateMetaRow(currentModelLabel, currentJobId, !fatal);
+        status.textContent = fatal
+          ? 'Preview unavailable. Check this job in OpenGen.'
+          : 'Auto-refresh paused. Click Refresh or check this job in OpenGen.';
+        reportSize();
+      } else {
+        schedulePoll();
+      }
     }
     function schedulePoll() {
       if (!serverTools || !currentJobId || pollRequestId !== undefined || pollTimer !== undefined) return;
@@ -355,13 +369,10 @@ export const jobResultHtml = String.raw`<!doctype html>
       if (nextJobId && nextJobId !== currentJobId) {
         if (currentJobId !== undefined) currentModelLabel = undefined;
         currentJobId = nextJobId;
-        lastRevision = undefined;
         pollCount = 0;
         pollErrors = 0;
         clockStartedAt = undefined;
       }
-      const nextRev = extractRevision(result);
-      if (nextRev) lastRevision = nextRev;
       const label =
         typeof data.modelId === 'string' && data.modelId.trim()
           ? data.modelId.trim()
@@ -383,6 +394,7 @@ export const jobResultHtml = String.raw`<!doctype html>
         startClock();
         updateMetaRow(currentModelLabel, currentJobId, true);
         status.textContent = activeStatusCopy(data);
+        awaitingResult = true;
         schedulePoll();
         return;
       }
@@ -505,6 +517,11 @@ export const jobResultHtml = String.raw`<!doctype html>
     refreshBtn.addEventListener('click', () => {
       requestJobRefresh(true);
     });
+    // Browsers slow or stop timers in a hidden page, so check as soon as the person is back.
+    function checkOnReturn() {
+      if (document.visibilityState === 'visible' && awaitingResult) requestJobRefresh(true);
+    }
+    document.addEventListener('visibilitychange', checkOnReturn);
 
     function teardownAll() {
       renderEpoch += 1;
@@ -512,6 +529,7 @@ export const jobResultHtml = String.raw`<!doctype html>
       stopClock();
       clearMedia();
       observer?.disconnect();
+      document.removeEventListener('visibilitychange', checkOnReturn);
     }
     window.addEventListener('pagehide', teardownAll);
     window.addEventListener('beforeunload', teardownAll);
@@ -576,31 +594,10 @@ export const jobResultHtml = String.raw`<!doctype html>
         openLinkId = undefined;
         if (message.error) status.textContent = 'This host could not open the file.';
       } else if (pollRequestId !== undefined && message.id === pollRequestId) {
-        pollRequestId = undefined;
-        refreshBtn.disabled = false;
+        endCheck();
         if (pollEpoch !== renderEpoch) return;
-        const errCode = message.result?.structuredContent?.error?.code;
         if (message.error || message.result?.isError) {
-          pollErrors += 1;
-          if (errCode === 'insufficient_scope') {
-            stopClock();
-            updateMetaRow(currentModelLabel, currentJobId, false);
-            status.textContent =
-              'Automatic refresh requires read permission. Check this job in OpenGen.';
-            reportSize();
-            return;
-          }
-          const fatal = ['unauthorized', 'policy_denied', 'not_found', 'job_not_found'].includes(errCode);
-          if (fatal || pollErrors >= maxPollErrors) {
-            stopClock();
-            updateMetaRow(currentModelLabel, currentJobId, !fatal);
-            status.textContent = fatal
-              ? 'Preview unavailable. Check this job in OpenGen.'
-              : 'Auto-refresh paused. Click Refresh or check this job in OpenGen.';
-            reportSize();
-          } else {
-            schedulePoll();
-          }
+          checkFailed(message.result?.structuredContent?.error?.code);
           return;
         }
         pollErrors = 0;

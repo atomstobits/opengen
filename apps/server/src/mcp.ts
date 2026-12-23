@@ -28,6 +28,8 @@ import {
   type Job,
   type Operation,
   type OperationId,
+  type PricingEstimateBatchResponse,
+  type PricingEstimateResponse,
   type PublicPrivacyDisclosure,
   type Route,
   type RoutePricing,
@@ -220,6 +222,18 @@ function compactRouteSummary(route: Route & { privacyDisclosure?: PublicPrivacyD
       ? { privacyDisclosure: compactPrivacyDisclosure(route.privacyDisclosure) }
       : {}),
   };
+}
+
+/** One estimate in a line, for the text beside the full data. */
+function estimateLine(estimate: PricingEstimateResponse): string {
+  const selected = estimate.candidates.find((item) => item.routeId === estimate.selectedRouteId);
+  const costMicros = selected?.estimatedCostMicros ?? estimate.lowestEstimatedCostMicros;
+  return (
+    `${estimate.modelId} ${estimate.operation}: ` +
+    (estimate.selectedRouteId ? `route ${estimate.selectedRouteId}` : 'no route selected') +
+    (costMicros === null ? ', cost unknown' : `, estimated ${formatMcpMicros(costMicros)}`) +
+    `, maxCostMicros ${estimate.recommendedMaxCostMicros ?? 'unknown'}.`
+  );
 }
 
 /** One price in words, the same in a search and in get_model. */
@@ -1966,6 +1980,33 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           .map((op) => op.operationId),
       ]);
 
+      /** How this workspace can add credit: the edition's advice, or this gateway's billing page. */
+      const creditAdvice = async (): Promise<Record<string, unknown>> => {
+        let creditPrincipal: Principal | undefined = authenticatedPrincipal;
+        if (!creditPrincipal && request.headers.authorization) {
+          try {
+            creditPrincipal = await context.authenticate(request.headers.authorization, 'read');
+          } catch {
+            // Best-effort principal lookup for billing URL enrichment.
+          }
+        }
+        const workspaceId = creditPrincipal?.workspaceId;
+        const extras = await mergeExtensionInsufficientBalanceExtras(context.extensions, {
+          surface: 'mcp',
+          publicUrl: context.publicUrl,
+          workspaceId,
+          principal: creditPrincipal,
+        });
+        if (!context.paymentsAvailable || Object.keys(extras).length > 0) return extras;
+        const billingUrl = context.publicUrl ? new URL('/billing', context.publicUrl) : undefined;
+        if (workspaceId) billingUrl?.searchParams.set('workspace', workspaceId);
+        billingUrl?.searchParams.set('source', 'mcp');
+        return {
+          ...(billingUrl ? { billingUrl: billingUrl.href } : {}),
+          ...(context.minTopUpUsd !== undefined ? { minTopUpUsd: context.minTopUpUsd } : {}),
+        };
+      };
+
       const invoke = async (
         operationId: string,
         input: unknown,
@@ -2021,40 +2062,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               'insufficient_balance'
           ) {
             const errRecord = (body as { error: Record<string, unknown> }).error;
-            let errorPrincipal: Principal | undefined = authenticatedPrincipal;
-            if (!errorPrincipal && request.headers.authorization) {
-              try {
-                errorPrincipal = await context.authenticate(request.headers.authorization, 'read');
-              } catch {
-                // Best-effort principal lookup for billing URL enrichment.
-              }
-            }
-            const workspaceId = errorPrincipal?.workspaceId;
-            const extExtras = await mergeExtensionInsufficientBalanceExtras(context.extensions, {
-              surface: 'mcp',
-              publicUrl: context.publicUrl,
-              workspaceId,
-              principal: errorPrincipal,
-            });
-            const { messagePrefix, messageSuffix, ...restExtExtras } = extExtras;
-            const coreFallbackExtras =
-              context.paymentsAvailable && Object.keys(extExtras).length === 0
-                ? {
-                    ...(context.publicUrl
-                      ? {
-                          billingUrl: (() => {
-                            const url = new URL('/billing', context.publicUrl);
-                            if (workspaceId) url.searchParams.set('workspace', workspaceId);
-                            url.searchParams.set('source', 'mcp');
-                            return url.href;
-                          })(),
-                        }
-                      : {}),
-                    ...(context.minTopUpUsd !== undefined
-                      ? { minTopUpUsd: context.minTopUpUsd }
-                      : {}),
-                  }
-                : {};
+            const { messagePrefix, messageSuffix, ...creditExtras } = await creditAdvice();
             const baseMessage =
               typeof errRecord.message === 'string'
                 ? errRecord.message
@@ -2067,8 +2075,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               error: {
                 ...errRecord,
                 message: enrichedMessage,
-                ...coreFallbackExtras,
-                ...restExtExtras,
+                ...creditExtras,
               },
             };
           }
@@ -2634,6 +2641,75 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         },
       );
 
+      /** Adds how to top up to an estimate that only missing credit stops. */
+      const withTopUpOffer = async (response: CallToolResult): Promise<CallToolResult> => {
+        const estimate = response.structuredContent as
+          PricingEstimateResponse | PricingEstimateBatchResponse | undefined;
+        const eligibility = estimate?.workspaceEligibility;
+        if (
+          mode !== 'full' ||
+          response.isError ||
+          !estimate ||
+          eligibility?.sufficientBalance !== false ||
+          eligibility.hasActiveBillingHold ||
+          !('estimates' in estimate
+            ? estimate.workspaceEligibility?.allPolicyAllowed &&
+              estimate.workspaceEligibility.allExecutable
+            : estimate.workspaceEligibility?.policyAllowed &&
+              estimate.workspaceEligibility.executableCandidateCount > 0)
+        ) {
+          return response;
+        }
+        const { messagePrefix, topUpTool, billingUrl, minTopUpUsd, freeOffer } =
+          await creditAdvice();
+        if (typeof topUpTool !== 'string' && typeof billingUrl !== 'string') return response;
+
+        const batch = 'estimates' in estimate;
+        const neededMicros = batch
+          ? estimate.estimates
+              .filter((item) => item.workspaceEligibility?.billingMode === 'managed')
+              .reduce((sum, item) => sum + (item.recommendedMaxCostMicros ?? 0), 0)
+          : estimate.recommendedMaxCostMicros;
+        const balance = (await invoke('balance.get', {})).structuredContent as
+          { availableMicros?: unknown } | undefined;
+        const availableMicros = balance?.availableMicros;
+        const shortfallMicros =
+          typeof neededMicros === 'number' &&
+          typeof availableMicros === 'number' &&
+          neededMicros > availableMicros
+            ? neededMicros - availableMicros
+            : undefined;
+        const topUpUsd = Math.max(
+          typeof minTopUpUsd === 'number' ? minTopUpUsd : 1,
+          Math.ceil((shortfallMicros ?? 0) / 1_000_000),
+        );
+        const nextAction = [
+          messagePrefix,
+          shortfallMicros === undefined
+            ? `The workspace has too little credit for ${batch ? 'these requests' : 'this request'}.`
+            : `${batch ? 'These requests' : 'This request'} can hold up to ${formatMcpMicros(neededMicros!)} and the workspace has ${formatMcpMicros(availableMicros as number)} available, so ${batch ? 'they need' : 'it needs'} ${formatMcpMicros(shortfallMicros)} more.`,
+          typeof topUpTool === 'string'
+            ? `Call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
+            : `Add $${topUpUsd} or more at ${billingUrl}.`,
+        ]
+          .filter((part) => typeof part === 'string' && part.trim())
+          .join(' ');
+        const funded = {
+          ...estimate,
+          fundingRequired: true,
+          ...(shortfallMicros !== undefined ? { shortfallMicros } : {}),
+          ...(minTopUpUsd !== undefined ? { minTopUpUsd } : {}),
+          // A billing page asks for sign-in inside app browsers, so the tool replaces it.
+          ...(typeof topUpTool === 'string' ? { topUpTool } : { billingUrl }),
+          ...(freeOffer !== undefined ? { freeOffer } : {}),
+          nextAction,
+        };
+        const lines = batch
+          ? estimate.estimates.map((item, index) => `${index + 1}. ${estimateLine(item)}`)
+          : [estimateLine(estimate)];
+        return compactResult(funded, [...lines, nextAction].join('\n'));
+      };
+
       server.registerTool(
         'estimate_cost',
         {
@@ -2704,11 +2780,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 'Pass either requests[] (batch mode) or top-level single-request fields (modelId, operation, input), not both.',
               );
             }
-            return executeOperation(
-              'pricing.estimateBatch',
-              { requests: args.requests },
-              undefined,
-              true,
+            return withTopUpOffer(
+              await executeOperation(
+                'pricing.estimateBatch',
+                { requests: args.requests },
+                undefined,
+                true,
+              ),
             );
           }
           if (!args.modelId || !args.operation || !args.input) {
@@ -2725,7 +2803,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               isError: true,
             };
           }
-          return executeOperation('pricing.estimate', args, undefined, true);
+          return withTopUpOffer(await executeOperation('pricing.estimate', args, undefined, true));
         },
       );
 

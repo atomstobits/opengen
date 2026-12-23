@@ -442,6 +442,236 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
     });
   });
 
+  describe('a price check with too little credit', () => {
+    const request = {
+      modelId: 'alibaba/wan-3.0',
+      operation: 'text-to-video',
+      input: { prompt: 'Paper boat', duration: 15, resolution: '720p' },
+    };
+    const eligibility = {
+      billingMode: 'managed' as 'managed' | 'byok',
+      policyAllowed: true,
+      sufficientBalance: false as boolean | null,
+      hasActiveBillingHold: false,
+      executableCandidateCount: 1,
+      blockers: ['Workspace available balance is below the estimated reservation.'],
+    };
+    const estimateFor = (
+      recommendedMaxCostMicros: number,
+      overrides: Partial<typeof eligibility> = {},
+    ) => ({
+      modelId: request.modelId,
+      operation: request.operation,
+      candidates: [],
+      selectedRouteId: null,
+      estimateOnly: true,
+      notices: [],
+      lowestEstimatedCostMicros: recommendedMaxCostMicros,
+      recommendedMaxCostMicros,
+      workspaceEligibility: { ...eligibility, ...overrides },
+    });
+    const batchOf = (overrides: Record<string, unknown> = {}) => ({
+      estimateOnly: true,
+      currency: 'USD',
+      count: 3,
+      estimates: [
+        estimateFor(975_000, { sufficientBalance: true, blockers: [] }),
+        estimateFor(975_000, { sufficientBalance: true, blockers: [] }),
+        estimateFor(9_000_000, { billingMode: 'byok', sufficientBalance: null, blockers: [] }),
+      ],
+      workspaceEligibility: {
+        sufficientBalance: false,
+        hasActiveBillingHold: false,
+        allPolicyAllowed: true,
+        allExecutable: true,
+        blockers: ['Workspace available balance is below the aggregate batch ceiling.'],
+        ...overrides,
+      },
+    });
+    const hosted: ServerExtension = {
+      id: 'test-hosted-billing',
+      getInsufficientBalanceExtras: () => ({
+        billingUrl: 'https://opengen.example/billing?workspace=ws-low',
+        minTopUpUsd: 5,
+        topUpTool: 'create_topup_link',
+        hint: 'Call create_topup_link({ amountUsd: 5 }).',
+        messageSuffix: 'Call MCP tool create_topup_link({ amountUsd: 5 }).',
+      }),
+    };
+    /** The text beside each reply. Some clients show only this. */
+    const texts: string[] = [];
+    const check = async (options: {
+      estimate: ReturnType<typeof estimateFor>;
+      batch?: Record<string, unknown>;
+      extensions?: ServerExtension[];
+      availableMicros?: number;
+      balanceFails?: boolean;
+      url?: '/mcp' | '/mcp/readonly';
+    }) => {
+      const app = await buildApp({
+        engine: {
+          estimateGeneration: async () => options.estimate,
+          estimateGenerationBatch: async () => options.batch,
+          getBalance: async () => {
+            if (options.balanceFails) throw new Error('balance is unavailable');
+            return {
+              availableMicros: options.availableMicros ?? 1_100_000,
+              reservedMicros: 0,
+              currency: 'USD' as const,
+            };
+          },
+        } as unknown as Parameters<typeof buildApp>[0]['engine'],
+        publicUrl: 'https://opengen.example',
+        apiToken: 'oss-test-bootstrap-token',
+        workspaceId: 'ws-low',
+        extensions: options.extensions ?? [hosted],
+        env: { NODE_ENV: 'test' },
+      });
+      try {
+        const response = await app.inject({
+          method: 'POST',
+          url: options.url ?? '/mcp',
+          headers: {
+            accept: 'application/json, text/event-stream',
+            'content-type': 'application/json',
+            authorization: 'Bearer oss-test-bootstrap-token',
+          },
+          payload: {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: {
+              name: 'estimate_cost',
+              arguments: options.batch ? { requests: [request, request] } : request,
+            },
+          },
+        });
+        const { result } = response.json();
+        expect(result.isError).not.toBe(true);
+        texts.push(result.content[0].text);
+        return result.structuredContent as Record<string, unknown>;
+      } finally {
+        await app.close();
+      }
+    };
+
+    it('says how much is missing and names the top-up tool', async () => {
+      const estimate = estimateFor(6_000_000);
+      expect(await check({ estimate })).toEqual({
+        ...estimate,
+        fundingRequired: true,
+        shortfallMicros: 4_900_000,
+        minTopUpUsd: 5,
+        topUpTool: 'create_topup_link',
+        nextAction:
+          'This request can hold up to $6.00 and the workspace has $1.10 available, so it needs $4.90 more. Call create_topup_link for $5 or more and give the user its link.',
+      });
+    });
+
+    it('puts the price and the next step in the text, not the data again', async () => {
+      const single = await check({ estimate: estimateFor(6_000_000) });
+      expect(texts.at(-1)).toBe(
+        `alibaba/wan-3.0 text-to-video: no route selected, estimated $6.00, maxCostMicros 6000000.\n${single.nextAction}`,
+      );
+      const batch = await check({ estimate: estimateFor(0), batch: batchOf() });
+      expect(texts.at(-1)).toBe(
+        [
+          '1. alibaba/wan-3.0 text-to-video: no route selected, estimated $0.975, maxCostMicros 975000.',
+          '2. alibaba/wan-3.0 text-to-video: no route selected, estimated $0.975, maxCostMicros 975000.',
+          '3. alibaba/wan-3.0 text-to-video: no route selected, estimated $9.00, maxCostMicros 9000000.',
+          batch.nextAction,
+        ].join('\n'),
+      );
+    });
+
+    it('asks for enough when the smallest top-up would not cover it', async () => {
+      const reply = await check({ estimate: estimateFor(20_000_000) });
+      expect(reply.shortfallMicros).toBe(18_900_000);
+      expect(reply.nextAction).toContain('Call create_topup_link for $19 or more');
+    });
+
+    it('adds up the managed requests of a batch', async () => {
+      const reply = await check({ estimate: estimateFor(0), batch: batchOf() });
+      expect(reply).toMatchObject({ shortfallMicros: 850_000, topUpTool: 'create_topup_link' });
+      expect(reply.nextAction).toContain('These requests can hold up to $1.95');
+    });
+
+    it('offers no top-up when credit would not be enough to run the request', async () => {
+      for (const blocked of [{ allPolicyAllowed: false }, { allExecutable: false }]) {
+        const batch = batchOf(blocked);
+        expect(await check({ estimate: estimateFor(0), batch })).toEqual(batch);
+      }
+      for (const blocked of [{ policyAllowed: false }, { executableCandidateCount: 0 }]) {
+        const estimate = estimateFor(6_000_000, blocked);
+        expect(await check({ estimate })).toEqual(estimate);
+      }
+    });
+
+    it('puts a free offer before the top-up', async () => {
+      const freeOffer = {
+        modelId: 'kling/kling-image-4.0',
+        operation: 'text-to-image',
+        routeId: 'kling-ap-southeast-1/kling-kling-image-4.0',
+        remainingFreeUnits: 1,
+      };
+      const reply = await check({
+        estimate: estimateFor(6_000_000),
+        extensions: [
+          hosted,
+          {
+            id: 'test-free-offer',
+            getInsufficientBalanceExtras: () => ({
+              messagePrefix: 'This request needs credit. You have 1 free image.',
+              freeOffer,
+            }),
+          },
+        ],
+      });
+      expect(reply.freeOffer).toEqual(freeOffer);
+      expect(reply.nextAction).toMatch(
+        /^This request needs credit\. You have 1 free image\. .*Call create_topup_link/,
+      );
+    });
+
+    it('gives the billing page when there is no top-up tool', async () => {
+      const billingUrl = 'https://opengen.example/billing?workspace=ws-low';
+      const reply = await check({
+        estimate: estimateFor(6_000_000),
+        extensions: [
+          {
+            id: 'test-billing-page',
+            getInsufficientBalanceExtras: () => ({ billingUrl, minTopUpUsd: 5 }),
+          },
+        ],
+      });
+      expect(reply.billingUrl).toBe(billingUrl);
+      expect(reply).not.toHaveProperty('topUpTool');
+      expect(reply.nextAction).toContain(`Add $5 or more at ${billingUrl}.`);
+    });
+
+    it('still names the top-up tool when the balance cannot be read', async () => {
+      const reply = await check({ estimate: estimateFor(6_000_000), balanceFails: true });
+      expect(reply).toMatchObject({ fundingRequired: true, topUpTool: 'create_topup_link' });
+      expect(reply).not.toHaveProperty('shortfallMicros');
+      expect(reply.nextAction).toBe(
+        'The workspace has too little credit for this request. Call create_topup_link for $5 or more and give the user its link.',
+      );
+    });
+
+    it('adds nothing when credit is not what stops the request', async () => {
+      for (const options of [
+        { estimate: estimateFor(975_000, { sufficientBalance: true, blockers: [] }) },
+        { estimate: estimateFor(0, { sufficientBalance: true, blockers: [] }) },
+        { estimate: estimateFor(975_000, { billingMode: 'byok', sufficientBalance: null }) },
+        { estimate: estimateFor(6_000_000, { hasActiveBillingHold: true }) },
+        { estimate: estimateFor(6_000_000), extensions: [] },
+        { estimate: estimateFor(6_000_000), url: '/mcp/readonly' as const },
+      ]) {
+        expect(await check(options)).toEqual(options.estimate);
+      }
+    });
+  });
+
   it('registers and forwards /auth/billing-handoff and forwards User-Agent on /auth/login', async () => {
     expect(registeredBackendPath('/auth/billing-handoff?t=og_bh_test', 'GET')).toBe(true);
     expect(registeredBackendPath('/auth/billing-handoff', 'POST')).toBe(true);
