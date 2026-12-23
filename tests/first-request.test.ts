@@ -15,7 +15,7 @@ import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { firstImage } from '../apps/web/app/agent-setup-prompt';
 import {
   findFirstRequest,
-  firstRequestBatches,
+  firstRequestChoices,
   firstRequestCurl,
   freeImageFrom,
   loadFreeImage,
@@ -76,23 +76,21 @@ const isFreeRequest = (request: GenerateInput) => request.maxCostMicros === 0;
 
 describe('which request a new key starts with', () => {
   it('asks the hosted site for the free image first, and never asks a self-hosted copy for it', () => {
-    const [hosted] = firstRequestBatches({ hosted: true });
+    const [hosted] = firstRequestChoices({ hosted: true });
     expect(hosted![0]).toEqual(firstImage);
     expect(hosted!.filter(isFreeRequest)).toHaveLength(1);
-    expect(firstRequestBatches({ hosted: false }).flat().some(isFreeRequest)).toBe(false);
+    expect(firstRequestChoices({ hosted: false }).flat().some(isFreeRequest)).toBe(false);
   });
 
-  it('sends only valid requests, within the batch limit', () => {
+  it('sends only valid requests', () => {
     for (const hosted of [true, false])
-      for (const batch of firstRequestBatches({ hosted })) {
-        expect(batch.length).toBeLessThanOrEqual(MAX_PRICING_ESTIMATE_BATCH);
-        for (const request of batch) expect(() => parseGenerationRequest(request)).not.toThrow();
-      }
+      for (const request of firstRequestChoices({ hosted }).flat())
+        expect(() => parseGenerationRequest(request)).not.toThrow();
   });
 
   it('asks the hosted site for only a few prices, so the answer is quick', () => {
-    const managed = (options: Parameters<typeof firstRequestBatches>[0]) =>
-      firstRequestBatches(options)
+    const managed = (options: Parameters<typeof firstRequestChoices>[0]) =>
+      firstRequestChoices(options)
         .flat()
         .filter((request) => request.billing === 'managed');
     expect(managed({ hosted: true })).toHaveLength(6);
@@ -105,7 +103,7 @@ describe('which request a new key starts with', () => {
   });
 
   it('leaves out no provider that can make an image from a prompt', () => {
-    const asked = firstRequestBatches({ hosted: false }).flat();
+    const asked = firstRequestChoices({ hosted: false }).flat();
     const providers = (modelIds: string[]) =>
       new Set(
         catalog.routes
@@ -120,7 +118,7 @@ describe('which request a new key starts with', () => {
   });
 
   it('prefers the request that can cost least, not the lowest guess', () => {
-    const [low, sure] = firstRequestBatches({ hosted: false })[0]!;
+    const [low, sure] = firstRequestChoices({ hosted: false })[0]!;
     const picked = pickFirstRequest(
       [low!, sure!],
       [low!, sure!].map((request, index) => {
@@ -137,7 +135,7 @@ describe('which request a new key starts with', () => {
   });
 
   it('starts with the free image while the account has one left', () => {
-    const [batch] = firstRequestBatches({ hosted: true });
+    const [batch] = firstRequestChoices({ hosted: true });
     const picked = pickFirstRequest(
       batch!,
       batch!.map((r) => (isFreeRequest(r) ? freeEstimate(2) : estimate(r))),
@@ -165,7 +163,7 @@ describe('which request a new key starts with', () => {
   });
 
   it('offers the cheapest image at its live price when no free one is left', () => {
-    const [batch] = firstRequestBatches({ hosted: true });
+    const [batch] = firstRequestChoices({ hosted: true });
     const replies = batch!.map((r) => estimate(r, { runs: !isFreeRequest(r) }));
     const picked = pickFirstRequest(batch!, replies);
     if (picked?.kind !== 'paid') throw new Error('expected a paid request');
@@ -185,7 +183,7 @@ describe('which request a new key starts with', () => {
   });
 
   it('skips a cheaper model this workspace cannot run', () => {
-    const [batch] = firstRequestBatches({ hosted: false });
+    const [batch] = firstRequestChoices({ hosted: false });
     const only = 'openai/gpt-image-2';
     const picked = pickFirstRequest(
       batch!,
@@ -195,7 +193,7 @@ describe('which request a new key starts with', () => {
   });
 
   it('says when the workspace needs credit first', () => {
-    const [batch] = firstRequestBatches({ hosted: true });
+    const [batch] = firstRequestChoices({ hosted: true });
     const picked = pickFirstRequest(
       batch!,
       batch!.map((r) => estimate(r, { runs: !isFreeRequest(r), balance: false })),
@@ -204,7 +202,7 @@ describe('which request a new key starts with', () => {
   });
 
   it('can use the workspace’s own provider key, which needs no credit and takes no cap', () => {
-    const own = firstRequestBatches({ hosted: false }).find((b) => b[0]!.billing === 'byok')!;
+    const own = firstRequestChoices({ hosted: false }).find((b) => b[0]!.billing === 'byok')!;
     expect(own.every((r) => r.billing === 'byok')).toBe(true);
     const picked = pickFirstRequest(
       own,
@@ -218,7 +216,7 @@ describe('which request a new key starts with', () => {
   });
 
   it('offers nothing when nothing can run', () => {
-    const [batch] = firstRequestBatches({ hosted: false });
+    const [batch] = firstRequestChoices({ hosted: false });
     expect(
       pickFirstRequest(
         batch!,
@@ -227,9 +225,20 @@ describe('which request a new key starts with', () => {
     ).toBeNull();
   });
 
+  it('offers nothing while a billing hold blocks every generation', () => {
+    const [requests] = firstRequestChoices({ hosted: true });
+    const held = requests!.map((request) => {
+      const reply = isFreeRequest(request) ? freeEstimate(2) : estimate(request);
+      const eligibility = { ...reply.workspaceEligibility!, hasActiveBillingHold: true };
+      return { ...reply, workspaceEligibility: eligibility };
+    });
+    expect(freeImageFrom(held[0])).toBeNull();
+    expect(pickFirstRequest(requests!, held)).toBeNull();
+  });
+
   it('prices the request under the key’s routing profile without copying the profile into it', () => {
     const policy = { authorOnly: true };
-    const [batch] = firstRequestBatches({
+    const [batch] = firstRequestChoices({
       hosted: true,
       profile: { policy, maxCostMicros: 20_000 },
     });
@@ -336,15 +345,33 @@ describe('asking the live estimate', () => {
       needsCredit: false,
       request: { billing: 'byok' },
     });
-    const calls = gateway(managedOnly(false, false));
+    gateway(managedOnly(false, false));
     expect(await findFirstRequest({ hosted: false, authority, signal })).toMatchObject({
       kind: 'paid',
       needsCredit: true,
       request: { billing: 'managed' },
     });
-    // Dearer models would need credit too, so it does not ask about them.
-    const billing = calls.map(({ init }) => JSON.parse(String(init.body)).requests[0].billing);
-    expect(billing.filter((mode) => mode === 'managed')).toHaveLength(1);
+  });
+
+  it('compares every model, whether or not there is credit for one', async () => {
+    const models = firstRequestChoices({ hosted: false })[0]!.map((r) => r.modelId);
+    expect(models.length).toBeGreaterThan(MAX_PRICING_ESTIMATE_BATCH);
+    // The published prices put this model last. Here it is the one that can cost least.
+    const cheapest = models.at(-1)!;
+    for (const balance of [true, false]) {
+      const calls = gateway((r) => ({
+        ...estimate(r, { runs: r.billing === 'managed', balance }),
+        ...(r.modelId === cheapest && { recommendedMaxCostMicros: 1 }),
+      }));
+      expect(await findFirstRequest({ hosted: false, authority, signal })).toMatchObject({
+        needsCredit: !balance,
+        request: { modelId: cheapest, maxCostMicros: 1 },
+      });
+      for (const { init } of calls)
+        expect(JSON.parse(String(init.body)).requests.length).toBeLessThanOrEqual(
+          MAX_PRICING_ESTIMATE_BATCH,
+        );
+    }
   });
 
   describe('for a key whose routing profile rules models out', () => {
@@ -392,7 +419,7 @@ describe('asking the live estimate', () => {
       ).toBeNull();
     });
 
-    it('asks only once when the profile rules nothing out', async () => {
+    it('does not ask one at a time when the profile rules nothing out', async () => {
       const sizes = strictGateway(1);
       await findFirstRequest({
         hosted: true,
@@ -400,7 +427,7 @@ describe('asking the live estimate', () => {
         authority,
         signal,
       });
-      expect(sizes).toHaveLength(1);
+      expect(sizes.every((size) => size > 1)).toBe(true);
     });
 
     it('still reports any other refusal, without asking again', async () => {
@@ -408,9 +435,7 @@ describe('asking the live estimate', () => {
         Response.json({ error: { code: 'invalid_input' } }, { status: 400 }),
       );
       vi.stubGlobal('fetch', refuse);
-      await expect(
-        findFirstRequest({ hosted: true, profile: only('kling'), authority, signal }),
-      ).rejects.toThrow();
+      await expect(findFirstRequest({ hosted: true, authority, signal })).rejects.toThrow();
       expect(refuse).toHaveBeenCalledTimes(1);
     });
   });

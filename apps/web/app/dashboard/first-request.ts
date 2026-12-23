@@ -33,6 +33,7 @@ export interface FreeImage {
 export function freeImageFrom(estimate: PricingEstimateResponse | undefined): FreeImage | null {
   const remaining = estimate?.appliedPromotion?.remainingFreeUnits ?? 0;
   return estimate?.selectedRouteId &&
+    !estimate.workspaceEligibility?.hasActiveBillingHold &&
     estimate.recommendedMaxCostMicros === 0 &&
     estimate.appliedPromotion?.kind === 'free-generations' &&
     remaining >= 1
@@ -70,7 +71,7 @@ function cheapestImages(billing: 'managed' | 'byok'): GenerateInput[] {
  * provider keys. Only the hosted site has free images, so a self-hosted copy never asks for one.
  * The hosted site runs every provider, so the few cheapest are enough there and answer sooner.
  */
-export function firstRequestBatches({
+export function firstRequestChoices({
   hosted,
   profile,
 }: {
@@ -88,13 +89,7 @@ export function firstRequestBatches({
   return [
     [...(hosted ? [firstImage] : []), ...(hosted && !profile ? managed.slice(0, 5) : managed)],
     cheapestImages('byok'),
-  ].flatMap((requests) =>
-    Array.from({ length: Math.ceil(requests.length / MAX_PRICING_ESTIMATE_BATCH) }, (_, index) =>
-      requests
-        .slice(index * MAX_PRICING_ESTIMATE_BATCH, (index + 1) * MAX_PRICING_ESTIMATE_BATCH)
-        .map(limited),
-    ),
-  );
+  ].map((requests) => requests.map(limited));
 }
 
 /** The free image if there is one, else the image this workspace can run that can cost least. */
@@ -107,6 +102,8 @@ export function pickFirstRequest(
   for (const [index, asked] of requests.entries()) {
     const estimate = estimates[index];
     if (!estimate?.selectedRouteId || estimate.modelId !== asked.modelId) continue;
+    // The estimate still names a route during a billing hold, but the server refuses to run it.
+    if (estimate.workspaceEligibility?.hasActiveBillingHold) continue;
     // The key's own profile applies on the server, so the request does not repeat it.
     const { routing: _routing, maxCostMicros: _cap, ...request } = asked;
     if (asked.maxCostMicros === 0) {
@@ -169,24 +166,29 @@ async function askEstimates(
   requests: GenerateInput[],
   authority: PrivateWorkspaceAuthority,
   signal: AbortSignal,
+  size = MAX_PRICING_ESTIMATE_BATCH,
 ): Promise<(PricingEstimateResponse | undefined)[]> {
-  try {
-    const { estimates } = await askEstimate<{ estimates: PricingEstimateResponse[] }>(
-      '/v1/pricing/estimate/batch',
-      { requests },
-      authority,
-      signal,
-    );
-    if (!Array.isArray(estimates)) throw new Error('Estimate unavailable');
-    return estimates;
-  } catch (error) {
-    if ((error as { code?: string }).code !== 'no_matching_route') throw error;
-    if (requests.length === 1) return [undefined];
-    const each = await Promise.all(
-      requests.map((request) => askEstimates([request], authority, signal)),
-    );
-    return each.flat();
-  }
+  const batches = Array.from({ length: Math.ceil(requests.length / size) }, (_, index) =>
+    requests.slice(index * size, (index + 1) * size),
+  );
+  const answers = await Promise.all(
+    batches.map(async (batch) => {
+      try {
+        const { estimates } = await askEstimate<{ estimates: PricingEstimateResponse[] }>(
+          '/v1/pricing/estimate/batch',
+          { requests: batch },
+          authority,
+          signal,
+        );
+        if (!Array.isArray(estimates)) throw new Error('Estimate unavailable');
+        return estimates;
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'no_matching_route') throw error;
+        return batch.length === 1 ? [undefined] : askEstimates(batch, authority, signal, 1);
+      }
+    }),
+  );
+  return answers.flat();
 }
 
 /** The request to show beside a new key. Null when this workspace can run no image model. */
@@ -202,9 +204,7 @@ export async function findFirstRequest({
   signal: AbortSignal;
 }): Promise<FirstRequest | null> {
   let needsCredit: FirstRequest | null = null;
-  for (const requests of firstRequestBatches({ hosted, profile })) {
-    // Dearer models would need credit too, so go on to the workspace's own provider keys.
-    if (needsCredit && requests[0]!.billing !== 'byok') continue;
+  for (const requests of firstRequestChoices({ hosted, profile })) {
     const first = pickFirstRequest(requests, await askEstimates(requests, authority, signal));
     if (first && (first.kind === 'free' || !first.needsCredit)) return first;
     needsCredit ??= first;
