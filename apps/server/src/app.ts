@@ -772,8 +772,14 @@ export async function buildApp(options: AppOptions = {}) {
         principal,
       })) as Job;
     } catch (error) {
-      const cause = error as { statusCode?: number; code?: string };
+      const cause = error as {
+        statusCode?: number;
+        code?: string;
+        freeOffer?: { remainingFreeUnits?: unknown };
+      };
       if (cause.code === 'insufficient_balance') {
+        await nameFreeOffer(error, request, principal);
+        const freeOffer = cause.freeOffer;
         emitTelemetry({
           name: 'generation_blocked_insufficient_credit',
           distinctId: principal.workspaceId,
@@ -783,21 +789,36 @@ export async function buildApp(options: AppOptions = {}) {
             billing_mode: input.billing ?? 'managed',
             surface,
             error_code: cause.code ?? 'insufficient_balance',
+            ...(freeOffer && typeof freeOffer === 'object'
+              ? {
+                  has_free_offer: true,
+                  free_offer_remaining:
+                    typeof freeOffer.remainingFreeUnits === 'number'
+                      ? freeOffer.remainingFreeUnits
+                      : null,
+                }
+              : {}),
           },
         });
-        await nameFreeOffer(error, request, principal);
       }
       throw error;
     }
+    const billingMode = job.input?.billing ?? input.billing ?? 'managed';
+    const reservedMicros =
+      typeof job.reservedMicros === 'number' && Number.isFinite(job.reservedMicros)
+        ? job.reservedMicros
+        : null;
     emitTelemetry({
       name: 'generation_submitted',
       distinctId: principal.workspaceId,
       properties: {
         model_id: job.input?.modelId ?? input.modelId,
         operation: job.input?.operation ?? input.operation,
-        billing_mode: job.input?.billing ?? input.billing ?? 'managed',
+        billing_mode: billingMode,
         surface,
         route_id: job.routeId ?? null,
+        reserved_micros: reservedMicros,
+        is_free: billingMode === 'managed' && reservedMicros === 0,
       },
     });
     reply.header('Location', `/v1/generations/${job.id}`);

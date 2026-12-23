@@ -1556,10 +1556,24 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   : null;
           const modelId = resolveTelemetryModelId(rawModel);
           const isUiPoll = name === 'job_get' && rawInput?.uiPoll === true;
-          const emitToolEvent = async (isError: boolean, errorCode: string | null) => {
+          const emitToolEvent = async (
+            isError: boolean,
+            errorCode: string | null,
+            freeOffer?: { remainingFreeUnits?: unknown } | null,
+          ) => {
             if (!hasTelemetrySink) return;
             try {
               const principal = authenticatedPrincipal ?? (await resolveTelemetryPrincipal());
+              const freeOfferTelemetry =
+                freeOffer && typeof freeOffer === 'object'
+                  ? {
+                      has_free_offer: true,
+                      free_offer_remaining:
+                        typeof freeOffer.remainingFreeUnits === 'number'
+                          ? freeOffer.remainingFreeUnits
+                          : null,
+                    }
+                  : {};
               if (principal) {
                 emitTelemetryEvent(context.extensions, {
                   name: 'mcp_tool_called',
@@ -1571,6 +1585,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     is_error: isError,
                     error_code: errorCode,
                     ...(name === 'job_get' ? { caller_source: isUiPoll ? 'widget' : 'agent' } : {}),
+                    ...freeOfferTelemetry,
                   },
                 });
               } else if (mode === 'readonly') {
@@ -1582,6 +1597,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     tool_name: name,
                     model_id: modelId,
                     is_error: isError,
+                    error_code: errorCode,
                   },
                 });
               }
@@ -1595,18 +1611,35 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               result && typeof result === 'object'
                 ? (result as {
                     isError?: boolean;
-                    structuredContent?: { error?: { code?: unknown } };
+                    structuredContent?: {
+                      freeOffer?: { remainingFreeUnits?: unknown };
+                      error?: {
+                        code?: unknown;
+                        freeOffer?: { remainingFreeUnits?: unknown };
+                      };
+                    };
                   })
                 : undefined;
             const isError = Boolean(record?.isError);
             const rawCode = record?.structuredContent?.error?.code;
-            const errorCode = typeof rawCode === 'string' && rawCode.length <= 80 ? rawCode : null;
-            await emitToolEvent(isError, errorCode);
+            const errorCode =
+              typeof rawCode === 'string' && rawCode.length > 0 && rawCode.length <= 80
+                ? rawCode
+                : isError
+                  ? 'tool_error'
+                  : null;
+            const freeOffer =
+              record?.structuredContent?.freeOffer ??
+              record?.structuredContent?.error?.freeOffer ??
+              null;
+            await emitToolEvent(isError, errorCode, freeOffer);
             return result;
           } catch (error) {
             const rawCode = (error as { code?: unknown })?.code;
             const errorCode =
-              typeof rawCode === 'string' && rawCode.length <= 80 ? rawCode : 'unexpected_error';
+              typeof rawCode === 'string' && rawCode.length > 0 && rawCode.length <= 80
+                ? rawCode
+                : 'unexpected_error';
             await emitToolEvent(true, errorCode);
             throw error;
           }

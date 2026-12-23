@@ -19,6 +19,23 @@ import { canonicalUrl, siteOrigin } from './app/origin';
 
 const INDEXNOW_KEY_RE = /^[A-Za-z0-9-]{8,128}$/;
 
+export function resolveEditionRedirect(
+  pathname: string,
+  redirects: ReadonlyMap<string, string> | undefined = webEdition.extraLegacyRedirects,
+): string | null {
+  if (
+    !redirects?.size ||
+    !pathname.startsWith('/') ||
+    pathname.startsWith('//') ||
+    pathname.endsWith('.md/')
+  ) {
+    return null;
+  }
+  const normalized =
+    pathname.endsWith('/') && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
+  return redirects.get(normalized) ?? null;
+}
+
 function isPlaygroundPath(pathname: string): boolean {
   return pathname === '/playground' || pathname.startsWith('/playground/');
 }
@@ -175,7 +192,7 @@ export function proxy(request: NextRequest): NextResponse {
     }
   }
 
-  const legacyRedirect = resolveLegacyRedirect(pathname);
+  const legacyRedirect = resolveLegacyRedirect(pathname) ?? resolveEditionRedirect(pathname);
   if (legacyRedirect) {
     const targetUrl = new URL(legacyRedirect, request.url);
     targetUrl.search = request.nextUrl.search;

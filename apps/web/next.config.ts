@@ -52,6 +52,7 @@ const EXCLUDED_CATALOG_PREFIXES = [
   'data-processing',
   'subprocessors',
   'resources',
+  'blog',
   'feedback',
   'health',
   'index',

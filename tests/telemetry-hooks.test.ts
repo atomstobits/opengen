@@ -286,6 +286,7 @@ describe('OSS vendor-neutral telemetry hooks', () => {
       expect(mcpEvent?.properties?.tool_name).toBe('get_model');
       expect(mcpEvent?.properties?.model_id).toBe('google/nano-banana-2');
       expect(mcpEvent?.properties?.is_error).toBe(false);
+      expect(mcpEvent?.properties?.error_code).toBeNull();
 
       // Unresolved model input must emit model_id: null (never echo arbitrary user text).
       const unknownModelRes = await app.inject({
@@ -310,7 +311,33 @@ describe('OSS vendor-neutral telemetry hooks', () => {
       expect(roEvents).toHaveLength(2);
       expect(roEvents[1]?.properties?.model_id).toBeNull();
       expect(roEvents[1]?.properties?.is_error).toBe(true);
+      expect(roEvents[1]?.properties?.error_code).toBe('not_found');
       expect(JSON.stringify(roEvents[1])).not.toContain('pasted private prompt');
+
+      // Invalid /mcp/readonly estimate_cost requests must also emit structured error_code (never unknown/null).
+      const badEstimateRes = await app.inject({
+        method: 'POST',
+        url: '/mcp/readonly',
+        headers: {
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 21,
+          method: 'tools/call',
+          params: {
+            name: 'estimate_cost',
+            arguments: { modelId: 'google/nano-banana-2' },
+          },
+        },
+      });
+      expect(badEstimateRes.statusCode).toBe(200);
+      const roAfterBadEstimate = events.filter((e) => e.name === 'mcp_readonly_tool_called');
+      expect(roAfterBadEstimate).toHaveLength(3);
+      expect(roAfterBadEstimate[2]?.properties?.tool_name).toBe('estimate_cost');
+      expect(roAfterBadEstimate[2]?.properties?.is_error).toBe(true);
+      expect(roAfterBadEstimate[2]?.properties?.error_code).toBe('invalid_request');
 
       // Full /mcp with oauthEnabled=false and valid Authorization header emits mcp_tool_called.
       const fullMcpRes = await app.inject({
@@ -549,6 +576,199 @@ describe('OSS vendor-neutral telemetry hooks', () => {
       expect(blocked).toHaveLength(2);
       expect(submitted.map((e) => e.properties?.surface)).toEqual(['mcp', 'mcp']);
       expect(blocked.map((e) => e.properties?.surface)).toEqual(['mcp', 'mcp']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('emits is_free, reserved_micros, and free-offer telemetry on generation and MCP balance/402 events', async () => {
+    const events: ServerTelemetryEvent[] = [];
+    let nextMode: 'free' | 'paid' | 'blocked' = 'free';
+    const app = await buildApp({
+      apiToken: 'test-token',
+      workspaceId: 'user-free-1',
+      publicUrl: 'https://opengen.example',
+      engine: {
+        getBalance: async () => ({
+          availableMicros: 0,
+          reservedMicros: 0,
+          currency: 'USD' as const,
+        }),
+        submit: async ({ idempotencyKey, input }) => {
+          if (nextMode === 'blocked') {
+            throw Object.assign(new Error('Insufficient workspace credit.'), {
+              statusCode: 402,
+              code: 'insufficient_balance',
+            });
+          }
+          return {
+            id: `job-${idempotencyKey}`,
+            workspaceId: 'user-free-1',
+            status: 'queued',
+            routeId: 'kling-ap-southeast-1/kling-kling-image-4.0',
+            input,
+            reservedMicros: nextMode === 'free' ? 0 : 31_500,
+          };
+        },
+        getJob: async () => null,
+        listJobs: async () => [],
+        cancelJob: async () => null,
+      },
+      extensions: [
+        {
+          id: 'free-offer-telemetry',
+          onTelemetryEvent(event) {
+            events.push(event);
+          },
+          getBalanceExtras() {
+            return {
+              freeOffer: {
+                modelId: 'kling/kling-image-4.0',
+                operation: 'text-to-image',
+                routeId: 'kling-ap-southeast-1/kling-kling-image-4.0',
+                remainingFreeUnits: 2,
+              },
+            };
+          },
+          getInsufficientBalanceExtras() {
+            return {
+              messagePrefix: 'This workspace has 2 free Kling Image 4.0 generations left.',
+              freeOffer: {
+                modelId: 'kling/kling-image-4.0',
+                operation: 'text-to-image',
+                routeId: 'kling-ap-southeast-1/kling-kling-image-4.0',
+                remainingFreeUnits: 2,
+              },
+            };
+          },
+        },
+      ],
+    });
+
+    try {
+      // 1. Free managed generation emits is_free: true, reserved_micros: 0.
+      const freeRes = await app.inject({
+        method: 'POST',
+        url: '/v1/generations',
+        headers: {
+          authorization: 'Bearer test-token',
+          'idempotency-key': 'idem-free',
+          'content-type': 'application/json',
+        },
+        payload: {
+          modelId: 'kling/kling-image-4.0',
+          operation: 'text-to-image',
+          input: { prompt: 'shoreline' },
+        },
+      });
+      expect(freeRes.statusCode).toBe(202);
+
+      // 2. Paid managed generation emits is_free: false, reserved_micros: 31500.
+      nextMode = 'paid';
+      const paidRes = await app.inject({
+        method: 'POST',
+        url: '/v1/generations',
+        headers: {
+          authorization: 'Bearer test-token',
+          'idempotency-key': 'idem-paid',
+          'content-type': 'application/json',
+        },
+        payload: {
+          modelId: 'kling/kling-image-4.0',
+          operation: 'text-to-image',
+          input: { prompt: 'shoreline' },
+        },
+      });
+      expect(paidRes.statusCode).toBe(202);
+
+      // 3. REST 402 emits has_free_offer and free_offer_remaining.
+      nextMode = 'blocked';
+      const rest402 = await app.inject({
+        method: 'POST',
+        url: '/v1/generations',
+        headers: {
+          authorization: 'Bearer test-token',
+          'idempotency-key': 'idem-blocked',
+          'content-type': 'application/json',
+        },
+        payload: {
+          modelId: 'google/nano-banana-2',
+          operation: 'text-to-image',
+          input: { prompt: 'shoreline' },
+        },
+      });
+      expect(rest402.statusCode).toBe(402);
+
+      // 4. MCP balance & MCP 402 generate emit has_free_offer and free_offer_remaining on mcp_tool_called.
+      const mcpBalance = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: 'Bearer test-token',
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'balance', arguments: {} },
+        },
+      });
+      expect(mcpBalance.statusCode).toBe(200);
+
+      const mcp402 = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: 'Bearer test-token',
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'generate',
+            arguments: {
+              modelId: 'google/nano-banana-2',
+              operation: 'text-to-image',
+              input: { prompt: 'shoreline' },
+              idempotencyKey: 'idem-mcp-blocked',
+            },
+          },
+        },
+      });
+      expect(mcp402.statusCode).toBe(200);
+
+      const submitted = events.filter((e) => e.name === 'generation_submitted');
+      expect(submitted).toHaveLength(2);
+      expect(submitted[0]?.properties?.is_free).toBe(true);
+      expect(submitted[0]?.properties?.reserved_micros).toBe(0);
+      expect(submitted[1]?.properties?.is_free).toBe(false);
+      expect(submitted[1]?.properties?.reserved_micros).toBe(31_500);
+
+      const restBlocked = events.find(
+        (e) =>
+          e.name === 'generation_blocked_insufficient_credit' && e.properties?.surface === 'api',
+      );
+      expect(restBlocked?.properties?.has_free_offer).toBe(true);
+      expect(restBlocked?.properties?.free_offer_remaining).toBe(2);
+
+      const mcpBalanceEvent = events.find(
+        (e) => e.name === 'mcp_tool_called' && e.properties?.tool_name === 'balance',
+      );
+      expect(mcpBalanceEvent?.properties?.has_free_offer).toBe(true);
+      expect(mcpBalanceEvent?.properties?.free_offer_remaining).toBe(2);
+
+      const mcpGenEvent = events.find(
+        (e) => e.name === 'mcp_tool_called' && e.properties?.tool_name === 'generate',
+      );
+      expect(mcpGenEvent?.properties?.is_error).toBe(true);
+      expect(mcpGenEvent?.properties?.error_code).toBe('insufficient_balance');
+      expect(mcpGenEvent?.properties?.has_free_offer).toBe(true);
+      expect(mcpGenEvent?.properties?.free_offer_remaining).toBe(2);
     } finally {
       await app.close();
     }
