@@ -58,7 +58,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
     ? `opengen bind preview --client ${client.slug} --config "$PWD/${client.slug === 'cursor' ? '.cursor/mcp.json' : '.mcp.json'}" --url ${origin}`
     : null;
   const prompt = firstPrompt(client, origin);
-  const imageNote = client.publicDiscoveryOnly ? null : freeImageNote(client);
+  const imageNote = client.publicDiscoveryOnly ? null : freeImageNote();
 
   return (
     <>
