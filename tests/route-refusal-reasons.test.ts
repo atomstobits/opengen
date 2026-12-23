@@ -216,7 +216,7 @@ describe.skipIf(!databaseUrl)('Engine reasons for a route that cannot run', () =
             code: 'input_media_not_accepted',
             statusCode: 422,
             message: expect.stringMatching(
-              /Pika takes images with sides of at least 300 pixels\. input\.elements\[0\]\.images\[0\] is 1x1\./,
+              /Pika takes images with sides of at least 300 pixels\. input\.elements\[0\]\.images\[0\] is 1x1\..*submit again with a new idempotency key\./,
             ),
           },
         );
