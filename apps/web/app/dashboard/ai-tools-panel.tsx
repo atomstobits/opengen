@@ -237,7 +237,7 @@ function AiToolsContent({
             <CopyButton text={mcpUrl} label="Copy MCP URL" />
           </div>
           <p>
-            Supports OAuth dynamic client registration (DCR) and PKCE. Connect directly from
+            Assistants connect with OAuth, so there is no key to copy. Connect directly from
             ChatGPT, Claude, Grok Bot, Claude Code, Codex, Cursor, Hermes, or Muse.
           </p>
         </div>

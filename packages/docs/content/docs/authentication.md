@@ -119,7 +119,7 @@ Every workspace credential carries an explicit set of scopes. Requests missing t
 
 ## OAuth 2.1 with Dynamic Client Registration & PKCE
 
-OpenGen implements OAuth 2.1 with Dynamic Client Registration (RFC 7591), S256 PKCE, Protected Resource Metadata (RFC 9728), and Resource Indicators (RFC 8707). OpenGen does not use Client ID Metadata Documents (CIMD).
+OpenGen implements OAuth 2.1 with Dynamic Client Registration (RFC 7591), S256 PKCE, Protected Resource Metadata (RFC 9728), and Resource Indicators (RFC 8707). An app can also connect without registering, by using the HTTPS address of its published Client ID Metadata Document (CIMD) as its `client_id`, on any server whose metadata has `client_id_metadata_document_supported: true`.
 
 ### Discovery and protocol endpoints
 
@@ -128,9 +128,30 @@ OpenGen implements OAuth 2.1 with Dynamic Client Registration (RFC 7591), S256 P
 - `GET /.well-known/oauth-protected-resource/mcp/readonly` — RFC 9728 metadata for `/mcp/readonly` (`scopes_supported: ["read"]`).
 - `GET /.well-known/mcp/server-card.json`, `GET /.well-known/mcp.json`, `GET /.well-known/api-catalog` (RFC 9727 `application/linkset+json`), and `GET /.well-known/glama.json` — zero-auth discovery manifests linking directly to OpenGen's MCP remotes, OAuth metadata, `/openapi.json`, and `/docs/mcp`.
 - `POST /oauth/register` — public client registration (`1–10` redirect URIs; supports public HTTPS callbacks, RFC 8252 literal HTTP loopback `http://127.0.0.1` / `http://[::1]` with ephemeral positive ports, and exact `http://localhost:<port>/` callbacks). A registration that nobody approves can be removed after `14` days, when another app registers. If yours is gone, register again to connect.
-- `GET /oauth/authorize` — browser authorization endpoint requiring `response_type=code` and `code_challenge_method=S256`.
+- `GET /oauth/authorize` — browser authorization endpoint requiring `response_type=code` and `code_challenge_method=S256`. When the metadata has `authorization_response_iss_parameter_supported: true`, every answer to your redirect address carries `iss` (RFC 9207).
 - `POST /oauth/token` — exchanges `authorization_code` or rotates `refresh_token` (`1` hour access token TTL). Each successful refresh renews the grant for `30` days, up to `180` days from approval; after that, or after `30` days without a refresh, the user authorizes the client again.
 - `POST /oauth/revoke` — revokes an access or refresh token (grants can also be revoked individually in `/app/apps`).
+
+### Connect without registering (CIMD)
+
+Publish a JSON document about your app, and send its address as `client_id`:
+
+```json
+{
+  "client_id": "https://app.example.com/oauth/client.json",
+  "client_name": "Example App",
+  "redirect_uris": ["https://app.example.com/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}
+```
+
+- `client_id` must be exactly the address of the document: public HTTPS, with a path and without a port or fragment.
+- Serve it as `application/json` with status `200`, without a redirect, in at most `5` KB and within `5` seconds.
+- Redirect addresses follow the same rules as for registration. `http://localhost/callback` without a port matches any port.
+- OpenGen keeps a copy for as long as your `Cache-Control` allows, between `5` minutes and `24` hours. A change can take that long to apply.
+- The approval page shows the host of your `client_id` as the app that asks for access, with `client_name` below it.
 
 ### RFC 8707 audience isolation
 

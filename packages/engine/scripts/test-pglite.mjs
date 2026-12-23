@@ -92,6 +92,7 @@ try {
             'tests/engine-oss-migrations.test.ts',
             'tests/accounts.test.ts',
             'tests/mcp-authorization.test.ts',
+            'tests/mcp-client-documents.test.ts',
             'tests/mcp-native-authorization.test.ts',
             'tests/operator.test.ts',
             'tests/phase2-progress-sse-cancel.test.ts',

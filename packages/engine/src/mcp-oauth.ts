@@ -7,9 +7,17 @@ import {
 } from '@media-router/contracts';
 import { type AccountStore, type Principal, tokenHash } from './accounts.js';
 import { isIP } from 'node:net';
+import {
+  assertClientDocumentUrl,
+  clientDocumentHost,
+  readClientDocument,
+  type ClientDocumentNetwork,
+} from './mcp-client-document.js';
+import { McpOAuthError } from './mcp-oauth-error.js';
 import { intersectRoutingPolicies } from './routing-governance.js';
 import { revalidateGovernanceAuthority } from './governance-authority.js';
 
+export { McpOAuthError };
 export const mcpOAuthScopes = ['read', 'generate'] as const;
 export type McpOAuthScope = (typeof mcpOAuthScopes)[number];
 /**
@@ -23,11 +31,15 @@ export type McpOAuthScope = (typeof mcpOAuthScopes)[number];
  *
  * Authorization requests come from the person's own browser, so that limit is lower.
  *
+ * A `document` request is an authorization request that makes OpenGen read an app's document from
+ * another site. Most find a stored copy and do not count.
+ *
  * Check the address first. A request refused there must not use up the installation's allowance.
  */
 export const mcpOAuthHourlyLimits = {
   register: { address: 250, installation: 500 },
   authorize: { address: 120, installation: 10_000 },
+  document: { address: 30, installation: 500 },
   token: { address: 5_000, installation: 10_000 },
   revoke: { address: 1_000 },
 } as const;
@@ -37,22 +49,19 @@ export const mcpOAuthHourlyLimits = {
  * back later than this has to connect again.
  */
 export const mcpUnapprovedClientDays = 14;
-/** Records nobody approved that an installation keeps. Approved ones do not count. */
+/**
+ * Registered apps nobody approved that an installation keeps. Approved ones do not count. Neither do
+ * apps with a document: they need no record to come back, and anyone can make up addresses for them,
+ * so they must not use up the places of apps that register. The hourly limit on reading documents and
+ * the time their copies are kept bound them instead.
+ */
 const maximumUnapprovedClients = 5_000;
+/** How long the last good copy of an app's document serves while its site gives no answer. */
+const documentGraceHours = 24;
 const opaque = (prefix: string) => `${prefix}${randomBytes(32).toString('base64url')}`;
 const requestPattern = /^og_req_[A-Za-z0-9_-]{43}$/;
 const accessPattern = /^og_mcp_a_[A-Za-z0-9_-]{43}$/;
 const refreshPattern = /^og_mcp_r_[A-Za-z0-9_-]{43}$/;
-export class McpOAuthError extends Error {
-  constructor(
-    public code: string,
-    message: string,
-    public statusCode = 400,
-  ) {
-    super(message);
-    this.name = 'McpOAuthError';
-  }
-}
 const invalid = (message = 'The authorization is invalid, expired or no longer permitted.') =>
   new McpOAuthError('invalid_grant', message);
 const denied = () =>
@@ -67,7 +76,10 @@ export function oauthScopes(value = 'read generate'): McpOAuthScope[] {
     throw new McpOAuthError('invalid_scope', 'Only read and generate scopes are supported.');
   return values as McpOAuthScope[];
 }
-export function validateOAuthRedirect(value: string): string {
+export function validateOAuthRedirect(
+  value: string,
+  { anyLocalhostPort = false }: { anyLocalhostPort?: boolean } = {},
+): string {
   if (/[\u0000-\u0020\u007f]/.test(value))
     throw new McpOAuthError(
       'invalid_redirect_uri',
@@ -84,7 +96,11 @@ export function validateOAuthRedirect(value: string): string {
   }
   const host = url.hostname.replace(/^\[|\]$/g, '');
   // RFC 8252 prefers literals. Exact localhost callbacks with explicit ports support native clients.
-  const localhost = host === 'localhost' && /^http:\/\/localhost:[1-9][0-9]{0,4}\//.test(value);
+  // An app's document cannot know the port of the day, so there it may be left out.
+  const localhost =
+    host === 'localhost' &&
+    (/^http:\/\/localhost:[1-9][0-9]{0,4}\//.test(value) ||
+      (anyLocalhostPort && value.startsWith('http://localhost/')));
   const loopback =
     (host === '127.0.0.1' || host === '::1' || localhost) && url.protocol === 'http:';
   if (
@@ -107,11 +123,9 @@ export function validateOAuthRedirect(value: string): string {
   // Exact string matching for HTTPS and localhost; literal IP loopback ports follow RFC 8252 §7.3.
   return value;
 }
-function literalLoopbackParts(
-  value: string,
-): { template: string; hasExplicitPort: boolean } | null {
+function loopbackParts(value: string): { template: string; hasExplicitPort: boolean } | null {
   const match =
-    /^(http:\/\/(?:127\.0\.0\.1|\[::1\]))(?::([1-9][0-9]{0,4}))?(\/[^\s?#\\]*)?(\?[^\s#\\]*)?$/.exec(
+    /^(http:\/\/(?:127\.0\.0\.1|\[::1\]|localhost))(?::([1-9][0-9]{0,4}))?(\/[^\s?#\\]*)?(\?[^\s#\\]*)?$/.exec(
       value,
     );
   if (!match) return null;
@@ -129,7 +143,8 @@ function literalLoopbackParts(
   if (parsed.protocol !== 'http:' || parsed.username || parsed.password || parsed.hash) return null;
   if (!(
     (schemeHost === 'http://127.0.0.1' && parsed.hostname === '127.0.0.1') ||
-    (schemeHost === 'http://[::1]' && parsed.hostname === '[::1]')
+    (schemeHost === 'http://[::1]' && parsed.hostname === '[::1]') ||
+    (schemeHost === 'http://localhost' && parsed.hostname === 'localhost')
   ))
     return null;
   const expectedPath = rawPath === '' ? '/' : rawPath;
@@ -149,12 +164,23 @@ export function matchesRegisteredRedirect(
   } catch {
     return false;
   }
-  const requested = literalLoopbackParts(requestedUri);
+  const requested = loopbackParts(requestedUri);
   if (!requested || !requested.hasExplicitPort) return false;
   return registeredUris.some((registered) => {
-    const candidate = literalLoopbackParts(registered);
-    return candidate !== null && candidate.template === requested.template;
+    const candidate = loopbackParts(registered);
+    if (candidate === null || candidate.template !== requested.template) return false;
+    // A localhost address with a port means that port only.
+    return !candidate.hasExplicitPort || !registered.startsWith('http://localhost');
   });
+}
+function clientName(value: string | undefined, fallback: string): string {
+  const name = value?.trim() || fallback;
+  if (name.length > 120 || /[\u0000-\u001f]/.test(name))
+    throw new McpOAuthError(
+      'invalid_client_metadata',
+      'Client name must be 1–120 printable characters.',
+    );
+  return name;
 }
 export function intersectOAuthPolicy(
   snapshot?: RoutingPolicy,
@@ -192,11 +218,20 @@ export class McpOAuthStore {
   readonly readonlyResource: string;
   readonly rescueAliasResource: string;
   readonly allowedResources: readonly string[];
+  private readonly clientIdDocuments: boolean;
+  private readonly clientDocumentNetwork?: ClientDocumentNetwork;
   constructor(
     readonly pool: Pool,
     readonly accounts: AccountStore,
-    options: { issuer: string },
+    options: {
+      issuer: string;
+      /** Let an app use the address of its own document as its client ID. On unless false. */
+      clientIdDocuments?: boolean;
+      clientDocumentNetwork?: ClientDocumentNetwork;
+    },
   ) {
+    this.clientIdDocuments = options.clientIdDocuments ?? true;
+    this.clientDocumentNetwork = options.clientDocumentNetwork;
     const url = new URL(options.issuer);
     if (
       url.username ||
@@ -226,6 +261,9 @@ export class McpOAuthStore {
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       scopes_supported: [...mcpOAuthScopes],
+      // RFC 9207. ChatGPT uses one client ID for everyone only when this is offered.
+      authorization_response_iss_parameter_supported: true,
+      ...(this.clientIdDocuments ? { client_id_metadata_document_supported: true } : {}),
     };
   }
   resourceMetadata() {
@@ -303,14 +341,8 @@ export class McpOAuthStore {
         'invalid_client_metadata',
         'Register one to ten exact redirect URIs.',
       );
-    const redirects = [...new Set(input.redirectUris.map(validateOAuthRedirect))];
-    const rawName = input.clientName?.trim();
-    const name = rawName ? rawName : 'MCP client';
-    if (name.length > 120 || /[\u0000-\u001f]/.test(name))
-      throw new McpOAuthError(
-        'invalid_client_metadata',
-        'Client name must be 1–120 printable characters.',
-      );
+    const redirects = [...new Set(input.redirectUris.map((value) => validateOAuthRedirect(value)))];
+    const name = clientName(input.clientName, 'MCP client');
     return this.transaction(async (client) => {
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtext('opengen-mcp-client-registration'))",
@@ -320,7 +352,8 @@ export class McpOAuthStore {
         (
           await client.query(
             `SELECT count(*) AS count FROM mr_mcp_oauth_clients c
-             WHERE NOT EXISTS (SELECT 1 FROM mr_mcp_oauth_grants g WHERE g.client_id=c.id)`,
+             WHERE c.document_expires_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM mr_mcp_oauth_grants g WHERE g.client_id=c.id)`,
           )
         ).rows[0].count,
       );
@@ -352,6 +385,9 @@ export class McpOAuthStore {
    * that has ended, or a sign-in in progress. The extra hour on a sign-in keeps this clear of an
    * approval that is being saved just as the sign-in runs out.
    *
+   * The copy of an app's document goes as soon as it can no longer serve, because it can be read
+   * again. The extra hour there keeps this clear of a sign-in that is starting with that copy.
+   *
    * It never waits for a lock, so it cannot hold up or fail a sign-in: a record in use is skipped
    * until the next registration. At most 500 go at once, to keep that registration quick.
    */
@@ -361,9 +397,12 @@ export class McpOAuthStore {
     const ids = (
       await client.query<{ id: string }>(
         `SELECT c.id FROM mr_mcp_oauth_clients c
-         WHERE c.created_at<now()-$1::int*interval '24 hours' AND NOT (${inUse})
+         WHERE CASE WHEN c.document_expires_at IS NULL
+             THEN c.created_at<now()-$1::int*interval '24 hours'
+             ELSE c.document_expires_at<now()-($2::int+1)*interval '1 hour' END
+           AND NOT (${inUse})
          ORDER BY c.created_at LIMIT 500 FOR UPDATE OF c SKIP LOCKED`,
-        [mcpUnapprovedClientDays],
+        [mcpUnapprovedClientDays, documentGraceHours],
       )
     ).rows.map((row) => row.id);
     if (!ids.length) return;
@@ -382,6 +421,56 @@ export class McpOAuthStore {
       [ids],
     );
   }
+  /** Makes sure that a current copy of the app's document is stored, reading it if necessary. */
+  private async loadClientDocument(clientId: string, host: string, requester: string) {
+    assertClientDocumentUrl(clientId, this.issuer);
+    const copy = (
+      await this.pool.query<{ current: boolean; usable: boolean }>(
+        `SELECT document_expires_at>now() AS current,
+           document_expires_at>now()-$2::int*interval '1 hour' AS usable
+         FROM mr_mcp_oauth_clients WHERE id=$1`,
+        [clientId, documentGraceHours],
+      )
+    ).rows[0];
+    if (copy?.current) return;
+    let document;
+    try {
+      const { document: limit } = mcpOAuthHourlyLimits;
+      await this.rateLimit('document', requester, limit.address);
+      await this.rateLimit('document-global', 'installation', limit.installation);
+      document = await readClientDocument(clientId, { network: this.clientDocumentNetwork });
+    } catch (error) {
+      // The site gave no answer, or it is not its turn to be asked. Neither says that the app changed.
+      const noAnswer = error instanceof McpOAuthError && [429, 503].includes(error.statusCode);
+      if (noAnswer && copy?.usable) return;
+      throw error;
+    }
+    // The document is the same for every service, so it may list addresses that OpenGen refuses.
+    // Those are left out, and a sign-in that asks for one fails.
+    const redirects = document.redirectUris.filter((value) => {
+      try {
+        return validateOAuthRedirect(value, { anyLocalhostPort: true });
+      } catch {
+        return false;
+      }
+    });
+    if (!redirects.length)
+      throw new McpOAuthError(
+        'invalid_client',
+        `The details that ${host} publishes for this app have no HTTPS or loopback redirect address.`,
+      );
+    const name = clientName(document.clientName, host);
+    await this.transaction(async (client) => {
+      await client.query(
+        `INSERT INTO mr_mcp_oauth_clients(id,name,redirect_uris,document_expires_at)
+         VALUES($1,$2,$3,now()+$4::int*interval '1 second')
+         ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,redirect_uris=EXCLUDED.redirect_uris,
+           document_expires_at=EXCLUDED.document_expires_at`,
+        [clientId, name, JSON.stringify([...new Set(redirects)]), document.cacheSeconds],
+      );
+      await this.removeUnapprovedClients(client);
+    });
+  }
   async beginAuthorization(input: AuthorizationParameters, requester: string) {
     const { authorize } = mcpOAuthHourlyLimits;
     await this.rateLimit('authorize', requester, authorize.address);
@@ -398,6 +487,8 @@ export class McpOAuthStore {
         'invalid_request',
         'Authorization code with an S256 PKCE challenge is required.',
       );
+    const documentHost = this.clientIdDocuments ? clientDocumentHost(input.clientId) : null;
+    if (documentHost) await this.loadClientDocument(input.clientId, documentHost, requester);
     const id = opaque('og_req_');
     await this.pool.query(
       'DELETE FROM mr_mcp_oauth_requests WHERE expires_at<now() AND id NOT IN (SELECT request_id FROM mr_mcp_oauth_codes)',
@@ -504,6 +595,8 @@ export class McpOAuthStore {
       client: {
         id: request.client_id,
         name: request.client_name,
+        // Only the owner of this host can publish the app's document. A name can be anything.
+        host: clientDocumentHost(request.client_id),
         redirectOrigin: new URL(request.redirect_uri).origin,
       },
       requestedScopes: request.scopes,
@@ -539,6 +632,7 @@ export class McpOAuthStore {
     return this.transaction(async (client) => {
       const request = await this.request(client, id, true);
       const redirect = new URL(request.redirect_uri);
+      redirect.searchParams.set('iss', this.issuer);
       if (!approve) {
         await client.query('UPDATE mr_mcp_oauth_requests SET completed_at=now() WHERE id=$1', [id]);
         redirect.searchParams.set('error', 'access_denied');

@@ -39,7 +39,7 @@ export const agentClients: AgentClient[] = [
     approach: 'Hosted MCP with OAuth',
     steps: [
       'On ChatGPT web, open Plugins (chatgpt.com/plugins), select the plus button, then Add custom MCP server. If the option is missing, your plan or workspace doesn’t allow it yet. On Business, only admins and owners can add one.',
-      'Name it OpenGen, enter https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL) and select OAuth. Use dynamic client registration (DCR); OpenGen does not advertise Client ID Metadata Documents.',
+      'Name it OpenGen, enter https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL) and select OAuth. Keep the registration method ChatGPT selects; dynamic client registration (DCR) works too.',
       'Accept the risk notice and select Create as a plugin. Install it from your plugins, complete OpenGen’s workspace consent, then type @OpenGen in a new conversation.',
     ],
     caution:
@@ -67,7 +67,7 @@ export const agentClients: AgentClient[] = [
     approach: 'Remote connector with OAuth',
     steps: [
       'Select Add to Claude above, or open claude.ai/customize/connectors and add a custom connector with https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL). A free Claude plan holds one custom connector. On Team and Enterprise, an owner adds it first at claude.ai/admin-settings/connectors.',
-      'Keep the sign-in options Claude marks Detected: OAuth with automatic registration (DCR). OpenGen supports dynamic registration, not Claude’s published CIMD identity.',
+      'Keep the sign-in options Claude marks Detected.',
       'Connect, review the OpenGen consent screen and enable the connector for your conversation.',
     ],
     caution:

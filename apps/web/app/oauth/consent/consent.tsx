@@ -10,7 +10,8 @@ import { CopyButton, Icon } from '../../ui';
 import styles from './consent.module.css';
 
 interface View {
-  client: { id: string; name: string; redirectOrigin: string };
+  /** `host` publishes the app's details. It is null when the app registered and chose its own name. */
+  client: { id: string; name: string; host?: string | null; redirectOrigin: string };
   requestedScopes: ('read' | 'generate')[];
   availableScopes: ('read' | 'generate')[];
   workspaces: { id: string; name: string; role: string | null; availableMicros?: number }[];
@@ -124,6 +125,7 @@ export function McpConsent({
       setBusy(false);
     }
   }
+  const appName = view ? (view.client.host ?? view.client.name) : '';
   const selectedWorkspace = view?.workspaces.find((item) => item.id === workspace);
   const selectedBalanceMicros =
     typeof selectedWorkspace?.availableMicros === 'number'
@@ -221,14 +223,30 @@ export function McpConsent({
             >
               <div className={styles.client}>
                 <span className={styles.clientMark} aria-hidden="true">
-                  {view.client.name.trim().slice(0, 1).toUpperCase() || 'A'}
+                  {appName.trim().slice(0, 1).toUpperCase() || 'A'}
                 </span>
                 <div>
                   <span className={styles.eyebrow}>Requesting access</span>
-                  <h2>{view.client.name}</h2>
+                  <h2>{appName}</h2>
+                  {view.client.host && (
+                    <p className={styles.origin}>
+                      App name: <bdi>{view.client.name}</bdi>
+                    </p>
+                  )}
                   <p className={styles.origin}>Client origin: {view.client.redirectOrigin}</p>
                 </div>
               </div>
+              {!view.client.host && (
+                <p className={styles.note}>
+                  This app chose its own name. OpenGen has not confirmed who runs it.
+                </p>
+              )}
+              {/* Only an address on this computer may use plain HTTP. */}
+              {view.client.redirectOrigin.startsWith('http://') && (
+                <p className={styles.note}>
+                  It returns to a program on this computer. Continue only if you just started it.
+                </p>
+              )}
               <label className={styles.workspace}>
                 <span>Paying workspace</span>
                 <select
@@ -299,14 +317,14 @@ export function McpConsent({
                   data-testid="oauth-approved-handoff"
                 >
                   <p>
-                    <strong>Authorized {view.client.name}.</strong> Returning to your agent…{' '}
+                    <strong>Authorized {appName}.</strong> Returning to your agent…{' '}
                     {showBilling
                       ? 'Need credit to start generating? Add $5 credit or try a free model in Playground.'
                       : 'Ready to test? Open Playground or configure BYOK provider keys.'}
                   </p>
                   <div className={styles.fundingLinks}>
                     <a href={approvedRedirect} className="button button-dark">
-                      Return to {view.client.name}
+                      Return to {appName}
                     </a>
                     {showBilling && (
                       <a
