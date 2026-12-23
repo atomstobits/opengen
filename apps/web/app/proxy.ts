@@ -154,6 +154,13 @@ export function applyPublicEdgeHeaders(request: Request, response: Response): Re
 }
 
 const CLIENT_IP_PROOF_HEADER = 'x-opengen-client-ip-proof';
+/** The OAuth requests the API limits by address. Without a proof, all callers share one limit. */
+const OAUTH_ADDRESS_LIMITED_PATHS = new Set([
+  '/oauth/authorize',
+  '/oauth/register',
+  '/oauth/revoke',
+  '/oauth/token',
+]);
 const TRUSTED_SINGLE_IP_HEADERS = new Set([
   'x-vercel-forwarded-for',
   'cf-connecting-ip',
@@ -477,7 +484,11 @@ export function createForwarder(
       const nowMs = now();
       if (
         proxyClientSecret.length >= 32 &&
-        (loginNotice || loginStart || loginCallback || billingHandoff)
+        (loginNotice ||
+          loginStart ||
+          loginCallback ||
+          billingHandoff ||
+          OAUTH_ADDRESS_LIMITED_PATHS.has(pathname))
       ) {
         const trustedClientIp = extractPlatformTrustedClientIp(request, env, options.clientIp);
         if (trustedClientIp) {

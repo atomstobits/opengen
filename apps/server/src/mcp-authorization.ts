@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { McpOAuthError, McpOAuthStore, mcpOAuthScopes, type Principal } from '@media-router/engine';
+import {
+  McpOAuthError,
+  McpOAuthStore,
+  mcpOAuthHourlyLimits,
+  mcpOAuthScopes,
+  type Principal,
+} from '@media-router/engine';
 import { resolveTrustedClientIp } from './client-ip.js';
 import type { ServerTelemetryEvent } from './extensions.js';
 
@@ -110,6 +116,9 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       );
     return context.store;
   };
+  /** The address the website signed, or the connection's own. Never one the caller only claims. */
+  const callerAddress = (request: FastifyRequest) =>
+    resolveTrustedClientIp(request, context.env ?? process.env).ip;
   const discoveryPaths = [
     '/.well-known/oauth-authorization-server',
     '/.well-known/oauth-protected-resource',
@@ -273,7 +282,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       reply.code(201);
       const registered = await store().registerClient(
         { clientName: input.client_name, redirectUris: input.redirect_uris },
-        request.ip,
+        callerAddress(request),
       );
       let redirectHost: string | null = null;
       try {
@@ -305,7 +314,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
           context.onTelemetryEvent?.({
             name: 'mcp_oauth_registered',
             anonymousId: `dcr_${createHash('sha256')
-              .update(`mcp-dcr\0${resolveTrustedClientIp(request, context.env ?? process.env).ip}`)
+              .update(`mcp-dcr\0${callerAddress(request)}`)
               .digest('hex')
               .slice(0, 24)}`,
             processPersonProfile: false,
@@ -338,7 +347,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
           state: input.state,
           resource: input.resource,
         },
-        request.ip,
+        callerAddress(request),
       );
       return reply.redirect(auth.consentUrl);
     }),
@@ -437,8 +446,9 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
     '/oauth/token',
     protocolBody,
     oauth(async (request) => {
-      await store().rateLimit('token-global', 'installation', 10000);
-      await store().rateLimit('token', request.ip, 1000);
+      const { token } = mcpOAuthHourlyLimits;
+      await store().rateLimit('token', callerAddress(request), token.address);
+      await store().rateLimit('token-global', 'installation', token.installation);
       const input = tokenSchema.parse(request.body);
       return input.grant_type === 'authorization_code'
         ? store().exchangeCode({
@@ -460,7 +470,11 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
     '/oauth/revoke',
     protocolBody,
     oauth(async (request, reply) => {
-      await store().rateLimit('revoke', request.ip, 1000);
+      await store().rateLimit(
+        'revoke',
+        callerAddress(request),
+        mcpOAuthHourlyLimits.revoke.address,
+      );
       const input = z
         .object({
           client_id: scalar,
