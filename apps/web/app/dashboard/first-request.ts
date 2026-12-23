@@ -100,7 +100,7 @@ export function firstRequestBatches({
 /** The free image if there is one, else the image this workspace can run that can cost least. */
 export function pickFirstRequest(
   requests: readonly GenerateInput[],
-  estimates: readonly PricingEstimateResponse[],
+  estimates: readonly (PricingEstimateResponse | undefined)[],
 ): FirstRequest | null {
   let best: Extract<FirstRequest, { kind: 'paid' }> | null = null;
   let bestCap = Infinity;
@@ -155,8 +155,38 @@ async function askEstimate<T>(
     cache: 'no-store',
     redirect: 'error',
   });
-  if (!response.ok) throw new Error('Estimate unavailable');
-  return response.json();
+  const reply = await response.json();
+  if (!response.ok)
+    throw Object.assign(new Error('Estimate unavailable'), { code: reply?.error?.code });
+  return reply;
+}
+
+/**
+ * One estimate for each request. The server refuses a whole batch when a key's profile leaves one
+ * model with no route. It then gets the requests one at a time, and those it refuses are undefined.
+ */
+async function askEstimates(
+  requests: GenerateInput[],
+  authority: PrivateWorkspaceAuthority,
+  signal: AbortSignal,
+): Promise<(PricingEstimateResponse | undefined)[]> {
+  try {
+    const { estimates } = await askEstimate<{ estimates: PricingEstimateResponse[] }>(
+      '/v1/pricing/estimate/batch',
+      { requests },
+      authority,
+      signal,
+    );
+    if (!Array.isArray(estimates)) throw new Error('Estimate unavailable');
+    return estimates;
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'no_matching_route') throw error;
+    if (requests.length === 1) return [undefined];
+    const each = await Promise.all(
+      requests.map((request) => askEstimates([request], authority, signal)),
+    );
+    return each.flat();
+  }
 }
 
 /** The request to show beside a new key. Null when this workspace can run no image model. */
@@ -175,14 +205,7 @@ export async function findFirstRequest({
   for (const requests of firstRequestBatches({ hosted, profile })) {
     // Dearer models would need credit too, so go on to the workspace's own provider keys.
     if (needsCredit && requests[0]!.billing !== 'byok') continue;
-    const { estimates } = await askEstimate<{ estimates: PricingEstimateResponse[] }>(
-      '/v1/pricing/estimate/batch',
-      { requests },
-      authority,
-      signal,
-    );
-    if (!Array.isArray(estimates)) throw new Error('Estimate unavailable');
-    const first = pickFirstRequest(requests, estimates);
+    const first = pickFirstRequest(requests, await askEstimates(requests, authority, signal));
     if (first && (first.kind === 'free' || !first.needsCredit)) return first;
     needsCredit ??= first;
   }

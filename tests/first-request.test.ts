@@ -1,6 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { catalog, estimateGenerationPricing } from '@media-router/catalog';
+import {
+  catalog,
+  CatalogError,
+  estimateGenerationPricing,
+  estimateGenerationPricingBatch,
+} from '@media-router/catalog';
 import {
   MAX_PRICING_ESTIMATE_BATCH,
   type GenerateInput,
@@ -340,6 +345,74 @@ describe('asking the live estimate', () => {
     // Dearer models would need credit too, so it does not ask about them.
     const billing = calls.map(({ init }) => JSON.parse(String(init.body)).requests[0].billing);
     expect(billing.filter((mode) => mode === 'managed')).toHaveLength(1);
+  });
+
+  describe('for a key whose routing profile rules models out', () => {
+    /** Like the server, refuses the whole call when the profile leaves one model with no route. */
+    function strictGateway(free = 0) {
+      const sizes: number[] = [];
+      vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+        const { requests } = JSON.parse(String(init.body)) as { requests: GenerateInput[] };
+        sizes.push(requests.length);
+        try {
+          const reply = estimateGenerationPricingBatch(requests, {
+            executableRouteIds: catalog.routes.map((route) => route.id),
+          });
+          return Response.json({
+            ...reply,
+            estimates: reply.estimates.map((item, index) =>
+              free && isFreeRequest(requests[index]!) ? freeEstimate(free) : item,
+            ),
+          });
+        } catch (error) {
+          const { code, message } = error as CatalogError;
+          return Response.json({ error: { code, message } }, { status: 400 });
+        }
+      });
+      return sizes;
+    }
+    const only = (providerId: string) => ({ policy: { providerIds: [providerId] } });
+
+    it('finds the free image, or else a model the profile allows', async () => {
+      const ask = (hosted: boolean) =>
+        findFirstRequest({ hosted, profile: only('kling'), authority, signal });
+      strictGateway(2);
+      expect(await ask(true)).toMatchObject({ kind: 'free', remaining: 2 });
+      strictGateway();
+      expect(await ask(false)).toMatchObject({
+        kind: 'paid',
+        request: { modelId: 'kling/kling-image-4.0', billing: 'managed' },
+      });
+    });
+
+    it('says nothing can run, not that the check failed, when the profile allows none', async () => {
+      strictGateway();
+      expect(
+        await findFirstRequest({ hosted: true, profile: only('none'), authority, signal }),
+      ).toBeNull();
+    });
+
+    it('asks only once when the profile rules nothing out', async () => {
+      const sizes = strictGateway(1);
+      await findFirstRequest({
+        hosted: true,
+        profile: { policy: { preference: 'cost' } },
+        authority,
+        signal,
+      });
+      expect(sizes).toHaveLength(1);
+    });
+
+    it('still reports any other refusal, without asking again', async () => {
+      const refuse = vi.fn(async () =>
+        Response.json({ error: { code: 'invalid_input' } }, { status: 400 }),
+      );
+      vi.stubGlobal('fetch', refuse);
+      await expect(
+        findFirstRequest({ hosted: true, profile: only('kling'), authority, signal }),
+      ).rejects.toThrow();
+      expect(refuse).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('fails loudly for a new key and quietly for the home page', async () => {
