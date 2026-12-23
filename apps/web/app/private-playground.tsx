@@ -395,6 +395,10 @@ function sanitizeSignedOutDraft(draft: GenerateInput): GenerateInput | null {
   return hasContent ? withoutPrivateJob : null;
 }
 
+const isSignInLink = (target: EventTarget) =>
+  target instanceof Element &&
+  Boolean(target.closest('a[href]')?.getAttribute('href')?.startsWith('/auth/login'));
+
 function clearSignInHandoff() {
   try {
     sessionStorage.removeItem(SIGNIN_HANDOFF_KEY);
@@ -403,23 +407,34 @@ function clearSignInHandoff() {
   }
 }
 
-function writeSignInHandoff(draft: GenerateInput) {
+/** The person and workspace a signed-in draft belongs to. Unlike recoveryScope, it outlives a sign-in. */
+const draftOwner = (session: BrowserSession): string | null =>
+  session.authenticated && session.workspaceId
+    ? JSON.stringify([session.workspaceId, session.membershipId ?? null])
+    : null;
+
+/** Keeps a draft for after sign-in. One written while signed in opens only for its owner. */
+function writeSignInHandoff(draft: GenerateInput, owner?: string) {
   try {
-    const sanitized = sanitizeSignedOutDraft(draft);
-    if (!sanitized) {
+    const kept = owner ? draft : sanitizeSignedOutDraft(draft);
+    if (!kept) {
       sessionStorage.removeItem(SIGNIN_HANDOFF_KEY);
       return;
     }
     sessionStorage.setItem(
       SIGNIN_HANDOFF_KEY,
-      JSON.stringify({ version: 1, savedAt: Date.now(), draft: sanitized }),
+      JSON.stringify({ version: 1, savedAt: Date.now(), draft: kept, ...(owner && { owner }) }),
     );
   } catch {
     /* Storage is optional for signed-out handoff. */
   }
 }
 
-function consumeSignInHandoff(modelId: string, operation: Operation): GenerateInput | null {
+function consumeSignInHandoff(
+  modelId: string,
+  operation: Operation,
+  currentOwner: string | null,
+): GenerateInput | null {
   try {
     const raw = sessionStorage.getItem(SIGNIN_HANDOFF_KEY);
     if (!raw) return null;
@@ -438,6 +453,8 @@ function consumeSignInHandoff(modelId: string, operation: Operation): GenerateIn
     const candidate = (parsed as { draft?: unknown }).draft;
     if (!isPlaygroundDraft(candidate)) return null;
     if (candidate.modelId !== modelId || candidate.operation !== operation) return null;
+    const owner = (parsed as { owner?: unknown }).owner;
+    if (owner !== undefined) return owner === currentOwner ? candidate : null;
     return sanitizeSignedOutDraft(candidate);
   } catch {
     clearSignInHandoff();
@@ -660,6 +677,9 @@ export function Playground({
   const [insufficientBalance, setInsufficientBalance] = useState(false);
   const headerSession = useHeaderSession();
   const wasAuthenticated = useRef(Boolean(session.authenticated));
+  const lastOwner = useRef(draftOwner(session));
+  /** The draft on screen when the sign-in ran out. The page hides it until its owner is back. */
+  const expiredDraft = useRef<{ draft: GenerateInput; owner: string } | null>(null);
   const signedOutEdited = useRef(false);
   const workspaceTabBaseId = useId();
   const [workspaceTab, setWorkspaceTab] = useState<'playground' | 'api'>('playground');
@@ -790,8 +810,9 @@ export function Playground({
   } = useSignInExpired();
   const sessionChange = useCallback(
     (next: BrowserSession) => {
-      observeSignIn(next);
+      const ranOut = observeSignIn(next);
       if (next.checkingAuthority) {
+        expiredDraft.current = null;
         live.current.version++;
         advanceResultEpoch();
         setAuthorityPending(true);
@@ -802,14 +823,18 @@ export function Playground({
         return;
       }
       setAuthorityPending(false);
+      const owner = lastOwner.current;
       if (wasAuthenticated.current && !next.authenticated) {
         clearSignInHandoff();
         clearPlaygroundPrefill();
         signedOutEdited.current = false;
+        expiredDraft.current = ranOut && owner ? { draft: draftRef.current, owner } : null;
       } else if (next.authenticated) {
         signedOutEdited.current = false;
+        expiredDraft.current = null;
       }
       wasAuthenticated.current = next.authenticated;
+      lastOwner.current = draftOwner(next);
       const seed = welcomeDraft.current;
       welcomeDraft.current = null;
       setSessionResolved(true);
@@ -981,7 +1006,9 @@ export function Playground({
     if (context && !explicit) {
       try {
         const sample = takeSample(activeDraft);
-        const handoff = sample ? null : consumeSignInHandoff(model.id, activeDraft.operation);
+        const handoff = sample
+          ? null
+          : consumeSignInHandoff(model.id, activeDraft.operation, draftOwner(session));
         const prefill =
           sample ??
           (!handoff
@@ -1645,14 +1672,14 @@ export function Playground({
   const selectionHref = playgroundHref(model.id, draft.routeId, draft.operation, selectedRegion);
   const loginHref = buildLoginHref({ returnTo: selectionHref });
   const hasSignedOutDraft = Boolean(sanitizeSignedOutDraft(draft));
-  const persistSignedOutDraft = () => {
-    if (
-      !session.authenticated &&
-      !authorityPending &&
-      (signedOutEdited.current || hasSignedOutDraft)
-    ) {
-      writeSignInHandoff(draft);
-    }
+  const keepDraftForSignIn = () => {
+    if (authorityPending) return;
+    const owner = draftOwner(session);
+    const expired = expiredDraft.current;
+    if (owner) writeSignInHandoff(draft, owner);
+    else if (expired && !(signedOutEdited.current && hasSignedOutDraft))
+      writeSignInHandoff(expired.draft, expired.owner);
+    else if (signedOutEdited.current || hasSignedOutDraft) writeSignInHandoff(draft);
   };
   const trackSignInClick = (
     source: 'playground_cta' | 'playground_shortcut' | 'playground_gate',
@@ -1730,7 +1757,7 @@ export function Playground({
           billingEnabled: webEditionClient.features.billing,
           hasDraft: hasSignedOutDraft,
           onNavigate: () => {
-            persistSignedOutDraft();
+            keepDraftForSignIn();
             trackSignInClick('playground_cta');
           },
         }
@@ -1978,7 +2005,7 @@ export function Playground({
         operation: draft.operation,
         source: 'playground_shortcut',
       });
-      persistSignedOutDraft();
+      keepDraftForSignIn();
       trackSignInClick('playground_shortcut');
       window.location.assign(signInNotice.loginHref);
       return;
@@ -2205,7 +2232,13 @@ export function Playground({
     </div>
   );
   return (
-    <div className={styles.workspaceShell}>
+    <div
+      className={styles.workspaceShell}
+      onClickCapture={(event) => {
+        // Any alert on this page can hold a "Sign in again." link.
+        if (isSignInLink(event.target)) keepDraftForSignIn();
+      }}
+    >
       {authorityPending && (
         <p className={styles.authorityStatus} role="status">
           Checking your authorized workspace…
@@ -3287,11 +3320,8 @@ export function Playground({
           id="playground-account"
           tabIndex={-1}
           onClickCapture={(event) => {
-            persistSignedOutDraft();
-            const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
-            if (anchor?.getAttribute('href')?.startsWith('/auth/login')) {
-              trackSignInClick('playground_gate');
-            }
+            if (!session.authenticated) keepDraftForSignIn();
+            if (isSignInLink(event.target)) trackSignInClick('playground_gate');
           }}
         >
           <GatewayAccess

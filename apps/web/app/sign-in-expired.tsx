@@ -42,20 +42,23 @@ export function RequestError({
 
 /**
  * Tells a sign-in that ran out from signing out. Signing out, here or in another tab, first sends
- * a session with `checkingAuthority`. A sign-in that ran out is simply gone at the next check.
+ * a session with `checkingAuthority`. A sign-in that ran out is simply gone at the next check, and
+ * `observe` returns true for it.
  */
 export function useSignInExpired() {
   const [expired, setExpired] = useState(false);
   const last = useRef({ authenticated: false, announced: false });
-  const observe = useCallback((next: BrowserSession) => {
+  const observe = useCallback((next: BrowserSession): boolean => {
     if (next.checkingAuthority) {
       last.current.announced = true;
-      return;
+      return false;
     }
     const { authenticated, announced } = last.current;
     last.current = { authenticated: next.authenticated, announced: false };
+    const ranOut = !next.authenticated && authenticated && !announced && !next.unavailable;
     if (next.authenticated) setExpired(false);
-    else if (authenticated && !announced && !next.unavailable) setExpired(true);
+    else if (ranOut) setExpired(true);
+    return ranOut;
   }, []);
   return { expired, observe, dismiss: useCallback(() => setExpired(false), []) };
 }

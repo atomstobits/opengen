@@ -40,10 +40,26 @@ function tokenize(input: string): string[] {
   return subject.length > 0 ? subject : all;
 }
 
-/** Drops the plural of a plain word. Names with digits or symbols stay as they are. */
-function singular(word: string): string {
-  if (!/^[a-z]{3,}$/.test(word)) return word;
-  return word.replace(/ies$/, 'y').replace(/(ch|sh|ss|x)es$|([^s])s$/, '$1$2');
+/**
+ * A plain word as it may be written: itself, its singular and their plurals. English endings are
+ * ambiguous ("statuses", "movies"), so every reading counts, and each gets only its own regular
+ * plural: "status" is not in "statues". Names with digits or symbols stay as they are.
+ */
+function wordForms(word: string): string[] {
+  if (!/^[a-z]{3,}$/.test(word)) return [word];
+  const readings = [
+    word,
+    word.replace(/([^s])s$/, '$1'),
+    word.replace(/^(.+(?:ch|sh|.[sxz]))es$/, '$1'),
+    word.replace(/ies$/, 'y'),
+  ];
+  const forms = readings.flatMap((reading) => [
+    reading,
+    /[^aeiou]y$/.test(reading)
+      ? reading.replace(/y$/, 'ies')
+      : `${reading}${/(?:ch|sh|[sxz])$/.test(reading) ? 'es' : 's'}`,
+  ]);
+  return [...new Set(forms)];
 }
 
 /**
@@ -51,11 +67,12 @@ function singular(word: string): string {
  * "rate limit" is in "rate-limit". Plain words match their plural.
  */
 function termPattern(terms: readonly string[]): RegExp {
-  const sources = terms.map((term) => {
-    const source = singular(term).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (!/^[a-z]{3,}$/.test(term)) return source;
-    return source.endsWith('y') ? `${source.slice(0, -1)}(?:y|ys|ies)` : `${source}(?:s|es)?`;
-  });
+  const sources = terms.map(
+    (term) =>
+      `(?:${wordForms(term)
+        .map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .join('|')})`,
+  );
   return new RegExp(`(?:^|[^a-z0-9])${sources.join('[^a-z0-9]+')}(?![a-z0-9])`);
 }
 
@@ -167,7 +184,7 @@ export function searchDocPagesFromList(
     20_000,
   );
   const queryLower = options.query.trim().toLowerCase();
-  const queryWords = new Set(words(options.query).map(singular));
+  const queryWords = new Set(words(options.query).flatMap(wordForms));
   const subject = tokenize(options.query);
   const tokens = subject.map((token) => termPattern([token]));
   const phrase = subject.length > 0 ? termPattern(subject) : null;
@@ -203,7 +220,7 @@ export function searchDocPagesFromList(
     score += Math.max(
       0,
       ...keywords.map((keyword) => {
-        const parts = words(keyword).map(singular);
+        const parts = words(keyword);
         if (parts.length === 0 || !parts.every((part) => queryWords.has(part))) return 0;
         const wholeQuestion = tokens.every((token) => token.test(keyword));
         return (parts.length >= 2 ? 12 : 0) + (wholeQuestion ? 10 : 0);

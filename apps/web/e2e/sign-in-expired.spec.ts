@@ -7,15 +7,17 @@ const privatePrompt = 'A brass compass on linen.';
 
 /** A signed-in browser whose cookie the test can take away. */
 async function signedIn(page: Page) {
-  const gateway = { signedIn: true, submissions: 0 };
+  const gateway = { signedIn: true, submissions: 0, signIns: 1, workspaceId: 'private-test' };
   await page.route('**/api/session', (route) => {
     if (route.request().method() === 'DELETE') gateway.signedIn = false;
     return route.fulfill({
       json: gateway.signedIn
         ? {
             authenticated: true,
-            workspaceId: 'private-test',
-            recoveryScope: 'fixture-authority',
+            workspaceId: gateway.workspaceId,
+            membershipId: `member-of-${gateway.workspaceId}`,
+            // Every sign-in gets a new one, also for the same person.
+            recoveryScope: `sign-in-${gateway.signIns}`,
             scopes: ['read', 'generate'],
             oidcEnabled: true,
           }
@@ -40,6 +42,20 @@ async function openPlayground(page: Page) {
   await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
 }
 
+/** Follows "Sign in again.", signs in, and opens the address that sign-in returns to. */
+async function signInAgain(page: Page, gateway: Awaited<ReturnType<typeof signedIn>>) {
+  await page.route('**/auth/login**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<h1>Sign in</h1>' }),
+  );
+  await alert(page).getByRole('link', { name: 'Sign in again.' }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  const returnTo = new URL(page.url()).searchParams.get('returnTo')!;
+  gateway.signedIn = true;
+  gateway.signIns++;
+  await page.goto(returnTo);
+  return returnTo;
+}
+
 const generate = (page: Page) => page.getByRole('button', { name: 'Generate', exact: true });
 const promptField = (page: Page) => page.locator('textarea[name="prompt"]').first();
 /** The alert is drawn twice: in the panel, and in the bar that phones see. */
@@ -62,8 +78,7 @@ test('Playground: a sign-in that ran out before Generate says so and keeps the d
   );
   expect(gateway.submissions).toBe(0);
 
-  gateway.signedIn = true;
-  await page.goto(playground);
+  await signInAgain(page, gateway);
   await expect(promptField(page)).toHaveValue(privatePrompt);
   await expect(page.getByText(expired)).toHaveCount(0);
 });
@@ -82,9 +97,27 @@ test('Playground: a refused request never shows the text for API callers', async
   expect(gateway.submissions).toBe(1);
 
   // Nothing was admitted, so there is nothing to recover: the same request can be sent again.
-  await page.reload();
+  await signInAgain(page, gateway);
   await expect(promptField(page)).toHaveValue(privatePrompt);
   await expect(generate(page)).toBeEnabled();
+});
+
+test('Playground: the kept draft is not shown to someone who signs in to another workspace', async ({
+  page,
+}) => {
+  const gateway = await signedIn(page);
+  await openPlayground(page);
+  await promptField(page).fill(privatePrompt);
+  await generate(page).click();
+  await expect(alert(page)).toHaveText(expired);
+
+  gateway.workspaceId = 'someone-else';
+  await signInAgain(page, gateway);
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  await expect(promptField(page)).toHaveValue('');
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('opengen.playground.v1:signin-handoff')),
+  ).toBeNull();
 });
 
 test('Playground: signing out on purpose is not an expired sign-in', async ({ page }) => {
@@ -100,9 +133,6 @@ test('Comparison: a sign-in that ran out says so and carries the prompt through 
   page,
 }) => {
   const gateway = await signedIn(page);
-  await page.route('**/auth/login**', (route) =>
-    route.fulfill({ contentType: 'text/html', body: '<h1>Sign in</h1>' }),
-  );
   await page.goto('/playground/compare');
   const prompt = page
     .getByRole('group', { name: 'Comparison settings', exact: true })
@@ -112,11 +142,7 @@ test('Comparison: a sign-in that ran out says so and carries the prompt through 
   await expect(alert(page)).toHaveText(expired);
   expect(gateway.submissions).toBe(1);
 
-  await alert(page).getByRole('link', { name: 'Sign in again.' }).click();
-  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
-  const returnTo = new URL(page.url()).searchParams.get('returnTo')!;
-  expect(returnTo).toMatch(/^\/playground\/compare\?routes=/);
-  await page.goto(returnTo);
+  expect(await signInAgain(page, gateway)).toMatch(/^\/playground\/compare\?routes=/);
   await expect(prompt).toHaveValue(privatePrompt);
 });
 
@@ -127,4 +153,15 @@ test('Comparison: coming back to a tab whose sign-in ran out says so', async ({ 
   gateway.signedIn = false;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(alert(page)).toHaveText(expired);
+
+  // The page can still be edited now. What it shows comes back after sign-in.
+  await page.getByRole('textbox', { name: 'Shared prompt' }).fill(privatePrompt);
+  await page.getByRole('button', { name: 'Cheapest vs. alternate provider' }).click();
+  const routes = page.getByRole('combobox', { name: /^Model \d and route/ });
+  const chosen = [await routes.nth(0).inputValue(), await routes.nth(1).inputValue()];
+  await signInAgain(page, gateway);
+  await expect(page.getByRole('button', { name: 'Run comparison', exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Shared prompt' })).toHaveValue(privatePrompt);
+  await expect(routes.nth(0)).toHaveValue(chosen[0]!);
+  await expect(routes.nth(1)).toHaveValue(chosen[1]!);
 });

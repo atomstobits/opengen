@@ -49,7 +49,7 @@ Compare providers for the same model, operation and settings through MCP `estima
 
 ## How do I pay or add credit?
 
-- **On hosted [opengen.dev](https://opengen.dev):** sign in, open [`/billing`](/billing) and add at least `$5` through Stripe. The card processing fee is shown before you pay. There is no subscription. A connected assistant can make a checkout link with the tool that `balance` returns as `topUpTool`.
+- **On hosted [opengen.dev](https://opengen.dev):** sign in, open [opengen.dev/billing](https://opengen.dev/billing) and add at least `$5` through Stripe. The card processing fee is shown before you pay. There is no subscription. A connected assistant can make a checkout link with the tool that `balance` returns as `topUpTool`.
 - **With your own provider account:** save its key in [`/app/providers`](/app/providers) and send `"billing": "byok"`. The provider bills you directly and no OpenGen credit is needed.
 - **On a self-hosted gateway:** ask the operator to grant credit with `POST /v1/workspaces/{id}/credits`.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { searchDocPages } from '@media-router/docs';
+import { DOC_PAGES, searchDocPages } from '@media-router/docs';
 
 /** The pages search_docs returns with its default settings, best first. */
 const ask = (query: string) =>
@@ -134,5 +134,52 @@ describe('docs search', () => {
     expect(pages('webhooks')).toEqual(pages('webhook'));
     // "art" is part of "start" and "chart", which no page about art explains.
     expect(pages('art')).toEqual([]);
+  });
+
+  /** Whether a search finds a page that has nothing but this title. */
+  const found = (query: string, title: string) =>
+    searchDocPages({
+      query,
+      publicOrigin: 'https://opengen.dev',
+      pages: [
+        {
+          ...DOC_PAGES[0]!,
+          frontmatter: {
+            ...DOC_PAGES[0]!.frontmatter,
+            slug: 'x1',
+            path: '/docs/x1',
+            h1: title,
+            title,
+            summary: '',
+            agentPrompt: '',
+            keywords: [],
+          },
+          headings: [],
+          bodyMarkdown: '',
+        },
+      ],
+    }).docs.length === 1;
+
+  it.each([
+    ['status', 'statuses'],
+    ['address', 'addresses'],
+    ['movie', 'movies'],
+    ['query', 'queries'],
+    ['image', 'images'],
+    ['box', 'boxes'],
+    ['api', 'apis'],
+  ])('takes %s and %s as one word', (one, many) => {
+    expect([found(one, one), found(one, many), found(many, one), found(many, many)]).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it('keeps words apart that only look like a plural of each other', () => {
+    expect(found('status', 'Statues')).toBe(false);
+    expect(found('statuses', 'Statues')).toBe(false);
+    expect(found('uses', 'Us')).toBe(false);
   });
 });
