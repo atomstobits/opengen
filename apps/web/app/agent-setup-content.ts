@@ -58,7 +58,7 @@ function manual(origin: string, client: string, workspace: boolean): Instruction
   const name = workspace ? 'opengen' : 'opengen-prices';
   const url = origin + (workspace ? '/mcp' : '/mcp/readonly');
   const auth = workspace
-    ? 'Use browser OAuth and confirm the intended workspace. Choose automatic registration (DCR) if asked.'
+    ? 'Use browser OAuth and confirm the intended workspace. If asked how the app registers, keep the option it detected.'
     : 'Choose no authentication. If login is required, try the public API.';
   const command = (text: string, next: string): Instruction => ({
     title: 'Terminal',

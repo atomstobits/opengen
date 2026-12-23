@@ -45,14 +45,14 @@ const MCP_CLIENT_OPTIONS: readonly McpClientOption[] = [
     label: 'Claude',
     docSlug: 'claude',
     code: (origin) => `${origin}/mcp`,
-    hint: 'Customize → Connectors → Add custom connector with OAuth (DCR), then paste the prompt.',
+    hint: 'Customize → Connectors → Add custom connector with OAuth, then paste the prompt.',
   },
   {
     id: 'chatgpt',
     label: 'ChatGPT',
     docSlug: 'chatgpt',
     code: (origin) => `${origin}/mcp`,
-    hint: 'Plugins → Add custom MCP server → OAuth (DCR), then paste the prompt.',
+    hint: 'Plugins → Add custom MCP server → OAuth, then paste the prompt.',
   },
   {
     id: 'claude-code',

@@ -1330,7 +1330,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
         await f.engine.pool.query(
           `INSERT INTO mr_mcp_oauth_clients(id,name,redirect_uris)
            SELECT $1||n,$1,'[]' FROM generate_series(1,5000-(SELECT count(*) FROM mr_mcp_oauth_clients c
-             WHERE NOT EXISTS (SELECT 1 FROM mr_mcp_oauth_grants g WHERE g.client_id=c.id))) n`,
+             WHERE c.document_expires_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM mr_mcp_oauth_grants g WHERE g.client_id=c.id))) n`,
           [filler],
         );
         await expect(f.register('One too many')).rejects.toMatchObject({ statusCode: 503 });
