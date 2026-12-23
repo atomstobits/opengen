@@ -14,6 +14,7 @@ import { PrivateActivity } from './activity';
 import { ApiResponseError, readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 import { hasWorkspaceAuthority, privateWorkspaceHeaders, type ActivityItem } from './activity-view';
 import { ApiKeysConsole } from './api-keys-panel';
+import { loadFreeImage, type FreeImage } from './first-request';
 import { ProviderKeysConsole } from './provider-keys-panel';
 import { AiToolsConsole } from './ai-tools-panel';
 import { JobDetailDrawer } from './job-detail-drawer';
@@ -23,7 +24,7 @@ import onboarding from '../onboarding/onboarding.module.css';
 import consoleStyles from './console.module.css';
 import { AppLink, CopyButton, Footer, Icon, SiteHeader } from '../ui';
 
-type Balance = { availableMicros: number; reservedMicros: number };
+type Balance = { availableMicros: number; reservedMicros: number; freeImage: FreeImage | null };
 
 export type WorkspaceView =
   'start' | 'generations' | 'ledger' | 'team' | 'members' | 'keys' | 'providers' | 'apps';
@@ -421,10 +422,12 @@ export function Dashboard({
     }
     Promise.all([
       load<{ items: ActivityItem[]; nextCursor?: string | null }>('/api/activity?limit=5'),
-      load<Balance>('/api/balance'),
+      load<Omit<Balance, 'freeImage'>>('/api/balance'),
+      showBilling ? loadFreeImage(privateIdentity, controller.signal) : null,
     ])
-      .then(([nextJobs, nextBalance]) => {
+      .then(([nextJobs, loadedBalance, freeImage]) => {
         if (controller.signal.aborted) return;
+        const nextBalance = { ...loadedBalance, freeImage };
         const nextRecent = Array.isArray(nextJobs.items) ? nextJobs.items : [];
         const nextHasMore = Boolean(nextJobs.nextCursor);
         cachedWorkspaceSnapshot = {
@@ -752,6 +755,7 @@ export function Dashboard({
                   recentActivity={currentRecent}
                   hasMoreActivity={hasMoreActivity}
                   loading={summaryLoading}
+                  freeImage={currentBalance ? currentBalance.freeImage : null}
                 />
               ) : tab === 'team' ? (
                 TeamAdministration ? (

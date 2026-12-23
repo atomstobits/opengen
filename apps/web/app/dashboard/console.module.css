@@ -405,6 +405,11 @@
   border-top: 1px solid var(--line-subtle);
 }
 
+/* Until the balance and free images are known, so the main button never changes under a click. */
+.creditActions[data-checking='true'] {
+  visibility: hidden;
+}
+
 .quickLaunchCard {
   display: flex;
   flex-direction: column;
