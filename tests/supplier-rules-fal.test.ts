@@ -1,5 +1,5 @@
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { catalog } from '@media-router/catalog';
 import type { GenerateInput, Operation, Route } from '@media-router/contracts';
 import { parseGenerationRequest, validateRouteInput } from '@media-router/contracts/generation';
@@ -255,6 +255,13 @@ describe('What fal refuses, beside the nearest request that it takes', () => {
       'text-to-speech',
       { prompt, voice: 'Kore' },
       { prompt, voice: 'pqHfZKP75CvOlQylNhV4' },
+      'voice',
+    ],
+    [
+      'elevenlabs/turbo-v2.5',
+      'text-to-speech',
+      { prompt, voice: 'Callum' },
+      { prompt, voice: 'George' },
       'voice',
     ],
   ])('%s %s: %j', (modelId, operation, refused, taken, field) => {
@@ -674,13 +681,6 @@ describe('What fal is sent', () => {
     ['alibaba/happy-horse-1.1', 'text-to-video', seed(-1), 'seed', undefined],
     ['fal/qwen-image-3', 'text-to-image', seed(-1), 'seed', undefined],
     ['xai/grok-tts', 'text-to-speech', { prompt, voice: 'Orion' }, 'voice', 'orion'],
-    [
-      'elevenlabs/eleven-v4',
-      'text-to-speech',
-      { prompt, voice: 'Bella' },
-      'voice',
-      'hpp4J3VqNfWAUOO0d1Us',
-    ],
     ['elevenlabs/turbo-v2.5', 'text-to-speech', { prompt, voice: 'sarah' }, 'voice', 'Sarah'],
     ['elevenlabs/turbo-v2.5', 'text-to-speech', { prompt }, 'voice', 'Rachel'],
     [
@@ -694,6 +694,37 @@ describe('What fal is sent', () => {
     expect(fields(modelId, operation, input)).toEqual([]);
     expect((await falAdapter().sent(modelId, operation, input))[field]).toEqual(value);
   });
+
+  it('gets the replacement of an ElevenLabs ID once ElevenLabs has retired it', async () => {
+    const voice = async (name: string) =>
+      (await falAdapter().sent('elevenlabs/eleven-v4', 'text-to-speech', { prompt, voice: name }))
+        .voice;
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-30T23:59:59Z') });
+    try {
+      expect(await voice('Harry')).toBe('SOYHLrjzK2X1ezoPC6cr');
+      expect(await voice('Bella')).toBe('hpp4J3VqNfWAUOO0d1Us');
+      expect(await voice('JBFqnCBsd6RMkjVDRZzb')).toBe('JBFqnCBsd6RMkjVDRZzb');
+      vi.setSystemTime(new Date('2026-12-31T00:00:00Z'));
+      expect(await voice('Harry')).toBe('10NkTYmU7tSz3Kkl3Lex');
+      expect(await voice('Bella')).toBe('dsigZNN9uZvzbZVKvb6a');
+      expect(await voice('JBFqnCBsd6RMkjVDRZzb')).toBe('6WwXjDDEMyNmFG95zycZ');
+      // fal looks up its own names, and any other ID belongs to the caller.
+      expect(await voice('george')).toBe('George');
+      expect(await voice('someOtherVoiceId1234')).toBe('someOtherVoiceId1234');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['N2lVS1w4EtoT3dr4eOWO', 'fs2OqxduwXgp9foh2xjK'])(
+    'refuses the ElevenLabs ID %s, which was Callum',
+    (voice) => {
+      for (const modelId of ['elevenlabs/eleven-v4', 'elevenlabs/turbo-v2.5'])
+        expect(falAdapter().preflight(modelId, 'text-to-speech', { prompt, voice })).toMatch(
+          `does not have the voice ${voice}`,
+        );
+    },
+  );
 
   it('refuses a BytePlus voice that fal has under no name', () => {
     expect(

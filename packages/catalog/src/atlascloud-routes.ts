@@ -2874,7 +2874,7 @@ export const atlasCloudRoutes: Route[] = [
     publishedPricing: tariff(
       'Per 1,000 characters: $0.080.',
       atlasCloudPricingUrl,
-      ['Supports 21 documented ElevenLabs preset voice names; billed per Unicode code point.'],
+      ['Takes ElevenLabs preset voices by name or ID; billed per Unicode code point.'],
       [{ resolution: '', operation: 'text-to-speech', unit: 'character-1k', usdMicros: 80_000 }],
     ),
     pricingNote: 'Published Atlas Cloud ElevenLabs v4 tariff: $0.080 per 1,000 characters.',
@@ -2901,7 +2901,7 @@ export const atlasCloudRoutes: Route[] = [
     publishedPricing: tariff(
       'Per 1,000 characters: $0.040.',
       atlasCloudPricingUrl,
-      ['Supports 21 documented ElevenLabs preset voice names; billed per Unicode code point.'],
+      ['Takes ElevenLabs preset voices by name or ID; billed per Unicode code point.'],
       [{ resolution: '', operation: 'text-to-speech', unit: 'character-1k', usdMicros: 40_000 }],
     ),
     pricingNote: 'Published Atlas Cloud ElevenLabs v4 Turbo tariff: $0.040 per 1,000 characters.',
@@ -2928,7 +2928,9 @@ export const atlasCloudRoutes: Route[] = [
     publishedPricing: tariff(
       'Per 1,000 characters: $0.100.',
       atlasCloudPricingUrl,
-      ['Supports 21 documented ElevenLabs preset voice IDs; billed per Unicode code point.'],
+      [
+        'Takes ElevenLabs preset voices by name or ID, except Adam and Bella; billed per Unicode code point.',
+      ],
       [{ resolution: '', operation: 'text-to-speech', unit: 'character-1k', usdMicros: 100_000 }],
     ),
     pricingNote: 'Published Atlas Cloud ElevenLabs v3 tariff: $0.100 per 1,000 characters.',

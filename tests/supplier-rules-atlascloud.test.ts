@@ -485,6 +485,45 @@ describe('What Atlas Cloud is sent', () => {
   });
 });
 
+// https://static.atlascloud.ai/model/schema/elevenlabs-v4-text-to-speech.json and the same for v3
+describe('ElevenLabs voices on Atlas Cloud', () => {
+  const speech = (modelId: string, voice?: string) =>
+    context(modelId, 'text-to-speech', voice ? { voice } : {});
+  const voiceSent = async (modelId: string, voice?: string) =>
+    (await bodyFor(modelId, 'text-to-speech', voice ? { voice } : {})).voice;
+
+  it.each(['elevenlabs/eleven-v4', 'elevenlabs/eleven-v4-turbo'])(
+    'sends %s the names that Atlas Cloud lists',
+    async (modelId) => {
+      for (const voice of ['George', 'george', 'JBFqnCBsd6RMkjVDRZzb', 'Eldrin'])
+        expect(await voiceSent(modelId, voice), voice).toBe('Eldrin');
+      expect(await voiceSent(modelId, '6WwXjDDEMyNmFG95zycZ')).toBe('Eldrin');
+      // It lists neither of these, and takes any voice of the ElevenLabs Voice Library by its ID.
+      expect(await voiceSent(modelId, 'Adam')).toBe('eGSd0uV8dNQnZuEEX9lu');
+      expect(await voiceSent(modelId, 'Bella')).toBe('dsigZNN9uZvzbZVKvb6a');
+      expect(await voiceSent(modelId)).toBe('Darian');
+    },
+  );
+
+  it('sends Eleven v3 the IDs that Atlas Cloud lists', async () => {
+    for (const voice of ['George', 'JBFqnCBsd6RMkjVDRZzb', 'Eldrin', '6WwXjDDEMyNmFG95zycZ'])
+      expect(await voiceSent('elevenlabs/eleven-v3', voice), voice).toBe('6WwXjDDEMyNmFG95zycZ');
+    expect(await voiceSent('elevenlabs/eleven-v3')).toBe('OZ0L6eISlOejga3XjDFt');
+  });
+
+  it.each([
+    ['elevenlabs/eleven-v4', 'Callum'],
+    ['elevenlabs/eleven-v4', 'NoSuchVoice'],
+    ['elevenlabs/eleven-v3', 'Callum'],
+    ['elevenlabs/eleven-v3', 'Adam'],
+    ['elevenlabs/eleven-v3', 'Bella'],
+  ])('refuses on %s the voice %s', (modelId, voice) => {
+    expect(adapter.preflight!(speech(modelId, voice))).toMatch(
+      new RegExp(`does not have the voice ${voice}.*Eldrin.*Talia`),
+    );
+  });
+});
+
 describe('Clips that Atlas Cloud would refuse', () => {
   type Clips = { path?: string; type?: 'video' | 'audio'; seconds: number[] };
   const measured = ({ path = 'references', type = 'video', seconds }: Clips): MeasuredInput[] =>

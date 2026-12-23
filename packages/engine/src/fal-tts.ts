@@ -7,7 +7,11 @@ import {
 } from './adapters.js';
 import { resolveRouteUpstreamModelId, type GenerationArguments } from '@media-router/contracts';
 import { resolveFalSeedTts3Voice } from './byteplus-tts.js';
-import { ELEVENLABS_PRESET_VOICE_IDS } from './elevenlabs.js';
+import {
+  ELEVENLABS_PRESET_VOICE_IDS,
+  firstElevenLabsVoiceId,
+  isOtherElevenLabsVoiceId,
+} from './elevenlabs.js';
 
 interface FalTtsEndpointSpec {
   kind:
@@ -152,14 +156,17 @@ export function falTtsMediaType(
 
 /** fal knows the ElevenLabs presets by name, except these two, and takes any voice by its ID. */
 const namelessElevenLabsVoices = ['bella', 'harry'];
-function elevenLabsVoice(voice?: string): string {
+function elevenLabsVoice(voice?: string): string | undefined {
   const name = voice?.trim() || 'Rachel';
   const preset = name.toLowerCase();
-  const id = ELEVENLABS_PRESET_VOICE_IDS[preset];
-  if (!id) return name;
-  return namelessElevenLabsVoices.includes(preset)
-    ? id
-    : preset[0]!.toUpperCase() + preset.slice(1);
+  if (
+    Object.hasOwn(ELEVENLABS_PRESET_VOICE_IDS, preset) &&
+    !namelessElevenLabsVoices.includes(preset)
+  )
+    return preset[0]!.toUpperCase() + preset.slice(1);
+  const known = firstElevenLabsVoiceId(name);
+  if (known.ok) return known.voiceId;
+  return isOtherElevenLabsVoiceId(name) ? name : undefined;
 }
 
 export function falTtsInput(
@@ -312,22 +319,21 @@ export function falTtsInput(
         },
       };
     case 'eleven-v4-or-v3':
+    case 'eleven-v2': {
+      const voice = elevenLabsVoice(args.voice);
+      if (!voice)
+        return {
+          error: `fal does not have the voice ${args.voice} for this model. Use a name such as George, Sarah or Brian, or an ElevenLabs voice ID.`,
+        };
       return {
         body: {
           text: args.prompt,
-          voice: elevenLabsVoice(args.voice),
-          output_format: 'mp3_44100_128',
+          voice,
           enable_safety_checker: true,
-        },
-      };
-    case 'eleven-v2':
-      return {
-        body: {
-          text: args.prompt,
-          voice: elevenLabsVoice(args.voice),
-          enable_safety_checker: true,
+          ...(spec.kind === 'eleven-v4-or-v3' ? { output_format: 'mp3_44100_128' } : {}),
           ...(args.speed !== undefined ? { speed: args.speed } : {}),
         },
       };
+    }
   }
 }

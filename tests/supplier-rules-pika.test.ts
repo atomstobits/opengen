@@ -151,13 +151,35 @@ describe('What Pika is sent', () => {
     async (modelId) => {
       const voiceId = async (voice?: string) =>
         (await sent(modelId, 'text-to-speech', { prompt: 'Hi', voice })).voice_id;
-      expect(await voiceId('George')).toBe('JBFqnCBsd6RMkjVDRZzb');
       expect(await voiceId('Eldrin')).toBe('6WwXjDDEMyNmFG95zycZ');
+      expect(await voiceId('Eddie')).toBe('l7kNoIfnJKPg7779LI2t');
       expect(await voiceId('someOtherVoiceId1234')).toBe('someOtherVoiceId1234');
       expect(await voiceId()).toBe('21m00Tcm4TlvDq8ikWAM');
       await expect(voiceId('NoSuchVoice')).rejects.toThrow(
         /does not have the voice NoSuchVoice.*George.*Eldrin.*voice ID/,
       );
+      for (const voice of ['Callum', 'N2lVS1w4EtoT3dr4eOWO', 'fs2OqxduwXgp9foh2xjK'])
+        await expect(voiceId(voice)).rejects.toThrow(`does not have the voice ${voice}`);
+    },
+  );
+
+  it.each(['elevenlabs/multilingual-v2', 'elevenlabs/turbo-v2.5'])(
+    'gets the replacement of an old voice on %s once ElevenLabs has retired it',
+    async (modelId) => {
+      const voiceId = async (voice?: string) =>
+        (await sent(modelId, 'text-to-speech', { prompt: 'Hi', voice })).voice_id;
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-30T23:59:59Z') });
+      try {
+        for (const voice of ['George', 'JBFqnCBsd6RMkjVDRZzb'])
+          expect(await voiceId(voice)).toBe('JBFqnCBsd6RMkjVDRZzb');
+        vi.setSystemTime(new Date('2026-12-31T00:00:00Z'));
+        for (const voice of ['George', 'george', 'JBFqnCBsd6RMkjVDRZzb', 'Eldrin'])
+          expect(await voiceId(voice)).toBe('6WwXjDDEMyNmFG95zycZ');
+        expect(await voiceId('Bella')).toBe('dsigZNN9uZvzbZVKvb6a');
+        expect(await voiceId()).toBe('21m00Tcm4TlvDq8ikWAM');
+      } finally {
+        vi.useRealTimers();
+      }
     },
   );
 

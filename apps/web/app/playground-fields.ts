@@ -101,7 +101,6 @@ const ELEVENLABS_TTS_VOICES = [
   'Roger',
   'Laura',
   'Charlie',
-  'Callum',
   'River',
   'Harry',
   'Liam',
