@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.opengen/opengen",
+  "title": "OpenGen (opengen.dev)",
+  "description": "Generate images, video and audio through one MCP server, with published prices compared by provider.",
+  "version": "0.1.4",
+  "websiteUrl": "https://opengen.dev/docs/mcp",
+  "repository": {
+    "url": "https://github.com/atomstobits/opengen",
+    "source": "github",
+    "id": "1483685618"
+  },
+  "icons": [
+    {
+      "src": "https://opengen.dev/brand/opengen-mark-on-light.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"],
+      "theme": "light"
+    }
+  ],
+  "remotes": [
+    { "type": "streamable-http", "url": "https://opengen.dev/mcp" },
+    { "type": "streamable-http", "url": "https://opengen.dev/mcp/readonly" }
+  ]
+}

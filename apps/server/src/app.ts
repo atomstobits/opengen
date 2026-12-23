@@ -31,13 +31,17 @@ import {
   agentEntry,
   agentSkill,
   featureSkillSlugs,
+  modelGetQuerySchema,
   pricingQuerySchema,
+  readCatalogQuery,
+  routesListQuerySchema,
   skillBySlug,
 } from '@media-router/contracts';
 import Fastify, { type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import { projectCustomerLedgerEntry, type Principal } from '@media-router/engine';
 import { registerAccounts, type AccountsEngine } from './accounts.js';
+import { unauthorizedLinks } from './unauthorized.js';
 import {
   catalog,
   estimateGenerationPricing,
@@ -52,6 +56,7 @@ import {
   getModelRoutes,
   listCollections,
   listRoutePricing,
+  modelNotFound,
   searchCatalog,
   withRoutePrivacyDisclosure,
 } from '@media-router/catalog';
@@ -79,12 +84,7 @@ import { registerOperator, ledgerQuerySchema } from './operator.js';
 import type { Job } from '@media-router/contracts';
 import type { Reconciliation } from '@media-router/engine';
 import { openApiDocument } from './openapi.js';
-import {
-  modelGetQuerySchema,
-  modelSchemaQuerySchema,
-  pricingEstimateBatchSchema,
-  routesListQuerySchema,
-} from './operations.js';
+import { modelSchemaQuerySchema, pricingEstimateBatchSchema } from './operations.js';
 import { registerEvents } from './events.js';
 import { registerDoctor } from './doctor.js';
 import type { EventStore } from '@media-router/engine';
@@ -190,6 +190,12 @@ function safeLogErrorCode(error: unknown): { errorCode: string; sqlState?: strin
   return { errorCode: operationalError(error).code };
 }
 
+function readQuery<S extends Parameters<typeof readCatalogQuery>[0]>(schema: S, query: unknown) {
+  const read = readCatalogQuery(schema, query);
+  if ('data' in read) return read.data;
+  throw Object.assign(new Error(read.problem), { statusCode: 400, code: 'invalid_input' });
+}
+
 export async function buildApp(options: AppOptions = {}) {
   const publicUrl = new URL(
     options.publicUrl ??
@@ -230,6 +236,7 @@ export async function buildApp(options: AppOptions = {}) {
     bodyLimit: 1_000_000,
   });
   await app.register(cors, { origin: false });
+  let signInEnabled = false;
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof GenerationValidationError) {
       const path = request.url.split('?')[0];
@@ -360,6 +367,12 @@ export async function buildApp(options: AppOptions = {}) {
               : {}),
           }
         : undefined;
+    const refused = responseStatus === 401 && e.code === 'unauthorized';
+    if (refused)
+      reply.header(
+        'WWW-Authenticate',
+        request.headers.authorization === undefined ? 'Bearer' : 'Bearer error="invalid_token"',
+      );
     reply.status(responseStatus).send({
       error: {
         ...(safeCancelDetails ?? {}),
@@ -373,6 +386,7 @@ export async function buildApp(options: AppOptions = {}) {
         ...(responseStatus < 500 && e.quota && typeof e.quota === 'object'
           ? { quota: e.quota }
           : {}),
+        ...(refused ? unauthorizedLinks(publicUrl, signInEnabled, '/docs/authentication') : {}),
       },
     });
   });
@@ -387,6 +401,7 @@ export async function buildApp(options: AppOptions = {}) {
       onTelemetryEvent: emitTelemetry,
     },
   );
+  signInEnabled = oidcEnabled;
   const governancePool = options.engine?.accounts?.pool;
   const billingAvailable = (options.extensions ?? []).some(
     (extension) => extension.billingAvailable === true,
@@ -555,15 +570,16 @@ export async function buildApp(options: AppOptions = {}) {
   app.get('/v1/models', async (request) => {
     const rawQuery = (request.query ?? {}) as Record<string, unknown>;
     if (Object.keys(rawQuery).length === 0) return { data: catalog.models };
-    const parsedQuery = catalogSearchQuerySchema.parse(rawQuery);
-    const { q: _q, query: _query, expand, ...filters } = parsedQuery;
+    const parsedQuery = readQuery(catalogSearchQuerySchema, rawQuery);
+    const { q: _q, query: _query, expand, limit, ...filters } = parsedQuery;
     const searchTerm = resolveCatalogSearchTerm(parsedQuery);
     const hasFilters =
       Boolean(searchTerm) || Object.values(filters).some((value) => value !== undefined);
     if (!hasFilters) {
-      return { data: expand === 'schemas' ? discoveredModels : catalog.models };
+      const all = expand === 'schemas' ? discoveredModels : catalog.models;
+      return { data: all.slice(0, limit) };
     }
-    const matching = searchCatalog(searchTerm, filters);
+    const matching = searchCatalog(searchTerm, filters).slice(0, limit);
     if (expand === 'schemas') {
       return {
         data: matching.map(
@@ -593,12 +609,12 @@ export async function buildApp(options: AppOptions = {}) {
   app.get<{ Params: { provider: string; model: string } }>(
     '/v1/models/:provider/:model',
     async (request, reply) => {
-      const { operation } = modelGetQuerySchema.parse(request.query ?? {});
+      const { operation } = readQuery(modelGetQuerySchema, request.query);
       const id = `${request.params.provider}/${request.params.model}`;
       const detail = getModelDetail(id, operation, catalog);
       if (!detail) {
         return reply.code(404).send({
-          error: { code: 'not_found', message: `Model "${id}" was not found.` },
+          error: { code: 'not_found', message: modelNotFound(id) },
         });
       }
       if (operation && !detail.model.generationProfiles.length) {
@@ -613,7 +629,7 @@ export async function buildApp(options: AppOptions = {}) {
     },
   );
   app.get('/v1/routes', async (request) => {
-    const query = routesListQuerySchema.parse(request.query);
+    const query = readQuery(routesListQuerySchema, request.query);
     const routes = query.modelId ? getModelRoutes(query.modelId) : catalog.routes;
     const filtered = query.operation
       ? routes.filter((route) => route.operations.includes(query.operation!))
@@ -623,7 +639,7 @@ export async function buildApp(options: AppOptions = {}) {
     };
   });
   app.get('/v1/pricing', async (request) => {
-    const query = pricingQuerySchema.parse(request.query);
+    const query = readQuery(pricingQuerySchema, request.query);
     return { data: listRoutePricing(query, catalog) };
   });
   app.post('/v1/pricing/estimate', async (request, reply) => {
@@ -936,6 +952,7 @@ export async function buildApp(options: AppOptions = {}) {
     billingAvailable,
     oauthEnabled,
     signInEnabled: oidcEnabled && Boolean(options.engine?.mcpOAuth),
+    unauthorizedLinks: unauthorizedLinks(publicUrl, oidcEnabled, '/docs/mcp'),
     publicUrl,
     env: runtimeEnv,
     extensions: options.extensions,

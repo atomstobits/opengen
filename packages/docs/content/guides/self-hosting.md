@@ -13,11 +13,23 @@ agentPrompt: |
   2. Verify GET /health reports database readiness and public catalog pages render with zero provider credentials.
   3. Guide me through configuring private S3/R2 storage (S3_BUCKET, S3_ENDPOINT, S3_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY), 32-byte hex MR_VAULT_KEY, standard OIDC auth, operator workspace credits or BYOK, and Ed25519 OPENGEN_WEBHOOK_SIGNING_KEYS_JSON.
   4. Keep web isolated from database, storage HMAC, and provider credentials; grant API and worker only the exact secrets each process needs.
-keywords: [self-host OpenGen, Docker Compose, PostgreSQL 17, S3 R2, OIDC, BYOK]
+keywords:
+  - self-host OpenGen
+  - self-hosting
+  - own server
+  - open source
+  - Docker Compose
+  - PostgreSQL 17
+  - S3 R2
+  - OIDC
+  - BYOK
+  - database
 schemaType: HowTo
-reviewedAt: 2026-12-16
+reviewedAt: 2026-12-22
 mcpTopic: quickstart
 ---
+
+Run OpenGen on your own server as an open-source alternative to calling [fal.ai](https://fal.ai) or [Replicate](https://replicate.com) directly. It sends jobs to the providers whose keys you add and does not run models itself.
 
 OpenGen Core is Apache-2.0 open source and self-hosts cleanly with three Node.js 22 processes (`web`, `api`, and `worker`), PostgreSQL 17, and an S3-compatible private bucket. No Redis, Kafka, Temporal, or Kubernetes cluster is required—PostgreSQL handles durable job queues, transactional reservations, ledger accounting, and webhook outbox retries.
 

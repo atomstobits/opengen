@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { operationLabels, type Catalog, type Job, type Operation } from '@media-router/contracts';
+import { pageError, RequestError } from './sign-in-expired';
 import styles from './playground-result.module.css';
 
 export function buildGenerationsHistoryPath({
@@ -117,9 +118,12 @@ export function PlaygroundHistory({
         if (isStale()) return;
         if (!response.ok) {
           throw new Error(
-            typeof body?.error === 'string'
-              ? body.error
-              : (body?.error?.message ?? 'Could not load workspace generation history.'),
+            pageError(
+              response,
+              typeof body?.error === 'string'
+                ? body.error
+                : (body?.error?.message ?? 'Could not load workspace generation history.'),
+            ),
           );
         }
         const page = parseGenerationsHistoryResponse(response, body);
@@ -225,7 +229,7 @@ export function PlaygroundHistory({
 
       {error && (
         <p className="error-notice" role="alert">
-          {error}
+          <RequestError text={error} />
         </p>
       )}
 

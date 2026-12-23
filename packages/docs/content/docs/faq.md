@@ -12,7 +12,23 @@ agentPrompt: |
   1. Never tell users that outputs are public, that null prices or settledMicros: null mean free, that cancelling a running job guarantees a refund, or that endpointRegion guarantees data residency or Zero Data Retention.
   2. Always direct lost-submit or timeout recovery to read-only GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or MCP job_get({ idempotencyKey }) rather than minting a new Idempotency-Key.
   3. Direct zero-auth model discovery and cost estimation to {{ORIGIN}}/mcp/readonly or POST {{ORIGIN}}/v1/pricing/estimate, and require explicit spend confirmation before calling POST {{ORIGIN}}/v1/generations.
-keywords: [faq, privacy, submission-unknown, settledMicros, byok, zdr, webhooks, mcp]
+keywords:
+  - faq
+  - privacy
+  - private images
+  - private outputs
+  - refund
+  - submission-unknown
+  - settledMicros
+  - byok
+  - zdr
+  - webhooks
+  - mcp
+  - public gallery
+  - sdk
+  - client library
+  - train
+  - other people
 schemaType: FAQPage
 reviewedAt: 2026-12-18
 mcpTopic: quickstart

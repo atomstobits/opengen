@@ -728,7 +728,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
   const errorResponses = Object.fromEntries(
     Object.entries({
       400: 'Invalid or unsupported input.',
-      401: 'Authentication required.',
+      401: 'No valid key or sign-in. The error links to sign-up, API keys and the docs.',
       402: 'Balance or request budget is insufficient.',
       403: 'Scope, origin or workspace policy denied.',
       404: 'Owned resource not found.',
@@ -746,7 +746,12 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                 'Retry-After': { $ref: '#/components/headers/Retry-After' },
                 ...standardRateLimitHeaders,
               }
-            : { ...standardRateLimitHeaders },
+            : status === '401'
+              ? {
+                  'WWW-Authenticate': { $ref: '#/components/headers/WWW-Authenticate' },
+                  ...standardRateLimitHeaders,
+                }
+              : { ...standardRateLimitHeaders },
         content: { 'application/json': { schema: ref('Error') } },
       },
     ]),
@@ -870,7 +875,14 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                 description:
                   'Optional response expansion. Omit for compact model summaries without embedded JSON Schemas; pass "schemas" to include full generationProfiles for each model.',
               }
-            : {}),
+            : id === 'models.get' && name === 'expand'
+              ? {
+                  description:
+                    'Accepted so that the same query works here and on GET /v1/models. One model always includes its generationProfiles.',
+                }
+              : id === 'models.list' && name === 'limit'
+                ? { description: 'Return at most this many models, from 1 to 999. Omit for all.' }
+                : {}),
           schema,
         });
     } else if (inputJson.type === 'array') {
@@ -1031,7 +1043,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       ...(id === 'models.list'
         ? {
             description:
-              'List and search exact model variants. By default returns compact model summaries without embedded generationProfiles (fetch full schemas per model via GET /v1/models/{provider}/{model} or GET /v1/models/schema, or pass ?expand=schemas to embed generationProfiles). Supports optional keyword search (q, or alias query) and filters by modality, providerId, region, familyId, operation, inputRole, and curated collection slug.',
+              'List and search exact model variants. By default returns compact model summaries without embedded generationProfiles (fetch full schemas per model via GET /v1/models/{provider}/{model} or GET /v1/models/schema, or pass ?expand=schemas to embed generationProfiles). Supports optional keyword search (q, or alias query) and filters by modality, providerId, region, familyId, operation, inputRole, and curated collection slug. Pass limit to shorten the list; there are no pages.',
           }
         : id === 'models.get'
           ? {
@@ -1453,6 +1465,11 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
         'Retry-After': {
           description: 'Seconds to wait before retrying after a 429 Too Many Requests response.',
           schema: { type: 'integer', minimum: 0 },
+        },
+        'WWW-Authenticate': {
+          description:
+            'Sent with every 401. "Bearer" when no key was sent, and Bearer error="invalid_token" when the key sent was not accepted.',
+          schema: { type: 'string' },
         },
         Deprecation: {
           description:
@@ -2252,6 +2269,17 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
               recommendedWaitMs: { ...integer, minimum: 0 },
               cancellable: { type: 'boolean' },
               nextAction: string,
+              signUpUrl: {
+                ...string,
+                description:
+                  'On 401: where to create an account or sign in. Absent on a gateway without sign-in.',
+              },
+              apiKeysUrl: {
+                ...string,
+                description:
+                  'On 401: where to create an API key after signing in. Absent on a gateway without sign-in.',
+              },
+              docsUrl: { ...string, description: 'On 401: how to authenticate.' },
             },
             ['code', 'message'],
           ),

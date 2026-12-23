@@ -352,6 +352,9 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
           'Account sign-in is not configured. Connect a scoped workspace key on the consent page.',
           503,
         );
+      // Without a request, no assistant is waiting for an approval: this is an ordinary sign-in.
+      if (!Object.hasOwn(request.query as object, 'request'))
+        return reply.redirect(`${issuer}/auth/login`);
       // Other keys are ignored: chat apps add their own to the links they show.
       const { request: requestId } = z.object({ request: z.string() }).parse(request.query);
       if (!(await store().pendingAuthorization(requestId)))

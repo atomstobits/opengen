@@ -12,7 +12,18 @@ agentPrompt: |
   1. Pass webhookUrl (public HTTPS on port 443, no credentials or fragments) and optional webhookEvents (subset of generation.started, generation.completed, generation.failed, generation.cancelled, generation.delivery_ready) on POST {{ORIGIN}}/v1/generations or MCP generate — remember webhookUrl and webhookEvents are part of the canonical Idempotency-Key request hash.
   2. Always verify inbound deliveries using the exact raw UTF-8 body BEFORE JSON parsing: check the 5 X-OpenGen-Webhook-* headers, enforce a replay window (e.g. +/- 300s), fetch/cache public Ed25519 keys from GET {{ORIGIN}}/.well-known/webhook-jwks.json (refreshing on unknown kid), verify the 128-char lowercase hex signature over `${requestId}\n${workspaceId}\n${timestamp}\n${sha256Hex(rawBody)}`, and deduplicate by body.id.
   3. Never expect prompts or signed output URLs inside webhook payloads; fetch GET {{ORIGIN}}/v1/generations/{jobId} separately to retrieve fresh private media links.
-keywords: [webhooks, ed25519, jwks, signature verification, webhookUrl, webhookEvents, retries]
+keywords:
+  - webhooks
+  - ed25519
+  - jwks
+  - signature verification
+  - webhookUrl
+  - webhookEvents
+  - retries
+  - notify
+  - notification
+  - job done
+  - when ready
 schemaType: TechArticle
 reviewedAt: 2026-12-02
 mcpTopic: webhooks

@@ -9,7 +9,14 @@ description: Write a script for multiple speakers using the OpenGen API or MCP. 
 summary: Write a script for multiple speakers with the text-to-dialogue operation. Discover compatible models, estimate your cost and retrieve the private result.
 agentPrompt: |
   Help me write a script for multiple speakers on OpenGen ({{ORIGIN}}). Use find_models with operation="text-to-dialogue", inspect the selected model with get_model and detail="full", check balance and estimate_cost, and show me the provider route and required hold. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
-keywords: [text-to-dialogue, Multi-speaker dialogue, elevenlabs/eleven-v3, MCP, API]
+keywords:
+  - text-to-dialogue
+  - Multi-speaker dialogue
+  - elevenlabs/eleven-v3
+  - MCP
+  - API
+  - podcast
+  - conversation
 schemaType: HowTo
 supportedOperation: text-to-dialogue
 reviewedAt: 2026-12-22
