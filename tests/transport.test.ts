@@ -422,6 +422,80 @@ describe('frontend proxy authorization and media negotiation', () => {
       ).toBe(404);
     expect(calls.length).toBe(count);
   });
+
+  it('signs the caller address on the OAuth requests that are limited by address, and on no other OAuth request', async () => {
+    const secret = 'p'.repeat(40);
+    const fixedNow = 1_800_000_000_000;
+    const sent: Headers[] = [];
+    const proxy = (platform: Record<string, string>) =>
+      createForwarder({
+        env: {
+          NODE_ENV: 'test',
+          MEDIA_ROUTER_API_URL: backend,
+          OPENGEN_PROXY_CLIENT_SECRET: secret,
+          ...platform,
+        },
+        transport: async () => 'gcp-id-token',
+        now: () => fixedNow,
+        request: async (_url, init) => {
+          sent.push(new Headers(init?.headers));
+          return Response.json({});
+        },
+      });
+    const call = async (
+      forward: ReturnType<typeof createForwarder>,
+      method: string,
+      path: string,
+    ) => {
+      await forward(
+        new Request(`https://opengen.example${path}`, {
+          method,
+          headers: {
+            // Only the last header is set by the platform. A caller can send the other three.
+            'x-forwarded-for': '203.0.113.99',
+            'x-real-ip': '203.0.113.99',
+            [CLIENT_IP_PROOF_HEADER]: 'v1.1800000000.MjAzLjAuMTEzLjk5.forged',
+            'x-vercel-forwarded-for': '198.51.100.77',
+            ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
+          },
+          ...(method === 'POST' ? { body: '{}' } : {}),
+        }),
+        path,
+      );
+      return sent.at(-1)!;
+    };
+    const hosted = proxy({ VERCEL: '1' });
+    for (const [method, path] of [
+      ['POST', '/oauth/register'],
+      ['GET', '/oauth/authorize?client_id=public-client'],
+      ['POST', '/oauth/token'],
+      ['POST', '/oauth/revoke'],
+    ] as const) {
+      const headers = await call(hosted, method, path);
+      expect(
+        verifyClientIpProof({
+          proof: headers.get(CLIENT_IP_PROOF_HEADER),
+          secret,
+          method,
+          pathname: path.split('?')[0]!,
+          nowMs: fixedNow,
+        }),
+        path,
+      ).toBe('198.51.100.77');
+      expect(headers.has('x-forwarded-for'), path).toBe(false);
+      expect(headers.has('x-real-ip'), path).toBe(false);
+    }
+    for (const [method, path] of [
+      ['GET', '/oauth/login'],
+      ['GET', '/oauth/consent?request=og_req_x'],
+      ['POST', '/oauth/consent'],
+    ] as const)
+      expect((await call(hosted, method, path)).has(CLIENT_IP_PROOF_HEADER), path).toBe(false);
+    // With no platform header to trust, nothing is signed and the caller's own proof is dropped.
+    expect((await call(proxy({}), 'POST', '/oauth/register')).has(CLIENT_IP_PROOF_HEADER)).toBe(
+      false,
+    );
+  });
 });
 
 describe('first-party /media/:token capability proxy', () => {

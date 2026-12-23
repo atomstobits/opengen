@@ -149,7 +149,8 @@ OIDC_CLIENT_ID=
 OIDC_CLIENT_SECRET=
 OPENGEN_OIDC_DISPLAY_NAME=Google
 
-# Reverse-proxy client-IP attribution (API + web shared >=32 char HMAC secret)
+# Reverse-proxy client-IP attribution (API + web shared >=32 char HMAC secret).
+# Without it, all sign-ins and assistant connections share the hourly limits of one address.
 OPENGEN_PROXY_CLIENT_SECRET=<at-least-32-random-characters>
 # Optional comma-separated ingress IP/CIDR allowlist for Fastify trustProxy (never "true" or /0)
 OPENGEN_TRUSTED_PROXIES=

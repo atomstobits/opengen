@@ -12,6 +12,33 @@ import { revalidateGovernanceAuthority } from './governance-authority.js';
 
 export const mcpOAuthScopes = ['read', 'generate'] as const;
 export type McpOAuthScope = (typeof mcpOAuthScopes)[number];
+/**
+ * Requests allowed in one clock hour, for one caller address and for the whole installation.
+ *
+ * One address is not one person. Claude on the web and on the desktop connects from Anthropic's own
+ * servers, so all of its users share a few addresses
+ * (https://platform.claude.com/docs/en/api/ip-addresses). Registrations and token requests come from
+ * there, so one address may use half of what the installation allows: plenty for a shared source, and
+ * never enough for one source to turn everyone else away.
+ *
+ * Authorization requests come from the person's own browser, so that limit is lower.
+ *
+ * Check the address first. A request refused there must not use up the installation's allowance.
+ */
+export const mcpOAuthHourlyLimits = {
+  register: { address: 250, installation: 500 },
+  authorize: { address: 120, installation: 10_000 },
+  token: { address: 5_000, installation: 10_000 },
+  revoke: { address: 1_000 },
+} as const;
+/**
+ * How long an app record is kept while nobody approves it. Approval normally follows registration
+ * within a minute, and seldom takes more than a few hours. An app that saved its record and comes
+ * back later than this has to connect again.
+ */
+export const mcpUnapprovedClientDays = 14;
+/** Records nobody approved that an installation keeps. Approved ones do not count. */
+const maximumUnapprovedClients = 5_000;
 const opaque = (prefix: string) => `${prefix}${randomBytes(32).toString('base64url')}`;
 const requestPattern = /^og_req_[A-Za-z0-9_-]{43}$/;
 const accessPattern = /^og_mcp_a_[A-Za-z0-9_-]{43}$/;
@@ -268,8 +295,9 @@ export class McpOAuthStore {
       );
   }
   async registerClient(input: { clientName?: string; redirectUris: string[] }, requester: string) {
-    await this.rateLimit('register-global', 'installation', 500);
-    await this.rateLimit('register', requester, 30);
+    const { register } = mcpOAuthHourlyLimits;
+    await this.rateLimit('register', requester, register.address);
+    await this.rateLimit('register-global', 'installation', register.installation);
     if (input.redirectUris.length < 1 || input.redirectUris.length > 10)
       throw new McpOAuthError(
         'invalid_client_metadata',
@@ -287,10 +315,16 @@ export class McpOAuthStore {
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtext('opengen-mcp-client-registration'))",
       );
-      const count = Number(
-        (await client.query('SELECT count(*) AS count FROM mr_mcp_oauth_clients')).rows[0].count,
+      await this.removeUnapprovedClients(client);
+      const unapproved = Number(
+        (
+          await client.query(
+            `SELECT count(*) AS count FROM mr_mcp_oauth_clients c
+             WHERE NOT EXISTS (SELECT 1 FROM mr_mcp_oauth_grants g WHERE g.client_id=c.id)`,
+          )
+        ).rows[0].count,
       );
-      if (count >= 5000)
+      if (unapproved >= maximumUnapprovedClients)
         throw new McpOAuthError(
           'temporarily_unavailable',
           'Client registration capacity has been reached.',
@@ -313,9 +347,45 @@ export class McpOAuthStore {
       };
     });
   }
+  /**
+   * Removes app records that nobody approved in time. A record stays if it has an approval, even one
+   * that has ended, or a sign-in in progress. The extra hour on a sign-in keeps this clear of an
+   * approval that is being saved just as the sign-in runs out.
+   *
+   * It never waits for a lock, so it cannot hold up or fail a sign-in: a record in use is skipped
+   * until the next registration. At most 500 go at once, to keep that registration quick.
+   */
+  private async removeUnapprovedClients(client: PoolClient) {
+    const inUse = `EXISTS (SELECT 1 FROM mr_mcp_oauth_grants g WHERE g.client_id=c.id)
+      OR EXISTS (SELECT 1 FROM mr_mcp_oauth_requests r WHERE r.client_id=c.id AND r.expires_at>now()-interval '1 hour')`;
+    const ids = (
+      await client.query<{ id: string }>(
+        `SELECT c.id FROM mr_mcp_oauth_clients c
+         WHERE c.created_at<now()-$1::int*interval '24 hours' AND NOT (${inUse})
+         ORDER BY c.created_at LIMIT 500 FOR UPDATE OF c SKIP LOCKED`,
+        [mcpUnapprovedClientDays],
+      )
+    ).rows.map((row) => row.id);
+    if (!ids.length) return;
+    // These rows are locked now, so nothing new can point at them. Look again for what was saved
+    // between the search and the lock.
+    await client.query(
+      `DELETE FROM mr_mcp_oauth_requests WHERE id IN (
+         SELECT r.id FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id
+         WHERE c.id=ANY($1::text[]) AND NOT (${inUse}) FOR UPDATE OF r SKIP LOCKED)`,
+      [ids],
+    );
+    await client.query(
+      `DELETE FROM mr_mcp_oauth_clients c WHERE c.id=ANY($1::text[])
+         AND NOT EXISTS (SELECT 1 FROM mr_mcp_oauth_grants g WHERE g.client_id=c.id)
+         AND NOT EXISTS (SELECT 1 FROM mr_mcp_oauth_requests r WHERE r.client_id=c.id)`,
+      [ids],
+    );
+  }
   async beginAuthorization(input: AuthorizationParameters, requester: string) {
-    await this.rateLimit('authorize-global', 'installation', 10000);
-    await this.rateLimit('authorize', requester, 120);
+    const { authorize } = mcpOAuthHourlyLimits;
+    await this.rateLimit('authorize', requester, authorize.address);
+    await this.rateLimit('authorize-global', 'installation', authorize.installation);
     this.resourceMatches(input.resource);
     const targetResource = input.resource ?? this.resource;
     if (
@@ -333,11 +403,13 @@ export class McpOAuthStore {
         input.clientId,
       ])
     ).rows[0];
-    if (!row || !matchesRegisteredRedirect(row.redirect_uris, input.redirectUri))
+    if (!row)
       throw new McpOAuthError(
         'invalid_request',
-        'The client or exact redirect URI is not registered.',
+        `This app is not registered with OpenGen. A registration nobody approves is removed after ${mcpUnapprovedClientDays} days. Remove OpenGen from the app, then connect it again.`,
       );
+    if (!matchesRegisteredRedirect(row.redirect_uris, input.redirectUri))
+      throw new McpOAuthError('invalid_request', 'The exact redirect URI is not registered.');
     const scopes = oauthScopes(
       input.scope ?? (targetResource === this.readonlyResource ? 'read' : 'read generate'),
     );
