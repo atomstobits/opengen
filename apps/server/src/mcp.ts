@@ -960,7 +960,19 @@ function withActiveJobPollGuidance(response: CallToolResult, engine?: EngineLike
 }
 
 type PreviewJobLike = Partial<
-  Pick<Job, 'id' | 'status' | 'deliveryStatus' | 'routeId' | 'input' | 'outputs' | 'progress'>
+  Pick<
+    Job,
+    | 'id'
+    | 'status'
+    | 'deliveryStatus'
+    | 'routeId'
+    | 'input'
+    | 'outputs'
+    | 'progress'
+    | 'createdAt'
+    | 'reservedMicros'
+    | 'settledMicros'
+  >
 > & {
   modelId?: unknown;
 };
@@ -977,6 +989,37 @@ function resolvePreviewModelId(job: PreviewJobLike): string | undefined {
     return resolveRoute(job.routeId.trim())?.route.modelId;
   }
   return undefined;
+}
+
+/** The request's settings that the card shows. The prompt stays in the chat. */
+function previewSettings(job: PreviewJobLike) {
+  const input: Partial<Job['input']['input']> = job.input?.input ?? {};
+  const { duration, resolution, aspectRatio } = input;
+  const settings = {
+    ...(typeof duration === 'number' && Number.isFinite(duration) && duration > 0
+      ? { duration }
+      : {}),
+    ...(typeof resolution === 'string' && /^[a-z0-9][a-z0-9:.x-]{0,19}$/i.test(resolution)
+      ? { resolution }
+      : {}),
+    ...(typeof aspectRatio === 'string' && /^\d{1,4}:\d{1,4}$/.test(aspectRatio)
+      ? { aspectRatio }
+      : {}),
+  };
+  return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+/**
+ * What the person pays OpenGen: the final charge once it is settled, else the most it can be. With
+ * their own provider key the provider bills them, so OpenGen has no price to give. A compact status
+ * has no input to say which it is.
+ */
+function previewCharge(job: PreviewJobLike) {
+  if (!job.input || job.input.billing === 'byok') return undefined;
+  const known = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  if (known(job.settledMicros)) return { finalMicros: job.settledMicros };
+  return known(job.reservedMicros) ? { upToMicros: job.reservedMicros } : undefined;
 }
 
 function jobResult(
@@ -1029,6 +1072,7 @@ function jobResult(
       ) {
         outputs.push({
           url: new URL(output.url).href,
+          downloadUrl: `${new URL(output.url).href}/download`,
           mediaType: output.mediaType,
           expiresAt: new Date(
             Math.min(Date.parse(output.expiresAt), verifiedFirstParty.expiresAtMs),
@@ -1055,6 +1099,13 @@ function jobResult(
     }
   }
   const modelId = resolvePreviewModelId(job);
+  const model = modelId
+    ? catalog.models.find((item) => item.id === canonicalModelId(modelId))
+    : undefined;
+  const settings = previewSettings(job);
+  const charge = previewCharge(job);
+  const inProgress = ACTIVE_JOB_STATUSES.has(status) || status === 'pending';
+  const createdAtMs = inProgress ? Date.parse(job.createdAt ?? '') : NaN;
   const routeId =
     typeof job.routeId === 'string' && job.routeId.trim().length > 0
       ? job.routeId.trim()
@@ -1086,7 +1137,13 @@ function jobResult(
       openGenPreview: {
         jobId: job.id,
         ...(modelId ? { modelId } : {}),
+        ...(model ? { modelName: model.name, modality: model.modality } : {}),
         ...(routeId ? { routeId } : {}),
+        ...(settings ? { settings } : {}),
+        ...(charge ? { charge } : {}),
+        ...(Number.isFinite(createdAtMs)
+          ? { elapsedSeconds: Math.max(0, Math.floor((Date.now() - createdAtMs) / 1000)) }
+          : {}),
         status,
         ...(providerPhase ? { providerPhase } : {}),
         ...(percent !== undefined ? { percent } : {}),
@@ -1648,7 +1705,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               uri: uri.href,
               mimeType: previewMimeType,
               text: jobResultHtml,
-              _meta: { ui: { csp: { resourceDomains: origins } } },
+              _meta: {
+                ui: {
+                  prefersBorder: false,
+                  // Claude serves its own typeface from this host, for a card that matches the chat.
+                  csp: { resourceDomains: [...origins, 'https://assets.claude.ai'] },
+                },
+              },
             },
           ],
         }),
