@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { withCampaignTags } from '../login-href';
 import { SiteHeader, Footer } from '../ui';
 import styles from '../onboarding/onboarding.module.css';
 
@@ -22,7 +23,9 @@ export function Welcome() {
           window.location.replace('/app');
           return;
         }
-        window.location.replace(session?.oidcEnabled ? '/auth/login' : '/app');
+        window.location.replace(
+          session?.oidcEnabled ? withCampaignTags('/auth/login', window.location.search) : '/app',
+        );
       })
       .catch((cause) => {
         if (!active || (cause instanceof Error && cause.name === 'AbortError')) return;
@@ -55,7 +58,11 @@ export function Welcome() {
               >
                 Try again
               </button>
-              <a className={styles.quiet} href="/auth/login" rel="nofollow">
+              <a
+                className={styles.quiet}
+                href={withCampaignTags('/auth/login', window.location.search)}
+                rel="nofollow"
+              >
                 Continue to sign in →
               </a>
               <a className={styles.quiet} href="/app">
