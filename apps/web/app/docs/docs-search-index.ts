@@ -86,6 +86,12 @@ export const MCP_TOOLS: readonly {
     access: 'MCP Tool · Read-Only',
   },
   {
+    name: 'media_task_get',
+    summary: 'Check a media utility task and refresh its private download links.',
+    keywords: ['mcp', 'media', 'task', 'status', 'poll', 'video', 'readonly'],
+    access: 'MCP Tool · Read-Only',
+  },
+  {
     name: 'generate',
     summary:
       'Submit one billable image, video, or audio generation with an explicit idempotencyKey and spend cap.',
@@ -124,6 +130,31 @@ export const MCP_TOOLS: readonly {
       'Delete (tombstone) a workspace-owned input asset key, immediately blocking new admissions while preserving active job pins.',
     keywords: ['mcp', 'delete', 'asset', 'remove', 'tombstone'],
     access: 'MCP Tool · Destructive',
+  },
+  {
+    name: 'inspect_video',
+    summary:
+      'Analyze a private workspace video for dimensions, codecs, shots, a contact sheet, beats and a transcript.',
+    keywords: ['mcp', 'media', 'inspect', 'video', 'shots', 'transcript', 'reverse video'],
+    access: 'MCP Tool · Write',
+  },
+  {
+    name: 'prepare_video_clip',
+    summary: 'Trim a clip, extract a frame or audio, normalize audio or remove a background.',
+    keywords: ['mcp', 'media', 'trim', 'clip', 'frame', 'audio', 'background'],
+    access: 'MCP Tool · Write',
+  },
+  {
+    name: 'render_composition',
+    summary: 'Assemble clips, audio tracks and overlays into a private MP4.',
+    keywords: ['mcp', 'media', 'render', 'timeline', 'composition', 'captions', 'mp4'],
+    access: 'MCP Tool · Write',
+  },
+  {
+    name: 'diff_video',
+    summary: 'Compare a candidate video with a reference video, with metrics and a contact sheet.',
+    keywords: ['mcp', 'media', 'compare', 'diff', 'video', 'ssim', 'psnr'],
+    access: 'MCP Tool · Write',
   },
 ];
 

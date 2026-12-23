@@ -28,6 +28,7 @@ export const webEdition: WebEdition = {
   hiddenOperationIds: [],
   extraSitemapPaths: [],
   extraSitemapEntries: () => [],
+  extraMcpTools: [],
   extraLlmsCoreLinks: () => [],
   extraLlmsSections: [],
   getSeriesEditorialGuides: () => [],

@@ -8,7 +8,7 @@ h1: Create a soundtrack for an image
 description: Create a soundtrack for an image using the OpenGen API or MCP. Check supported inputs, regional routes and the spend limit before submitting.
 summary: Create a soundtrack for an image with the image-to-audio operation. Discover compatible models, estimate your cost and retrieve the private result.
 agentPrompt: |
-  Help me create a soundtrack for an image on OpenGen ({{ORIGIN}}). Use find_models with operation="image-to-audio", inspect the selected model with get_model and detail="full", check balance and estimate_cost, and show me the provider route and required hold. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
+  Help me create a soundtrack for an image on OpenGen ({{ORIGIN}}). Use find_models with operation="image-to-audio", inspect the selected model with get_model and detail="full", and run estimate_cost. Show me the provider route, the price and the required hold. Check balance only if the price is above $0. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
 keywords:
   - image-to-audio
   - Image to audio

@@ -8,7 +8,7 @@ h1: Translate speech and dub a video
 description: Translate speech and dub a video using the OpenGen API or MCP. Check supported inputs, regional routes and the spend limit before submitting.
 summary: Translate speech and dub a video with the video-translation operation. Discover compatible models, estimate your cost and retrieve the private result.
 agentPrompt: |
-  Help me translate speech and dub a video on OpenGen ({{ORIGIN}}). Use find_models with operation="video-translation", inspect the selected model with get_model and detail="full", check balance and estimate_cost, and show me the provider route and required hold. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
+  Help me translate speech and dub a video on OpenGen ({{ORIGIN}}). Use find_models with operation="video-translation", inspect the selected model with get_model and detail="full", and run estimate_cost. Show me the provider route, the price and the required hold. Check balance only if the price is above $0. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
 keywords: [video-translation, Video translation, bytedance/seed-audio-1.5, MCP, API]
 schemaType: HowTo
 supportedOperation: video-translation

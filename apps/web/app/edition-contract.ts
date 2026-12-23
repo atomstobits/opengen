@@ -2,6 +2,7 @@ import type { GalleryExample } from './example-library-core';
 import type { Metadata } from 'next';
 import type { ComponentType, ReactNode } from 'react';
 import type { Catalog, Model, Operation } from '@media-router/contracts';
+import type { McpToolSummary } from './.well-known/discovery';
 import type { LegalSurfacePresentation } from './legal/presentation';
 
 export interface HeroModelPricing {
@@ -370,6 +371,8 @@ export interface WebEdition {
   /** Exact normalized legacy/alias path redirects owned by this edition (e.g. `'/blog' -> '/resources/blog/'`), served by `proxy()` as HTTP 308 preserving query parameters. */
   readonly extraLegacyRedirects?: ReadonlyMap<string, string>;
   readonly extraSitemapEntries?: () => readonly WebEditionSitemapEntry[];
+  /** Tools this edition's server adds to `/mcp`, so pages and the server card count them too. */
+  readonly extraMcpTools?: readonly McpToolSummary[];
   readonly extraLlmsCoreLinks?: (origin: string) => readonly WebEditionLlmsLink[];
   readonly extraLlmsSections?: readonly WebEditionLlmsSection[];
   readonly getSeriesEditorialGuides?: (seriesId: string) => readonly WebEditionLinkItem[];

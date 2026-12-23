@@ -8,7 +8,7 @@ h1: Design a new voice from a description
 description: Design a new voice from a description using the OpenGen API or MCP. Check supported inputs, regional routes and the spend limit before submitting.
 summary: Design a new voice from a description with the voice-design operation. Discover compatible models, estimate your cost and retrieve the private result.
 agentPrompt: |
-  Help me design a new voice from a description on OpenGen ({{ORIGIN}}). Use find_models with operation="voice-design", inspect the selected model with get_model and detail="full", check balance and estimate_cost, and show me the provider route and required hold. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
+  Help me design a new voice from a description on OpenGen ({{ORIGIN}}). Use find_models with operation="voice-design", inspect the selected model with get_model and detail="full", and run estimate_cost. Show me the provider route, the price and the required hold. Check balance only if the price is above $0. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
 keywords: [voice-design, Voice design, qwen/qwen3-tts, MCP, API]
 schemaType: HowTo
 supportedOperation: voice-design
