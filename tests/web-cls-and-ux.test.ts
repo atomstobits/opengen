@@ -38,7 +38,7 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     const tsx = readFileSync(join(webAppDir, 'private-playground.tsx'), 'utf8');
     expect(css).toMatch(/\.workspaceShell\s*\{[^}]*position:\s*relative;/s);
     expect(css).toMatch(/\.authorityStatus\s*\{[^}]*position:\s*absolute;/s);
-    expect(tsx).toContain('<div className={styles.workspaceShell}>');
+    expect(tsx).toMatch(/<div\s+className=\{styles\.workspaceShell\}/);
   });
 
   it('places async credit/sign-in callouts below actionDock and gates zero-balance flash on promotionsPending', () => {
