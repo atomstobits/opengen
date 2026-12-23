@@ -656,7 +656,6 @@ describe('What the direct adapters send', () => {
       ['Laura', 'FGY2WhTYpPnrIDTdsKH5', 'Elara', 'WQP7cQUF5aAS6Axh5yaa'],
       ['Charlie', 'IKne3meq5aSn9XLyUdCD', 'Baxter', 'jSuBIjxMKhqIfb0wCK1F'],
       ['George', 'JBFqnCBsd6RMkjVDRZzb', 'Eldrin', '6WwXjDDEMyNmFG95zycZ'],
-      ['Callum', 'N2lVS1w4EtoT3dr4eOWO', 'Callum', 'fs2OqxduwXgp9foh2xjK'],
       ['River', 'SAz9YHcvj6GT2YYXdXww', 'Elowen', 'dvbL7qkNGZY1IqPGZAjM'],
       ['Harry', 'SOYHLrjzK2X1ezoPC6cr', 'Kaelen', '10NkTYmU7tSz3Kkl3Lex'],
       ['Liam', 'TX3LPaxmHKxFdv7VOQHJ', 'Lawrence', 'ktkP7Nsj67dw2zcplQYt'],
@@ -670,9 +669,17 @@ describe('What the direct adapters send', () => {
       ['Daniel', 'onwK4e9ZLuTAKqWW03F9', 'Finley', 'fnYMz3F5gMEDGMWcH1ex'],
       ['Lily', 'pFZP5JQG7iQjIQuC4Bku', 'Florence', '22N9cF8z0o7y23njdyaY'],
       ['Bill', 'pqHfZKP75CvOlQylNhV4', 'Wyatt', 'FrS6cKLB1wg4WYgPa9GW'],
+      // Not in that table: the Voice Library has these two under their old names.
+      ['Adam', 'pNInz6obpgDQGcFmaJgB', 'Adam', 'eGSd0uV8dNQnZuEEX9lu'],
+      ['Bella', 'hpp4J3VqNfWAUOO0d1Us', 'Bella', 'dsigZNN9uZvzbZVKvb6a'],
     ])('sends %s (%s) as its replacement %s', async (oldName, oldId, newName, newId) => {
       for (const voice of [oldName, oldName.toLowerCase(), oldId, newName, newId])
         expect(await voiceSent(voice), voice).toBe(newId);
+    });
+
+    it('keeps sending the old ID of Callum, whose replacement ElevenLabs does not serve', async () => {
+      for (const voice of ['Callum', 'callum', 'N2lVS1w4EtoT3dr4eOWO'])
+        expect(await voiceSent(voice), voice).toBe('N2lVS1w4EtoT3dr4eOWO');
     });
 
     // ElevenLabs sends these three IDs on to the replacement itself, and publishes no other ID.

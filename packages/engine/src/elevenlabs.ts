@@ -113,6 +113,11 @@ const ELEVENLABS_DEFAULT_VOICE_ID = ELEVENLABS_PRESET_VOICE_IDS.george!;
  * ElevenLabs stops serving its Default voices on 2026-12-31. This is its own table of the voice
  * that replaces each one, by the old name.
  * https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices
+ *
+ * Checked against its Voice Library on 2026-12-23, with two differences from the table:
+ * - Adam and Bella are not in the table. The library has both under their old names.
+ * - The table gives fs2OqxduwXgp9foh2xjK for Callum. The library does not have it and a request
+ *   for it gets `voice_not_found`, so Callum keeps the old ID.
  */
 const ELEVENLABS_REPLACEMENTS: Readonly<Record<string, readonly [name: string, id: string]>> = {
   roger: ['darian', 'gOupLcAkjEnguROwi4oS'],
@@ -120,7 +125,6 @@ const ELEVENLABS_REPLACEMENTS: Readonly<Record<string, readonly [name: string, i
   laura: ['elara', 'WQP7cQUF5aAS6Axh5yaa'],
   charlie: ['baxter', 'jSuBIjxMKhqIfb0wCK1F'],
   george: ['eldrin', '6WwXjDDEMyNmFG95zycZ'],
-  callum: ['callum', 'fs2OqxduwXgp9foh2xjK'],
   river: ['elowen', 'dvbL7qkNGZY1IqPGZAjM'],
   harry: ['kaelen', '10NkTYmU7tSz3Kkl3Lex'],
   liam: ['lawrence', 'ktkP7Nsj67dw2zcplQYt'],
@@ -134,6 +138,8 @@ const ELEVENLABS_REPLACEMENTS: Readonly<Record<string, readonly [name: string, i
   daniel: ['finley', 'fnYMz3F5gMEDGMWcH1ex'],
   lily: ['florence', '22N9cF8z0o7y23njdyaY'],
   bill: ['wyatt', 'FrS6cKLB1wg4WYgPa9GW'],
+  adam: ['adam', 'eGSd0uV8dNQnZuEEX9lu'],
+  bella: ['bella', 'dsigZNN9uZvzbZVKvb6a'],
 };
 /** ElevenLabs sends the IDs of these older voices on to the replacement, and gives no new ID. */
 const ELEVENLABS_FORWARDED = { rachel: 'janet', aria: 'zoe', charlotte: 'helen' } as const;
