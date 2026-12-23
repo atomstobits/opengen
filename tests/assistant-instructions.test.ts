@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { build } from 'esbuild';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { agentEntry, skillBySlug, skillCatalog } from '@media-router/contracts';
 import { DOC_PAGES } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
@@ -63,6 +63,7 @@ function host(hosted: boolean) {
 
 afterEach(() => {
   edition.features = features;
+  vi.unstubAllEnvs();
 });
 afterAll(() => rm(bundle, { recursive: true, force: true }));
 
@@ -131,6 +132,8 @@ describe('the price-first check', () => {
     'Call `balance` and run MCP `estimate_cost` in batch mode.',
     'Always call get_model, estimate_cost, and balance before generate.',
     'Connect with OAuth, then check my workspace balance.',
+    'Call balance and analytics before estimate_cost.',
+    'Use `balance`, `analytics` and `job_get`, then run estimate_cost.',
     'Check balance only if the price is above $0. Then run estimate_cost.',
     'Run POST https://opengen.dev/v1/pricing/estimate and check GET https://opengen.dev/v1/balance.',
   ])('rejects: %s', (text) => {
@@ -148,6 +151,12 @@ describe('the price-first check', () => {
   it('wants a yes before a generation', () => {
     expect(submitsWithoutAsking('Run estimate_cost, then call generate(waitMs=20000).')).toBe(true);
     expect(submitsWithoutAsking('Confirm the price with me, then call generate.')).toBe(false);
+    // Confirming something else is not an approval to spend.
+    for (const text of [
+      'Confirm the connected workspace. Then call generate.',
+      'Confirm the connected workspace, then call generate.',
+    ])
+      expect(submitsWithoutAsking(text), text).toBe(true);
   });
 });
 
@@ -193,7 +202,9 @@ describe('what OpenGen tells assistants', () => {
 
   it('writes a paragraph that llms.txt and the skill share only once', async () => {
     const long = (text: string) => text.split('\n').filter((line) => line.length > 80);
-    // SKILL.md is the source. The build copies this part of it into every llms.txt.
+    // SKILL.md is the source. The build copies this part of it into every llms.txt, which names the
+    // address it is served from. CI sets another one.
+    vi.stubEnv('OPENGEN_PUBLIC_URL', ORIGIN);
     const source = long(agentEntry(ORIGIN));
     const skill = long(skillBySlug('opengen', ORIGIN)!);
     const shared = long(await llms().text()).filter((line) => skill.includes(line));

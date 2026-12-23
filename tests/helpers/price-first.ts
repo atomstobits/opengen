@@ -6,9 +6,9 @@
 
 const LOOKS_AT_BALANCE =
   /\b(?:check|call|read|verify|use|show|review|get|run|confirm|inspect|after)\b.*?\bbalance\b/i;
-/** Lists of tools or endpoints, where `balance` is a name and not a step. */
+/** Lists of tools or endpoints, where `balance` is a name and not a step. "Call balance and" is one. */
 const NAME_LISTS =
-  /(?:\/v1\/|`)?balance`?(?:,| and) (?:\/v1\/|`)?(?:analytics|job_get)|(?:analytics|job_get)`?,(?: and)? (?:\/v1\/|`)?balance`?/gi;
+  /(?<!\b(?:call|check|read|verify|use|run|review|get)(?: the)? `?)(?:\/v1\/|`)?balance`?(?:,| and) (?:\/v1\/|`)?(?:analytics|job_get)|(?:analytics|job_get)`?,(?: and)? (?:\/v1\/|`)?balance`?/gi;
 const HAS_PRICE = /estimate_cost|pricing[/ ]estimate/i;
 /** `balance` also names the connected workspace. That use is fine when the sentence says so. */
 const ONLY_THE_WORKSPACE = /balance`? only to (?:confirm|check) [^.;]*workspace/i;
@@ -37,6 +37,9 @@ const SUBMITS =
   /\bgenerate\(|`generate`|MCP generate|opengen generate|call generate|\/v1\/generations\b(?!\/)/;
 const ASKS =
   /\bapprov|\bconfirm|after I say yes|wait for a clear yes|ask the user|\bask (?:me|to make)/i;
+/** Confirming the workspace or the connection is not an approval to spend. */
+const CONFIRMS_SOMETHING_ELSE = /\bconfirm\b[^,.;:\n]*\b(?:workspace|connect\w*)\b/gi;
 
 /** Whether a text that submits a generation also tells the assistant to ask first. */
-export const submitsWithoutAsking = (text: string) => SUBMITS.test(text) && !ASKS.test(text);
+export const submitsWithoutAsking = (text: string) =>
+  SUBMITS.test(text) && !ASKS.test(text.replace(CONFIRMS_SOMETHING_ELSE, ''));
