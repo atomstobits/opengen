@@ -367,6 +367,8 @@ export interface WebEdition {
   readonly extraOperationTargets: Readonly<Record<string, WebProtocolTarget>>;
   readonly hiddenOperationIds: readonly string[];
   readonly extraSitemapPaths?: readonly string[];
+  /** Exact normalized legacy/alias path redirects owned by this edition (e.g. `'/blog' -> '/resources/blog/'`), served by `proxy()` as HTTP 308 preserving query parameters. */
+  readonly extraLegacyRedirects?: ReadonlyMap<string, string>;
   readonly extraSitemapEntries?: () => readonly WebEditionSitemapEntry[];
   readonly extraLlmsCoreLinks?: (origin: string) => readonly WebEditionLlmsLink[];
   readonly extraLlmsSections?: readonly WebEditionLlmsSection[];

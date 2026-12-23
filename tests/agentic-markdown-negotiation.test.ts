@@ -11,6 +11,7 @@ import {
   isCanonicalRequestHost,
   isNonCanonicalVercelProductionHost,
   proxy,
+  resolveEditionRedirect,
 } from '../apps/web/proxy';
 import {
   DOC_PAGES,
@@ -765,6 +766,31 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
     expect(isPassThrough(proxy(makeRequest('/start' + query, 'text/html')))).toBe(true);
     expect(proxy(makeRequest('/signups', 'text/markdown')).status).toBe(404);
     expect(sitemapEntries().map((entry) => entry.path)).not.toContain('/signup');
+  });
+
+  it('resolves edition-owned legacy redirects as 308 while preserving query parameters', async () => {
+    const sampleRedirects = new Map([['/blog', '/resources/blog/']]);
+    expect(resolveEditionRedirect('/blog', sampleRedirects)).toBe('/resources/blog/');
+    expect(resolveEditionRedirect('/blog/', sampleRedirects)).toBe('/resources/blog/');
+    expect(resolveEditionRedirect('//blog', sampleRedirects)).toBeNull();
+    expect(resolveEditionRedirect('/blog.md/', sampleRedirects)).toBeNull();
+    expect(resolveEditionRedirect('/blog/post', sampleRedirects)).toBeNull();
+    expect(resolveEditionRedirect('/blog', undefined)).toBeNull();
+
+    const query = '?utm_source=chatgpt.com&ref=home';
+    for (const [alias, destination] of webEdition.extraLegacyRedirects ?? []) {
+      for (const path of [alias, alias + '/']) {
+        for (const method of ['GET', 'HEAD']) {
+          for (const accept of ['text/html', 'text/markdown']) {
+            const res = proxy(makeRequest(path + query, accept, method));
+            expect(res.status, `${method} ${path}`).toBe(308);
+            expect(res.headers.get('location')).toBe('https://opengen.dev' + destination + query);
+            expect(await res.text()).toBe('');
+          }
+        }
+      }
+      expect(isPassThrough(proxy(makeRequest(alias, 'text/html', 'POST')))).toBe(true);
+    }
   });
 
   it('permanently redirects duplicate /index homepage path to / without affecting /, /index.md, or /index.rsc', async () => {
