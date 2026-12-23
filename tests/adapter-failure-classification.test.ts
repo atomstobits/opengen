@@ -18,7 +18,7 @@ import {
   type ProviderAdapter,
   type TerminalFailureObservation,
 } from '@media-router/engine';
-import { normalizeJobError } from '../packages/engine/src/execution-telemetry.js';
+import { jobError, normalizeJobError } from '../packages/engine/src/execution-telemetry.js';
 import {
   observedGoogleImageCostMicros,
   observedGoogleVideoCostMicros,
@@ -239,6 +239,26 @@ describe('HTTP 4xx submission rejection classification and verifiedZeroBill', ()
       providerCode: 'authentication_error',
       verifiedZeroBill: true,
     });
+  });
+
+  it.each([
+    ['InvalidParameter.TaskTypeMismatch', /Use video-edit or video-extend.*or reword the prompt/],
+    ['InvalidParameter.TaskTypeConstraint', /Use video-edit or video-extend.*or reword the prompt/],
+    ['InvalidParameter.Ratio', /^The provider explicitly rejected submission\.$/],
+  ])('says what to do about the BytePlus code %s', async (code, message) => {
+    const adapter = createBytePlusVideoAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({ error: { code, message: 'The ratio does not fit the edit task.' } }, 400),
+    });
+    const refused = await adapter
+      .submit(
+        routeContext('byteplus', 'dreamina-seedance-2-5-260628', { operation: 'text-to-video' }),
+      )
+      .catch((error) => error);
+    expect(refused).toMatchObject({ failureCategory: 'invalid', verifiedZeroBill: true });
+    const { providerCode, field } = refused;
+    expect(jobError('submission_rejected', { providerCode, field }).message).toMatch(message);
   });
 });
 

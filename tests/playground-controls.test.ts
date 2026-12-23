@@ -15,7 +15,7 @@ await build({
   stdin: {
     contents: [
       "export { CanonicalControls } from './apps/web/app/playground-controls';",
-      "export { SizeInput, ShotsEditor, ElementsEditor, KeyframesEditor, snapKeyframeSeconds } from './apps/web/app/structured-inputs';",
+      "export { SizeInput, ShotsEditor, ElementsEditor, KeyframesEditor, newKeyframe, snapKeyframeSeconds } from './apps/web/app/structured-inputs';",
       "export { TTS_VOICE_PRESETS } from './apps/web/app/playground-fields';",
     ].join('\n'),
     resolveDir: resolve(import.meta.dirname, '..'),
@@ -37,6 +37,7 @@ const {
   ShotsEditor,
   ElementsEditor,
   KeyframesEditor,
+  newKeyframe,
   snapKeyframeSeconds,
 } = requireFromTest(entry) as typeof import('../apps/web/app/playground-controls') &
   typeof import('../apps/web/app/structured-inputs') &
@@ -146,6 +147,12 @@ describe('structured visual widgets', () => {
     expect(xaiHtml).not.toContain('step="0.333"');
     expect(snapKeyframeSeconds(1.3, true)).toBeCloseTo(4 / 3, 6);
     expect(snapKeyframeSeconds(2.9, true)).toBeCloseTo(3, 6);
+  });
+
+  it('adds a keyframe without a position, which fal and Atlas Cloud refuse, except for xAI', () => {
+    expect(newKeyframe(0, 5, false)).toEqual({ image: { url: '' } });
+    expect(newKeyframe(1, 5, false)).toEqual({ image: { url: '' } });
+    expect(newKeyframe(1, 5, true)).toEqual({ image: { url: '' }, at: 1 });
   });
 });
 
@@ -269,7 +276,8 @@ describe('CanonicalControls modern primitives, TTS, media slots, and route badge
     expect(h3MaxHtml).toContain('>5s<');
     expect(h3MaxHtml).toContain('>10s<');
     expect(h3MaxHtml).toContain('Native audio included');
-    expect(h3MaxHtml).toContain('1 of 3 routes support keyframes');
+    expect(h3MaxHtml).toContain('1 of 3 routes support target audio');
+    expect(h3MaxHtml).not.toContain('Keyframe');
 
     // Over-limit prompt warning / danger counter on clarity/clarity-upscaler (max 4,000)
     const overPrompt = 'x'.repeat(4005);

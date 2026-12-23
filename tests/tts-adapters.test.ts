@@ -32,7 +32,7 @@ import {
   type StoreProviderOutput,
 } from '@media-router/engine';
 import { isolatedEngineDatabase, workUntilJob } from './helpers/isolated-engine.js';
-import { privateStorageFixture } from './helpers/private-storage.js';
+import { privateStorageFixture, wavFixture } from './helpers/private-storage.js';
 
 // Minimal valid MP3 (ID3v2 header + frame sync) and WAV (RIFF/WAVE header) payloads for byte-sniff checks.
 const VALID_MP3_BYTES = Buffer.concat([
@@ -50,6 +50,8 @@ const VALID_WAV_BYTES = Buffer.concat([
   Buffer.from('data', 'ascii'),
   Buffer.from([0x02, 0x00, 0x00, 0x00, 0x00, 0x00]),
 ]);
+// A reference voice. Suppliers refuse one that is too short, so it has a real length.
+const VOICE_SAMPLE_BYTES = wavFixture(3);
 
 const FULL_TTS_ENV: NodeJS.ProcessEnv = {
   ALIBABA_AP_SOUTHEAST_1_API_KEY: 'ali-sg-key',
@@ -2503,10 +2505,10 @@ describe.skipIf(!databaseUrl)(
                 source.mediaType === 'audio/wav' ? VALID_WAV_BYTES : VALID_MP3_BYTES,
             },
             inputDownloader: async () => ({
-              bytes: VALID_WAV_BYTES,
+              bytes: VOICE_SAMPLE_BYTES,
               mediaType: 'audio/wav',
-              byteLength: VALID_WAV_BYTES.length,
-              sha256: createHash('sha256').update(VALID_WAV_BYTES).digest('hex'),
+              byteLength: VOICE_SAMPLE_BYTES.length,
+              sha256: createHash('sha256').update(VOICE_SAMPLE_BYTES).digest('hex'),
             }),
           }),
         );

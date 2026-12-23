@@ -2975,6 +2975,14 @@ describe.skipIf(!databaseUrl)('reconciliation pipeline, resolve action, and 1-ho
           // leaving probed duration null (forcing the 90s upper-bound $18.316710 reservation).
           const fixture = privateInputBytesFixture('video/mp4');
           const moof = Buffer.from([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66]);
+          // The shared clip says 16x16, and Alibaba takes at least 240 pixels a side.
+          for (const offset of [
+            fixture.bytes.indexOf('tkhd') + 80,
+            fixture.bytes.indexOf('tkhd') + 84,
+            fixture.bytes.indexOf('avc1', fixture.bytes.indexOf('stsd')) + 28,
+            fixture.bytes.indexOf('avc1', fixture.bytes.indexOf('stsd')) + 30,
+          ])
+            fixture.bytes.writeUInt16BE(512, offset);
           return { bytes: Buffer.concat([fixture.bytes, moof]), mediaType: fixture.mediaType };
         },
         delivery: {

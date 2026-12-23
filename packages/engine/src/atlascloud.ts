@@ -23,7 +23,9 @@ import {
   hasNonZeroUsage,
   preflightRejected,
 } from './failure-classification.js';
+import { whiteMaskUrl } from './mask.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
+import { readPublicAsset } from './output.js';
 import {
   parseRetryAfterHeaderMs,
   providerJson,
@@ -250,10 +252,16 @@ function seedanceObservedCost(
  * (`atlascloud-developer-undisclosed`), and ultra (`atlascloud-ultra-undisclosed`) deployments.
  */
 export function createAtlasCloudAdapter(
-  options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; billingSettleDelayMs?: number } = {},
+  options: {
+    env?: NodeJS.ProcessEnv;
+    fetch?: typeof fetch;
+    readAsset?: typeof readPublicAsset;
+    billingSettleDelayMs?: number;
+  } = {},
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
+  const readAsset = options.readAsset ?? readPublicAsset;
   const billingSettleDelayMs = Math.max(0, options.billingSettleDelayMs ?? 1_500);
 
   function auth(): Record<string, string> {
@@ -333,13 +341,17 @@ export function createAtlasCloudAdapter(
     async submit(context) {
       const built = buildAtlasCloudPayload(context, { requireDraftUpstreamId: true });
       if (!built.ok) throw preflightRejected(built.error);
+      const { endpoint, body } = built.spec;
+      // GPT Image edits where a mask is see-through, as we do. Nano Banana 3 edits where it is white.
+      if (typeof body.mask_image === 'string')
+        body.mask_image = await whiteMaskUrl('Atlas Cloud', body.mask_image, readAsset);
 
       const response = await submitProviderJson(
         request,
         'Atlas Cloud',
-        `${ATLASCLOUD_API_BASE}/model/${built.spec.endpoint}`,
+        `${ATLASCLOUD_API_BASE}/model/${endpoint}`,
         auth(),
-        built.spec.body,
+        body,
         { providerKind: 'atlascloud' },
       );
       const data = providerObject(response.data ?? response);

@@ -49,7 +49,7 @@ export const seedreamModelConfigs = new Map<string, SeedreamSizeConfig>([
       tiers: ['1K', '1.5K', '2K'],
       minPixels: 921_600,
       maxPixels: 8_294_400,
-      maxReferences: 14,
+      maxReferences: 10,
       backgroundModes: ['auto', 'opaque', 'transparent'],
     },
   ],

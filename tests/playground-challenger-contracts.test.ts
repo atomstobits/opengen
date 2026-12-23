@@ -150,11 +150,7 @@ function minimalValidInput(
   const def = getGenerationDefinition(modelId, operation)!;
   if (isAudioTask(operation)) return audioTaskExample(operation);
   const input: Record<string, unknown> = {};
-  if (
-    def.promptRequired ||
-    (options.includeOptionalPrompt &&
-      (operation === 'reference-to-video' || operation === 'image-to-video'))
-  ) {
+  if (def.promptRequired || (options.includeOptionalPrompt && operation !== 'text-to-speech')) {
     input.prompt = 'A serene alpine valley at sunrise.';
   }
   if (

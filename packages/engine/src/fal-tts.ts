@@ -7,6 +7,7 @@ import {
 } from './adapters.js';
 import { resolveRouteUpstreamModelId, type GenerationArguments } from '@media-router/contracts';
 import { resolveFalSeedTts3Voice } from './byteplus-tts.js';
+import { ELEVENLABS_PRESET_VOICE_IDS } from './elevenlabs.js';
 
 interface FalTtsEndpointSpec {
   kind:
@@ -58,7 +59,7 @@ const FAL_TTS_ENDPOINTS = new Map<string, FalTtsEndpointSpec>([
     {
       kind: 'minimax-speech-02',
       fields: ['prompt', 'outputFormat', 'voice', 'speed'],
-      maxPrompt: 10_000,
+      maxPrompt: 5_000,
       formats: ['mp3'],
       speedRange: [0.5, 2],
     },
@@ -149,6 +150,18 @@ export function falTtsMediaType(
   return 'audio/mpeg';
 }
 
+/** fal knows the ElevenLabs presets by name, except these two, and takes any voice by its ID. */
+const namelessElevenLabsVoices = ['bella', 'harry'];
+function elevenLabsVoice(voice?: string): string {
+  const name = voice?.trim() || 'Rachel';
+  const preset = name.toLowerCase();
+  const id = ELEVENLABS_PRESET_VOICE_IDS[preset];
+  if (!id) return name;
+  return namelessElevenLabsVoices.includes(preset)
+    ? id
+    : preset[0]!.toUpperCase() + preset.slice(1);
+}
+
 export function falTtsInput(
   context: Omit<AdapterContext, 'jobId'>,
 ): { error: string } | { body: Record<string, unknown> } | null {
@@ -197,16 +210,23 @@ export function falTtsInput(
   }
 
   switch (spec.kind) {
-    case 'seed-tts-3':
+    case 'seed-tts-3': {
+      const voice = resolveFalSeedTts3Voice(args.voice?.toLowerCase());
+      if (voice.endsWith('_bigtts'))
+        return {
+          error:
+            'fal has no match for this BytePlus voice. Use one of the voice names that fal lists, such as stokie_en.',
+        };
       return {
         body: {
           text: args.prompt,
-          voice: resolveFalSeedTts3Voice(args.voice),
+          voice,
           output_format: 'mp3',
           ...(args.speed !== undefined ? { speed: args.speed } : {}),
           ...(args.systemPrompt !== undefined ? { voice_instruction: args.systemPrompt } : {}),
         },
       };
+    }
     case 'seed-audio-1-5': {
       const refIssue = referenceTypeIssue(context.input, ['audio', 'image']);
       if (refIssue) return { error: refIssue };
@@ -241,7 +261,7 @@ export function falTtsInput(
       return {
         body: {
           text: args.prompt,
-          voice: args.voice ?? 'eve',
+          voice: args.voice?.trim().toLowerCase() || 'eve',
           language: 'auto',
           enable_safety_checker: true,
           output_format: {
@@ -295,7 +315,7 @@ export function falTtsInput(
       return {
         body: {
           text: args.prompt,
-          voice: args.voice ?? 'Rachel',
+          voice: elevenLabsVoice(args.voice),
           output_format: 'mp3_44100_128',
           enable_safety_checker: true,
         },
@@ -304,7 +324,7 @@ export function falTtsInput(
       return {
         body: {
           text: args.prompt,
-          voice: args.voice ?? 'Rachel',
+          voice: elevenLabsVoice(args.voice),
           enable_safety_checker: true,
           ...(args.speed !== undefined ? { speed: args.speed } : {}),
         },

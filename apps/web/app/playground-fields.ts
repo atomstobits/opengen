@@ -14,6 +14,7 @@ import {
   generationArgumentSchema,
   getGenerationDefinition,
   getGenerationSchema,
+  routeInputRules,
   routeSupportsWatermark,
 } from '@media-router/contracts/generation';
 
@@ -331,13 +332,15 @@ function routeSupportsField(
     return routeDurationsForOperation(route, operation).includes(args.duration);
   }
   if (field === 'keyframes') {
-    if (
-      canonical === 'minimax/h3-max' &&
-      (route.adapter === 'minimax' || route.adapter === 'atlascloud')
-    ) {
-      return false;
+    if (canonical.startsWith('kling/')) {
+      if (route.adapter === 'kling' || route.adapter === 'runway') return false;
+      if (
+        (route.adapter === 'fal' || route.adapter === 'atlascloud') &&
+        args.keyframes?.some((frame) => frame.at !== undefined)
+      ) {
+        return false;
+      }
     }
-    if (canonical.startsWith('kling/') && route.adapter === 'runway') return false;
     if (
       (route.adapter === 'byteplus' || route.adapter === 'alibaba') &&
       Boolean(args.references?.length)
@@ -544,8 +547,8 @@ function routeSupportsField(
     if (
       route.adapter === 'replicate' &&
       canonical === 'bytedance/seedance-2.5' &&
-      (args.aspectRatio === 'auto' ||
-        (operation === 'image-to-video' && args.aspectRatio !== 'source'))
+      operation === 'image-to-video' &&
+      args.aspectRatio !== 'source'
     ) {
       return false;
     }
@@ -560,9 +563,7 @@ function routeSupportsField(
       }
     }
     if (canonical.startsWith('bytedance/seedance-2.') && operation === 'image-to-video') {
-      if (route.adapter === 'runway') {
-        return ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(args.aspectRatio);
-      }
+      if (route.adapter === 'runway') return args.aspectRatio !== 'auto';
       if (route.adapter === 'pika') {
         return args.aspectRatio === 'source' || args.aspectRatio === 'auto';
       }
@@ -1014,7 +1015,12 @@ export function getPlaygroundFields(
       field.placeholder = 'Enter or paste the script to synthesize…';
     }
     if (name === 'voice' && operation === 'text-to-speech') {
-      const presets = TTS_VOICE_PRESETS[canonical];
+      const presets =
+        (canonical.startsWith('elevenlabs/eleven-v4') &&
+          route?.adapter === 'pika' &&
+          routeInputRules.pika?.find((rule) => rule.voices && rule.modelIds.includes(canonical))
+            ?.voices?.names) ||
+        TTS_VOICE_PRESETS[canonical];
       if (presets) field.voicePresets = presets;
     }
     if (name === 'duration' && caps.duration) {

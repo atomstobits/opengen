@@ -122,6 +122,10 @@ const RUNWAY_EXTENDED_VIDEO_MODELS = new Set([
   'grok_imagine_1_5_lite',
 ]);
 
+/** Seedance keeps the shape of the first frame. The ratio that Runway wants sets only the resolution. */
+export const seedanceFrameRatio = (aspectRatio: string | undefined): string =>
+  !aspectRatio || aspectRatio === 'source' ? '16:9' : aspectRatio;
+
 export function isRunwayExtendedVideoModel(upstreamModelId: string): boolean {
   return RUNWAY_EXTENDED_VIDEO_MODELS.has(upstreamModelId);
 }
@@ -295,13 +299,11 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
     }
     if (op === 'image-to-video') {
       if (!args.firstFrame) return { error: `Runway ${model} image-to-video requires firstFrame.` };
-      if (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto') {
+      const ratio = SEEDANCE2_RATIOS[res]?.[seedanceFrameRatio(args.aspectRatio)];
+      if (!ratio)
         return {
-          error: `Runway ${model} image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.`,
+          error: `Runway ${model} image-to-video keeps the shape of firstFrame. Set aspectRatio to source.`,
         };
-      }
-      const ratio = SEEDANCE2_RATIOS[res]?.[args.aspectRatio];
-      if (!ratio) return { error: `Unsupported Runway ${model} aspect ratio.` };
       const promptImage = args.lastFrame
         ? [
             { uri: frameUrl(input, 'first'), position: 'first' },

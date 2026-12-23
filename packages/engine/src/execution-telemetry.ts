@@ -158,6 +158,7 @@ const providerCodes = new Set([
   'media_dimensions_out_of_range',
   'media_download_failed',
   'media_duration_out_of_range',
+  'task_type_mismatch',
   'media_file_too_large',
   'unsupported_media_format',
   'prompt_too_long',
@@ -225,6 +226,8 @@ const invalidProviderCodeMessages: Record<string, string> = {
     'The provider could not download one or more input media URLs. Verify that the asset is uploaded or publicly reachable over HTTPS.',
   media_duration_out_of_range:
     'The provider rejected an input audio or video asset because its duration is out of range for this model.',
+  task_type_mismatch:
+    'The provider read the prompt as a different task than this operation. Use video-edit or video-extend to change or continue a video, or reword the prompt.',
   media_file_too_large:
     'The provider rejected an input media asset because it exceeds the provider file-size limit.',
   unsupported_media_format:
@@ -360,10 +363,18 @@ function object(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** Safe, closed messages: even a stored structured message is never echoed. */
+/**
+ * Safe, closed messages: even a stored structured message is never echoed. The one exception is
+ * invalid_input, which only our own checks report, with the text that they also give at submission.
+ */
 export function jobError(
   code: JobErrorCode,
-  details: { field?: unknown; providerCode?: unknown; alternativeRoute?: unknown } = {},
+  details: {
+    field?: unknown;
+    providerCode?: unknown;
+    alternativeRoute?: unknown;
+    message?: unknown;
+  } = {},
 ): JobError {
   const safeField =
     typeof details.field === 'string' && fields.has(details.field) ? details.field : undefined;
@@ -375,7 +386,10 @@ export function jobError(
   return {
     code,
     ...errorDefinitions[code],
-    message: resolvedErrorMessage(code, safeProviderCode, safeField, safeAlternativeRoute),
+    message:
+      code === 'invalid_input' && typeof details.message === 'string' && details.message
+        ? details.message.slice(0, 1_000)
+        : resolvedErrorMessage(code, safeProviderCode, safeField, safeAlternativeRoute),
     ...(safeField ? { field: safeField } : {}),
     ...(safeProviderCode ? { providerCode: safeProviderCode } : {}),
     ...(safeAlternativeRoute ? { alternativeRoute: safeAlternativeRoute } : {}),

@@ -15,6 +15,7 @@ import {
 } from '@media-router/catalog';
 import type { Model, Operation, Route } from '@media-router/contracts';
 import { generationOperations } from '@media-router/contracts/generation';
+import { routeResolutionsForOperation } from '@media-router/contracts/route-helpers';
 import { getGuideForOperation } from '@media-router/docs';
 import { resolveMarkdownRoute } from '../apps/web/app/agentic-markdown';
 import {
@@ -197,19 +198,21 @@ function checkFrom(text: string, model: Model, operation: Operation | undefined,
   if (!shown || shown.unit === 'MP' || shown.unit === '1k chars') return;
   const lowest = new Map<string, number>();
   for (const route of routesOf(model))
-    for (const op of route.operations.filter((item) => !operation || item === operation))
-      for (const resolution of route.resolutions.length ? route.resolutions : ['']) {
+    for (const op of route.operations.filter((item) => !operation || item === operation)) {
+      const resolutions = routeResolutionsForOperation(route, op);
+      for (const resolution of resolutions.length ? resolutions : ['']) {
         const cost = estimate(route, op, resolution, shown.quality);
         if (!cost) continue;
         const unitCost = cost / (shown.unit === 'sec' ? clipSeconds(route)(op) : 1);
         const key = resolution.toLowerCase();
         lowest.set(key, Math.min(unitCost, lowest.get(key) ?? Infinity));
       }
+    }
   if (!lowest.size) return;
   const cost = shown.resolution
     ? lowest.get(shown.resolution.toLowerCase())
-    : // Without a named resolution, the price must hold for each of them.
-      Math.max(...lowest.values());
+    : // Without a named resolution, a supplier must sell it that way, or it must hold for each one.
+      (lowest.get('') ?? Math.max(...lowest.values()));
   if (!cost || cost > shown.usdMicros * PRICE_TOLERANCE + printed(shown.usdMicros))
     wrong.push(`${model.id} ${operation ?? ''}: "${text}", estimate ${cost}`);
 }

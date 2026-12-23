@@ -1,3 +1,4 @@
+import type { MeasuredInput } from './input-media-rules.js';
 import type {
   Deployment,
   GenerateInput,
@@ -66,6 +67,11 @@ export interface AdapterContext {
   previousUpstreamId?: string;
   /** Engine-verified flag indicating whether the owned source draft (`input.draftJobId`) included video inputs (sourceVideo or video references/elements). */
   draftHasVideoInput?: boolean;
+  /**
+   * Type, size and length of the stored input files, by input path such as `references[0].asset`.
+   * Only at submission: `preflight` runs before the files are measured.
+   */
+  measuredInputs?: readonly MeasuredInput[];
   /**
    * Durably records private temporary provider asset IDs against the current attempt
    * BEFORE a billable upstream submission request is sent, so cleanup still succeeds

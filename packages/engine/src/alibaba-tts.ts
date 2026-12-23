@@ -104,6 +104,16 @@ function fieldsFor(upstreamModelId: string): readonly (keyof GenerationArguments
     : ['prompt', 'outputFormat', 'voice', 'speed', 'seed', 'references'];
 }
 
+/** Every listed name is capitalized words, so `Ono_anna` (its name on Replicate) is `Ono Anna`. */
+function qwenVoice(voice: string): string {
+  return voice
+    .trim()
+    .toLowerCase()
+    .split(/[ _]/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
 function defaultSleep(ms: number): Promise<void> {
   return ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -839,7 +849,7 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
             model: QWEN_TTS_MODEL,
             input: {
               text: args.prompt,
-              voice: args.voice ?? 'Cherry',
+              voice: qwenVoice(args.voice ?? 'Cherry'),
             },
           }
         : {

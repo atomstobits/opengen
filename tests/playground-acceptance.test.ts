@@ -293,13 +293,13 @@ describe('Black-box acceptance: R1 structured widgets & zero raw JSON editors', 
         ],
       },
       {
-        modelId: 'minimax/h3-max',
-        operation: 'reference-to-video',
+        modelId: 'kling/kling-4.0',
+        operation: 'image-to-video',
         value: {
           prompt: 'Subject moves through frame',
-          keyframes: [{ image: { url: 'https://example.com/start.png' }, at: 'start' }],
+          keyframes: [{ image: { url: 'https://example.com/middle.png' } }],
         },
-        expectedLabels: ['Keyframe 1 position', 'Start, End, or seconds', '+ Add keyframe'],
+        expectedLabels: ['Keyframe 1 position', 'Start / End positions', '+ Add keyframe'],
       },
       {
         modelId: 'xai/grok-imagine-video-1.5',
@@ -647,7 +647,8 @@ describe('Black-box acceptance: R1 smart-routing, schema parity, TTS, Wan 3.0 & 
     );
     expect(h3MaxHtml).toContain('type="range"');
     expect(h3MaxHtml).toContain('aria-label="Duration slider"');
-    expect(h3MaxHtml).toContain('1 of 3 routes support keyframes');
+    expect(h3MaxHtml).toContain('1 of 3 routes support target audio');
+    expect(h3MaxHtml).not.toContain('Keyframe');
 
     const gptImageHtml = renderToStaticMarkup(
       createElement(web.CanonicalControls, {

@@ -363,13 +363,23 @@ export function validateInputMedia(
   return { mediaType: facts.mediaType, size: facts.byteLength, sha256: facts.sha256 };
 }
 
-function inspectMp4DurationSeconds(bytes: Buffer, maxBytes: number): number | null {
+export interface VideoLengths {
+  /** The longest that any part of the file can say. Prices and holds use this. */
+  durationSeconds: number;
+  /** What a player shows, without the frames that an edit list hides. Never more than the above. */
+  playingSeconds: number;
+}
+
+function inspectMp4Lengths(bytes: Buffer, maxBytes: number): VideoLengths | null {
   let boxes = 0;
   let ambiguous = false;
   let maxDurationSeconds = 0;
   let trackCount = 0;
   let mvhdTimescale = 0;
-  const elstMovieTicksList: number[] = [];
+  /** The samples of each track in seconds, and its edit list. */
+  const tracks: Array<
+    Pick<Mp4TrackState, 'handler' | 'elstMovieTicks' | 'oneEdit'> & { samples: number }
+  > = [];
 
   function record(duration: number) {
     if (!Number.isFinite(duration) || duration <= 0 || duration > 3600) {
@@ -380,11 +390,15 @@ function inspectMp4DurationSeconds(bytes: Buffer, maxBytes: number): number | nu
   }
 
   interface Mp4TrackState {
+    /** `vide` for picture, `soun` for sound. */
+    handler: string | null;
     timescale: number;
     sttsRuns: Array<[number, number]> | null;
     cttsRuns: Array<[number, number]> | null;
     sawEdts: boolean;
     elstMovieTicks: number | null;
+    /** The edit list has a single part, and it shows samples. */
+    oneEdit: boolean;
   }
 
   function walk(
@@ -536,6 +550,7 @@ function inspectMp4DurationSeconds(bytes: Buffer, maxBytes: number): number | nu
               break;
             }
             totalMovieTicks += segmentDuration;
+            trackState.oneEdit = entryCount === 1 && !isEmptyEdit;
             if (!Number.isSafeInteger(totalMovieTicks)) {
               ambiguous = true;
               break;
@@ -551,6 +566,10 @@ function inspectMp4DurationSeconds(bytes: Buffer, maxBytes: number): number | nu
         if (trackState.elstMovieTicks === null) {
           ambiguous = true;
         }
+      } else if (type === 'hdlr') {
+        // QuickTime has a second one in minf, about storage.
+        if (trackState && bodyEnd - bodyStart >= 12)
+          trackState.handler ??= ascii(bytes, bodyStart + 8, 4);
       } else if (type === 'mdhd') {
         if (bodyEnd - bodyStart < 20) return false;
         const version = bytes[bodyStart]!;
@@ -625,16 +644,15 @@ function inspectMp4DurationSeconds(bytes: Buffer, maxBytes: number): number | nu
         }
         trackCount += 1;
         const childState: Mp4TrackState = {
+          handler: null,
           timescale: 0,
           sttsRuns: null,
           cttsRuns: null,
           sawEdts: false,
           elstMovieTicks: null,
+          oneEdit: false,
         };
         if (!walk(bodyStart, bodyEnd, depth + 1, childState)) return false;
-        if (childState.elstMovieTicks !== null) {
-          elstMovieTicksList.push(childState.elstMovieTicks);
-        }
         if (!childState.sttsRuns || childState.timescale <= 0) {
           ambiguous = true;
         } else if (childState.cttsRuns) {
@@ -704,6 +722,13 @@ function inspectMp4DurationSeconds(bytes: Buffer, maxBytes: number): number | nu
             else ambiguous = true;
           }
         }
+        if (!ambiguous) {
+          const ticks = childState.sttsRuns!.reduce(
+            (sum, [count, delta]) => sum + count * delta,
+            0,
+          );
+          tracks.push({ ...childState, samples: ticks / childState.timescale });
+        }
       } else if (['moov', 'mdia', 'minf', 'stbl'].includes(type)) {
         if (depth >= 6) {
           ambiguous = true;
@@ -717,17 +742,24 @@ function inspectMp4DurationSeconds(bytes: Buffer, maxBytes: number): number | nu
   }
 
   if (!walk(0, bytes.length, 0, null)) return null;
-  if (!ambiguous && elstMovieTicksList.length > 0) {
-    if (mvhdTimescale <= 0) {
-      ambiguous = true;
-    } else {
-      for (const ticks of elstMovieTicksList) {
-        record(ticks / mvhdTimescale);
-      }
-    }
+  for (const { elstMovieTicks } of tracks) {
+    if (elstMovieTicks === null) continue;
+    if (mvhdTimescale <= 0) ambiguous = true;
+    else record(elstMovieTicks / mvhdTimescale);
   }
   if (ambiguous || trackCount === 0 || maxDurationSeconds <= 0) return null;
-  return maxDurationSeconds;
+  // Chapters, timecode and subtitles often keep their old length when a film is cut.
+  const played = tracks.filter(({ handler }) => handler === 'vide' || handler === 'soun');
+  const playingSeconds = Math.max(
+    ...(played.length ? played : tracks).map(({ samples, elstMovieTicks, oneEdit }) => {
+      // ISO/IEC 14496-12: a track without an edit list lasts as long as its samples together.
+      if (elstMovieTicks === null) return samples;
+      const edited = elstMovieTicks / mvhdTimescale;
+      // ffmpeg can write a few frames more into the list than the track has.
+      return oneEdit ? Math.min(edited, samples) : edited;
+    }),
+  );
+  return { durationSeconds: maxDurationSeconds, playingSeconds };
 }
 
 function inspectWebmDurationSeconds(bytes: Buffer): number | null {
@@ -1021,13 +1053,23 @@ export function inspectInputVideoDurationSeconds(
   mediaType: string,
   options?: { maxBytes?: number },
 ): number | null {
+  return inspectInputVideoLengths(value, mediaType, options)?.durationSeconds ?? null;
+}
+
+/** The same probe, with the playing time next to the length that is billed. */
+export function inspectInputVideoLengths(
+  value: Uint8Array,
+  mediaType: string,
+  options?: { maxBytes?: number },
+): VideoLengths | null {
   const maxBytes = resolveProbeMaxBytes(options?.maxBytes);
   if (maxBytes === null || !value.byteLength || value.byteLength > maxBytes) return null;
   const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
   if (mediaType === 'video/mp4' || mediaType === 'video/quicktime')
-    return inspectMp4DurationSeconds(bytes, maxBytes);
-  if (mediaType === 'video/webm') return inspectWebmDurationSeconds(bytes);
-  return null;
+    return inspectMp4Lengths(bytes, maxBytes);
+  // WebM has no edit lists.
+  const seconds = mediaType === 'video/webm' ? inspectWebmDurationSeconds(bytes) : null;
+  return seconds === null ? null : { durationSeconds: seconds, playingSeconds: seconds };
 }
 
 function inspectWavDurationSeconds(bytes: Buffer): number | null {
@@ -1507,6 +1549,40 @@ function inspectPngDimensions(bytes: Buffer): { width: number; height: number } 
   return { width, height };
 }
 
+/** Whether a PNG can have transparent parts. Null when it cannot be read. */
+export function inspectPngAlpha(value: Uint8Array, mediaType: string): boolean | null {
+  const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  if (mediaType !== 'image/png' || !inspectPngDimensions(bytes)) return null;
+  const colorType = bytes[25];
+  if (colorType === 4 || colorType === 6) return true;
+  // Without an alpha channel, a tRNS chunk before the pixels can still make colors transparent.
+  for (let offset = 33; offset + 12 <= bytes.length; offset += bytes.readUInt32BE(offset) + 12) {
+    const type = ascii(bytes, offset + 4, 4);
+    if (type === 'tRNS') return true;
+    if (type === 'IDAT') return false;
+  }
+  return null;
+}
+
+/** Phones store an upright photo on its side, with a note in its EXIF data to turn it by a quarter. */
+function turnedByAQuarter(tiff: Buffer): boolean {
+  const order = tiff.toString('latin1', 0, 2);
+  if (order !== 'II' && order !== 'MM') return false;
+  const read = (at: number, size: 2 | 4): number =>
+    at + size > tiff.length
+      ? 0
+      : order === 'II'
+        ? tiff.readUIntLE(at, size)
+        : tiff.readUIntBE(at, size);
+  const directory = read(4, 4);
+  for (let index = 0; index < read(directory, 2); index++) {
+    const entry = directory + 2 + index * 12;
+    if (read(entry, 2) === 0x0112) return [5, 6, 7, 8].includes(read(entry + 8, 2));
+  }
+  return false;
+}
+
+/** The sides of a JPEG as people see it. */
 function inspectJpegDimensions(bytes: Buffer): { width: number; height: number } | null {
   if (
     bytes.length < 12 ||
@@ -1519,6 +1595,7 @@ function inspectJpegDimensions(bytes: Buffer): { width: number; height: number }
   }
   let offset = 2;
   let resolved: { width: number; height: number } | null = null;
+  let turned: boolean | undefined;
   while (offset + 4 <= bytes.length) {
     if (bytes[offset++] !== 0xff) return null;
     while (bytes[offset] === 0xff) offset++;
@@ -1539,7 +1616,11 @@ function inspectJpegDimensions(bytes: Buffer): { width: number; height: number }
       if (resolved && (resolved.width !== width || resolved.height !== height)) return null;
       resolved = { width, height };
     }
-    if (marker === 0xda) return resolved;
+    // The first one counts, as in browsers.
+    if (marker === 0xe1 && size >= 8 && ascii(bytes, offset + 2, 6) === 'Exif\0\0')
+      turned ??= turnedByAQuarter(bytes.subarray(offset + 8, offset + size));
+    if (marker === 0xda)
+      return resolved && turned ? { width: resolved.height, height: resolved.width } : resolved;
     offset += size;
   }
   return null;

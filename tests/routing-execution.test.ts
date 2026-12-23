@@ -6,6 +6,7 @@ import {
   privateInputBytesFixture,
 } from './helpers/private-storage';
 import type { downloadInput } from '../packages/engine/src/input-download';
+import { inspectInputBytes } from '../packages/engine/src/input-media';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { catalog } from '@media-router/catalog';
@@ -17,6 +18,25 @@ import {
 } from '@media-router/engine';
 import type { GenerateInput } from '@media-router/contracts';
 const databaseUrl = process.env.TEST_DATABASE_URL;
+/** The shared image with a header of 512x512: Alibaba refuses a frame under 240 pixels a side. */
+function frameBytesFixture() {
+  const { bytes } = privateInputBytesFixture();
+  bytes.writeUInt32BE(512, 16);
+  bytes.writeUInt32BE(512, 20);
+  return { bytes, ...inspectInputBytes(bytes, 'image/png') };
+}
+/** Stages and completes a real upload of that image. */
+async function readyFrameFixture(engine: ReturnType<typeof createEngine>, workspaceId: string) {
+  const { bytes, byteLength } = frameBytesFixture();
+  const { key } = await engine.ownedAssets!.prepareUpload(workspaceId, 'image/png', byteLength);
+  const staged = await engine.pool.query(
+    'SELECT upload_key FROM mr_owned_assets WHERE workspace_id=$1 AND asset_key=$2',
+    [workspaceId, key],
+  );
+  const uploadKey: string = staged.rows[0].upload_key;
+  await engine.storage!.writeInput(workspaceId, uploadKey, bytes, 'image/png');
+  return { ...(await engine.ownedAssets!.completeUpload(workspaceId, key)), uploadKey };
+}
 const singapore = 'alibaba/ap-southeast-1/wan-3.0';
 const frankfurt = 'alibaba/eu-central-1/wan-3.0';
 const input: GenerateInput = {
@@ -181,7 +201,7 @@ describe.skipIf(!databaseUrl)('routing execution invariants', () => {
         },
       },
       async (engine, workspaceId) => {
-        const ready = await privateReadyInputFixture(engine, workspaceId);
+        const ready = await readyFrameFixture(engine, workspaceId);
         const prepare = vi.spyOn(engine.ownedAssets!, 'prepare');
         const request = {
           ...input,
@@ -231,7 +251,7 @@ describe.skipIf(!databaseUrl)('routing execution invariants', () => {
     await fixture(
       { submit, poll },
       async (engine, workspaceId) => {
-        const ready = await privateReadyInputFixture(engine, workspaceId);
+        const ready = await readyFrameFixture(engine, workspaceId);
         const job = await engine.submit({
           workspaceId,
           idempotencyKey: 'poll-removed-upload',
@@ -273,7 +293,7 @@ describe.skipIf(!databaseUrl)('routing execution invariants', () => {
     const source = 'https://example.com/external-last.png';
     const download = vi.fn(async (url: string) => {
       expect(url).toBe(source);
-      return privateInputBytesFixture();
+      return frameBytesFixture();
     });
     const submit = vi
       .fn<ProviderAdapter['submit']>()
@@ -281,7 +301,7 @@ describe.skipIf(!databaseUrl)('routing execution invariants', () => {
     await fixture(
       { submit, poll: async () => ({ status: 'running' }) },
       async (engine, workspaceId) => {
-        const ready = await privateReadyInputFixture(engine, workspaceId);
+        const ready = await readyFrameFixture(engine, workspaceId);
         const sign = vi.spyOn(storage, 'sign');
         const request: GenerateInput = {
           ...input,

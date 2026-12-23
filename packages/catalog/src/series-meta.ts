@@ -322,7 +322,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'bytedance',
     name: 'Seedream 5.5',
     description:
-      'ByteDance’s Seedream 5.5 1K–2K image generation and multi-reference editing release (up to 14 image references, up to 6 outputs per request, background controls) across BytePlus, fal, and Atlas Cloud.',
+      'ByteDance’s Seedream 5.5 1K–2K image generation and multi-reference editing release (up to 10 image references, up to 6 outputs per request, background controls) across BytePlus, fal, and Atlas Cloud.',
     modelIds: ['bytedance/seedream-5.5'],
   },
   {

@@ -194,7 +194,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     const elevenPlan = planGeneration({
       modelId: 'elevenlabs/eleven-v4',
       operation: 'text-to-speech',
-      input: { prompt: prompt1500, voice: 'Aria', outputFormat: 'mp3' },
+      input: { prompt: prompt1500, outputFormat: 'mp3' },
     });
     expect(elevenPlan.candidates.map((c) => [c.routeId, c.estimatedCostMicros])).toEqual([
       ['runway-undisclosed/elevenlabs-eleven-v4', 80_000],
@@ -241,7 +241,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       planGeneration({
         modelId: 'elevenlabs/eleven-v4',
         operation: 'text-to-speech',
-        input: { prompt: 'a'.repeat(100), voice: 'Aria', outputFormat: 'mp3' },
+        input: { prompt: 'a'.repeat(100), outputFormat: 'mp3' },
       }),
       {},
     );
@@ -449,7 +449,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       planGeneration({
         modelId: 'elevenlabs/eleven-v4',
         operation: 'text-to-speech',
-        input: { prompt: 'a'.repeat(3_000), voice: 'Aria', outputFormat: 'mp3' },
+        input: { prompt: 'a'.repeat(3_000), outputFormat: 'mp3' },
       }),
       {},
     );
@@ -464,47 +464,41 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     ]);
     expect(v4MidEstimate.lowestEstimatedCostMicros).toBe(240_000);
 
-    // 6,000-char Eleven v4 & v4 Turbo prompts exceed both Runway (2,500) and fal (5,000); Atlas Cloud, ElevenLabs and Pika (10,000) remain priced
-    for (const [modelId, expectedElevenMicros, expectedPikaMicros] of [
-      ['elevenlabs/eleven-v4', 480_000, 504_000],
-      ['elevenlabs/eleven-v4-turbo', 240_000, 252_000],
+    // 6,000-char Eleven v4 & v4 Turbo prompts exceed Runway (2,500), fal (5,000) and Atlas Cloud (3,000 and 5,000); ElevenLabs and Pika (10,000) remain priced
+    for (const [modelId, atlasLimit, expectedElevenMicros, expectedPikaMicros] of [
+      ['elevenlabs/eleven-v4', 3_000, 480_000, 504_000],
+      ['elevenlabs/eleven-v4-turbo', 5_000, 240_000, 252_000],
     ] as const) {
       const estimate = buildPricingEstimate(
         planGeneration({
           modelId,
           operation: 'text-to-speech',
-          input: { prompt: 'a'.repeat(6_000), voice: 'Aria', outputFormat: 'mp3' },
+          input: { prompt: 'a'.repeat(6_000), outputFormat: 'mp3' },
         }),
         {},
       );
       const priced = estimate.candidates.filter((c) => c.estimatedCostMicros !== null);
       expect(priced.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
-        ['atlascloud-undisclosed', expectedElevenMicros],
         ['elevenlabs-undisclosed', expectedElevenMicros],
         ['pika-undisclosed', expectedPikaMicros],
       ]);
       expect(estimate.lowestEstimatedCostMicros).toBe(expectedElevenMicros);
       expect(estimate.recommendedMaxCostMicros).toBe(expectedElevenMicros);
 
-      const runwayCandidate = estimate.candidates.find(
-        (c) => c.deploymentId === 'runway-undisclosed',
-      )!;
-      expect(runwayCandidate.estimatedCostMicros).toBeNull();
-      expect(runwayCandidate.issues[0]).toMatchObject({
-        code: 'invalid_value',
-        field: 'input.prompt',
-        limit: 2_500,
-        received: 6_000,
-      });
-
-      const falCandidate = estimate.candidates.find((c) => c.deploymentId === 'fal-undisclosed')!;
-      expect(falCandidate.estimatedCostMicros).toBeNull();
-      expect(falCandidate.issues[0]).toMatchObject({
-        code: 'invalid_value',
-        field: 'input.prompt',
-        limit: 5_000,
-        received: 6_000,
-      });
+      for (const [deploymentId, limit] of [
+        ['runway-undisclosed', 2_500],
+        ['fal-undisclosed', 5_000],
+        ['atlascloud-undisclosed', atlasLimit],
+      ] as const) {
+        const candidate = estimate.candidates.find((c) => c.deploymentId === deploymentId)!;
+        expect(candidate.estimatedCostMicros).toBeNull();
+        expect(candidate.issues[0]).toMatchObject({
+          code: 'invalid_value',
+          field: 'input.prompt',
+          limit,
+          received: 6_000,
+        });
+      }
     }
 
     // 1,500-char Multilingual v2 prompt exceeds Runway's 1,000-character limit while ElevenLabs, fal, and Pika stay valid

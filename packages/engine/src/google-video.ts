@@ -101,8 +101,7 @@ export function createGoogleVideoAdapter(
     const imageRefs = referenceUrls(input, 'image');
     const videoRefs = referenceUrls(input, 'video');
     const allRefs = [...imageRefs, ...videoRefs];
-    if (is12 && (imageRefs.length > 10 || videoRefs.length > 3))
-      return 'Omni 1.2 supports at most 10 image references and 3 video references.';
+    if (videoRefs.length > 3) return 'Omni 1.2 supports at most 3 video references.';
     const source = sourceVideoUrl(input);
     const continuing = Boolean(context.previousUpstreamId || input.previousJobId);
     if (continuing && !['video-edit', 'video-extend'].includes(input.operation))

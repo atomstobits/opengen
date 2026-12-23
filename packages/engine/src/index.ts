@@ -64,6 +64,7 @@ import {
   normalizeJobProgress,
   normalizeJobTimings,
   gatewayJobTimings,
+  type JobError,
   type JobErrorCode,
 } from './execution-telemetry.js';
 import { AssetError, OwnedAssetService, type InputManifestEntry } from './owned-assets.js';
@@ -133,7 +134,7 @@ import {
   type ProviderResult,
 } from './adapters.js';
 import { createDefaultAdapters } from './providers.js';
-import { inputMediaIssue } from './input-media-rules.js';
+import { inputMediaIssue, type MeasuredInput } from './input-media-rules.js';
 import { generationReuseIssue } from './reverse-video.js';
 import {
   GenerationValidationError,
@@ -230,6 +231,10 @@ export class EngineError extends Error {
     this.name = 'EngineError';
   }
 }
+
+/** The input itself is refused, for example by a limit that is lower now. Trying again cannot help. */
+const refusesStoredInput = (error: unknown): error is EngineError =>
+  error instanceof EngineError && error.statusCode < 500 && error.code !== 'execution_scope_denied';
 
 /** Adds what each supplier refused, so the reply says what to change. */
 const withReasons = (message: string, reasons: readonly (string | undefined)[]) =>
@@ -743,6 +748,8 @@ const DEFAULT_QUOTA_COOLDOWN_BASE_MS = 15 * 60_000;
 const DEFAULT_QUOTA_COOLDOWN_MAX_MS = 60 * 60_000;
 const DEFAULT_RATE_LIMIT_COOLDOWN_BASE_MS = 60_000;
 const DEFAULT_RATE_LIMIT_COOLDOWN_MAX_MS = 5 * 60_000;
+/** The API is released before the worker, so an old worker can meet a job that only the next one takes. */
+const NEWER_VERSION_GRACE_MS = 10 * 60_000;
 const IMPLICIT_HEADROOM_MAX_DELTA_MICROS = 50_000;
 const IMPLICIT_HEADROOM_MAX_RATIO = 1.25;
 
@@ -2872,7 +2879,7 @@ export class Engine {
   async resolveInput(
     workspaceId: string,
     input: GenerateInput,
-    options: { forDispatch?: boolean; jobId?: string } = {},
+    options: { forDispatch?: boolean; jobId?: string; measured?: MeasuredInput[] } = {},
   ): Promise<GenerateInput> {
     if (options.forDispatch) this.assertProviderExecutionEnabled();
     if (
@@ -2895,6 +2902,7 @@ export class Engine {
         !(await this.qualificationFrameMatches(workspaceId, prepared.input, prepared.manifest))
       )
         throw new EngineError('execution_scope_denied', executionScopeReason, 422);
+      options.measured?.push(...prepared.manifest);
       input = prepared.input;
     } else if (options.forDispatch && !(await this.qualificationFrameMatches(workspaceId, input))) {
       throw new EngineError('execution_scope_denied', executionScopeReason, 422);
@@ -2966,6 +2974,17 @@ export class Engine {
         throw new EngineError(
           'invalid_continuation',
           'Kling 4.5 Preview draft finalization reuses the source draft and does not accept a new prompt.',
+        );
+      // Suppliers finish a draft by its id alone, so they would drop a new prompt without a word.
+      if (
+        !options.forDispatch &&
+        validSeedanceDraft &&
+        input.input.prompt !== undefined &&
+        input.input.prompt.trim() !== (previous.input.input.prompt ?? '').trim()
+      )
+        throw new EngineError(
+          'invalid_continuation',
+          'Seedance 2.5 draft finalization keeps the prompt of the draft. Leave prompt out, or start a new draft.',
         );
       const immutableDraftFields = [
         'duration',
@@ -3067,11 +3086,15 @@ export class Engine {
 
   private inputMediaHintsFromManifest(
     manifest: readonly import('./owned-assets.js').InputManifestEntry[] | null | undefined,
+    operation?: GenerateInput['operation'],
   ): InputMediaHints | undefined {
     if (!manifest?.length) return undefined;
-    const sourceAudioDurationSeconds = manifest.find(
-      (entry) => entry.type === 'audio',
-    )?.durationSeconds;
+    // Only this operation is billed by the length of its audio. Elsewhere the length must not
+    // reach a price or a hold.
+    const sourceAudioDurationSeconds =
+      operation === 'audio-separation'
+        ? manifest.find((entry) => entry.type === 'audio')?.durationSeconds
+        : undefined;
     let sourceVideoDurationSeconds: number | null | undefined;
     let sourceVideoDimensions: { width: number; height: number } | null | undefined;
     const referenceImageDimensions: Array<{ width: number; height: number } | null> = [];
@@ -4095,7 +4118,10 @@ export class Engine {
     await this.assertLegacyCapacityReconciled(client);
     if (await (this.commercialHooks?.hasActiveBillingHold(client, workspaceId) ?? false))
       throw new EngineError('billing_hold', 'Billing needs review before new generation.', 409);
-    const manifestMedia = this.inputMediaHintsFromManifest(frozenPreparation.manifest);
+    const manifestMedia = this.inputMediaHintsFromManifest(
+      frozenPreparation.manifest,
+      prepared.operation,
+    );
     const draftMedia = prepared.input.draftJobId
       ? await this.resolveOwnedDraftMediaHints(client, workspaceId, prepared.input.draftJobId, {
           useSavepoint: true,
@@ -4219,9 +4245,9 @@ export class Engine {
         );
       }
     }
-    // Seedance 2.x models across all upstream providers (BytePlus ModelArk, Pika, fal, Runway,
-    // Atlas Cloud) reject input images whose width/height ratio falls outside [0.40, 2.50]
-    // (2:5 to 5:2). Reject early at admission with zero balance hold and a clear media-resize hint.
+    // Seedance 2.x models reject input images whose width/height ratio falls outside [0.40, 2.50]
+    // (2:5 to 5:2). Runway takes them and adds black bars. Reject early at admission with zero
+    // balance hold and a clear media-resize hint.
     if (prepared.modelId.startsWith('bytedance/seedance-2.') && imageEntries.length > 0) {
       const invalidImage = imageEntries.find(
         (entry) =>
@@ -4256,7 +4282,9 @@ export class Engine {
     const refusedFiles = new Map<string, string>();
     for (const routeId of admissionExecutableRouteIds) {
       const route = this.catalog.routes.find((entry) => entry.id === routeId);
-      const issue = route && inputMediaIssue(route, prepared.operation, frozenPreparation.manifest);
+      const issue =
+        route &&
+        inputMediaIssue(route, prepared.operation, frozenPreparation.manifest, prepared.input);
       if (issue) refusedFiles.set(routeId, issue.message);
     }
     if (refusedFiles.size) {
@@ -5981,7 +6009,10 @@ export class Engine {
           [row.workspace_id, row.id],
         );
         await client.query('RELEASE SAVEPOINT fallback_input_media');
-        fallbackInputMedia = this.inputMediaHintsFromManifest(prep.rows[0]?.manifest);
+        fallbackInputMedia = this.inputMediaHintsFromManifest(
+          prep.rows[0]?.manifest,
+          row.input.operation,
+        );
       } catch {
         await client.query('ROLLBACK TO SAVEPOINT fallback_input_media').catch(() => {});
         await client.query('RELEASE SAVEPOINT fallback_input_media').catch(() => {});
@@ -7925,9 +7956,9 @@ export class Engine {
     return expired;
   }
 
-  /** Close a queued Kling 4.5 Preview finalization whose source draft expired before submission
+  /** Close a queued job that can never be sent, such as the finalization of an expired draft,
    * without creating a provider attempt or looping in preparation retries. */
-  private async closeExpiredDraftBeforePreparation(candidate: JobRow): Promise<boolean> {
+  private async closeBeforePreparation(candidate: JobRow, error: JobError): Promise<boolean> {
     let terminalFailureObservation: TerminalFailureObservation | null = null;
     const closed = await this.transaction(async (client) => {
       await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
@@ -7962,7 +7993,6 @@ export class Engine {
       }
       if (!(await cancelQueuedDispatchInTransaction(client, identity))) return false;
       await this.settleNeverDispatched(client, row, true, 'failed');
-      const error = jobError('draft_expired');
       const updated = await client.query<JobRow>(
         "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
         [
@@ -8050,6 +8080,7 @@ export class Engine {
         row: JobRow;
         isSubmit: true;
         preparedInput: GenerateInput;
+        measuredInputs: readonly MeasuredInput[];
         previousUpstreamId?: string;
         draftHasVideoInput?: boolean;
       }
@@ -8103,6 +8134,7 @@ export class Engine {
         );
       if (await this.expireBeforePreparation(candidate)) return { expired: true };
       let preparedInput: GenerateInput;
+      const measuredInputs: MeasuredInput[] = [];
       let previousUpstreamId: string | undefined;
       let draftHasVideoInput: boolean | undefined;
       let expiredKling45Draft = false;
@@ -8112,6 +8144,7 @@ export class Engine {
         preparedInput = await this.resolveInput(candidate.workspace_id, candidate.input, {
           forDispatch: true,
           jobId: candidate.id,
+          measured: measuredInputs,
         });
         if (candidate.input.previousJobId) {
           previousUpstreamId =
@@ -8149,10 +8182,19 @@ export class Engine {
             draftHasVideoInput = this.draftHasVideoInputFromRow(previousDraft);
           }
         }
-      } catch {
+      } catch (cause) {
         // An outage may cross a deadline. Close a never-submitted expired job
         // before rescheduling; neither path manufactures unknown acceptance.
         if (await this.expireBeforePreparation(candidate)) return { expired: true };
+        if (
+          refusesStoredInput(cause) &&
+          Date.now() - candidate.created_at.getTime() > NEWER_VERSION_GRACE_MS &&
+          (await this.closeBeforePreparation(
+            candidate,
+            jobError('invalid_input', { message: cause.message }),
+          ))
+        )
+          return { expired: true };
         const error = jobError('input_preparation_unavailable');
         await this.pool.query(
           `UPDATE mr_jobs SET next_poll_at=clock_timestamp()+interval '1 second',error=$7,execution_error=$8,updated_at=now()
@@ -8173,7 +8215,8 @@ export class Engine {
         continue;
       }
       if (expiredKling45Draft) {
-        if (await this.closeExpiredDraftBeforePreparation(candidate)) return { expired: true };
+        if (await this.closeBeforePreparation(candidate, jobError('draft_expired')))
+          return { expired: true };
         continue;
       }
       let claimFailureObservation: TerminalFailureObservation | null = null;
@@ -8330,6 +8373,7 @@ export class Engine {
           row: updated.rows[0]!,
           isSubmit: true as const,
           preparedInput,
+          measuredInputs,
           previousUpstreamId,
           ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
         };
@@ -8550,6 +8594,7 @@ export class Engine {
         const prepared = {
           ...context,
           input: claimed.preparedInput,
+          measuredInputs: claimed.measuredInputs,
           previousUpstreamId: claimed.previousUpstreamId,
           ...(claimed.draftHasVideoInput !== undefined
             ? { draftHasVideoInput: claimed.draftHasVideoInput }

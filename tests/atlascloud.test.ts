@@ -754,6 +754,14 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     const captured: Array<{ url: string; body: Record<string, unknown> }> = [];
     const adapter = createAtlasCloudAdapter({
       env: { ATLASCLOUD_API_KEY: 'ac-key' },
+      // A black and white mask of two pixels, which is sent as it is.
+      readAsset: async () => ({
+        bytes: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAAAAADRSSBWAAAAC0lEQVR42mNg+A8AAQIBANEay48AAAAASUVORK5CYII=',
+          'base64',
+        ),
+        mediaType: 'image/png',
+      }),
       fetch: async (input, init) => {
         const url =
           typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -2662,7 +2670,18 @@ describe.runIf(Boolean(databaseUrl))(
         await engine.initialize();
         const ws = `ac-engine-ws-${randomUUID()}`;
         await engine.ensureWorkspace(ws, 100_000_000);
-        const readyVideo = await privateReadyInputFixture(engine, ws, 'video/mp4');
+        // Atlas takes reference clips of 2 to 30 seconds. The shared clip has 0.2, so slow it down.
+        const twoSecondMp4 = privateInputBytesFixture('video/mp4').bytes;
+        twoSecondMp4.writeUInt32BE(100, twoSecondMp4.indexOf('mvhd') + 16);
+        twoSecondMp4.writeUInt32BE(1_024, twoSecondMp4.indexOf('mdhd') + 16);
+        // The shared clip says 16x16, and Seedance takes at least 480p.
+        const size = twoSecondMp4.indexOf('tkhd') + 80;
+        const coded = twoSecondMp4.indexOf('avc1', twoSecondMp4.indexOf('stsd')) + 28;
+        for (const offset of [size, size + 4, coded, coded + 2])
+          twoSecondMp4.writeUInt16BE(720, offset);
+        const readyVideo = await engine.ownedAssets!.uploadDirect(ws, twoSecondMp4, {
+          mediaType: 'video/mp4',
+        });
 
         // 1. Seedance 2.5 draft with video reference -> settles at $7.80/1M (50,000 * 7,800n / 1000 = 390,000)
         const draftJob = await engine.submit({

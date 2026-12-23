@@ -521,20 +521,25 @@ export function pikaExtendedVideoInput(
     }
 
     if (spec.operation === 'image-to-video') {
-      if (!args.firstFrame) return { error: 'Pika Kling 4.0 image-to-video requires firstFrame.' };
+      const keyframes = args.keyframes ?? [];
+      const first = args.firstFrame ?? keyframes.find(({ at }) => at === 'start')?.image;
+      const last = args.lastFrame ?? keyframes.find(({ at }) => at === 'end')?.image;
+      if (!first) return { error: 'Pika Kling 4.0 image-to-video requires firstFrame.' };
       if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
         return { error: 'Pika Kling 4.0 image-to-video preserves source aspect ratio.' };
       }
-      const middleFrames = (args.keyframes ?? []).map((kf) => assetReferenceUrl(kf.image));
+      const middleFrames = keyframes
+        .filter(({ at }) => at !== 'start' && at !== 'end')
+        .map((frame) => assetReferenceUrl(frame.image));
       if (middleFrames.length > 9) {
         return { error: 'Pika Kling 4.0 image-to-video supports at most 9 middle keyframes.' };
       }
       return {
         body: {
-          image_url: frameUrl(input, 'first'),
+          image_url: assetReferenceUrl(first),
           ...(prompt ? { prompt } : {}),
           ...(middleFrames.length ? { middle_frame_urls: middleFrames } : {}),
-          ...(args.lastFrame ? { last_frame_url: frameUrl(input, 'last') } : {}),
+          ...(last ? { last_frame_url: assetReferenceUrl(last) } : {}),
           watermark: args.watermark ?? false,
           duration: args.duration,
           resolution: res,

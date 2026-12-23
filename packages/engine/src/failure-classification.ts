@@ -578,6 +578,14 @@ export function classifyProviderErrorBody(
     }
   }
 
+  // TaskTypeMismatch and TaskTypeConstraint: the messages name a ratio or a duration, but the
+  // prompt is what asks for another task.
+  if (
+    options.provider === 'byteplus' &&
+    codes.some((code) => /^InvalidParameter\.TaskType/i.test(code))
+  )
+    return buildClassified('invalid', 'task_type_mismatch', 'input.prompt');
+
   if (options.provider === 'minimax') {
     for (const num of numericCodes) {
       if (num === 1026 || num === 1027) {

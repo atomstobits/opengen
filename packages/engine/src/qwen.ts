@@ -10,6 +10,7 @@ import {
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
+import { firstReferenceShape } from './image-shape.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { createPublicPinnedFetch, type PublicResolver } from './public-network.js';
 import { providerFailureError, providerProgress } from './execution-telemetry.js';
@@ -91,6 +92,15 @@ function size(resolution: string, ratio = '1:1'): string | null {
   };
   const pair = dimensions[ratio];
   return pair ? `${pair[0]}*${pair[1]}` : null;
+}
+
+/** The size with the shape of a picture that is as large as its tier, and so its price, allows. */
+function sizeLike(resolution: string, shape: number): string {
+  const pixels = qwenTierMaxPixels[resolution.toUpperCase()]!;
+  // Beyond 1:4 and 4:1, a side would leave the 512 to 4096 pixels that this adapter sends.
+  const ratio = Math.min(4, Math.max(1 / 4, shape));
+  const side = (length: number) => Math.floor(Math.sqrt(length) / 16) * 16;
+  return `${side(pixels * ratio)}*${side(pixels / ratio)}`;
 }
 
 const alibabaRegions = new Set([
@@ -197,6 +207,11 @@ export function createQwenImageAdapter(
       if (issue) throw preflightRejected(issue);
       const { input, route } = context;
       const credentials = auth(context);
+      // An edit that names no shape keeps the one of its first picture.
+      const shape =
+        input.operation === 'image-edit' && !input.input.size && !input.input.aspectRatio
+          ? firstReferenceShape(context.measuredInputs)
+          : undefined;
       const body = await submitProviderJson(
         request,
         'Alibaba Qwen',
@@ -217,11 +232,14 @@ export function createQwenImageAdapter(
           },
           parameters: {
             n: 1,
-            size: dimensions(input.input),
+            size: shape ? sizeLike(input.input.resolution!, shape) : dimensions(input.input),
             watermark: input.input.watermark ?? false,
             prompt_extend: input.input.promptExtend ?? false,
             enable_thinking: input.input.thinking ?? false,
-            ...(input.input.seed !== undefined ? { seed: input.input.seed } : {}),
+            // Alibaba takes no -1, our value for a random seed, and picks one when seed is left out.
+            ...(input.input.seed !== undefined && input.input.seed !== -1
+              ? { seed: input.input.seed }
+              : {}),
             ...(input.input.negativePrompt !== undefined
               ? { negative_prompt: input.input.negativePrompt }
               : {}),

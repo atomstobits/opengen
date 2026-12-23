@@ -106,6 +106,7 @@ export {
   boundedManagedRouteQuote,
   resolveAtlasCloudGptImage25DeveloperTier,
   resolveAtlasCloudSeedreamTier,
+  runwayGptImageRatio,
 } from './managed-pricing';
 export {
   DEFAULT_PREVIEW_MEDIA_BASE_URL,

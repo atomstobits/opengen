@@ -14,6 +14,7 @@ import {
   sourceVideoUrl,
   type AdapterContext,
 } from './adapters.js';
+import { firstReferenceShape, nearestShape } from './image-shape.js';
 
 const SEEDANCE2_MODELS = new Set([
   'bytedance/seedance-2.0',
@@ -96,13 +97,23 @@ const gptExactSizes = new Set([
   '2160x3840',
 ]);
 
-function mapGptAspectRatio(args: GenerationArguments): string | null {
+const gpt2KSizes = ['2048x2048', '2048x1152', '1152x2048'];
+
+function mapGptAspectRatio(
+  args: GenerationArguments,
+  operation: Operation,
+  measuredInputs: AdapterContext['measuredInputs'],
+): string | null {
   if (args.size) {
     const exact = `${args.size.width}x${args.size.height}`;
     return gptExactSizes.has(exact) ? exact : null;
   }
   const tier = (args.resolution ?? '1K').toUpperCase();
-  const ratio = args.aspectRatio ?? '1:1';
+  // An edit without a ratio follows its picture. "auto" has no tiers, so 2K needs a listed size.
+  const shape = firstReferenceShape(measuredInputs);
+  if (operation === 'image-edit' && !args.aspectRatio && tier === '2K' && shape)
+    return nearestShape(gpt2KSizes, shape);
+  const ratio = args.aspectRatio ?? (operation === 'image-edit' && tier === '1K' ? 'auto' : '1:1');
   if (ratio === 'auto') return 'auto';
   if (tier === '1K') {
     const map: Record<string, string> = {
@@ -136,6 +147,37 @@ function mapGptAspectRatio(args: GenerationArguments): string | null {
     return map[ratio] ?? null;
   }
   return null;
+}
+
+/** Replicate takes 0 to 2147483647 for the Alibaba models. Our -1 asks for a random seed. */
+function alibabaSeed({ seed }: GenerationArguments): { seed?: number } {
+  return seed === undefined || seed === -1 ? {} : { seed };
+}
+
+/** Puts each Kling 4.0 frame in its place: Replicate has one start, one end and ordered middles. */
+function klingFrames(
+  args: GenerationArguments,
+): { start: string; middle: string[]; end?: string } | { error: string } {
+  const at = (place: 'start' | 'end' | undefined) =>
+    (args.keyframes ?? []).filter((frame) => frame.at === place).map((frame) => frame.image);
+  const start = [args.firstFrame, ...at('start')].filter((asset) => asset !== undefined);
+  const end = [args.lastFrame, ...at('end')].filter((asset) => asset !== undefined);
+  if (!start.length) return { error: 'Replicate Kling 4.0 image-to-video requires firstFrame.' };
+  if (start.length > 1)
+    return {
+      error:
+        'Replicate takes one picture for the start of a Kling 4.0 video. Send firstFrame or one keyframe at "start", not both.',
+    };
+  if (end.length > 1)
+    return {
+      error:
+        'Replicate takes one picture for the end of a Kling 4.0 video. Send lastFrame or one keyframe at "end", not both.',
+    };
+  return {
+    start: assetReferenceUrl(start[0])!,
+    middle: at(undefined).map((asset) => assetReferenceUrl(asset)!),
+    ...(end.length ? { end: assetReferenceUrl(end[0])! } : {}),
+  };
 }
 
 export function isReplicateExtendedModel(upstream: string): boolean {
@@ -271,16 +313,7 @@ export function replicateExtendedFields(
     ];
   }
   if (upstream === 'xai/grok-imagine-video') {
-    return [
-      'prompt',
-      'sourceVideo',
-      'resolution',
-      'duration',
-      'aspectRatio',
-      'audio',
-      'count',
-      'outputFormat',
-    ];
+    return ['prompt', 'sourceVideo', 'aspectRatio', 'audio', 'count', 'outputFormat'];
   }
   if (upstream === 'xai/grok-imagine-video-extension') {
     return [
@@ -434,7 +467,7 @@ export function replicateExtendedInput(
         error: `Replicate ${upstream} does not support source aspect ratio; specify an explicit ratio or auto.`,
       };
     }
-    const aspectRatio = mapGptAspectRatio(args);
+    const aspectRatio = mapGptAspectRatio(args, op, context.measuredInputs);
     if (!aspectRatio)
       return { error: `Unsupported Replicate ${upstream} dimensions or aspect ratio.` };
     return {
@@ -482,7 +515,7 @@ export function replicateExtendedInput(
       (op === 'image-edit' && (!args.aspectRatio || args.aspectRatio === 'auto'))
     ) {
       ratio = 'match_input_image';
-    } else if (!args.aspectRatio || args.aspectRatio === 'auto') {
+    } else if (!args.aspectRatio) {
       ratio = '1:1';
     } else if (nb21Ratios.has(args.aspectRatio)) {
       ratio = args.aspectRatio;
@@ -582,7 +615,7 @@ export function replicateExtendedInput(
         match_input_image: matchInput,
         enable_prompt_expansion: enableExpansion,
         ...(args.negativePrompt !== undefined ? { negative_prompt: args.negativePrompt } : {}),
-        ...(args.seed !== undefined ? { seed: args.seed } : {}),
+        ...alibabaSeed(args),
         ...(refs.length ? { image: refs[0]! } : {}),
       },
     };
@@ -777,23 +810,20 @@ export function replicateExtendedInput(
       };
     }
     const aspectRatio =
-      !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
-        ? '16:9'
-        : args.aspectRatio;
+      !args.aspectRatio || args.aspectRatio === 'source' ? '16:9' : args.aspectRatio;
     if (!kling4Ratios.has(aspectRatio))
       return { error: 'Unsupported Replicate Kling 4.0 aspect ratio.' };
     if (op === 'image-to-video') {
-      if (!args.firstFrame)
-        return { error: 'Replicate Kling 4.0 image-to-video requires firstFrame.' };
-      const middle = (args.keyframes ?? []).map((kf) => assetReferenceUrl(kf.image));
+      const frames = klingFrames(args);
+      if ('error' in frames) return frames;
       return {
         body: {
           prompt,
           duration: args.duration,
           resolution: res,
-          start_image: frameUrl(input, 'first'),
-          ...(args.lastFrame ? { end_image: frameUrl(input, 'last') } : {}),
-          ...(middle.length ? { middle_images: middle } : {}),
+          start_image: frames.start,
+          ...(frames.end ? { end_image: frames.end } : {}),
+          ...(frames.middle.length ? { middle_images: frames.middle } : {}),
         },
       };
     }
@@ -869,7 +899,7 @@ export function replicateExtendedInput(
         aspect_ratio: ratio,
         enable_prompt_expansion: enableExpansion,
         ...(args.negativePrompt !== undefined ? { negative_prompt: args.negativePrompt } : {}),
-        ...(args.seed !== undefined ? { seed: args.seed } : {}),
+        ...alibabaSeed(args),
         ...(op === 'image-to-video' ? { image: frameUrl(input, 'first') } : {}),
       },
     };
@@ -1013,7 +1043,8 @@ export function replicateExtendedInput(
       if (!args.sourceVideo)
         return { error: 'Replicate google/gemini-omni-1.1 video-edit requires sourceVideo.' };
       return {
-        body: { prompt, resolution: res, aspect_ratio: ratio, video: sourceVideoUrl(input) },
+        // aspect_ratio is ignored on an edit, which keeps the shape of its source.
+        body: { prompt, resolution: res, video: sourceVideoUrl(input) },
       };
     }
     return { body: { prompt, resolution: res, aspect_ratio: ratio } };
@@ -1062,33 +1093,10 @@ export function replicateExtendedInput(
     if (args.audio === false) return { error: 'Grok Imagine Video edit audio cannot be disabled.' };
     if (!args.sourceVideo)
       return { error: 'Replicate xai/grok-imagine-video video-edit requires sourceVideo.' };
-    const res = args.resolution ? args.resolution.toLowerCase() : undefined;
-    if (res && res !== '480p' && res !== '720p')
-      return { error: 'Replicate Grok Imagine Video supports 480p and 720p.' };
-    if (
-      args.duration !== undefined &&
-      (!Number.isInteger(numericDuration(input)) ||
-        numericDuration(input) < 1 ||
-        numericDuration(input) > 15)
-    ) {
-      return { error: 'Replicate Grok Imagine Video edit duration must be 1–15 integer seconds.' };
-    }
-    const ratio =
-      !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
-        ? 'auto'
-        : args.aspectRatio;
-    if (ratio !== 'auto' && !grokVideoRatios.has(ratio)) {
-      return { error: 'Unsupported Replicate Grok Imagine Video aspect ratio.' };
-    }
-    return {
-      body: {
-        prompt,
-        video: sourceVideoUrl(input),
-        ...(args.duration !== undefined ? { duration: args.duration } : {}),
-        ...(res ? { resolution: res } : {}),
-        aspect_ratio: ratio,
-      },
-    };
+    // Replicate ignores duration, resolution and aspect_ratio on an edit, which keeps those of its source.
+    if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto')
+      return { error: 'Replicate Grok Imagine Video edits preserve source aspect ratio.' };
+    return { body: { prompt, video: sourceVideoUrl(input) } };
   }
 
   // Video 8: xAI Grok Imagine Video Extension (video-extend)

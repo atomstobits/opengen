@@ -84,7 +84,7 @@ describe('canonical generation registry', () => {
       expect(validateRouteInput(request, fal)).toEqual([]);
     }
   });
-  it('retains native H3 Max reference capacity without expanding fal endpoint limits', () => {
+  it('takes 12 H3 Max references on MiniMax and fal, which is the most of any supplier', () => {
     const native = catalog.routes.find(
       (route) => route.modelId === 'minimax/h3-max' && route.adapter === 'minimax',
     )!;
@@ -105,10 +105,19 @@ describe('canonical generation registry', () => {
     const request = parseGenerationRequest({
       modelId: 'minimax/h3-max',
       operation: 'reference-to-video',
-      input: { prompt: 'A quiet lake.', resolution: '768p', duration: 5, references },
+      input: {
+        prompt: 'A quiet lake.',
+        resolution: '768p',
+        duration: 5,
+        references: references.slice(0, 12),
+      },
     });
+    const falReferences = { ...fal, operations: ['reference-to-video' as const] };
     expect(validateRouteInput(request, native)).toEqual([]);
-    expect(validateRouteInput(request, { ...fal, operations: ['reference-to-video'] })).toEqual(
+    expect(validateRouteInput(request, falReferences)).toEqual([]);
+    const thirteen = { ...request, input: { ...request.input, references } };
+    expect(() => parseGenerationRequest(thirteen)).toThrow(GenerationValidationError);
+    expect(validateRouteInput(thirteen, falReferences)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           code: 'too_many_references',
@@ -356,18 +365,19 @@ describe('canonical generation registry', () => {
       },
     ]);
   });
-  it('does not infer a provider maximum from Omni examples or copy the old four-image adapter cap', () => {
+  it('publishes the most Omni pictures that any supplier takes, and hands out a copy', () => {
     const definition = getGenerationDefinition(
       'google/gemini-omni-1.1-flash',
       'reference-to-video',
     )!;
-    expect(definition.capabilities.references.maximum.image).toBeUndefined();
+    // fal and Atlas Cloud publish 10. Google, Pika and Replicate take 6, and Runway 5.
+    expect(definition.capabilities.references.maximum.image).toBe(10);
     expect(definition.verification).toBe('model-guided-partial');
     definition.capabilities.references.maximum.image = 4;
     expect(
       getGenerationDefinition(definition.modelId, definition.operation)?.capabilities.references
         .maximum.image,
-    ).toBeUndefined();
+    ).toBe(10);
   });
   it('validates timed-keyframe grids without rounding user input', () => {
     const input = {
@@ -464,7 +474,10 @@ describe('published generation JSON Schema media roles', () => {
       [{ keyframes: Array.from({ length: 11 }, () => ({ image: last })) }, false],
       [{ keyframes: [{ image: last, at: 1 }] }, false],
     ]);
-    parity('pika/h3-flex', 'image-to-video', [[{ lastFrame: last }, true]]);
+    parity('pika/h3-flex', 'image-to-video', [
+      [{ prompt: 'A lake.', lastFrame: last }, true],
+      [{ lastFrame: last }, false],
+    ]);
     parity('xai/grok-imagine-video-1.5-lite', 'image-to-video', [[{ lastFrame: last }, false]]);
   });
   it('requires edit source references and rejects empty or wrongly typed references', () => {
@@ -514,22 +527,24 @@ describe('published generation JSON Schema media roles', () => {
       [{ references: [{ type: 'document', asset: last }] }, false],
     ]);
     parity('google/gemini-omni-1.1-flash', 'reference-to-video', [
-      [{ references: images(6) }, true],
+      [{ references: images(10) }, true],
+      [{ references: images(11) }, false],
       [
         { references: Array.from({ length: 4 }, () => ({ type: 'video' as const, asset: last })) },
         false,
       ],
     ]);
-    const schema = getGenerationSchema('google/gemini-omni-1.1-flash', 'reference-to-video')!;
+    // No supplier publishes how many documents Nano Banana Pro takes.
+    const schema = getGenerationSchema('google/nano-banana-pro', 'image-edit')!;
     const references = (
       schema.properties as Record<
         string,
         { allOf: { contains: { properties: { type: { const: string } } }; maxContains: number }[] }
       >
     ).references!;
-    expect(
-      references.allOf.some((constraint) => constraint.contains.properties.type.const === 'image'),
-    ).toBe(false);
+    expect(references.allOf.map((constraint) => constraint.contains.properties.type.const)).toEqual(
+      ['image'],
+    );
   });
   it('documents envelope-only continuation requirements instead of falsely requiring uploaded source media', () => {
     const modelId = 'google/gemini-omni-1.1-flash',

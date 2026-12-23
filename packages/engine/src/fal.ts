@@ -43,10 +43,13 @@ import {
   falImageDefaultFormat,
   falImageFields,
   falImageInput,
+  falMaskUrl,
+  falSeed,
   isFalImageEndpoint,
 } from './fal-images.js';
 import { falTtsFields, falTtsInput, falTtsMediaType, isFalTtsEndpoint } from './fal-tts.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
+import { readPublicAsset } from './output.js';
 
 const NANO_PER_MICRO = 1_000n;
 
@@ -476,10 +479,12 @@ export function createFalAdapter(
     env?: NodeJS.ProcessEnv;
     fetch?: typeof fetch;
     captureOutputs?: CaptureProviderOutputs;
+    readAsset?: typeof readPublicAsset;
   } = {},
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
+  const readAsset = options.readAsset ?? readPublicAsset;
   function fields(context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] {
     const model = resolveRouteUpstreamModelId(context.route, context.input.operation);
     switch (context.input.operation) {
@@ -727,7 +732,7 @@ export function createFalAdapter(
             ...(isBaseH3
               ? ['targetAudio' as const]
               : !model.includes('turbo')
-                ? ['firstFrame' as const, 'lastFrame' as const, 'keyframes' as const]
+                ? ['firstFrame' as const, 'lastFrame' as const]
                 : []),
           ]
         : ['targetAudio' as const]),
@@ -1251,8 +1256,9 @@ export function createFalAdapter(
       if (operation !== happyWanOp)
         return 'The chosen fal Happy Wan endpoint does not implement this operation.';
       if (!(args.prompt ?? '').trim()) return 'Fal Happy Wan requires a prompt.';
-      if ((args.prompt ?? '').length > 20_000)
-        return 'Fal Happy Wan prompt exceeds 20,000 characters; it will not be truncated.';
+      // https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/text-to-video
+      if ((args.prompt ?? '').length > 25_000)
+        return 'Fal Happy Wan prompt exceeds 25,000 characters; it will not be truncated.';
       if (!['480p', '720p', '1080p'].includes((args.resolution ?? '').toLowerCase()))
         return 'Fal Happy Wan supports 480p, 720p, and 1080p resolution.';
       if (
@@ -1313,7 +1319,8 @@ export function createFalAdapter(
     if (museVideo2Op) {
       if (museVideo2Op !== operation) return 'Unsupported fal Muse Video 2 endpoint/operation.';
       if (!(args.prompt ?? '').trim()) return 'Fal Muse Video 2 requires a non-empty prompt.';
-      const maxPrompt = operation === 'image-to-video' ? 9_964 : 10_000;
+      // https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=meta/muse-video-2/image-to-video
+      const maxPrompt = operation === 'image-to-video' ? 31_964 : 32_000;
       if ((args.prompt ?? '').length > maxPrompt)
         return `Fal Muse Video 2 ${operation} prompt exceeds ${maxPrompt.toLocaleString('en-US')} characters; it will not be truncated.`;
       if ((args.resolution ?? '720p').toLowerCase() !== '720p')
@@ -1383,10 +1390,10 @@ export function createFalAdapter(
     if (isBaseH3) {
       if (
         !Number.isInteger(numericDuration(context.input)) ||
-        numericDuration(context.input) < 4 ||
+        numericDuration(context.input) < 5 ||
         numericDuration(context.input) > 15
       )
-        return 'Fal MiniMax H3 requires 4–15 integer seconds.';
+        return 'Fal MiniMax H3 requires 5–15 integer seconds.';
     } else if (
       !Number.isFinite(numericDuration(context.input)) ||
       numericDuration(context.input) < 0.92 ||
@@ -1428,14 +1435,6 @@ export function createFalAdapter(
       !ratios.has(args.aspectRatio)
     )
       return 'Unsupported H3 aspect ratio.';
-    if (
-      args.keyframes &&
-      (args.keyframes.length !== 1 ||
-        typeof args.keyframes[0]?.at !== 'number' ||
-        args.keyframes[0].at <= 0 ||
-        args.keyframes[0].at >= 15)
-    )
-      return 'This fal H3 endpoint supports one explicitly timed middle frame.';
     return null;
   }
   function isFalCancellationText(value: unknown): boolean {
@@ -1688,7 +1687,9 @@ export function createFalAdapter(
       } else if (tts && 'body' in tts) {
         payload = tts.body;
       } else if (image && 'body' in image) {
-        payload = image.body;
+        payload = args.mask
+          ? { ...image.body, mask_url: await falMaskUrl(assetReferenceUrl(args.mask)!, readAsset) }
+          : image.body;
       } else if (seedance && args.draftJobId) {
         if (!context.previousUpstreamId)
           throw new SubmissionRejected(
@@ -1775,9 +1776,10 @@ export function createFalAdapter(
                   : '16:9')),
           audio: args.audio ?? true,
           enable_prompt_expansion: args.promptExpansion ?? args.promptExtend ?? false,
-          enable_thinking: args.thinking ?? false,
+          // fal reads a document only while thinking.
+          enable_thinking: args.thinking ?? referenceUrls(context.input, 'document').length > 0,
           enable_safety_checker: true,
-          ...(args.seed === undefined ? {} : { seed: args.seed }),
+          ...falSeed(args.seed),
           ...(operation === 'image-to-video'
             ? {
                 start_image_url: frameUrl(context.input, 'first'),
@@ -1978,7 +1980,7 @@ export function createFalAdapter(
           resolution: args.resolution?.toLowerCase(),
           duration: args.duration,
           enable_safety_checker: true,
-          ...(args.seed === undefined ? {} : { seed: args.seed }),
+          ...falSeed(args.seed),
           ...(operation === 'image-to-video'
             ? { image_url: frameUrl(context.input, 'first') }
             : { aspect_ratio: args.aspectRatio ?? '16:9' }),
@@ -2082,12 +2084,6 @@ export function createFalAdapter(
                 reference_image_urls: referenceUrls(context.input),
                 reference_video_urls: referenceUrls(context.input, 'video'),
                 reference_audio_urls: referenceUrls(context.input, 'audio'),
-              }
-            : {}),
-          ...(args.keyframes?.[0]
-            ? {
-                middle_image_url: assetReferenceUrl(args.keyframes[0].image),
-                middle_frame_time: args.keyframes[0].at,
               }
             : {}),
         };

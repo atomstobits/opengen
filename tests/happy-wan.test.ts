@@ -839,7 +839,7 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
     expect(resStringPoll.supplierCostMicros).toBeUndefined();
   });
 
-  it('executes fal Happy Wan across all 5 endpoints and rejects unsupported watermark / >20k prompts', async () => {
+  it('executes fal Happy Wan across all 5 endpoints and rejects unsupported watermark / >25k prompts', async () => {
     const submitted: Array<{ url: string; body: Record<string, unknown> }> = [];
     const fal = createFalAdapter({
       env: { FAL_KEY: 'fal-fixture-key' },
@@ -919,7 +919,7 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
       },
     });
 
-    // 4. Reject watermark (unsupported on fal) and prompts > 20,000 chars
+    // 4. Reject watermark (unsupported on fal) and prompts > 25,000 chars
     const withWatermark = adapterCtx('fal-undisclosed/alibaba-happy-wan', 'text-to-video', {
       prompt: 'Watermark test.',
       resolution: '720p',
@@ -929,10 +929,12 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
     await expect(fal.submit(withWatermark)).rejects.toBeInstanceOf(SubmissionRejected);
 
     const longPrompt = adapterCtx('fal-undisclosed/alibaba-happy-wan', 'text-to-video', {
-      prompt: 'a'.repeat(20_001),
+      prompt: 'a'.repeat(25_000),
       resolution: '720p',
       duration: 5,
     });
+    // The model has the same limit, so a longer prompt gets here only without its check.
+    longPrompt.input.input.prompt += 'a';
     await expect(fal.submit(longPrompt)).rejects.toBeInstanceOf(SubmissionRejected);
   });
 

@@ -1219,8 +1219,8 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
       (c) => c.body.model === 'gemini_omni_flash_1.1' && c.body.mode === 'extend',
     )!;
     expect(omni11ExtendCall.body).not.toHaveProperty('ratio');
-    // Runway Seedance 2.0 image-to-video rejects source/omitted aspectRatio rather than substituting 16:9
-    const badSeedance2Ctx = makeCtx('runway-undisclosed/bytedance-seedance-2.0-mini', {
+    // Runway Seedance 2.0 image-to-video keeps the shape of the frame, and its ratio sets only the resolution
+    const seedance2Ctx = makeCtx('runway-undisclosed/bytedance-seedance-2.0-mini', {
       modelId: 'bytedance/seedance-2.0-mini',
       operation: 'image-to-video',
       routeId: 'runway-undisclosed/bytedance-seedance-2.0-mini',
@@ -1232,11 +1232,13 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
         firstFrame: IMAGE_ASSET,
       },
     });
-    expect(adapter.preflight(badSeedance2Ctx)).toMatch(/explicit aspectRatio/i);
+    expect(adapter.preflight(seedance2Ctx)).toBeNull();
     expect(
-      planGeneration(badSeedance2Ctx.input, { executableRouteIds: [badSeedance2Ctx.route.id] })
+      planGeneration(seedance2Ctx.input, { executableRouteIds: [seedance2Ctx.route.id] })
         .selectedRouteId,
-    ).toBeNull();
+    ).toBe(seedance2Ctx.route.id);
+    await adapter.submit(seedance2Ctx);
+    expect(calls.at(-1)!.body).toMatchObject({ ratio: '864:496' });
   });
 });
 
@@ -1402,7 +1404,6 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
           input: {
             prompt: 'Paint in oil impasto',
             resolution: '2K',
-            aspectRatio: '1:1',
             quality: 'low',
             references: [{ type: 'image', asset: IMAGE_ASSET }],
           },

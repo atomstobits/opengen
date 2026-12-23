@@ -19,6 +19,7 @@ import {
   isRunwayExtendedVideoModel,
   runwayExtendedVideoFields,
   runwayExtendedVideoInput,
+  seedanceFrameRatio,
 } from './runway-videos.js';
 import {
   classifyProviderErrorBody,
@@ -291,7 +292,12 @@ export function createRunwayAdapter(
       const args = input.input;
       if (!args.prompt || args.prompt.trim().length === 0)
         return 'Runway text-to-speech requires non-empty text.';
-      if (billableCharacterCount(route, args.prompt) > ttsSpec.maxPrompt)
+      // Runway counts Multilingual v2 in UTF-16 units, so an emoji can take two.
+      const characters =
+        route.upstreamModelId === 'eleven_multilingual_v2'
+          ? args.prompt.length
+          : billableCharacterCount(route, args.prompt);
+      if (characters > ttsSpec.maxPrompt)
         return `Runway ${route.upstreamModelId} accepts at most ${ttsSpec.maxPrompt.toLocaleString('en-US')} characters.`;
       if (args.outputFormat !== undefined && args.outputFormat !== 'mp3')
         return 'Runway text-to-speech outputs MP3.';
@@ -482,10 +488,8 @@ export function createRunwayAdapter(
       }
       if (input.operation === 'image-to-video') {
         if (!args.firstFrame) return 'Runway Seedance 2.5 image-to-video requires firstFrame.';
-        if (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto')
-          return 'Runway Seedance 2.5 image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.';
-        if (!RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio])
-          return 'Unsupported Runway Seedance 2.5 aspect ratio.';
+        if (!RUNWAY_SEEDANCE25_RATIOS[res]?.[seedanceFrameRatio(args.aspectRatio)])
+          return 'Runway Seedance 2.5 image-to-video keeps the shape of firstFrame. Set aspectRatio to source.';
         return null;
       }
       if (input.operation === 'reference-to-video') {
@@ -724,11 +728,8 @@ export function createRunwayAdapter(
           ...(seedanceSpec.supportsDraft && args.draft !== undefined ? { draft: args.draft } : {}),
         };
         if (input.operation === 'image-to-video') {
-          const ratio = args.aspectRatio ? RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio] : null;
-          if (!ratio)
-            throw preflightRejected(
-              'Runway Seedance 2.5 image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.',
-            );
+          const ratio = RUNWAY_SEEDANCE25_RATIOS[res]?.[seedanceFrameRatio(args.aspectRatio)];
+          if (!ratio) throw preflightRejected('Unsupported Runway Seedance 2.5 aspect ratio.');
           const promptImage = args.lastFrame
             ? [
                 { uri: frameUrl(input, 'first'), position: 'first' as const },

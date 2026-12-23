@@ -267,7 +267,7 @@ describe('Meta Muse Video 2 catalog, contracts, adapters, billing, and pricing a
         {
           modelId: MODEL_ID,
           operation: 'image-to-video',
-          input: { prompt: 'a'.repeat(9_965), firstFrame: IMG_1, resolution: '720p', duration: 5 },
+          input: { prompt: 'a'.repeat(31_965), firstFrame: IMG_1, resolution: '720p', duration: 5 },
         },
         falRoute,
       ).some((i) => i.field === 'input.prompt'),
@@ -277,7 +277,7 @@ describe('Meta Muse Video 2 catalog, contracts, adapters, billing, and pricing a
         {
           modelId: MODEL_ID,
           operation: 'image-to-video',
-          input: { prompt: 'a'.repeat(9_965), firstFrame: IMG_1, resolution: '720p', duration: 5 },
+          input: { prompt: 'a'.repeat(31_965), firstFrame: IMG_1, resolution: '720p', duration: 5 },
         },
         metaRoute,
       ),

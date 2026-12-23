@@ -1,3 +1,4 @@
+import { runwayGptImageRatio } from '@media-router/catalog';
 import type { GenerationArguments } from '@media-router/contracts';
 import {
   adapterInputIssue,
@@ -5,6 +6,7 @@ import {
   referenceUrls,
   type AdapterContext,
 } from './adapters.js';
+import { firstReferenceShape, nearestShape } from './image-shape.js';
 
 const GPT_IMAGE_RATIOS: Record<'1K' | '2K' | '4K', Record<string, string>> = {
   '1K': {
@@ -150,6 +152,15 @@ const SEEDREAM5_PRO_RATIOS: Record<'1K' | '2K', Record<string, string>> = {
   },
 };
 
+/** The listed ratio nearest to the first reference, for an edit that names none. */
+function nearestRatio(
+  { input, measuredInputs }: Omit<AdapterContext, 'jobId'>,
+  listed: Record<string, string>,
+): string {
+  const shape = input.operation === 'image-edit' ? firstReferenceShape(measuredInputs) : undefined;
+  return shape ? nearestShape(Object.keys(listed), shape) : '1:1';
+}
+
 const RUNWAY_IMAGE_MODELS = new Set([
   'gpt_image_2_5_sunburst',
   'gpt_image_2_5_flare',
@@ -235,7 +246,7 @@ export function runwayImageInput(
     const allowedQualities =
       model === 'gpt_image_2'
         ? ['low', 'medium', 'high', 'auto']
-        : ['low', 'medium', 'high', 'xhigh', 'max', 'auto'];
+        : ['low', 'medium', 'high', 'xhigh', 'max'];
     if (args.quality !== undefined && !allowedQualities.includes(args.quality)) {
       return { error: `Unsupported Runway ${model} quality.` };
     }
@@ -243,25 +254,19 @@ export function runwayImageInput(
     if (!GPT_IMAGE_RATIOS[tier]) {
       return { error: `Runway ${model} supports 1K, 2K, and 4K resolution.` };
     }
-    let ratio: string;
-    if (
-      args.aspectRatio === 'auto' ||
-      (input.operation === 'image-edit' && args.aspectRatio === 'source')
-    ) {
-      ratio = 'auto';
-    } else {
-      const mapped = GPT_IMAGE_RATIOS[tier][args.aspectRatio ?? '1:1'];
-      if (!mapped) return { error: `Unsupported Runway ${model} aspect ratio.` };
-      ratio = mapped;
-    }
-    const wireQuality =
-      model !== 'gpt_image_2' && args.quality === 'auto' ? 'high' : (args.quality ?? 'high');
+    // Runway bills "auto" at 4K rates, so an edit that names no ratio gets a listed one.
+    const shape = runwayGptImageRatio(
+      input,
+      context.measuredInputs?.find(({ path }) => path === 'references[0].asset'),
+    );
+    const ratio = shape === 'auto' ? shape : GPT_IMAGE_RATIOS[tier][shape];
+    if (!ratio) return { error: `Unsupported Runway ${model} aspect ratio.` };
     return {
       body: {
         model,
         promptText: prompt,
         ratio,
-        quality: wireQuality,
+        quality: args.quality ?? 'high',
         ...(args.background !== undefined ? { background: args.background } : {}),
         ...(count > 1 ? { outputCount: count } : {}),
         ...(refs.length ? { referenceImages: refs.map((uri) => ({ uri })) } : {}),
@@ -292,8 +297,13 @@ export function runwayImageInput(
     if (args.aspectRatio === 'source') {
       return { error: 'Runway nano_banana_2.1 requires an explicit aspect ratio.' };
     }
-    const ratioKey = !args.aspectRatio || args.aspectRatio === 'auto' ? '1:1' : args.aspectRatio;
-    const ratio = NANO_BANANA_21_RATIOS[tier][ratioKey];
+    const listed = NANO_BANANA_21_RATIOS[tier];
+    const ratio =
+      listed[
+        !args.aspectRatio || args.aspectRatio === 'auto'
+          ? nearestRatio(context, listed)
+          : args.aspectRatio
+      ];
     if (!ratio) return { error: 'Unsupported Runway nano_banana_2.1 aspect ratio.' };
     return {
       body: {
@@ -328,7 +338,7 @@ export function runwayImageInput(
     let ratio: string;
     if (
       args.aspectRatio === 'auto' ||
-      (input.operation === 'image-edit' && args.aspectRatio === 'source')
+      (input.operation === 'image-edit' && (args.aspectRatio ?? 'source') === 'source')
     ) {
       ratio = tier === '2K' ? 'auto_2k' : 'auto_1k';
     } else {
@@ -369,7 +379,7 @@ export function runwayImageInput(
   let ratio: string;
   if (
     args.aspectRatio === 'auto' ||
-    (input.operation === 'image-edit' && args.aspectRatio === 'source')
+    (input.operation === 'image-edit' && (args.aspectRatio ?? 'source') === 'source')
   ) {
     ratio = tier === '2K' ? 'auto_2k' : 'auto_1k';
   } else {

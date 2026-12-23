@@ -1064,30 +1064,19 @@ describe('Runway Seedance 2.5 & 2.5 Flash adapter protocol', () => {
       ).toBeNull();
     }
 
-    // Source / omitted / auto aspectRatio rejected on Runway image-to-video (cannot preserve source proportions)
+    // Runway image-to-video keeps the shape of the frame: source and an omitted aspectRatio pass, auto does not
     for (const routeId of [RUNWAY_25, RUNWAY_FLASH] as const) {
-      for (const badRatio of ['source', 'auto', undefined] as const) {
-        expect(
-          adapter.preflight?.(
-            adapterContext(routeId, 'image-to-video', {
-              resolution: '720p',
-              duration: 5,
-              ...(badRatio ? { aspectRatio: badRatio } : {}),
-              firstFrame: { url: 'https://assets.example/portrait.png' },
-            }),
-          ),
-        ).toMatch(/explicit aspectRatio/i);
-        await expect(
-          adapter.submit(
-            adapterContext(routeId, 'image-to-video', {
-              resolution: '720p',
-              duration: 5,
-              ...(badRatio ? { aspectRatio: badRatio } : {}),
-              firstFrame: { url: 'https://assets.example/portrait.png' },
-            }),
-          ),
-        ).rejects.toBeInstanceOf(SubmissionRejected);
-      }
+      const portrait = (aspectRatio?: string) =>
+        adapterContext(routeId, 'image-to-video', {
+          resolution: '720p',
+          duration: 5,
+          ...(aspectRatio ? { aspectRatio } : {}),
+          firstFrame: { url: 'https://assets.example/portrait.png' },
+        });
+      for (const ratio of ['source', undefined])
+        expect(adapter.preflight?.(portrait(ratio))).toBeNull();
+      expect(adapter.preflight?.(portrait('auto'))).toMatch(/aspectRatio to source/);
+      await expect(adapter.submit(portrait('auto'))).rejects.toBeInstanceOf(SubmissionRejected);
       // auto aspectRatio rejected on text-to-video / reference-to-video
       expect(
         adapter.preflight?.(
@@ -1100,7 +1089,7 @@ describe('Runway Seedance 2.5 & 2.5 Flash adapter protocol', () => {
       ).toMatch(/explicit aspectRatio/i);
     }
 
-    // Smart routing excludes Runway when default image-to-video aspectRatio ('source') is requested
+    // Smart routing may choose Runway for the default image-to-video aspectRatio ('source')
     const smartSourcePlan = planGeneration(
       parseGenerationRequest({
         modelId: 'bytedance/seedance-2.5',
@@ -1116,9 +1105,9 @@ describe('Runway Seedance 2.5 & 2.5 Flash adapter protocol', () => {
       { executableRouteIds: [PIKA_25, RUNWAY_25] },
     );
     expect(smartSourcePlan.selectedRouteId).toBe(PIKA_25);
-    expect(smartSourcePlan.candidates.find((c) => c.routeId === RUNWAY_25)?.issues?.[0]?.code).toBe(
-      'unsupported_aspect_ratio',
-    );
+    expect(smartSourcePlan.candidates.find((c) => c.routeId === RUNWAY_25)).toMatchObject({
+      executable: true,
+    });
 
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -1598,11 +1587,11 @@ describe('End-to-end REST API & MCP parity for Seedance 2.5 & 2.5 Flash on Pika 
         operation: 'image-to-video',
         billing: 'managed',
         input: {
-          prompt: 'Portrait source framing rejected on Runway',
+          prompt: 'Auto framing rejected on Runway, which follows the frame',
           firstFrame: IMAGE_ASSET,
           resolution: '720p',
           duration: 5,
-          aspectRatio: 'source',
+          aspectRatio: 'auto',
         },
       },
       {
@@ -1611,10 +1600,11 @@ describe('End-to-end REST API & MCP parity for Seedance 2.5 & 2.5 Flash on Pika 
         operation: 'image-to-video',
         billing: 'managed',
         input: {
-          prompt: 'Omitted aspectRatio defaults to source and is rejected on Runway',
+          prompt: 'Auto framing rejected on Runway, which follows the frame',
           firstFrame: IMAGE_ASSET,
           resolution: '720p',
           duration: 5,
+          aspectRatio: 'auto',
         },
       },
       {

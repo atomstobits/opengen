@@ -86,6 +86,7 @@ import { registerOperator, ledgerQuerySchema } from './operator.js';
 import type { Job } from '@media-router/contracts';
 import type { Reconciliation } from '@media-router/engine';
 import { openApiDocument } from './openapi.js';
+import { acceptedJobMessage } from './validation.js';
 import { modelSchemaQuerySchema, pricingEstimateBatchSchema } from './operations.js';
 import { registerEvents } from './events.js';
 import { registerDoctor } from './doctor.js';
@@ -754,8 +755,21 @@ export async function buildApp(options: AppOptions = {}) {
   app.post('/v1/generations', async (request, reply) => {
     const principal = await authenticate(request, 'generate');
     const preferWait = parsePreferWait(request.headers.prefer);
-    const input = parseInput(request.body);
     const key = request.headers['idempotency-key'];
+    let input: GenerateInput;
+    try {
+      input = parseInput(request.body);
+    } catch (error) {
+      const accepted =
+        typeof key === 'string' && options.engine?.lookupJob
+          ? await options.engine.lookupJob(principal.workspaceId, key)
+          : null;
+      if (!accepted) throw error;
+      throw Object.assign(new Error(acceptedJobMessage(accepted.id)), {
+        statusCode: 409,
+        code: 'idempotency_conflict',
+      });
+    }
     if (typeof key !== 'string' || key.length < 1 || key.length > 200)
       throw Object.assign(new Error('An Idempotency-Key header of 1–200 characters is required.'), {
         statusCode: 400,

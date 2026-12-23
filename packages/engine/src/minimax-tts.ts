@@ -46,8 +46,8 @@ export function createMiniMaxTtsAdapter(
     const args = input.input;
     if (!args.prompt || args.prompt.trim().length === 0)
       return 'MiniMax TTS requires non-empty text.';
-    if (args.prompt.length > 10_000)
-      return 'MiniMax TTS accepts at most 10,000 characters per request.';
+    if (args.prompt.length >= 10_000)
+      return 'MiniMax TTS takes up to 9,999 characters per request.';
     if (args.outputFormat !== undefined && !['mp3', 'wav'].includes(args.outputFormat))
       return 'MiniMax TTS supports MP3 or WAV output.';
     if (

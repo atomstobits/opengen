@@ -174,14 +174,55 @@ export function privateInputBytesFixture(mediaType: 'image/png' | 'video/mp4' = 
   return { bytes, ...inspectInputBytes(bytes, mediaType) };
 }
 
+/** Silence, one byte for each of 8,000 samples a second. Format 2 is compressed, so its length is unknown. */
+export function wavFixture(seconds: number, format: 1 | 2 = 1): Buffer {
+  const samples = Math.round(seconds * 8000);
+  const bytes = Buffer.alloc(44 + samples + (samples % 2), 128);
+  bytes.write('RIFF', 0, 'ascii');
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  bytes.write('WAVEfmt ', 8, 'ascii');
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(format, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(8000, 24);
+  bytes.writeUInt32LE(8000, 28);
+  bytes.writeUInt16LE(1, 32);
+  bytes.writeUInt16LE(8, 34);
+  bytes.write('data', 36, 'ascii');
+  bytes.writeUInt32LE(samples, 40);
+  return bytes;
+}
+
+/** A PNG with real headers and no real pixels. Color types 4 and 6 have an alpha channel. */
+export function pngFixture(width: number, height: number, colorType = 6, extra: string[] = []) {
+  const chunk = (type: string, data = Buffer.alloc(0)) => {
+    const bytes = Buffer.alloc(12 + data.length);
+    bytes.writeUInt32BE(data.length, 0);
+    bytes.write(type, 4, 'ascii');
+    data.copy(bytes, 8);
+    return bytes;
+  };
+  const header = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, colorType, 0, 0, 0]);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    ...extra.map((type) => chunk(type, Buffer.alloc(3))),
+    chunk('IDAT', Buffer.alloc(8)),
+    chunk('IEND'),
+  ]);
+}
+
 /** Complete the real staging-to-ready lifecycle; never bypass the owned asset registry. */
 export async function privateReadyInputFixture(
   engine: Pick<Engine, 'pool' | 'storage' | 'ownedAssets'>,
   workspaceId: string,
-  mediaType: 'image/png' | 'video/mp4' = 'image/png',
+  mediaType: 'image/png' | 'video/mp4' | 'audio/wav' = 'image/png',
+  bytes = mediaType === 'audio/wav' ? wavFixture(3) : privateInputBytesFixture(mediaType).bytes,
 ) {
   if (!engine.storage || !engine.ownedAssets) throw new Error('Fixture storage is required.');
-  const source = privateInputBytesFixture(mediaType);
+  const source = { bytes, ...inspectInputBytes(bytes, mediaType) };
   const prepared = await engine.ownedAssets.prepareUpload(
     workspaceId,
     mediaType,

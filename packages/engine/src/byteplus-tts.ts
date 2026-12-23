@@ -40,6 +40,10 @@ const SEED_TTS_3_VOICE_PAIRS = [
   ['ryan_en', 'multi_male_ryan_v3_uranus_bigtts'],
   ['russell_en', 'multi_male_russell_v3_uranus_bigtts'],
   ['tuanzi_zh', 'multi_female_tuanzi_v3_uranus_bigtts'],
+  ['skye_en', 'multi_female_skye_v3_uranus_bigtts'],
+  ['rachel_en', 'multi_female_rachel_p1_v3_uranus_bigtts'],
+  ['marcus_en', 'multi_male_marcus_v3_uranus_bigtts'],
+  ['nora_en', 'multi_female_wens_v3_uranus_bigtts'],
 ] as const;
 
 const FAL_TO_BYTEPLUS_SEED_TTS_3_VOICE = new Map<string, string>(SEED_TTS_3_VOICE_PAIRS);
@@ -87,6 +91,8 @@ const BYTEPLUS_VOICE_DEPLOYMENTS: Record<string, BytePlusVoiceDeploymentConfig> 
     credentialEnv: 'BYTEPLUS_VOICE_EU_WEST_API_KEY',
   },
 };
+/** A voice name that only fal knows. BytePlus IDs, listed or cloned, do not end in a language. */
+const FAL_VOICE = /^[a-z0-9_]+_(?:en|zh|ja|ko|id|es|fr|de|it)$/;
 const SAFE_VOICE_SEGMENT = /^[A-Za-z0-9._-]{1,120}$/;
 
 export function byteplusVoiceApiKey(
@@ -151,6 +157,8 @@ export function createBytePlusTtsAdapter(
       const trimmed = args.voice.trim();
       if (!SAFE_VOICE_SEGMENT.test(trimmed) || trimmed === '.' || trimmed === '..')
         return 'BytePlus Voice voice ID must contain only letters, digits, dots, hyphens, or underscores.';
+      if (FAL_VOICE.test(resolveBytePlusSeedTts3Voice(trimmed)))
+        return `BytePlus does not have the voice ${trimmed}. Use an ID from its Seed TTS 3.0 voice list, such as multi_female_jane_v3_uranus_bigtts.`;
     }
     return null;
   }

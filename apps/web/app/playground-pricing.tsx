@@ -608,9 +608,6 @@ function routeSupportsDraft(route: Route, modelId: string, draft: GenerateInput)
   if (typeof args.duration === 'number' && !falMax && !allowedDurations.includes(args.duration)) {
     return false;
   }
-  if (route.adapter === 'minimax' && modelId === 'minimax/h3-max' && args.keyframes?.length) {
-    return false;
-  }
   if ((falMax || falH3) && (args.references?.length ?? 0) > 12) {
     return false;
   }

@@ -109,10 +109,50 @@ export const ELEVENLABS_PRESET_VOICE_IDS: Readonly<Record<string, string>> = {
 const ELEVENLABS_STANDARD_VOICE_ID_SET = new Set(Object.values(ELEVENLABS_PRESET_VOICE_IDS));
 const ELEVENLABS_DEFAULT_VOICE_ID = ELEVENLABS_PRESET_VOICE_IDS.george!;
 
+/**
+ * ElevenLabs stops serving its Default voices on 2026-12-31. This is its own table of the voice
+ * that replaces each one, by the old name.
+ * https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices
+ */
+const ELEVENLABS_REPLACEMENTS: Readonly<Record<string, readonly [name: string, id: string]>> = {
+  roger: ['darian', 'gOupLcAkjEnguROwi4oS'],
+  sarah: ['talia', 'OZ0L6eISlOejga3XjDFt'],
+  laura: ['elara', 'WQP7cQUF5aAS6Axh5yaa'],
+  charlie: ['baxter', 'jSuBIjxMKhqIfb0wCK1F'],
+  george: ['eldrin', '6WwXjDDEMyNmFG95zycZ'],
+  callum: ['callum', 'fs2OqxduwXgp9foh2xjK'],
+  river: ['elowen', 'dvbL7qkNGZY1IqPGZAjM'],
+  harry: ['kaelen', '10NkTYmU7tSz3Kkl3Lex'],
+  liam: ['lawrence', 'ktkP7Nsj67dw2zcplQYt'],
+  alice: ['alicia', 'BFd5oBc2DDna33pSi4Gf'],
+  matilda: ['maisie', 'QtY3JBOUKEB5xzrRfOKc'],
+  will: ['warren', '7QN34D2r3hCNwbOYIeK0'],
+  jessica: ['jade', 'g7LVvkPWALzPxOQbF6OE'],
+  eric: ['eddie', 'l7kNoIfnJKPg7779LI2t'],
+  chris: ['caleb', 'AaOhDHYJ1XLZk74lXhdE'],
+  brian: ['sawyer', '8dEUmyPMdDdK91vboYih'],
+  daniel: ['finley', 'fnYMz3F5gMEDGMWcH1ex'],
+  lily: ['florence', '22N9cF8z0o7y23njdyaY'],
+  bill: ['wyatt', 'FrS6cKLB1wg4WYgPa9GW'],
+};
+/** ElevenLabs sends the IDs of these older voices on to the replacement, and gives no new ID. */
+const ELEVENLABS_FORWARDED = { rachel: 'janet', aria: 'zoe', charlotte: 'helen' } as const;
+
+/** The ID to send for an old name, an old ID, a new name or a new ID. */
+const ELEVENLABS_CURRENT_VOICE_IDS = new Map<string, string>([
+  ...Object.entries(ELEVENLABS_REPLACEMENTS).flatMap(([oldName, [name, id]]) =>
+    [oldName, ELEVENLABS_PRESET_VOICE_IDS[oldName]!, name, id].map((key) => [key, id] as const),
+  ),
+  ...Object.entries(ELEVENLABS_FORWARDED).map(
+    ([oldName, name]) => [name, ELEVENLABS_PRESET_VOICE_IDS[oldName]!] as const,
+  ),
+]);
+
 export function isElevenLabsTtsModel(upstreamModelId: string): boolean {
   return ELEVENLABS_TTS_MODELS.has(upstreamModelId);
 }
 
+/** For suppliers that resell ElevenLabs and still publish the older voice IDs. */
 export function resolveElevenLabsVoiceId(
   voice: string | undefined,
 ): { ok: true; voiceId: string } | { ok: false; error: string } {
@@ -136,8 +176,16 @@ export function resolveElevenLabsVoiceId(
   return {
     ok: false,
     error:
-      'ElevenLabs TTS routes accept documented standard ElevenLabs preset voices only (for example George, Sarah, Roger, Laura, Charlie, or their canonical standard voice IDs). Custom or Voice Library voice IDs are not supported.',
+      'ElevenLabs TTS routes accept documented standard ElevenLabs preset voices only (for example Eldrin, Talia, Darian, Elara, Baxter, or their voice IDs). Custom voices and other Voice Library voices are not supported.',
   };
+}
+
+/** For ElevenLabs itself. */
+function currentVoiceId(voice = 'eldrin'): ReturnType<typeof resolveElevenLabsVoiceId> {
+  const key = voice.trim();
+  const voiceId =
+    ELEVENLABS_CURRENT_VOICE_IDS.get(key) ?? ELEVENLABS_CURRENT_VOICE_IDS.get(key.toLowerCase());
+  return voiceId ? { ok: true, voiceId } : resolveElevenLabsVoiceId(voice);
 }
 
 /** First-party ElevenLabs Text-to-Speech HTTP adapter (`POST /v1/text-to-speech/{voice_id}`). */
@@ -167,7 +215,7 @@ export function createElevenLabsAdapter(
       ['eleven_v3', 'eleven_v4'].includes(route.upstreamModelId)
     ) {
       const turns = parseDialogue(input.input.prompt ?? '');
-      if (!turns || turns.some((t) => !resolveElevenLabsVoiceId(t.voice).ok))
+      if (!turns || turns.some((t) => !currentVoiceId(t.voice).ok))
         return 'Use one standard ElevenLabs voice and line of dialogue per turn.';
       return adapterInputIssue(context, ['prompt', 'outputFormat']);
     }
@@ -195,7 +243,7 @@ export function createElevenLabsAdapter(
         return `ElevenLabs ${route.upstreamModelId} requires speed between ${min} and ${max}.`;
       }
     }
-    const voice = resolveElevenLabsVoiceId(args.voice);
+    const voice = currentVoiceId(args.voice);
     if (!voice.ok) return voice.error;
     return null;
   }
@@ -223,13 +271,13 @@ export function createElevenLabsAdapter(
       const { route, input } = context;
       const args = input.input;
       const spec = ELEVENLABS_TTS_MODELS.get(route.upstreamModelId)!;
-      const voice = resolveElevenLabsVoiceId(args.voice);
+      const voice = currentVoiceId(args.voice);
       if (!voice.ok) throw preflightRejected(voice.error);
 
       const dialogue =
         input.operation === 'text-to-dialogue'
           ? parseDialogue(args.prompt!)?.map((t) => {
-              const speaker = resolveElevenLabsVoiceId(t.voice);
+              const speaker = currentVoiceId(t.voice);
               if (!speaker.ok) throw preflightRejected(speaker.error);
               return { voice_id: speaker.voiceId, text: t.text };
             })

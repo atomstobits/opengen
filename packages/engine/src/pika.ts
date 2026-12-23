@@ -20,6 +20,7 @@ import {
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
 import { providerFailureError, providerProgress } from './execution-telemetry.js';
+import { resolveElevenLabsVoiceId } from './elevenlabs.js';
 import { isPikaImageEndpoint, pikaImageFields, pikaImageInput } from './pika-images.js';
 import {
   isPikaExtendedVideoEndpoint,
@@ -31,6 +32,38 @@ import {
   credentialsRejected,
   preflightRejected,
 } from './failure-classification.js';
+
+/** The voices that Pika offers on Eleven v4 under these names, with the IDs that ElevenLabs lists. */
+const elevenLabsVoices = new Map([
+  ['darian', 'gOupLcAkjEnguROwi4oS'],
+  ['talia', 'OZ0L6eISlOejga3XjDFt'],
+  ['elara', 'WQP7cQUF5aAS6Axh5yaa'],
+  ['baxter', 'jSuBIjxMKhqIfb0wCK1F'],
+  ['eldrin', '6WwXjDDEMyNmFG95zycZ'],
+  ['elowen', 'dvbL7qkNGZY1IqPGZAjM'],
+  ['kaelen', '10NkTYmU7tSz3Kkl3Lex'],
+  ['lawrence', 'ktkP7Nsj67dw2zcplQYt'],
+  ['alicia', 'BFd5oBc2DDna33pSi4Gf'],
+  ['maisie', 'QtY3JBOUKEB5xzrRfOKc'],
+  ['warren', '7QN34D2r3hCNwbOYIeK0'],
+  ['jade', 'g7LVvkPWALzPxOQbF6OE'],
+  ['caleb', 'AaOhDHYJ1XLZk74lXhdE'],
+  ['sawyer', '8dEUmyPMdDdK91vboYih'],
+  ['finley', 'fnYMz3F5gMEDGMWcH1ex'],
+  ['florence', '22N9cF8z0o7y23njdyaY'],
+  ['wyatt', 'FrS6cKLB1wg4WYgPa9GW'],
+]);
+
+/** The ID to send for a voice of the Eleven v2 models, where Pika takes any ID but no name. */
+function elevenLabsVoiceId(voice = '21m00Tcm4TlvDq8ikWAM'): string | undefined {
+  const name = voice.trim();
+  const preset = resolveElevenLabsVoiceId(name);
+  if (preset.ok) return preset.voiceId;
+  // An ID has 20 letters and digits, which no name comes near.
+  return (
+    elevenLabsVoices.get(name.toLowerCase()) ?? (/^[a-z0-9]{16,}$/i.test(name) ? name : undefined)
+  );
+}
 
 const endpoints = new Map([
   ['pika/pika-h3-flex/text-to-video', 'text-to-video'],
@@ -443,6 +476,8 @@ export function createPikaAdapter(
         (!Number.isFinite(args.speed) || args.speed < 0.5 || args.speed > 2)
       )
         return 'Pika MiniMax Speech speed must be between 0.5 and 2.0.';
+      if (ttsSpec.kind === 'elevenlabs-v2' && !elevenLabsVoiceId(args.voice))
+        return `Pika does not have the voice ${args.voice} for this model. Use a name such as George, Sarah, Brian, Eldrin or Talia, or an ElevenLabs voice ID.`;
       return null;
     }
     const pikaImage = pikaImageInput({ input, route, deployment });
@@ -947,7 +982,7 @@ export function createPikaAdapter(
         } else if (ttsSpec.kind === 'elevenlabs-v4') {
           payload = {
             text: args.prompt,
-            voice: args.voice ?? 'darian',
+            voice: args.voice?.toLowerCase() ?? 'darian',
           };
         } else if (museVideo2Endpoints.has(upstream)) {
           const imageRefs = referenceUrls(input, 'image');
@@ -977,7 +1012,7 @@ export function createPikaAdapter(
         } else {
           payload = {
             text: args.prompt,
-            voice_id: args.voice ?? '21m00Tcm4TlvDq8ikWAM',
+            voice_id: elevenLabsVoiceId(args.voice),
           };
         }
       } else if (pikaImage && 'body' in pikaImage) {
