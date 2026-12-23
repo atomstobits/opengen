@@ -680,7 +680,7 @@ describe('What the direct adapters send', () => {
       for (const voice of [oldName, oldName.toLowerCase(), oldId, newName, newId])
         expect(await voiceSent(voice), voice).toBe(newId);
 
-      // A free ElevenLabs account cannot use the replacements, so the old voice stays while it lasts.
+      // A free ElevenLabs account cannot use the replacements, so the old voice comes first.
       vi.setSystemTime(new Date(LAST_DAY));
       for (const voice of [oldName, oldName.toLowerCase(), oldId])
         expect(await voiceSent(voice), voice).toBe(oldId);
@@ -723,6 +723,82 @@ describe('What the direct adapters send', () => {
         '6WwXjDDEMyNmFG95zycZ',
         'OZ0L6eISlOejga3XjDFt',
       ]);
+    });
+
+    // Accounts opened since March 2026 never had the old voices.
+    describe('when the account does not have a voice', () => {
+      const answer = async (
+        status: number,
+        code: string,
+        operation: 'text-to-speech' | 'text-to-dialogue',
+        input: Input,
+      ) => {
+        const { sent, fetch } = recorder();
+        const refused = async (...request: Parameters<typeof fetch>) => {
+          await fetch(...request);
+          return Response.json({ detail: { type: 'x', code, message: 'No.' } }, { status });
+        };
+        const result = await create({ fetch: refused })
+          .submit(context('elevenlabs/eleven-v4', operation, input))
+          .catch((error: Error) => error);
+        return { sent, result };
+      };
+      const idsOf = (sent: { url: string }[]) =>
+        sent.map(({ url: target }) => /text-to-speech\/([^?]+)/.exec(target)?.[1]);
+
+      it.each([
+        [404, 'voice_not_found'],
+        [403, 'voice_access_denied'],
+      ])('asks once more with the replacement after %s %s', async (status, code) => {
+        vi.setSystemTime(new Date(LAST_DAY));
+        const { sent, result } = await answer(status, code, 'text-to-speech', { prompt });
+        expect(idsOf(sent)).toEqual(['JBFqnCBsd6RMkjVDRZzb', '6WwXjDDEMyNmFG95zycZ']);
+        expect(sent[1]!.body).toEqual(sent[0]!.body);
+        expect(result).toMatchObject({
+          name: 'SubmissionRejected',
+          failureCategory: 'invalid',
+          providerCode: 'unsupported_voice',
+        });
+      });
+
+      it('does the same for every voice of a dialogue', async () => {
+        vi.setSystemTime(new Date(LAST_DAY));
+        const { sent } = await answer(404, 'voice_not_found', 'text-to-dialogue', {
+          prompt: 'George: What time is the train?\nTalia: It leaves at dawn.',
+        });
+        expect(
+          sent.map(({ body }) => body.inputs.map((turn: { voice_id: string }) => turn.voice_id)),
+        ).toEqual([
+          ['JBFqnCBsd6RMkjVDRZzb', 'OZ0L6eISlOejga3XjDFt'],
+          ['6WwXjDDEMyNmFG95zycZ', 'OZ0L6eISlOejga3XjDFt'],
+        ]);
+      });
+
+      it.each([
+        [400, 'text_too_long'],
+        [401, 'invalid_api_key'],
+        [402, 'paid_plan_required'],
+        [429, 'rate_limit_exceeded'],
+        [500, 'voice_not_found'],
+      ])('asks only once after %s %s', async (status, code) => {
+        vi.setSystemTime(new Date(LAST_DAY));
+        const { sent } = await answer(status, code, 'text-to-speech', { prompt });
+        expect(idsOf(sent)).toEqual(['JBFqnCBsd6RMkjVDRZzb']);
+      });
+
+      it('asks only once when there is no other voice', async () => {
+        vi.setSystemTime(new Date(LAST_DAY));
+        for (const voice of ['Callum', 'Eldrin', 'Rachel']) {
+          const { sent } = await answer(404, 'voice_not_found', 'text-to-speech', {
+            prompt,
+            voice,
+          });
+          expect(sent, voice).toHaveLength(1);
+        }
+        vi.setSystemTime(new Date(AFTER));
+        const { sent } = await answer(404, 'voice_not_found', 'text-to-speech', { prompt });
+        expect(idsOf(sent)).toEqual(['6WwXjDDEMyNmFG95zycZ']);
+      });
     });
 
     it('names voices that exist when it refuses one', () => {

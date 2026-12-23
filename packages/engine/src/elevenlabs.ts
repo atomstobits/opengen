@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from 'node:util';
 import { promptCharacterCount } from '@media-router/contracts/generation';
 import { parseDialogue } from '@media-router/contracts';
 import type { GenerationArguments } from '@media-router/contracts';
 import {
   adapterInputIssue,
+  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -113,8 +115,9 @@ const ELEVENLABS_DEFAULT_VOICES_END = Date.parse('2026-12-31T00:00:00Z');
 
 /**
  * ElevenLabs stops serving its Default voices on 2026-12-31. This is its own table of the voice
- * that replaces each one, by the old name. The replacements are Voice Library voices, which a free
- * ElevenLabs account cannot use through the API, so an old name keeps its voice until that day.
+ * that replaces each one, by the old name. Until that day no voice suits every account: one opened
+ * since March 2026 does not have the old voices, and a free one cannot use the replacements, which
+ * are Voice Library voices, through the API. So an old name asks for the old voice first.
  * https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices
  *
  * Checked against its Voice Library on 2026-12-23, with two differences from the table:
@@ -147,7 +150,7 @@ const ELEVENLABS_REPLACEMENTS: Readonly<Record<string, readonly [name: string, i
 /** ElevenLabs sends the IDs of these older voices on to the replacement, and gives no new ID. */
 const ELEVENLABS_FORWARDED = { rachel: 'janet', aria: 'zoe', charlotte: 'helen' } as const;
 
-/** The ID to send for an old name, an old ID, a new name or a new ID, once the old voices end. */
+/** The ID that lasts, for an old name, an old ID, a new name or a new ID. */
 const ELEVENLABS_CURRENT_VOICE_IDS = new Map<string, string>([
   ...Object.entries(ELEVENLABS_REPLACEMENTS).flatMap(([oldName, [name, id]]) =>
     [oldName, ELEVENLABS_PRESET_VOICE_IDS[oldName]!, name, id].map((key) => [key, id] as const),
@@ -189,15 +192,23 @@ export function resolveElevenLabsVoiceId(
   };
 }
 
-/** For ElevenLabs itself. */
-function currentVoiceId(voice = 'george'): ReturnType<typeof resolveElevenLabsVoiceId> {
-  const old = resolveElevenLabsVoiceId(voice);
-  if (old.ok && Date.now() < ELEVENLABS_DEFAULT_VOICES_END) return old;
+/** For ElevenLabs itself: the voice that lasts. */
+function currentVoiceId(voice = 'eldrin'): ReturnType<typeof resolveElevenLabsVoiceId> {
   const key = voice.trim();
   const voiceId =
     ELEVENLABS_CURRENT_VOICE_IDS.get(key) ?? ELEVENLABS_CURRENT_VOICE_IDS.get(key.toLowerCase());
-  return voiceId ? { ok: true, voiceId } : old;
+  return voiceId ? { ok: true, voiceId } : resolveElevenLabsVoiceId(voice);
 }
+
+/** For ElevenLabs itself: the voice to ask for first while the old ones are still served. */
+function firstVoiceId(voice?: string): ReturnType<typeof resolveElevenLabsVoiceId> {
+  const old = resolveElevenLabsVoiceId(voice);
+  return old.ok && Date.now() < ELEVENLABS_DEFAULT_VOICES_END ? old : currentVoiceId(voice);
+}
+
+/** ElevenLabs refused before it made or charged anything, because the account lacks the voice. */
+const lacksVoice = (error: unknown) =>
+  error instanceof SubmissionRejected && error.providerCode === 'unsupported_voice';
 
 /** First-party ElevenLabs Text-to-Speech HTTP adapter (`POST /v1/text-to-speech/{voice_id}`). */
 export function createElevenLabsAdapter(
@@ -282,37 +293,52 @@ export function createElevenLabsAdapter(
       const { route, input } = context;
       const args = input.input;
       const spec = ELEVENLABS_TTS_MODELS.get(route.upstreamModelId)!;
-      const voice = currentVoiceId(args.voice);
-      if (!voice.ok) throw preflightRejected(voice.error);
-
-      const dialogue =
-        input.operation === 'text-to-dialogue'
-          ? parseDialogue(args.prompt!)?.map((t) => {
-              const speaker = currentVoiceId(t.voice);
-              if (!speaker.ok) throw preflightRejected(speaker.error);
-              return { voice_id: speaker.voiceId, text: t.text };
-            })
-          : undefined;
-      const bytes = await submitProviderBytes(
-        request,
-        'ElevenLabs',
-        dialogue
-          ? 'https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128'
-          : `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice.voiceId)}?output_format=mp3_44100_128`,
-        {
-          'xi-api-key': apiKey,
-          Accept: 'audio/mpeg',
-        },
-        {
-          ...(dialogue ? { inputs: dialogue } : { text: args.prompt }),
+      const requestWith = (voiceIdOf: typeof currentVoiceId) => {
+        const idOf = (name?: string) => {
+          const voice = voiceIdOf(name);
+          if (!voice.ok) throw preflightRejected(voice.error);
+          return voice.voiceId;
+        };
+        const settings = {
           model_id: route.upstreamModelId,
           ...(args.speed !== undefined ? { voice_settings: { speed: args.speed } } : {}),
-        },
-        {
-          timeoutMs: spec.maxPrompt === 100_000 ? 300_000 : 90_000,
-          maxBytes: spec.maxPrompt === 100_000 ? 200_000_000 : 48_000_000,
-        },
-      );
+        };
+        const turns =
+          input.operation === 'text-to-dialogue' ? parseDialogue(args.prompt!) : undefined;
+        return turns
+          ? {
+              path: 'text-to-dialogue',
+              body: {
+                inputs: turns.map((t) => ({ voice_id: idOf(t.voice), text: t.text })),
+                ...settings,
+              },
+            }
+          : {
+              path: `text-to-speech/${encodeURIComponent(idOf(args.voice))}`,
+              body: { text: args.prompt, ...settings },
+            };
+      };
+      const send = ({ path, body }: ReturnType<typeof requestWith>) =>
+        submitProviderBytes(
+          request,
+          'ElevenLabs',
+          `https://api.elevenlabs.io/v1/${path}?output_format=mp3_44100_128`,
+          {
+            'xi-api-key': apiKey,
+            Accept: 'audio/mpeg',
+          },
+          body,
+          {
+            timeoutMs: spec.maxPrompt === 100_000 ? 300_000 : 90_000,
+            maxBytes: spec.maxPrompt === 100_000 ? 200_000_000 : 48_000_000,
+          },
+        );
+      const first = requestWith(firstVoiceId);
+      const lasting = requestWith(currentVoiceId);
+      const bytes = await send(first).catch((error: unknown) => {
+        if (!lacksVoice(error) || isDeepStrictEqual(first, lasting)) throw error;
+        return send(lasting);
+      });
 
       if (bytes.byteLength === 0 || detectedMediaType(bytes) !== 'audio/mpeg') {
         throw new SubmissionUnknown('Generated audio did not match the requested MP3 format.');
