@@ -295,6 +295,77 @@ test('consent can be denied without approving billable permissions', async ({ pa
   await expect(page).toHaveURL(/error=access_denied/);
 });
 
+test('consent names an app by the address that vouches for it, not by the name it chose', async ({
+  page,
+}, testInfo) => {
+  const card = page.getByRole('region', { name: 'Agent authorization' });
+  const show = async (client: Record<string, unknown>) => {
+    await page.route('**/api/oauth/consent**', (route) =>
+      route.fulfill({
+        json: {
+          client,
+          requestedScopes: ['read'],
+          availableScopes: ['read'],
+          workspaces: [{ id: 'studio-a', name: 'Studio A', role: 'admin' }],
+          resource: 'https://opengen.example/mcp',
+        },
+      }),
+    );
+    await page.goto(`/oauth/consent?request=og_req_${'r'.repeat(43)}`);
+    await expect(card).toBeVisible();
+  };
+  const unconfirmed = 'This app chose its own name. OpenGen has not confirmed who runs it.';
+  const local = 'It returns to a program on this computer. Continue only if you just started it.';
+
+  await show({
+    id: 'https://attacker.example/client.json',
+    name: 'Claude',
+    host: 'attacker.example',
+    redirectOrigin: 'https://attacker.example',
+  });
+  await expect(card.getByRole('heading', { name: 'attacker.example', exact: true })).toBeVisible();
+  await expect(card.getByRole('heading', { name: 'Claude' })).toHaveCount(0);
+  await expect(card).toContainText('App name: Claude');
+  await expect(card).not.toContainText(unconfirmed);
+  await expect(card).not.toContainText(local);
+
+  // Anyone can publish a file on some hosts. This one says nothing about where the sign-in goes.
+  await show({
+    id: 'https://cdn.example/npm/some-package/client.json',
+    name: 'Claude',
+    host: 'cdn.example',
+    redirectOrigin: 'https://attacker.example',
+  });
+  await expect(card.getByRole('heading', { name: 'cdn.example', exact: true })).toBeVisible();
+  await expect(card).toContainText('Client origin: https://attacker.example');
+  await expect(card).toContainText(unconfirmed);
+
+  // An app that registered can call itself anything, so its name never stands alone.
+  await show({
+    id: 'og_client_fixture',
+    name: 'claude.ai',
+    host: null,
+    redirectOrigin: 'https://attacker.example',
+  });
+  await expect(card.getByRole('heading', { name: 'claude.ai', exact: true })).toBeVisible();
+  await expect(card).toContainText('Client origin: https://attacker.example');
+  await expect(card).toContainText(unconfirmed);
+
+  await show({
+    id: 'https://claude.ai/oauth/claude-code-client-metadata',
+    name: 'Claude Code',
+    host: 'claude.ai',
+    redirectOrigin: 'http://localhost:59158',
+  });
+  await expect(card.getByRole('heading', { name: 'claude.ai', exact: true })).toBeVisible();
+  await expect(card).toContainText('App name: Claude Code');
+  await expect(card).toContainText(local);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: testInfo.outputPath('consent-host.png'), fullPage: true });
+});
+
 test('dedicated agent setup and evidence remain usable on this viewport', async ({
   page,
 }, testInfo) => {

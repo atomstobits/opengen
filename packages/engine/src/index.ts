@@ -1260,6 +1260,7 @@ export class Engine {
     this.onPollUnavailable = options.onPollUnavailable;
     this.mcpOAuth = new McpOAuthStore(this.pool, this.accounts, {
       issuer: options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL ?? 'http://localhost:4320',
+      clientIdDocuments: process.env.OPENGEN_CLIENT_ID_DOCUMENTS_ENABLED?.trim() !== 'false',
     });
     this.storage = options.storage ?? AssetStore.fromEnv();
     const publicOrigin = resolveMediaCapabilityOrigin(

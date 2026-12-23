@@ -10,7 +10,8 @@ import { CopyButton, Icon } from '../../ui';
 import styles from './consent.module.css';
 
 interface View {
-  client: { id: string; name: string; redirectOrigin: string };
+  /** `host` serves the app's details. It is null when the app registered instead. */
+  client: { id: string; name: string; host?: string | null; redirectOrigin: string };
   requestedScopes: ('read' | 'generate')[];
   availableScopes: ('read' | 'generate')[];
   workspaces: { id: string; name: string; role: string | null; availableMicros?: number }[];
@@ -124,6 +125,15 @@ export function McpConsent({
       setBusy(false);
     }
   }
+  const appName = view ? (view.client.host ?? view.client.name) : '';
+  // Only an address on this computer may use plain HTTP.
+  const isLocal = Boolean(view?.client.redirectOrigin.startsWith('http://'));
+  // Some hosts serve files that anyone can publish. A host speaks for the app only when the sign-in
+  // also returns there. A program on this computer has a warning of its own.
+  const isConfirmed = Boolean(
+    view?.client.host &&
+    (isLocal || new URL(view.client.redirectOrigin).hostname === view.client.host),
+  );
   const selectedWorkspace = view?.workspaces.find((item) => item.id === workspace);
   const selectedBalanceMicros =
     typeof selectedWorkspace?.availableMicros === 'number'
@@ -221,14 +231,29 @@ export function McpConsent({
             >
               <div className={styles.client}>
                 <span className={styles.clientMark} aria-hidden="true">
-                  {view.client.name.trim().slice(0, 1).toUpperCase() || 'A'}
+                  {appName.trim().slice(0, 1).toUpperCase() || 'A'}
                 </span>
                 <div>
                   <span className={styles.eyebrow}>Requesting access</span>
-                  <h2>{view.client.name}</h2>
+                  <h2>{appName}</h2>
+                  {view.client.host && (
+                    <p className={styles.origin}>
+                      App name: <bdi>{view.client.name}</bdi>
+                    </p>
+                  )}
                   <p className={styles.origin}>Client origin: {view.client.redirectOrigin}</p>
                 </div>
               </div>
+              {!isConfirmed && (
+                <p className={styles.note}>
+                  This app chose its own name. OpenGen has not confirmed who runs it.
+                </p>
+              )}
+              {isLocal && (
+                <p className={styles.note}>
+                  It returns to a program on this computer. Continue only if you just started it.
+                </p>
+              )}
               <label className={styles.workspace}>
                 <span>Paying workspace</span>
                 <select
@@ -299,14 +324,14 @@ export function McpConsent({
                   data-testid="oauth-approved-handoff"
                 >
                   <p>
-                    <strong>Authorized {view.client.name}.</strong> Returning to your agent…{' '}
+                    <strong>Authorized {appName}.</strong> Returning to your agent…{' '}
                     {showBilling
                       ? 'Need credit to start generating? Add $5 credit or try a free model in Playground.'
                       : 'Ready to test? Open Playground or configure BYOK provider keys.'}
                   </p>
                   <div className={styles.fundingLinks}>
                     <a href={approvedRedirect} className="button button-dark">
-                      Return to {view.client.name}
+                      Return to {appName}
                     </a>
                     {showBilling && (
                       <a

@@ -47,7 +47,7 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
     code: (origin) => `${origin}/mcp`,
     hint: (signInEnabled) =>
       signInEnabled
-        ? 'Customize → Connectors → Add custom connector with OAuth (DCR). Creates your workspace in one browser step.'
+        ? 'Customize → Connectors → Add custom connector with OAuth. Creates your workspace in one browser step.'
         : 'Browser sign-in is disabled on this gateway — add this /mcp URL and authorize consent with a scoped workspace API key (mint one via /app/keys or POST /v1/keys; bootstrap tokens cannot authorize consent).',
   },
   {
@@ -67,7 +67,7 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
     code: (origin) => `${origin}/mcp`,
     hint: (signInEnabled) =>
       signInEnabled
-        ? 'Plugins → plus button → Add custom MCP server → select OAuth (DCR) and approve workspace consent.'
+        ? 'Plugins → plus button → Add custom MCP server → select OAuth and approve workspace consent.'
         : 'Browser sign-in is disabled on this gateway — add this /mcp URL and authorize consent with a scoped workspace API key (mint one via /app/keys or POST /v1/keys; bootstrap tokens cannot authorize consent).',
   },
   {

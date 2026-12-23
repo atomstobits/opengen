@@ -156,6 +156,9 @@ OPENGEN_PROXY_CLIENT_SECRET=<at-least-32-random-characters>
 OPENGEN_TRUSTED_PROXIES=
 # Optional single header overwritten by your reverse proxy / CDN (set on web)
 OPENGEN_TRUSTED_CLIENT_IP_HEADER=
+# Assistants such as Claude can sign in with a document they publish, which `api` reads over HTTPS.
+# Set to false if `api` cannot reach other sites directly. They then register instead.
+OPENGEN_CLIENT_ID_DOCUMENTS_ENABLED=true
 ```
 
 Register `${OPENGEN_PUBLIC_URL}/auth/callback` with your OIDC provider. OpenGen Core includes the built-in Remote MCP OAuth 2.1 authorization server (`/oauth/*`, `/.well-known/*`) for connecting remote AI assistants and `@opengen-dev/cli`. For external OAuth resource tokens on `/mcp`, optionally set `OIDC_JWKS_URI`, `OIDC_API_AUDIENCE=https://opengen.example.com/mcp`, and `OIDC_ALLOWED_SCOPES="read generate"`.
