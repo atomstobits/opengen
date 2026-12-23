@@ -3,6 +3,7 @@
 export {
   array,
   boolean,
+  coerce,
   config,
   enum,
   iso,
@@ -16,4 +17,4 @@ export {
   url,
   uuid,
 } from 'zod';
-export type { infer, input, output } from 'zod';
+export type { infer, input, output, ZodObject } from 'zod';

@@ -875,7 +875,14 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                 description:
                   'Optional response expansion. Omit for compact model summaries without embedded JSON Schemas; pass "schemas" to include full generationProfiles for each model.',
               }
-            : {}),
+            : id === 'models.get' && name === 'expand'
+              ? {
+                  description:
+                    'Accepted so that the same query works here and on GET /v1/models. One model always includes its generationProfiles.',
+                }
+              : id === 'models.list' && name === 'limit'
+                ? { description: 'Return at most this many models, from 1 to 999. Omit for all.' }
+                : {}),
           schema,
         });
     } else if (inputJson.type === 'array') {
@@ -1036,7 +1043,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       ...(id === 'models.list'
         ? {
             description:
-              'List and search exact model variants. By default returns compact model summaries without embedded generationProfiles (fetch full schemas per model via GET /v1/models/{provider}/{model} or GET /v1/models/schema, or pass ?expand=schemas to embed generationProfiles). Supports optional keyword search (q, or alias query) and filters by modality, providerId, region, familyId, operation, inputRole, and curated collection slug.',
+              'List and search exact model variants. By default returns compact model summaries without embedded generationProfiles (fetch full schemas per model via GET /v1/models/{provider}/{model} or GET /v1/models/schema, or pass ?expand=schemas to embed generationProfiles). Supports optional keyword search (q, or alias query) and filters by modality, providerId, region, familyId, operation, inputRole, and curated collection slug. Pass limit to shorten the list; there are no pages.',
           }
         : id === 'models.get'
           ? {

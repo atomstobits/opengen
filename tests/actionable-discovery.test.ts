@@ -5,6 +5,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
   catalog,
+  closestModelIds,
+  modelSeries,
   generationProfiles,
   planGeneration as quote,
   searchCatalog,
@@ -226,6 +228,113 @@ describe('actionable, compact catalog discovery', () => {
       await client.close();
     }
   });
+  it.each([
+    ['/v1/models?limit=2', 2],
+    ['/v1/models?limit=3&modality=audio&expand=schemas', 3],
+    ['/v1/models?limit=999', catalog.models.length],
+  ])('shortens the model list on %s', async (path, count) => {
+    const response = await (await fixture()).inject({ url: path });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toHaveLength(count);
+    const fallback = localCatalog(new Request('https://opengen.example' + path))!;
+    expect(await fallback.json()).toEqual(response.json());
+  });
+
+  it('accepts expand=schemas for one model, which always has its schemas', async () => {
+    const app = await fixture();
+    const path = '/v1/models/bytedance/seedance-2.6';
+    const plain = await app.inject({ url: path });
+    const expanded = await app.inject({ url: `${path}?expand=schemas` });
+    expect(expanded.statusCode).toBe(200);
+    expect(expanded.json()).toEqual(plain.json());
+    const fallback = localCatalog(new Request(`https://opengen.example${path}?expand=schemas`))!;
+    expect(fallback.status).toBe(200);
+  });
+
+  it.each([
+    [
+      '/v1/pricing?model=kling/kling-4.0',
+      'Unknown query parameter: "model". Accepted: modelId, routeId, providerId, endpointRegion, modality, operation.',
+    ],
+    ['/v1/routes?limit=5', 'Unknown query parameter: "limit". Accepted: modelId, operation.'],
+    [
+      '/v1/models/kling/kling-4.0?fields=id&detail=full',
+      'Unknown query parameters: "fields", "detail". Accepted: operation, expand.',
+    ],
+    ['/v1/models?limit=all', 'Query parameter "limit": Pass a whole number from 1 to 999.'],
+    // What a caller sent is repeated only when it looks like a parameter name.
+    ['/v1/routes?%3Cb%3E=1', 'Unknown query parameter. Accepted: modelId, operation.'],
+  ])('says what is wrong with %s', async (path, message) => {
+    const response = await (await fixture()).inject({ url: path });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: { code: 'invalid_input', message } });
+    const fallback = localCatalog(new Request('https://opengen.example' + path))!;
+    expect(fallback.status).toBe(400);
+    expect(await fallback.json()).toEqual(response.json());
+  });
+
+  it.each([
+    // The address of a model page can name a group of models.
+    ['openai/gpt-image-2.6', ['openai/gpt-image-2.6-sunburst', 'openai/gpt-image-2.6-flare']],
+    ['kling/kling-4.5', ['kling/kling-4.5-preview']],
+    ['minimax/speech-2.8', ['minimax/speech-2.8-hd', 'minimax/speech-2.8-turbo']],
+    // Only the letter case or the spelling differs, so nothing else is close.
+    ['OpenAI/GPT-Image-2', ['openai/gpt-image-2']],
+    ['GPT Image 2', ['openai/gpt-image-2']],
+  ])('names the exact model IDs when an estimate asks for %s', async (modelId, ids) => {
+    const response = await (
+      await fixture()
+    ).inject({
+      method: 'POST',
+      url: '/v1/pricing/estimate',
+      payload: { modelId, operation: 'text-to-image', input: { prompt: 'A mug' } },
+    });
+    expect(response.statusCode).toBe(400);
+    const { hint, example } = response.json().error;
+    expect(hint).toBe(
+      `No model has this exact ID. Closest: ${ids.join(', ')}. Inspect one with get_model({ id }).`,
+    );
+    expect(example.modelId).toBe(ids[0]);
+  });
+
+  it('names the exact model IDs when a page address is not one', async () => {
+    const path = '/v1/models/openai/gpt-image-2.6';
+    const response = await (await fixture()).inject({ url: path });
+    expect(response.statusCode).toBe(404);
+    expect(response.json().error.message).toBe(
+      'Model "openai/gpt-image-2.6" was not found. Closest: openai/gpt-image-2.6-sunburst, openai/gpt-image-2.6-flare.',
+    );
+    const fallback = localCatalog(new Request('https://opengen.example' + path))!;
+    expect(await fallback.json()).toEqual(response.json());
+  });
+
+  it('leads from every model page address to exact models of that series', () => {
+    for (const { id, modelIds } of modelSeries)
+      if (!catalog.models.some((model) => model.id === id))
+        expect(modelIds, id).toContain(closestModelIds(id)[0]);
+  });
+
+  // The last part is the name of a job or a general word, or the maker has no such model.
+  it.each([
+    'nobody/nothing',
+    'google/image',
+    'fal-ai/kling-video/v3/pro/image-to-video',
+    'elevenlabs/eleven-v4/text-to-speech',
+  ])('points to the search when no model is close to %s', async (modelId) => {
+    const response = await (
+      await fixture()
+    ).inject({
+      method: 'POST',
+      url: '/v1/pricing/estimate',
+      payload: {
+        modelId,
+        operation: 'text-to-image',
+        input: { prompt: 'A mug' },
+      },
+    });
+    expect(response.json().error.hint).toContain('Call find_models then get_model({ id }) first');
+  });
+
   it('rejects invalid filters identically in REST/fallback and documents every filter', async () => {
     const app = await fixture();
     for (const query of [
@@ -236,6 +345,8 @@ describe('actionable, compact catalog discovery', () => {
       'expand=schemas&expand=schemas',
       'operation=text-to-image&operation=image-to-video',
       'url=https://other.example',
+      'limit=0',
+      'limit=all',
     ]) {
       const path = '/v1/models?' + query;
       const response = await app.inject({ url: path });

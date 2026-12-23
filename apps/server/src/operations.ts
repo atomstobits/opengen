@@ -19,7 +19,9 @@ import {
   MAX_PRICING_ESTIMATE_BATCH,
   operationRequest,
   operationTargets,
+  modelGetQuerySchema,
   pricingQuerySchema,
+  routesListQuerySchema,
   type OperationId,
 } from '@media-router/contracts';
 import { catalogSearchQuerySchema } from '@media-router/catalog';
@@ -39,20 +41,9 @@ export const modelSchemaQuerySchema = z
   .object({ modelId: generationSchema.shape.modelId, operation: generationSchema.shape.operation })
   .strict();
 
-export const modelGetQuerySchema = z
-  .object({ operation: generationSchema.shape.operation.optional() })
-  .strict();
-
 export const pricingEstimateBatchSchema = z
   .object({
     requests: z.array(generationSchema).min(1).max(MAX_PRICING_ESTIMATE_BATCH),
-  })
-  .strict();
-
-export const routesListQuerySchema = z
-  .object({
-    modelId: z.string().min(1).max(160).optional(),
-    operation: generationSchema.shape.operation.optional(),
   })
   .strict();
 
@@ -121,7 +112,7 @@ const coreCallOptions = [
       .object({
         provider: z.string().min(1).max(80),
         model: z.string().min(1).max(160),
-        operation: generationSchema.shape.operation.optional(),
+        ...modelGetQuerySchema.shape,
       })
       .strict(),
   ),
