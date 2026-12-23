@@ -1,12 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { request as httpRequest } from 'node:http';
-import https from 'node:https';
-import { syncBuiltinESMExports } from 'node:module';
-import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { PGlite } from '@electric-sql/pglite';
 import type { Pool } from 'pg';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runWorkerLoop } from '../apps/server/src/worker-turn';
 import { EventStore } from '../packages/engine/src/events';
 import { sendPublicWebhook } from '../packages/engine/src/public-network';
@@ -14,82 +10,22 @@ import {
   createWebhookKeyRing,
   generateWebhookSigningKey,
 } from '../packages/engine/src/webhook-jwks';
+import {
+  answeringServer,
+  cutOff,
+  ok,
+  outcome,
+  resolve,
+  switches,
+  switching,
+  type Answer,
+} from './helpers/answering-server';
 
-// Anyone can choose the address that receives a webhook, so the receiver can answer with anything. A
-// real server answers here, byte for byte. Only the DNS answer and the socket's destination are
-// replaced: the sender, the retry rules and the worker loop are the ones that production uses.
-type Answer = (socket: Socket) => void;
-const resolve = async () => [{ address: '93.184.216.34', family: 4 }];
-const ok = 'HTTP/1.1 200 OK\r\n';
-const switching =
-  'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n';
+const { received, receiver } = answeringServer();
 const accepted: Answer = (socket) => socket.end('HTTP/1.1 204 No Content\r\n\r\n');
-const switches: Answer = (socket) => socket.end(switching);
-
-const answers = new Map<string, Answer>();
-const received: string[] = [];
-const sockets = new Set<Socket>();
-const server = createServer((socket) => {
-  sockets.add(socket);
-  socket.on('error', () => undefined);
-  socket.on('close', () => sockets.delete(socket));
-  socket.once('data', (head) => {
-    const path = head.toString('latin1').split(' ')[1]!;
-    received.push(path);
-    const answer = answers.get(path);
-    if (typeof answer === 'function') answer(socket);
-    else socket.destroy();
-  });
-});
-/** Registers an answer, and returns the address that gives it. */
-function receiver(answer: Answer): string {
-  const path = `/${randomUUID()}`;
-  answers.set(path, answer);
-  return `https://hooks.example${path}`;
-}
 const send = (answer: Answer) =>
   sendPublicWebhook({ url: receiver(answer), body: '{}', headers: {} }, { resolve });
-/** The outcome, or `still waiting` after 2 seconds, so that a hang fails instead of blocking. */
-const outcome = <T>(work: Promise<T>) =>
-  Promise.race([
-    work.catch((error: Error) => ({ failed: error.message })),
-    new Promise<'still waiting'>((done) => setTimeout(done, 2_000, 'still waiting')),
-  ]);
 const failed = { failed: expect.any(String) };
-
-beforeAll(async () => {
-  await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
-});
-beforeEach(() => {
-  vi.spyOn(https, 'request').mockImplementation(((
-    url: URL,
-    options: https.RequestOptions,
-    done: Parameters<typeof httpRequest>[1],
-  ) =>
-    httpRequest(
-      {
-        host: '127.0.0.1',
-        port: (server.address() as AddressInfo).port,
-        path: url.pathname,
-        method: options.method,
-        headers: { ...options.headers, host: url.host },
-        signal: options.signal,
-        agent: false,
-      },
-      done,
-    )) as unknown as typeof https.request);
-  syncBuiltinESMExports();
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  syncBuiltinESMExports();
-  answers.clear();
-  received.length = 0;
-});
-afterAll(async () => {
-  for (const socket of sockets) socket.destroy();
-  await new Promise((closed) => server.close(closed));
-});
 
 describe('sending a webhook to a receiver that answers badly', () => {
   it('does not wait for a receiver that switches to another protocol', async () => {
@@ -97,15 +33,7 @@ describe('sending a webhook to a receiver that answers badly', () => {
     expect(await outcome(send((socket) => socket.write(switching)))).toEqual(failed);
   });
 
-  it.each<[string, Answer]>([
-    ['the body', (s) => s.end(`${ok}Content-Length: 100\r\n\r\nhalf`)],
-    ['a chunk', (s) => s.end(`${ok}Transfer-Encoding: chunked\r\n\r\n64\r\nhalf`)],
-    ['the headers', (s) => s.end(`${ok}Content-Le`)],
-    [
-      'the body, with a reset',
-      (s) => s.write(`${ok}Content-Length: 100\r\n\r\nhalf`, () => s.resetAndDestroy()),
-    ],
-  ])('counts an answer that is cut off in %s as failed', async (_where, answer) => {
+  it.each(cutOff)('counts an answer that is cut off in %s as failed', async (_where, answer) => {
     expect(await outcome(send(answer))).toEqual(failed);
   });
 

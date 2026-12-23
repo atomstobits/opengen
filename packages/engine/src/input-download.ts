@@ -200,6 +200,10 @@ export async function readPublicInput(
           responseInFlight?.destroy();
           reject(error);
         });
+        // A `101 Switching Protocols` answer closes the connection without a response or an error.
+        incoming.once('close', () => {
+          if (!responseInFlight) reject(new Error('The connection closed without a response.'));
+        });
         incoming.end();
       });
 
