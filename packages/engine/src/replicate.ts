@@ -196,6 +196,7 @@ export function createReplicateAdapter(
       if (
         input.input.aspectRatio &&
         input.input.aspectRatio !== 'source' &&
+        input.input.aspectRatio !== 'auto' &&
         !ratios.has(input.input.aspectRatio)
       )
         return 'Unsupported Seedance aspect ratio.';
@@ -380,8 +381,12 @@ export function createReplicateAdapter(
                     prompt: input.input.prompt,
                     resolution: (input.input.resolution ?? '').toLowerCase(),
                     duration: input.input.duration === 'auto' ? -1 : input.input.duration,
+                    // "adaptive" is required for frames, and for a prompt that edits or extends a clip.
                     aspect_ratio:
-                      args.aspectRatio === 'source' ? 'adaptive' : (args.aspectRatio ?? '16:9'),
+                      input.operation === 'image-to-video' || args.aspectRatio === 'auto'
+                        ? 'adaptive'
+                        : (args.aspectRatio ??
+                          (referenceUrls(input, 'video').length ? 'adaptive' : '16:9')),
                     generate_audio: args.audio ?? true,
                     output_format: 'mp4',
                     watermark: args.watermark ?? false,
@@ -419,7 +424,8 @@ export function createReplicateAdapter(
                       aspect_ratio:
                         args.aspectRatio === 'source'
                           ? 'match_input_image'
-                          : (args.aspectRatio ?? '1:1'),
+                          : (args.aspectRatio ??
+                            (input.operation === 'image-edit' ? 'match_input_image' : '1:1')),
                       output_format: 'png',
                       layer_decomposition: false,
                       ...(input.operation === 'image-edit' ? { image_input: references } : {}),

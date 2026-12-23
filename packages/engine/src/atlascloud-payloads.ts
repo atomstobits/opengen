@@ -18,6 +18,7 @@ import {
   type AdapterContext,
 } from './adapters.js';
 import { ELEVENLABS_PRESET_VOICE_IDS } from './elevenlabs.js';
+import { firstReferenceShape, nearestShape } from './image-shape.js';
 
 export type AtlasCloudSubmitEndpoint = 'generateVideo' | 'generateImage' | 'generateAudio';
 
@@ -1237,7 +1238,7 @@ function resolveGptImageSize(
 function resolveSeedreamSize(
   table: Record<string, Record<string, string>>,
   args: GenerationArguments,
-  defaultTier: string,
+  shape: number | undefined,
   allowFreeRange?: { min: number; max: number },
 ): { ok: true; size: string } | { ok: false; error: string } {
   if (args.size) {
@@ -1262,11 +1263,14 @@ function resolveSeedreamSize(
     }
     return { ok: true, size: candidate };
   }
-  const tier = (args.resolution ?? defaultTier).toUpperCase();
-  const ratio =
-    args.aspectRatio === undefined || args.aspectRatio === 'auto' || args.aspectRatio === 'source'
-      ? '1:1'
-      : args.aspectRatio;
+  const tier = (args.resolution ?? '2K').toUpperCase();
+  // Atlas Cloud makes a square when no size is given, so an edit asks for the nearest listed one.
+  const ratioFrom = (listed: Record<string, unknown> = {}) =>
+    args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source'
+      ? args.aspectRatio
+      : shape && Object.keys(listed).length
+        ? nearestShape(Object.keys(listed), shape)
+        : '1:1';
   if (allowFreeRange) {
     const baseSide = tier === '1K' ? 1024 : tier === '4K' ? 4096 : 2048;
     const ratioMap: Record<string, [number, number]> = {
@@ -1278,6 +1282,7 @@ function resolveSeedreamSize(
       '3:2': tier === '1K' ? [1536, 1024] : tier === '4K' ? [3840, 2560] : [2496, 1664],
       '2:3': tier === '1K' ? [1024, 1536] : tier === '4K' ? [2560, 3840] : [1664, 2496],
     };
+    const ratio = ratioFrom(ratioMap);
     const dims = ratioMap[ratio];
     if (!dims) {
       return { ok: false, error: `Unsupported Seedream 4.0 aspectRatio ${ratio}.` };
@@ -1295,6 +1300,7 @@ function resolveSeedreamSize(
     }
     return { ok: true, size: `${dims[0]}*${dims[1]}` };
   }
+  const ratio = ratioFrom(table[tier]);
   const mapped = table[tier]?.[ratio];
   if (!mapped) {
     return {
@@ -1311,6 +1317,8 @@ function buildKlingInlineElements(
   if (elements.length > 7) {
     return { ok: false, error: 'Atlas Cloud Kling 4.0 supports at most 7 inline elements.' };
   }
+  // Atlas takes names of up to 20 characters. Cut short, two IDs could become the same name.
+  const longName = elements.some((el) => el.id.trim().length > 20);
   let videoElements = 0;
   const items: Record<string, unknown>[] = [];
   for (const el of elements) {
@@ -1320,8 +1328,9 @@ function buildKlingInlineElements(
         error: 'Atlas Cloud Kling 4.0 inline elements do not accept raw voice audio URLs.',
       };
     }
-    const name = el.id.trim().slice(0, 20);
-    const description = (el.description?.trim() || name).slice(0, 100);
+    const id = el.id.trim();
+    const name = longName ? `element_${items.length + 1}` : id;
+    const description = el.description?.trim() || id;
     if ('video' in el) {
       videoElements += 1;
       if (videoElements > 3) {
@@ -2159,6 +2168,8 @@ export function buildAtlasCloudPayload(
       }
       if (docRefs.length === 1) {
         body.file = assetReferenceUrl(docRefs[0]!.asset)!;
+        // Atlas reads a document only with thinking on, which is off by default for Wan 3.0.
+        body.enable_thinking = true;
       }
       if (args.thinking !== undefined) body.enable_thinking = args.thinking;
       if (args.aspectRatio) {
@@ -2802,13 +2813,11 @@ export function buildAtlasCloudPayload(
     const body: Record<string, unknown> = {
       prompt: args.prompt,
       resolution: res,
-      ...(args.aspectRatio && args.aspectRatio !== 'source'
-        ? {
-            aspect_ratio:
-              args.aspectRatio === 'auto' && !isNb3 && !isNb21 && !isNbLite
-                ? '1:1'
-                : args.aspectRatio,
-          }
+      // Nano Banana Pro and 2 have no "auto" value: they choose the shape when it is left out.
+      ...(args.aspectRatio &&
+      args.aspectRatio !== 'source' &&
+      (args.aspectRatio !== 'auto' || isNb3 || isNb21 || isNbLite)
+        ? { aspect_ratio: args.aspectRatio }
         : {}),
       ...(args.outputFormat ? { output_format: args.outputFormat } : {}),
       ...(args.thinkingLevel ? { thinking_level: args.thinkingLevel } : {}),
@@ -3051,18 +3060,25 @@ export function buildAtlasCloudPayload(
       return fail(`Atlas Cloud ${route.modelId} supports png or jpeg output.`);
     }
 
+    const shape = op === 'image-edit' ? firstReferenceShape(context.measuredInputs) : undefined;
+    // The files are measured only for the submission, so a quote cannot check this.
+    if (options.requireDraftUpstreamId && !args.size && args.aspectRatio === 'source' && !shape) {
+      return fail(
+        'Atlas Cloud needs the shape of the first image to keep it, and this image could not be measured. Choose an aspectRatio. Nothing was submitted.',
+      );
+    }
     const sizeRes =
       route.modelId === 'bytedance/seedream-5.5'
-        ? resolveSeedreamSize(SEEDREAM_55_SIZES, args, '2K')
+        ? resolveSeedreamSize(SEEDREAM_55_SIZES, args, shape)
         : route.modelId === 'bytedance/seedream-5.0-pro'
-          ? resolveSeedreamSize(SEEDREAM_50_PRO_SIZES, args, '2K')
+          ? resolveSeedreamSize(SEEDREAM_50_PRO_SIZES, args, shape)
           : route.modelId === 'bytedance/seedream-5.0-flash'
-            ? resolveSeedreamSize(SEEDREAM_50_FLASH_SIZES, args, '2K')
+            ? resolveSeedreamSize(SEEDREAM_50_FLASH_SIZES, args, shape)
             : route.modelId === 'bytedance/seedream-5.0-lite'
-              ? resolveSeedreamSize(SEEDREAM_50_LITE_SIZES, args, '2K')
+              ? resolveSeedreamSize(SEEDREAM_50_LITE_SIZES, args, shape)
               : route.modelId === 'bytedance/seedream-4.5'
-                ? resolveSeedreamSize(SEEDREAM_45_SIZES, args, '2K')
-                : resolveSeedreamSize({}, args, '2K', { min: 1024, max: 4096 });
+                ? resolveSeedreamSize(SEEDREAM_45_SIZES, args, shape)
+                : resolveSeedreamSize({}, args, shape, { min: 1024, max: 4096 });
     if (!sizeRes.ok) return fail(sizeRes.error);
 
     let targetModel = upstream;
@@ -3194,7 +3210,8 @@ export function buildAtlasCloudPayload(
       n: count,
       ...(sizeStr ? { size: sizeStr } : {}),
       ...(args.negativePrompt ? { negative_prompt: args.negativePrompt } : {}),
-      ...(args.seed !== undefined ? { seed: args.seed } : {}),
+      // Our -1 asks for a random seed. Qwen starts at 0 and picks one when it is left out.
+      ...(args.seed !== undefined && args.seed !== -1 ? { seed: args.seed } : {}),
       ...(args.promptExtend !== undefined ? { prompt_extend: args.promptExtend } : {}),
     };
     if (op === 'image-edit') {

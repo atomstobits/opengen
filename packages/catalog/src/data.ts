@@ -2105,7 +2105,7 @@ for (const [operation, suffix] of [
       `https://fal.ai/models/${upstream}/api`,
       isVerifiedFalHappyWan
         ? `Explicit fal Happy Wan queue endpoint; hosted live-verified on ${happyWanVerifiedAt} for 480p 2s 16:9 native-audio text-to-video (auto-settled at $0.10 via fal billing API); image-to-video, reference-to-video, video-edit, video-extend, and other resolutions/durations remain documented.`
-        : 'Explicit fal Happy Wan queue endpoint OpenAPI schema checked; requires a non-empty prompt (up to 20,000 chars) and does not expose watermark; not live-verified.',
+        : 'Explicit fal Happy Wan queue endpoint OpenAPI schema checked; requires a non-empty prompt (up to 25,000 chars) and does not expose watermark; not live-verified.',
       isVerifiedFalHappyWan ? happyWanVerifiedAt : happyWanCheckedAt,
     ),
   });
@@ -2640,7 +2640,7 @@ for (const operation of ['text-to-video', 'image-to-video', 'reference-to-video'
     upstreamModelId: upstream,
     operations: [operation],
     resolutions: ['480p', '768p', '2K', '4K'],
-    durations: durations(4, 15),
+    durations: durations(5, 15),
     fidelity: 'unknown',
     adapter: 'fal',
     status: 'documented',
@@ -3170,7 +3170,7 @@ route(
   },
 );
 for (const [operation, suffix, minDuration, maxDuration] of [
-  ['video-edit', 'edit-video', 1, 15],
+  ['video-edit', 'edit-video', 1, 8],
   ['video-extend', 'extend-video', 2, 10],
 ] as const) {
   const upstream = `xai/grok-imagine-video/${suffix}`;
@@ -4214,7 +4214,8 @@ for (const [slug, operation, res, durs] of [
   ['text-to-video', 'text-to-video', ['360p', '720p', '1080p', '4K'], [5]],
   ['image-to-video', 'image-to-video', ['360p', '720p', '1080p', '4K'], [5]],
   ['reference-to-video', 'reference-to-video', ['360p', '720p', '1080p', '4K'], [5]],
-  ['video-to-video', 'video-edit', ['720p'], []],
+  // Pika's edits keep the resolution of the source.
+  ['video-to-video', 'video-edit', [], []],
 ] as const) {
   pikaDocRoute(
     'google/gemini-omni-1.1-flash',
@@ -4235,8 +4236,7 @@ pikaDocRoute(
   'xai/grok-imagine-video',
   'x-ai/grok-imagine-video/video-to-video',
   ['video-edit'],
-  ['480p', '720p'],
-  [],
+  [], // Pika keeps the resolution of the source.
 );
 for (const [operation, slug, note] of [
   [
@@ -4433,13 +4433,8 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations] of [
     ['480p', '720p'],
     durations(1, 15),
   ],
-  [
-    'xai/grok-imagine-video',
-    'xai/grok-imagine-video',
-    ['video-edit'],
-    ['480p', '720p'],
-    durations(1, 15),
-  ],
+  // Replicate's edits keep the length and the resolution of the source.
+  ['xai/grok-imagine-video', 'xai/grok-imagine-video', ['video-edit'], [], []],
 ] as const) {
   const url = `https://replicate.com/${upstream}`;
   route(
@@ -5990,8 +5985,8 @@ for (const [operation, suffix] of [
     source: source(
       `https://fal.ai/models/${upstream}/api`,
       isVerifiedFalMuse
-        ? 'Explicit fal Muse Video 2 queue endpoint OpenAPI schema checked (720p 4–30s, prompt up to 10,000 chars or 9,964 on image-to-video). Live-verified for 720p 4s text-to-video on 2026-12-16; image-to-video, reference-to-video, video-edit, video-extend, and longer durations remain documented.'
-        : 'Explicit fal Muse Video 2 queue endpoint OpenAPI schema checked (720p 4–30s, prompt up to 10,000 chars or 9,964 on image-to-video); not live-verified.',
+        ? 'Explicit fal Muse Video 2 queue endpoint OpenAPI schema checked (720p 4–30s, prompt up to 32,000 chars or 31,964 on image-to-video). Live-verified for 720p 4s text-to-video on 2026-12-16; image-to-video, reference-to-video, video-edit, video-extend, and longer durations remain documented.'
+        : 'Explicit fal Muse Video 2 queue endpoint OpenAPI schema checked (720p 4–30s, prompt up to 32,000 chars or 31,964 on image-to-video); not live-verified.',
       museVideoCheckedAt,
     ),
   });

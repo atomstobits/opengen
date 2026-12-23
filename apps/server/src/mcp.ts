@@ -103,7 +103,7 @@ import {
   type ServerExtension,
   type ServerRouteOffer,
 } from './extensions.js';
-import { generationSchema } from './validation.js';
+import { acceptedJobMessage, generationSchema } from './validation.js';
 import {
   mediaDiffSchema,
   mediaInspectSchema,
@@ -2158,6 +2158,17 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         });
         if (!parsed.success) {
+          if (operationId === 'media.generate' && idempotencyKey) {
+            const accepted = await invoke('jobs.lookup', { idempotencyKey });
+            const jobId = (accepted.structuredContent as Partial<Job> | undefined)?.id;
+            if (!accepted.isError && jobId)
+              return {
+                ...result({
+                  error: { code: 'idempotency_conflict', message: acceptedJobMessage(jobId) },
+                }),
+                isError: true,
+              };
+          }
           const isGenerationOperation =
             operationId === 'pricing.estimate' ||
             operationId === 'pricing.estimateBatch' ||

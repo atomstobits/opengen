@@ -2146,27 +2146,41 @@ const RUNWAY_GPT_IMAGE_25_CREDITS: Record<
   },
 };
 
-function runwayGpt25RatioColumn(aspectRatio: string | undefined): number | null {
-  switch (aspectRatio ?? '1:1') {
-    case '1:1':
-      return 0;
-    case '4:5':
-    case '5:4':
-      return 1;
-    case '3:4':
-    case '4:3':
-      return 2;
-    case '2:3':
-    case '3:2':
-      return 3;
-    case '9:16':
-    case '16:9':
-      return 4;
-    case '21:9':
-      return 5;
-    default:
-      return null;
-  }
+/** The ratios that Runway lists for GPT Image, each with its column in the table above. */
+const RUNWAY_GPT_IMAGE_RATIOS: Record<string, number> = {
+  '1:1': 0,
+  '4:5': 1,
+  '5:4': 1,
+  '3:4': 2,
+  '4:3': 2,
+  '2:3': 3,
+  '3:2': 3,
+  '9:16': 4,
+  '16:9': 4,
+  '21:9': 5,
+};
+
+/**
+ * The ratio that Runway gets for a GPT Image request. GPT Image 2.5 is priced by it, so the request,
+ * the hold and the charge all ask here. An edit that names no ratio follows its first picture. When
+ * the picture is not measured it is 1:1, which costs the most.
+ */
+export function runwayGptImageRatio(
+  { operation, input }: Pick<GenerateInput, 'operation' | 'input'>,
+  firstPicture: { width?: number; height?: number } | null | undefined,
+): string {
+  const edit = operation === 'image-edit';
+  if (edit && input.aspectRatio === 'source') return 'auto';
+  if (input.aspectRatio) return input.aspectRatio;
+  if (!edit || !firstPicture?.width || !firstPicture.height) return '1:1';
+  const shape = firstPicture.width / firstPicture.height;
+  const distance = (ratio: string) => {
+    const [width, height] = ratio.split(':').map(Number);
+    return Math.abs(Math.log(width! / height! / shape));
+  };
+  return Object.keys(RUNWAY_GPT_IMAGE_RATIOS).reduce((best, ratio) =>
+    distance(ratio) < distance(best) ? ratio : best,
+  );
 }
 
 function runwayExtendedManagedQuote(
@@ -2363,25 +2377,28 @@ function runwayExtendedManagedQuote(
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
     const tier = (args.resolution ?? '1K').toUpperCase() as '1K' | '2K' | '4K';
     const quality = args.quality === undefined || args.quality === 'auto' ? 'high' : args.quality;
+    const firstPicture = options?.inputMedia?.referenceImageDimensions?.[0];
+    const ratio = runwayGptImageRatio(input, firstPicture);
     let perImageCredits: number;
-    if (args.aspectRatio === 'auto' || args.aspectRatio === 'source') {
+    if (ratio === 'auto') {
       // Runway charges the 4K square price up front for ratio: "auto".
       const autoCredit = RUNWAY_GPT_IMAGE_25_CREDITS['4K'][quality]?.[0];
       if (!autoCredit) return null;
       perImageCredits = autoCredit;
     } else {
-      const col = runwayGpt25RatioColumn(args.aspectRatio);
+      const col = RUNWAY_GPT_IMAGE_RATIOS[ratio];
       const row = RUNWAY_GPT_IMAGE_25_CREDITS[tier]?.[quality];
-      if (col === null || !row) return null;
+      if (col === undefined || !row) return null;
       perImageCredits = row[col]!;
     }
     const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
     const credits = (perImageCredits + refImages) * count;
+    const unmeasured = input.operation === 'image-edit' && !args.aspectRatio && !firstPicture;
     return makeEstimate(
       route,
       input,
       safeIntegerMicros(credits * 10_000),
-      `Published Runway ${model} tariff (${credits} credits = $${(credits / 100).toFixed(2)} for ${count} ${tier} ${quality} output${refImages > 0 ? ` + ${refImages} ref image(s) per output` : ''}).`,
+      `Published Runway ${model} tariff (${credits} credits = $${(credits / 100).toFixed(2)} for ${count} ${tier} ${quality} output${refImages > 0 ? ` + ${refImages} ref image(s) per output` : ''}).${unmeasured ? ' This is the price of a square, the most expensive shape. The output follows the shape of the first picture, and another shape can cost less.' : ''}`,
     );
   }
 

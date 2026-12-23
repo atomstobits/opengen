@@ -1138,9 +1138,9 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
       0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02,
       0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
     ]);
-    // Minimal valid 1x1 PNG fixture (no external network required).
+    // PNG fixture with a 512x512 header, a size that BytePlus takes (no external network required).
     const pngBytes = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAQAAABecRxxAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       'base64',
     );
     const pngSha256 = createHash('sha256').update(pngBytes).digest('hex');
@@ -1374,7 +1374,7 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
       0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
     ]);
     const pngBytes = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAQAAABecRxxAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       'base64',
     );
     const pngSha256 = createHash('sha256').update(pngBytes).digest('hex');
@@ -1602,11 +1602,11 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
       0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
     ]);
     const pngBytes1 = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAQAAABecRxxAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       'base64',
     );
     const pngBytes2 = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAYAAAD0eNT6AAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
       'base64',
     );
     let assetSeq = 0;
@@ -1775,11 +1775,11 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
       0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
     ]);
     const pngBytes1 = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAQAAABecRxxAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       'base64',
     );
     const pngBytes2 = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAYAAAD0eNT6AAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
       'base64',
     );
 
@@ -2052,7 +2052,7 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
     const pool = createSerializedPglitePool(pg);
     const storage = privateStorageFixture();
     const pngBytes = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAQAAABecRxxAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       'base64',
     );
     const pngSha256 = createHash('sha256').update(pngBytes).digest('hex');
@@ -2268,12 +2268,12 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
         0x52,
         0x00,
         0x00,
-        0x00,
-        0x01,
-        0x00,
+        0x02,
         0x00,
         0x00,
-        0x01,
+        0x00,
+        0x02,
+        0x00,
         0x08,
         0x06,
         0x00,
@@ -2604,12 +2604,12 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
         0x52,
         0x00,
         0x00,
-        0x00,
-        0x01,
-        0x00,
+        0x02,
         0x00,
         0x00,
-        0x01,
+        0x00,
+        0x02,
+        0x00,
         0x08,
         0x06,
         0x00,
@@ -2899,12 +2899,12 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
         0x52,
         0x00,
         0x00,
-        0x00,
-        0x01,
-        0x00,
+        0x02,
         0x00,
         0x00,
-        0x01,
+        0x00,
+        0x02,
+        0x00,
         0x08,
         0x06,
         0x00,

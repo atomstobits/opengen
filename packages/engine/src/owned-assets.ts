@@ -15,6 +15,7 @@ export type {
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { GenerateInput, ReferenceType } from '@media-router/contracts';
+import { seedMediaLimits } from '@media-router/contracts';
 import { collectGenerationAssets, mapGenerationAssets } from '@media-router/contracts/generation';
 import { AssetStore, type MultipartUploadSession } from './storage.js';
 import {
@@ -24,6 +25,8 @@ import {
   inspectInputImageDimensions,
   inspectInputVideoDimensions,
   inspectInputVideoDurationSeconds,
+  inspectInputVideoLengths,
+  inspectPngAlpha,
 } from './input-media.js';
 import { downloadInput, MAX_INPUT_REDIRECTS } from './input-download.js';
 import {
@@ -102,9 +105,44 @@ export interface InputManifestEntry {
   sha256: string;
   byteLength: number;
   mediaType: string;
+  /** Of a video or an audio file, with any frames that players do not show. Money counts this. */
   durationSeconds?: number;
+  /** What plays, if that is shorter. Limits of suppliers count this. Older entries lack it. */
+  playingSeconds?: number;
   width?: number;
   height?: number;
+  /** Of a mask, or of a picture that is to get a transparent background: can the PNG have any? */
+  hasAlpha?: boolean;
+}
+type MediaFacts = Pick<
+  InputManifestEntry,
+  'durationSeconds' | 'playingSeconds' | 'width' | 'height' | 'hasAlpha'
+>;
+/** What the headers of a file say. A fact that cannot be read is left out. */
+function mediaFacts(
+  { bytes, mediaType }: { bytes: Uint8Array; mediaType: string },
+  role: ReferenceType,
+): MediaFacts {
+  const video = role === 'video' ? inspectInputVideoLengths(bytes, mediaType) : null;
+  const seconds =
+    role === 'audio'
+      ? inspectAudioDurationSeconds(bytes, mediaType)
+      : (video?.durationSeconds ?? null);
+  const size =
+    role === 'video'
+      ? inspectInputVideoDimensions(bytes, mediaType)
+      : role === 'image'
+        ? inspectInputImageDimensions(bytes, mediaType)
+        : null;
+  const hasAlpha = role === 'image' ? inspectPngAlpha(bytes, mediaType) : null;
+  return {
+    ...(seconds !== null ? { durationSeconds: seconds } : {}),
+    ...(video && video.playingSeconds < video.durationSeconds
+      ? { playingSeconds: video.playingSeconds }
+      : {}),
+    ...(size ? { width: size.width, height: size.height } : {}),
+    ...(hasAlpha !== null ? { hasAlpha } : {}),
+  };
 }
 export interface PreparedInputs {
   id: string;
@@ -1160,61 +1198,26 @@ export class OwnedAssetService {
       const manifest: InputManifestEntry[] = [];
       // Sequential imports bound memory and preserve role/order. No transaction surrounds external I/O.
       const byPath = new Map<string, string>();
-      const mediaFactsByAssetKey = new Map<
-        string,
-        { durationSeconds: number | null; dimensions: { width: number; height: number } | null }
-      >();
-      const probeReadyMediaFacts = async (
-        assetKey: string,
-        mediaType: string | null | undefined,
-        role: ReferenceType,
-      ): Promise<{
-        durationSeconds: number | null;
-        dimensions: { width: number; height: number } | null;
-      }> => {
-        if (!mediaType || typeof this.storage.readInputIfExists !== 'function') {
-          return { durationSeconds: null, dimensions: null };
-        }
+      const factsByAsset = new Map<string, MediaFacts>();
+      const readyFacts = async (assetKey: string, role: ReferenceType): Promise<MediaFacts> => {
+        if (role === 'document' || typeof this.storage.readInputIfExists !== 'function') return {};
         const cacheKey = `${role}:${assetKey}`;
-        const cached = mediaFactsByAssetKey.get(cacheKey);
+        const cached = factsByAsset.get(cacheKey);
         if (cached) return cached;
-        let existing: Awaited<ReturnType<AssetStore['readInputIfExists']>> = null;
-        try {
-          existing = await this.storage.readInputIfExists(workspaceId, assetKey);
-        } catch {
-          existing = null;
-        }
-        const facts = existing
-          ? role === 'video'
-            ? {
-                durationSeconds: inspectInputVideoDurationSeconds(
-                  existing.bytes,
-                  existing.mediaType,
-                ),
-                dimensions: inspectInputVideoDimensions(existing.bytes, existing.mediaType),
-              }
-            : role === 'image'
-              ? {
-                  durationSeconds: null,
-                  dimensions: inspectInputImageDimensions(existing.bytes, existing.mediaType),
-                }
-              : { durationSeconds: null, dimensions: null }
-          : { durationSeconds: null, dimensions: null };
-        mediaFactsByAssetKey.set(cacheKey, facts);
+        const stored = await this.storage
+          .readInputIfExists(workspaceId, assetKey)
+          .catch(() => null);
+        const facts = stored ? mediaFacts(stored, role) : {};
+        factsByAsset.set(cacheKey, facts);
         return facts;
       };
       for (const { asset, path, type } of assets) {
         await this.refreshLease(workspaceId, preparationId, owner);
         let ready: OwnedAssetView;
-        let probedVideoDurationSeconds: number | null = null;
-        let probedDimensions: { width: number; height: number } | null = null;
+        let facts: MediaFacts;
         if ('assetKey' in asset && asset.assetKey) {
           ready = await this.requireReady(workspaceId, asset.assetKey, type);
-          if (type === 'video' || type === 'image') {
-            const facts = await probeReadyMediaFacts(ready.assetKey, ready.mediaType, type);
-            probedVideoDurationSeconds = facts.durationSeconds;
-            probedDimensions = facts.dimensions;
-          }
+          facts = await readyFacts(ready.assetKey, type);
         } else if ('url' in asset && asset.url) {
           const candidateKey = createInputKey(workspaceId);
           const urlHash = createHash('sha256').update(asset.url).digest('hex');
@@ -1232,11 +1235,7 @@ export class OwnedAssetService {
           ).rows[0]!;
           if (row.state === 'ready') {
             ready = await this.requireReady(workspaceId, row.asset_key, type);
-            if (type === 'video' || type === 'image') {
-              const facts = await probeReadyMediaFacts(ready.assetKey, ready.mediaType, type);
-              probedVideoDurationSeconds = facts.durationSeconds;
-              probedDimensions = facts.dimensions;
-            }
+            facts = await readyFacts(ready.assetKey, type);
           } else {
             const writeOwner = await this.claimWrite(workspaceId, row.asset_key);
             try {
@@ -1308,13 +1307,6 @@ export class OwnedAssetService {
                       'Input import ownership changed.',
                     );
                   row.asset_key = typedKey;
-                  probedVideoDurationSeconds = inspectInputVideoDurationSeconds(
-                    source.bytes,
-                    source.mediaType,
-                  );
-                  probedDimensions = inspectInputVideoDimensions(source.bytes, source.mediaType);
-                } else if (type === 'image') {
-                  probedDimensions = inspectInputImageDimensions(source.bytes, source.mediaType);
                 }
                 frozen = await this.storage.writeInput(
                   workspaceId,
@@ -1322,15 +1314,8 @@ export class OwnedAssetService {
                   source.bytes,
                   source.mediaType,
                 );
-              } else if (type === 'video') {
-                probedVideoDurationSeconds = inspectInputVideoDurationSeconds(
-                  frozen.bytes,
-                  frozen.mediaType,
-                );
-                probedDimensions = inspectInputVideoDimensions(frozen.bytes, frozen.mediaType);
-              } else if (type === 'image') {
-                probedDimensions = inspectInputImageDimensions(frozen.bytes, frozen.mediaType);
               }
+              facts = mediaFacts(frozen, type);
               if (!matchesRole(frozen.mediaType, type))
                 throw new AssetError(
                   'invalid_reference_type',
@@ -1364,38 +1349,34 @@ export class OwnedAssetService {
             400,
           );
         if (type === 'audio' && input.operation === 'audio-separation') {
-          const original = await this.storage.readInputIfExists(workspaceId, ready.assetKey);
           if (
-            !original ||
-            !['audio/mpeg', 'audio/wav'].includes(original.mediaType) ||
-            original.bytes.length > 90000000
+            !['audio/mpeg', 'audio/wav'].includes(ready.mediaType!) ||
+            ready.byteLength! > 90000000
           )
             throw new AssetError('invalid_asset', 'Provide a WAV or MP3 up to 90 MB.', 400);
-          probedVideoDurationSeconds = inspectAudioDurationSeconds(
-            original.bytes,
-            original.mediaType,
-          );
-          if (
-            !probedVideoDurationSeconds ||
-            probedVideoDurationSeconds < 2 ||
-            probedVideoDurationSeconds > 360
-          )
+          if (!facts.durationSeconds || facts.durationSeconds < 2 || facts.durationSeconds > 360)
             throw new AssetError(
               'invalid_asset',
               'Stem separation requires 2–360 seconds of measurable audio.',
               400,
             );
         }
+        // fal takes 4 to 360 seconds, and we can price only so many with the hidden frames.
+        // https://fal.ai/models/bytedance/seed-audio-1.5/video-dubbing/llms.txt
+        const { maxSeconds, maxDubSeconds } = seedMediaLimits;
         if (
           type === 'video' &&
           (input.operation === 'video-translation' || input.operation === 'video-dubbing') &&
-          (!probedVideoDurationSeconds ||
-            probedVideoDurationSeconds < 4 ||
-            probedVideoDurationSeconds > 360 ||
+          (!facts.durationSeconds ||
+            facts.durationSeconds < 4 ||
+            (facts.playingSeconds ?? facts.durationSeconds) > 360 ||
+            facts.durationSeconds >
+              (input.operation === 'video-dubbing' ? maxDubSeconds : maxSeconds) ||
             !['video/mp4', 'video/quicktime'].includes(ready.mediaType!))
         )
           throw new AssetError('invalid_asset', 'Provide a 4–360 second MP4 or MOV.', 400);
         byPath.set(path, ready.assetKey);
+        const { hasAlpha, ...measured } = facts;
         manifest.push({
           assetKey: ready.assetKey,
           path,
@@ -1403,11 +1384,10 @@ export class OwnedAssetService {
           sha256: ready.sha256!,
           byteLength: ready.byteLength!,
           mediaType: ready.mediaType!,
-          ...(probedVideoDurationSeconds !== null
-            ? { durationSeconds: probedVideoDurationSeconds }
-            : {}),
-          ...(probedDimensions !== null
-            ? { width: probedDimensions.width, height: probedDimensions.height }
+          ...measured,
+          ...(hasAlpha !== undefined &&
+          (path === 'mask' || input.input.background === 'transparent')
+            ? { hasAlpha }
             : {}),
         });
       }

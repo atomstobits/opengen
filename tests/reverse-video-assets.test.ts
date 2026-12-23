@@ -8,6 +8,7 @@ import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { catalog, planGeneration, searchCatalog } from '@media-router/catalog';
 import { getPlaygroundFields } from '../apps/web/app/playground-fields';
 import { initialPlaygroundRequest, isPlaygroundDraft } from '../apps/web/app/playground-request';
+import { inspectInputBytes } from '../packages/engine/src/input-media';
 import { renderReuseIssue, generationReuseIssue } from '../packages/engine/src/reverse-video';
 import {
   privateInputBytesFixture,
@@ -33,6 +34,24 @@ const frame = (key: string): GenerateInput => ({
     audio: true,
   },
 });
+/** The shared image with a header of 512x512: BytePlus refuses a frame under 300 pixels a side. */
+function frameBytesFixture() {
+  const { bytes } = privateInputBytesFixture();
+  bytes.writeUInt32BE(512, 16);
+  bytes.writeUInt32BE(512, 20);
+  return { bytes, ...inspectInputBytes(bytes, 'image/png') };
+}
+/** Stages and completes a real upload of that image. */
+async function readyFrameFixture(engine: ReturnType<typeof createEngine>, workspaceId: string) {
+  const { bytes, byteLength } = frameBytesFixture();
+  const { key } = await engine.ownedAssets!.prepareUpload(workspaceId, 'image/png', byteLength);
+  const staged = await engine.pool.query(
+    'SELECT upload_key FROM mr_owned_assets WHERE workspace_id=$1 AND asset_key=$2',
+    [workspaceId, key],
+  );
+  await engine.storage!.writeInput(workspaceId, staged.rows[0].upload_key, bytes, 'image/png');
+  return engine.ownedAssets!.completeUpload(workspaceId, key);
+}
 describe('Reverse Video source isolation', () => {
   const db = new PGlite();
   const query = async (text: string, values?: unknown[]) => {
@@ -188,7 +207,7 @@ describe('Reverse Video source isolation', () => {
     ).toBeUndefined();
   });
   it('admits a registered plate from this project and persists the policy without a provider call', async () => {
-    const ready = await privateReadyInputFixture(engine, 'local');
+    const ready = await readyFrameFixture(engine, 'local');
     await db.query(
       'UPDATE mr_owned_assets SET source_job_id=$1,source_output_index=0 WHERE asset_key=$2',
       [imageJob, ready.assetKey],

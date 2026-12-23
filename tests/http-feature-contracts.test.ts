@@ -203,6 +203,68 @@ async function fixture(status: Job['status'] = 'queued', configure?: (engine: En
   return { app, engine, submit, getJob, jobs, send, rpc, fetchImpl };
 }
 
+describe('a repeated submission whose limits have changed since', () => {
+  const body = {
+    modelId: 'kling/kling-4.0',
+    operation: 'text-to-video',
+    input: { prompt: 'Rain' },
+  };
+  const refused = { ...body, input: { ...body.input, duration: 9_999 } };
+  const post = async (
+    app: Awaited<ReturnType<typeof fixture>>['app'],
+    payload: object,
+    key: string,
+    token = 'fixture-token',
+  ) => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: { authorization: `Bearer ${token}`, 'idempotency-key': key },
+      payload,
+    });
+    return [response.statusCode, response.json().error?.code];
+  };
+
+  it('points to the accepted job instead of refusing the request', async () => {
+    const { app, submit } = await fixture();
+    expect(await post(app, body, 'used')).toEqual([202, undefined]);
+    expect(await post(app, refused, 'used')).toEqual([409, 'idempotency_conflict']);
+    expect(await post(app, refused, 'new')).toEqual([400, 'invalid_generation']);
+    expect(await post(app, refused, 'used', 'foreign-token')).toEqual([400, 'invalid_generation']);
+    expect(submit).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+
+  it('does the same for an agent that calls generate over MCP', async () => {
+    const { app, rpc, submit } = await fixture();
+    const generate = async (args: object, idempotencyKey: string, token?: string) =>
+      (
+        await rpc(
+          {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'generate', arguments: { ...args, idempotencyKey } },
+          },
+          token,
+        )
+      ).value;
+    expect(await generate(body, 'used')).toMatchObject({ id });
+    expect(await generate(refused, 'used')).toMatchObject({
+      error: { code: 'idempotency_conflict', message: expect.stringContaining(id) },
+    });
+    for (const [key, token] of [
+      ['new', 'fixture-token'],
+      ['used', 'foreign-token'],
+    ])
+      expect(await generate(refused, key!, token)).toMatchObject({
+        error: { code: 'invalid_generation' },
+      });
+    expect(submit).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+});
+
 describe('source-validated raw HTTP feature examples', () => {
   it('parses the public docs request examples with the canonical contract', () => {
     const requests: unknown[] = [];

@@ -8,6 +8,8 @@ import {
 } from './adapters.js';
 import { openAIArgumentSize } from './openai.js';
 import { seedreamImageSize } from './byteplus.js';
+import { whiteMaskUrl } from './mask.js';
+import type { readPublicAsset } from './output.js';
 
 interface FalImageEndpointSpec {
   kind:
@@ -812,7 +814,7 @@ export function falImageInput(
         ...(qwenSize === 'omit' ? {} : { image_size: qwenSize }),
         enable_prompt_expansion: args.promptExtend ?? false,
         ...(args.negativePrompt === undefined ? {} : { negative_prompt: args.negativePrompt }),
-        ...(args.seed === undefined ? {} : { seed: args.seed }),
+        ...falSeed(args.seed),
         enable_safety_checker: true,
       },
     };
@@ -955,3 +957,11 @@ export function falImageInput(
     },
   };
 }
+
+/** -1 asks for a random seed, which fal picks when the field is left out. */
+export function falSeed(seed: number | undefined): { seed?: number } {
+  return seed === undefined || seed === -1 ? {} : { seed };
+}
+
+export const falMaskUrl = (url: string, readAsset: typeof readPublicAsset) =>
+  whiteMaskUrl('fal', url, readAsset);

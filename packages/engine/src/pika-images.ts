@@ -248,7 +248,7 @@ export function pikaImageInput(
     const qualities =
       spec.kind === 'gpt-2'
         ? ['auto', 'low', 'medium', 'high']
-        : ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
+        : ['low', 'medium', 'high', 'xhigh', 'max'];
     if (args.quality !== undefined && !qualities.includes(args.quality)) {
       return { error: `Unsupported Pika GPT Image quality: ${args.quality}.` };
     }
@@ -281,13 +281,11 @@ export function pikaImageInput(
         return { error: 'Unsupported Pika GPT Image aspect ratio.' };
       }
     }
-    const wireQuality =
-      spec.kind === 'gpt-2.5' && args.quality === 'auto' ? 'medium' : (args.quality ?? 'medium');
     const body: Record<string, unknown> = {
       prompt,
       num_images: count,
       output_format: format,
-      quality: wireQuality,
+      quality: args.quality ?? 'medium',
       ...(args.background !== undefined ? { background: args.background } : {}),
       ...(args.size
         ? { size: `${args.size.width}x${args.size.height}` }

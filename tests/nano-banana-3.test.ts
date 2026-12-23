@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   boundedTokenEstimate,
@@ -34,6 +35,17 @@ import {
 
 const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]);
 const jpegBytes = Buffer.from([255, 216, 255, 224, 0, 16, 74, 70, 73, 70]);
+/** Our kind of mask: one see-through pixel, which may change, and one solid pixel. */
+const maskBytes = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGPg5ORk4OTk/A8AAhYBNhaS/9sAAAAASUVORK5CYII=',
+  'base64',
+);
+/** The gray values of a mask that we made: 255 may change and 0 stays. */
+const grayValues = (base64: string) => {
+  const bytes = Buffer.from(base64, 'base64');
+  expect([bytes[24], bytes[25]]).toEqual([8, 0]);
+  return [...inflateSync(bytes.subarray(41, 41 + bytes.readUInt32BE(33)))].slice(1);
+};
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -418,7 +430,7 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
     const adapter = createGoogleImageAdapter({
       env: { GEMINI_API_KEY: 'test-gemini-key' },
       readAsset: async (url) => ({
-        bytes: url.endsWith('.jpg') ? jpegBytes : pngBytes,
+        bytes: url.endsWith('.jpg') ? jpegBytes : url.endsWith('/mask.png') ? maskBytes : pngBytes,
         mediaType: url.endsWith('.jpg') ? 'image/jpeg' : 'image/png',
       }),
       storeOutput: async ({ mediaType }) => ({
@@ -510,6 +522,8 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
       mime_type: 'image/png',
       annotations: [{ type: 'image_metadata', reference_type: 'mask' }],
     });
+    // Google changes what is white.
+    expect(grayValues(String(maskInput[1]!.data))).toEqual([255, 0]);
     expect(maskInput[2]).toEqual({ type: 'text', text: 'Replace mug with terracotta ceramic mug' });
 
     // Non-PNG mask is rejected cleanly
@@ -545,6 +559,14 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
     const calls: Array<{ url: string; body?: Record<string, unknown> }> = [];
     const adapter = createFalAdapter({
       env: { FAL_KEY: 'test-fal-key' },
+      // The mask: one black pixel and one white pixel, which is how fal wants it.
+      readAsset: async () => ({
+        bytes: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAAAAADRSSBWAAAAC0lEQVR42mNg+A8AAQIBANEay48AAAAASUVORK5CYII=',
+          'base64',
+        ),
+        mediaType: 'image/png',
+      }),
       fetch: async (input, init) => {
         const url = String(input);
         const body = init?.body

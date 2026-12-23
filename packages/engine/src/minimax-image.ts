@@ -4,12 +4,15 @@ import {
   isPublicHttpsAssetUrl,
   referenceTypeIssue,
   referenceUrls,
+  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
 import type { DeliverySource } from './delivery.js';
+import { inspectInputImageDimensions } from './input-media.js';
+import { readPublicAsset } from './output.js';
 import { providerObject, submitProviderJson } from './provider-http.js';
 import { providerFailureError } from './execution-telemetry.js';
 import {
@@ -134,15 +137,50 @@ function minimaxAspectRatio(
   return `${w}:${h}`;
 }
 
+/** The closest X:Y to these sides that MiniMax takes, or null when they are too far apart. */
+function closestRatio({ width, height }: { width: number; height: number }): string | null {
+  if (width > 3 * height || height > 3 * width) return null;
+  let best = { w: 1, h: 1, miss: Infinity };
+  for (let h = 1; h <= 300; h++) {
+    const w = Math.round((width / height) * h);
+    if (w < 1 || w > 300 || w > 3 * h || h > 3 * w) continue;
+    const miss = Math.abs(w / h - width / height);
+    if (miss < best.miss) best = { w, h, miss };
+  }
+  return `${best.w}:${best.h}`;
+}
+
 export function createMiniMaxImageAdapter(
   options: {
     env?: NodeJS.ProcessEnv;
     fetch?: typeof fetch;
+    readAsset?: typeof readPublicAsset;
     captureOutputs?: CaptureProviderOutputs;
   } = {},
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
+  const readAsset = options.readAsset ?? readPublicAsset;
+
+  /** MiniMax picks the shape itself for "auto", so "source" has to go out as numbers. */
+  async function sourceRatio(url: string): Promise<string> {
+    const maxBytes = 64 * 1024 * 1024;
+    const ratio = await readAsset(url, { maxBytes })
+      .then(({ bytes, mediaType }) => inspectInputImageDimensions(bytes, mediaType, { maxBytes }))
+      .then((sides) => sides && closestRatio(sides))
+      .catch(() => null);
+    if (ratio) return ratio;
+    throw new SubmissionRejected(
+      'MiniMax can keep the shape of a PNG, JPEG or WebP image between 1:3 and 3:1. Choose an aspectRatio for this image, or use auto. Nothing was submitted.',
+      {
+        failureCategory: 'invalid',
+        providerCode: 'invalid_request',
+        field: 'input.aspectRatio',
+        verifiedZeroBill: true,
+      },
+    );
+  }
+
   const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] => [
     'prompt',
     'resolution',
@@ -242,6 +280,13 @@ export function createMiniMaxImageAdapter(
         args.promptExpansion === false ||
         args.promptExpansion === 'none' ||
         args.promptExpansion === 'disabled';
+      const aspectRatio =
+        args.aspectRatio === 'source' && !customSize
+          ? await sourceRatio(referenceUrls(context.input)[0]!)
+          : minimaxAspectRatio(
+              args.aspectRatio,
+              context.input.operation as 'text-to-image' | 'image-edit',
+            );
 
       const body = await submitProviderJson(
         request,
@@ -259,10 +304,7 @@ export function createMiniMaxImageAdapter(
             : {
                 size: 'auto',
                 area: (args.resolution ?? '2K').toUpperCase(),
-                aspect_ratio: minimaxAspectRatio(
-                  args.aspectRatio,
-                  context.input.operation as 'text-to-image' | 'image-edit',
-                ),
+                aspect_ratio: aspectRatio,
               }),
           ...(args.outputCompression === undefined
             ? {}

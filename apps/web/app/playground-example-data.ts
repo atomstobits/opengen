@@ -334,7 +334,6 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         elements: [
           {
             id: 'Element1',
-            description: 'Roadside billboard subject',
             images: [{ url: billboardInput }],
           },
         ],

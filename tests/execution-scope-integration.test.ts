@@ -4,14 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { GenerateInput } from '@media-router/contracts';
 import { createEngine, type ExecutionScope } from '../packages/engine/src/index.js';
 import { inputPreparationHash } from '../packages/engine/src/owned-assets.js';
-import { createInputKey } from '../packages/engine/src/input-media.js';
+import { createInputKey, inspectInputBytes } from '../packages/engine/src/input-media.js';
 import { buildApp } from '../apps/server/src/app.js';
 import { isolatedEngineDatabase } from './helpers/isolated-engine.js';
-import {
-  privateInputBytesFixture,
-  privateReadyInputFixture,
-  privateStorageFixture,
-} from './helpers/private-storage.js';
+import { privateInputBytesFixture, privateStorageFixture } from './helpers/private-storage.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const video: GenerateInput = {
@@ -42,6 +38,24 @@ const image: GenerateInput = {
     watermark: true,
   },
 };
+/** The shared image with a header of 512x512: Alibaba refuses a frame under 240 pixels a side. */
+function frameBytesFixture() {
+  const { bytes } = privateInputBytesFixture();
+  bytes.writeUInt32BE(512, 16);
+  bytes.writeUInt32BE(512, 20);
+  return { bytes, ...inspectInputBytes(bytes, 'image/png') };
+}
+/** Stages and completes a real upload of that image. */
+async function readyFrameFixture(engine: ReturnType<typeof createEngine>, workspaceId: string) {
+  const { bytes, byteLength } = frameBytesFixture();
+  const { key } = await engine.ownedAssets!.prepareUpload(workspaceId, 'image/png', byteLength);
+  const staged = await engine.pool.query(
+    'SELECT upload_key FROM mr_owned_assets WHERE workspace_id=$1 AND asset_key=$2',
+    [workspaceId, key],
+  );
+  await engine.storage!.writeInput(workspaceId, staged.rows[0].upload_key, bytes, 'image/png');
+  return engine.ownedAssets!.completeUpload(workspaceId, key);
+}
 async function fixture() {
   const db = await isolatedEngineDatabase(databaseUrl!, 'qualification_scope');
   const storage = privateStorageFixture();
@@ -369,8 +383,8 @@ describe.skipIf(!databaseUrl)('qualification scope across durable admission and 
   it('dispatches an already-admitted legacy frozen copy without changing its original input or hash', async () => {
     const f = await fixture();
     try {
-      const bytes = privateInputBytesFixture();
-      const ready = await privateReadyInputFixture(f.unrestricted, f.workspaceId);
+      const bytes = frameBytesFixture();
+      const ready = await readyFrameFixture(f.unrestricted, f.workspaceId);
       const template: GenerateInput = {
         ...video,
         operation: 'image-to-video',
@@ -468,9 +482,9 @@ describe.skipIf(!databaseUrl)('qualification scope across durable admission and 
     async (state) => {
       const f = await fixture();
       try {
-        const source = privateInputBytesFixture();
+        const source = frameBytesFixture();
         const scoped = f.open({ profile: 'qualification-sg-v1', firstFrameSha256: source.sha256 });
-        const frame = await privateReadyInputFixture(scoped, f.workspaceId);
+        const frame = await readyFrameFixture(scoped, f.workspaceId);
         const request: GenerateInput = {
           ...video,
           operation: 'image-to-video',
@@ -564,9 +578,9 @@ describe.skipIf(!databaseUrl)('qualification scope across durable admission and 
     const f = await fixture();
     try {
       // This tiny local fixture tests identity, not the operator's independent 512px/opacity qualification.
-      const source = privateInputBytesFixture();
+      const source = frameBytesFixture();
       const scoped = f.open({ profile: 'qualification-sg-v1', firstFrameSha256: source.sha256 });
-      const frame = await privateReadyInputFixture(scoped, f.workspaceId);
+      const frame = await readyFrameFixture(scoped, f.workspaceId);
       const request: GenerateInput = {
         ...video,
         operation: 'image-to-video',

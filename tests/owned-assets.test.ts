@@ -6,6 +6,8 @@ import type { Pool, PoolClient } from 'pg';
 import type { GenerateInput } from '@media-router/contracts';
 import type { AssetStore } from '../packages/engine/src/storage.js';
 import { OwnedAssetService, inputPreparationHash } from '../packages/engine/src/owned-assets.js';
+import { mp4Fixture } from './helpers/mp4.js';
+import { pngFixture, wavFixture } from './helpers/private-storage.js';
 
 let db: PGlite;
 let service: OwnedAssetService;
@@ -114,17 +116,115 @@ async function job(workspace = 'a', outputs: unknown[] = []) {
   );
   return id;
 }
-async function uploaded() {
-  const upload = await service.prepareUpload('a', 'image/png', png.length);
+async function uploaded(bytes: Buffer = png, mediaType = 'image/png') {
+  const upload = await service.prepareUpload('a', mediaType, bytes.length);
   const staging = (
     await db.query<{ upload_key: string }>(
       'SELECT upload_key FROM mr_owned_assets WHERE asset_key=$1',
       [upload.key],
     )
   ).rows[0]!.upload_key;
-  objects.set(staging, { bytes: png, mediaType: 'image/png' });
+  objects.set(staging, { bytes, mediaType });
   return { upload, staging };
 }
+/** The same file once from our storage and once from a public address. */
+async function measured(
+  place: (asset: { url: string } | { assetKey: string }) => GenerateInput['input'],
+  bytes: Buffer,
+  mediaType: string,
+) {
+  const { upload } = await uploaded(bytes, mediaType);
+  await service.completeUpload('a', upload.key);
+  download.mockResolvedValue({ bytes, mediaType, byteLength: bytes.length, sha256: '' });
+  return Promise.all(
+    [{ assetKey: upload.key }, { url: 'https://public.example/file' }].map(async (asset) => {
+      const { manifest } = await service.prepare({
+        workspaceId: 'a',
+        idempotencyKey: randomUUID(),
+        input: { ...input, input: place(asset) },
+      });
+      const { durationSeconds, hasAlpha } = manifest[0]!;
+      return { durationSeconds, hasAlpha };
+    }),
+  );
+}
+it.each([
+  ['a WAV', wavFixture(3), 'audio/wav', 3],
+  ['a compressed WAV', wavFixture(3, 2), 'audio/wav', undefined],
+  ['a broken MP3', Buffer.from('not really an MP3'), 'audio/mpeg', undefined],
+  ['another format', Buffer.from('OggS'), 'audio/ogg', undefined],
+])('measures the length of reference audio: %s', async (_name, bytes, mediaType, seconds) => {
+  const audio = (asset: { url: string } | { assetKey: string }) => ({
+    references: [{ type: 'audio' as const, asset }],
+  });
+  for (const facts of await measured(audio, bytes, mediaType))
+    expect(facts.durationSeconds).toBe(seconds);
+});
+it.each([
+  ['gray', pngFixture(8, 8, 0), 'image/png', false],
+  ['color', pngFixture(8, 8, 2), 'image/png', false],
+  ['color with one clear color', pngFixture(8, 8, 2, ['tRNS']), 'image/png', true],
+  ['gray with alpha', pngFixture(8, 8, 4), 'image/png', true],
+  ['color with alpha', pngFixture(8, 8, 6), 'image/png', true],
+  ['cut off', pngFixture(8, 8, 2).subarray(0, 40), 'image/png', undefined],
+  ['a WebP', Buffer.from('RIFF'), 'image/webp', undefined],
+])('tells whether a mask can be transparent: %s', async (_name, bytes, mediaType, hasAlpha) => {
+  for (const facts of await measured((mask) => ({ mask }), bytes, mediaType))
+    expect(facts.hasAlpha).toBe(hasAlpha);
+});
+it.each([
+  ['transparent', pngFixture(8, 8, 2), false],
+  ['transparent', pngFixture(8, 8, 6), true],
+  ['opaque', pngFixture(8, 8, 2), undefined],
+  [undefined, pngFixture(8, 8, 2), undefined],
+] as const)(
+  'tells whether a picture has transparency when the background is to be %s',
+  async (background, bytes, hasAlpha) => {
+    const picture = (asset: { url: string } | { assetKey: string }) => ({
+      references: [{ type: 'image' as const, asset }],
+      ...(background && { background }),
+    });
+    for (const facts of await measured(picture, bytes, 'image/png'))
+      expect(facts.hasAlpha).toBe(hasAlpha);
+  },
+);
+/** A clip that was cut without encoding it again: `all` seconds of frames, of which some play. */
+const cutClip = (all: number, plays: number) =>
+  mp4Fixture(1000, [
+    { scale: 1000, samples: [[all * 10, 100]], edits: [[plays * 1000, (all - plays) * 1000]] },
+  ]);
+const prepareVideo = (operation: GenerateInput['operation'], asset: { url: string }) =>
+  service.prepare({
+    workspaceId: 'a',
+    idempotencyKey: randomUUID(),
+    input: { ...input, operation, input: { sourceVideo: asset } },
+  });
+it.each([
+  ['a cut clip', cutClip(16, 14.8), { durationSeconds: 16, playingSeconds: 14.8 }],
+  ['a whole clip', cutClip(15, 15), { durationSeconds: 15 }],
+])('keeps what plays next to what is billed: %s', async (_name, bytes, lengths) => {
+  download.mockResolvedValue({ bytes, mediaType: 'video/mp4', byteLength: 0, sha256: '' });
+  const { manifest } = await prepareVideo('video-edit', { url: 'https://public.example/a.mp4' });
+  const { durationSeconds, playingSeconds } = manifest[0]!;
+  expect({ durationSeconds, playingSeconds }).toEqual(lengths);
+});
+// fal takes 4 to 360 seconds. The price counts hidden frames too, up to 720 for a dub and 360 for
+// a translation.
+it.each([
+  ['video-dubbing', cutClip(720, 360), true],
+  ['video-dubbing', cutClip(720, 361), false],
+  ['video-dubbing', cutClip(721, 360), false],
+  ['video-dubbing', cutClip(4, 3.9), true],
+  ['video-dubbing', cutClip(3.9, 3.9), false],
+  ['video-translation', cutClip(360, 355), true],
+  ['video-translation', cutClip(361, 355), false],
+] as const)('checks the length for %s', async (operation, bytes, accepted) => {
+  download.mockResolvedValue({ bytes, mediaType: 'video/mp4', byteLength: 0, sha256: '' });
+  const prepared = prepareVideo(operation, { url: 'https://public.example/a.mp4' });
+  await (accepted
+    ? expect(prepared).resolves.toBeDefined()
+    : expect(prepared).rejects.toThrow('4–360 second'));
+});
 it('freezes each distinct URL once and preserves roles, order, hashes across mutable replays', async () => {
   const prepared = await service.prepare({ workspaceId: 'a', idempotencyKey: 'stable', input });
   expect(download).toHaveBeenCalledTimes(2);

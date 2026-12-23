@@ -149,7 +149,6 @@ function operationFacts(model: Model, operation: Operation, route: Route) {
       def.promptRequired || prompt.required || strict || (seedance && route.adapter === 'pika');
     (required ? inputs : optional).push(operation === 'text-to-speech' ? 'Script' : 'Prompt');
   }
-  if (image && seedance && route.adapter === 'runway') inputs.push('Explicit aspect ratio');
   if (operation === 'reference-to-video' && field('firstFrame')) optional.push('First frame');
   if (field('lastFrame') && image) optional.push('Ending frame');
   if (field('references')) {
@@ -220,7 +219,7 @@ function operationFacts(model: Model, operation: Operation, route: Route) {
     const values =
       image && seedance
         ? route.adapter === 'runway'
-          ? ratios.filter((x) => x !== 'auto' && x !== 'source')
+          ? ratios.filter((x) => x !== 'auto')
           : ['source']
         : ratios;
     outputs.push([

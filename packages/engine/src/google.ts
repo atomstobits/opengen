@@ -10,6 +10,7 @@ import {
 } from './adapters.js';
 import { detectedMediaType, readPublicAsset, outputLimitBytes } from './output.js';
 import type { GenerationArguments } from '@media-router/contracts';
+import { whiteWhereClear } from './mask.js';
 import type { StoreProviderImage } from './openai.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
@@ -271,7 +272,8 @@ export function createGoogleImageAdapter(
           maskPart = {
             type: 'image',
             mime_type: 'image/png',
-            data: maskAsset.bytes.toString('base64'),
+            // Our masks are see-through where the picture may change, and Google wants white there.
+            data: ((await whiteWhereClear(maskAsset.bytes)) ?? maskAsset.bytes).toString('base64'),
             annotations: [{ type: 'image_metadata', reference_type: 'mask' }],
           };
         } catch {
@@ -324,7 +326,8 @@ export function createGoogleImageAdapter(
           response_format: {
             type: 'image',
             mime_type: outputFormat === 'jpeg' ? 'image/jpeg' : 'image/png',
-            image_size: targetSize,
+            // Google calls its half-K size by its pixels.
+            image_size: targetSize === '0.5K' ? '512' : targetSize,
             ...(!isUpscale && args.aspectRatio && args.aspectRatio !== 'source'
               ? { aspect_ratio: args.aspectRatio }
               : {}),

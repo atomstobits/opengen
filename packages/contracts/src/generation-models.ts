@@ -192,7 +192,7 @@ video('bytedance/seedance-2.6', {
   extra: ['codec', 'bitrateMode', 'watermark'],
   operations: [...videoOps, 'video-edit', 'video-extend'],
   notices: [
-    'Seedance 2.6 generates, edits, and extends 4–30s native-audio video at 720p, 1080p, or 4K (no 480p or Draft mode) with up to 30 images, 10 videos, and 10 audio clips (50 combined assets). Input images (frames and image references) must have an aspect ratio (width/height) between 0.4 and 2.5 (2:5 to 5:2). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Video editing preserves source duration; edit and extension preserve source aspect ratio. Supplier wrappers expose distinct controls (codec on fal; bitrateMode on fal and Pika; watermark on BytePlus and Pika; seed on BytePlus, Pika, Runway, and fal reference/edit/extend; Runway derives 720p/1080p output on edit/extend without 4K and requires explicit aspect ratios on text/image/reference generation).',
+    'Seedance 2.6 generates, edits, and extends 4–30s native-audio video at 720p, 1080p, or 4K (no 480p or Draft mode) with up to 30 images, 10 videos, and 10 audio clips (50 combined assets). Input images (frames and image references) must have an aspect ratio (width/height) between 0.4 and 2.5 (2:5 to 5:2). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Video editing preserves source duration; edit and extension preserve source aspect ratio. Supplier wrappers expose distinct controls (codec on fal; bitrateMode on fal and Pika; watermark on BytePlus and Pika; seed on BytePlus, Pika, Runway, and fal reference/edit/extend; Runway derives 720p/1080p output on edit/extend without 4K and requires explicit aspect ratios on text/reference generation). On BytePlus, sourceVideo is @Video 1 and the first video reference is @Video 2. There, a reference-to-video prompt that asks to edit or extend a clip can fail, so use video-edit or video-extend.',
   ],
 });
 video('bytedance/seedance-2.5', {
@@ -211,7 +211,7 @@ video('bytedance/seedance-2.5', {
   extra: ['draft', 'draftJobId', 'codec', 'bitrateMode', 'watermark'],
   operations: [...videoOps, 'video-edit', 'video-extend'],
   notices: [
-    'Input images (frames and image references) must have an aspect ratio (width/height) between 0.4 and 2.5 (2:5 to 5:2). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Supplier wrappers can expose different controls; seed/codec/bitrate/watermark are not universal controls. Video editing preserves source duration; edit and extension preserve source aspect ratio. Draft/finalization is deployment-bound.',
+    'Input images (frames and image references) must have an aspect ratio (width/height) between 0.4 and 2.5 (2:5 to 5:2). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Supplier wrappers can expose different controls; seed/codec/bitrate/watermark are not universal controls. Video editing preserves source duration; edit and extension preserve source aspect ratio. Draft/finalization is deployment-bound. On BytePlus, a reference-to-video prompt that asks to edit or extend a clip can fail, so use video-edit or video-extend. On Replicate, such a prompt needs aspectRatio "auto", and an edit also needs duration "auto".',
   ],
 });
 video('bytedance/seedance-2.5-flash', {
@@ -232,7 +232,7 @@ video('bytedance/seedance-2.5-flash', {
   extra: ['codec', 'bitrateMode', 'watermark'],
   operations: [...videoOps, 'video-edit', 'video-extend'],
   notices: [
-    'Seedance 2.5 Flash supports 480p and 720p (no 1080p, 4K or Draft mode), 4–30s duration and up to 10 images, 5 videos and 5 audio clips (20 combined assets). Input images (frames and image references) must have an aspect ratio (width/height) between 0.4 and 2.5 (2:5 to 5:2). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Video editing preserves source duration; edit and extension preserve source aspect ratio. Supplier wrappers can expose different controls; seed/codec/bitrate/watermark are not universal controls.',
+    'Seedance 2.5 Flash supports 480p and 720p (no 1080p, 4K or Draft mode), 4–30s duration and up to 10 images, 5 videos and 5 audio clips (20 combined assets). Input images (frames and image references) must have an aspect ratio (width/height) between 0.4 and 2.5 (2:5 to 5:2). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Video editing preserves source duration; edit and extension preserve source aspect ratio. Supplier wrappers can expose different controls; seed/codec/bitrate/watermark are not universal controls. On BytePlus, a reference-to-video prompt that asks to edit or extend a clip can fail, so use video-edit or video-extend.',
   ],
 });
 for (const [id, resolutions] of [
@@ -308,7 +308,7 @@ video('kling/kling-4.5-preview', {
   extra: ['draft', 'draftJobId', 'watermark'],
   promptMax: 52_000,
   notices: [
-    'Kling 4.5 Preview generates 3–45s video with always-on native synchronized audio at 480p (Draft Mode) or 1080p across text-to-video and image-to-video. Prompts follow English/52,000 + non-English/22,000 <= 1. Completed 480p drafts on official Kling AI, fal, Pika, and Runway can be finalized to 1080p within 14 days via draftJobId on the same deployment; Replicate supports 480p direct runs without draft-to-video finalization. Standalone lastFrame and optional image-to-video prompts are supported on fal, Pika, and Runway (Kling AI and Replicate require firstFrame and prompt). duration="auto" is supported on Kling AI, fal, and Runway (defaulting to 30s if unstated in the prompt); watermark is supported on Kling AI and Pika only.',
+    'Kling 4.5 Preview generates 3–45s video with always-on native synchronized audio at 480p (Draft Mode) or 1080p across text-to-video and image-to-video. Prompts follow English/52,000 + non-English/22,000 <= 1. Completed 480p drafts on official Kling AI, fal, Pika, and Runway can be finalized to 1080p within 14 days via draftJobId on the same deployment; Replicate supports 480p direct runs without draft-to-video finalization. Standalone lastFrame and optional image-to-video prompts are supported on fal, Pika, and Runway (Kling AI and Replicate require firstFrame and prompt; fal and Runway need a prompt with lastFrame). duration="auto" is supported on Kling AI, fal, and Runway (defaulting to 30s if unstated in the prompt); watermark is supported on Kling AI and Pika only.',
   ],
 });
 defs['kling/kling-4.5-preview']!.commonArguments = defs[
@@ -355,7 +355,7 @@ video('kling/kling-4.0-flash', {
   promptMax: 26000,
   aspectRatios: ['auto', 'source', '21:9', '16:9', '1:1', '9:16'],
   notices: [
-    'Kling 4.0 Flash is a distinct 720p 3–20s sibling variant with native audio; end-frame and middle-keyframe controls are not exposed.',
+    'Kling 4.0 Flash is a distinct 720p 3–20s sibling variant with native audio; end-frame and middle-keyframe controls are not exposed. An edit is 5 seconds long unless duration is sent. Send the length of the source video to keep it.',
   ],
 });
 defs['kling/kling-4.0-flash']!.capabilities.frames.last = false;
@@ -408,7 +408,7 @@ video('meta/muse-video-2', {
   promptMax: 32_000,
   aspectRatios: ['source', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'],
   notices: [
-    'Muse Video 2 generates 720p (24 fps H.264/AAC MP4) 4–30s video with always-on native synchronized audio across text-to-video, image-to-video (first frame only; no end-frame parameter), reference-to-video, video-edit, and video-extend. Supports up to 20 reference images (@Image1..@Image20), up to 5 reference videos (@Video1..@Video5; total input video capped at 30s, each clip >= 4s), and up to 5 reference audio clips (@Audio1..@Audio5). Official Meta Model API supports prompts up to 32,000 characters and video references across reference-to-video, video-edit, and video-extend; fal supports prompts up to 10,000 characters (9,964 on image-to-video), source aspect-ratio matching on image-to-video/video-edit/video-extend, and limits reference-to-video and video-extend to image/audio references; Pika supports all five endpoints at $0.088/s with an explicit aspectRatio (16:9, 9:16, 4:3, 3:4, 1:1, or 21:9) and image/audio references on reference-to-video and video-extend (up to 5 total videos on video-edit).',
+    'Muse Video 2 generates 720p (24 fps H.264/AAC MP4) 4–30s video with always-on native synchronized audio across text-to-video, image-to-video (first frame only; no end-frame parameter), reference-to-video, video-edit, and video-extend. Supports up to 20 reference images (@Image1..@Image20), up to 5 reference videos (@Video1..@Video5; total input video capped at 30s, each clip >= 4s), and up to 5 reference audio clips (@Audio1..@Audio5). Official Meta Model API supports prompts up to 32,000 characters and video references across reference-to-video, video-edit, and video-extend; fal supports prompts up to 32,000 characters (31,964 on image-to-video), source aspect-ratio matching on image-to-video/video-edit/video-extend, and limits reference-to-video and video-extend to image/audio references; Pika supports all five endpoints at $0.088/s with an explicit aspectRatio (16:9, 9:16, 4:3, 3:4, 1:1, or 21:9) and image/audio references on reference-to-video and video-extend (up to 5 total videos on video-edit).',
   ],
 });
 defs['meta/muse-video-2']!.commonArguments = defs['meta/muse-video-2']!.commonArguments.filter(
@@ -445,7 +445,7 @@ for (const [id, modelDoc] of [
     promptMax: 25_000,
     notices: [
       id === 'alibaba/happy-wan'
-        ? 'HappyWan supports 2–45s (or auto) video generation across 480p/720p/1080p, first-frame/last-frame/first+last-frame modes, up to 70 multimodal references (50 images, 10 videos, 10 audio clips), video editing, and video extension. Frame mode and omni-reference mode are mutually exclusive. Official Alibaba Model Studio routes allow optional prompts (up to 25,000 characters) on media operations and support watermark; fal and Pika routes require a non-empty prompt (up to 20,000 characters) across all operations, and fal does not expose watermark.'
+        ? 'HappyWan supports 2–45s (or auto) video generation across 480p/720p/1080p, first-frame/last-frame/first+last-frame modes, up to 70 multimodal references (50 images, 10 videos, 10 audio clips), video editing, and video extension. Frame mode and omni-reference mode are mutually exclusive. Official Alibaba Model Studio routes allow optional prompts (up to 25,000 characters) on media operations and support watermark; fal and Pika routes require a non-empty prompt (up to 25,000 characters on fal and 20,000 on Pika) across all operations, and fal does not expose watermark.'
         : 'HappyWan Prime is the fast HappyWan sibling with the same 2–45s (or auto), 480p/720p/1080p, first/last-frame, 70-reference, video-edit, and video-extend capabilities and separate per-second input/output tariffs. Frame mode and omni-reference mode are mutually exclusive. Official Alibaba Model Studio routes allow optional prompts (up to 25,000 characters) on media operations; Pika requires a non-empty prompt (up to 20,000 characters) across all operations.',
     ],
   });
@@ -549,15 +549,9 @@ for (const [id, endpoint] of [
     maximum: 15,
     integer: false,
     referenceMaximum: { image: 9, video: 3, audio: 3 },
-    totalMaximum: id === 'minimax/h3-max' ? 15 : 12,
+    totalMaximum: 12,
     mix: id === 'minimax/h3-max',
-    keyframes: id === 'minimax/h3-max' ? 1 : 0,
-    timed: id === 'minimax/h3-max',
-    extra: [
-      'promptExpansion',
-      'targetAudio',
-      ...(id === 'minimax/h3-max' ? ['keyframes' as const] : []),
-    ],
+    extra: ['promptExpansion', 'targetAudio'],
     promptMax: 50000,
     notices: [
       ...(id === 'minimax/h3-max'
@@ -566,7 +560,7 @@ for (const [id, endpoint] of [
             ...nativeH3Max.notices,
           ]
         : ['Max Turbo remains a separate variant.']),
-      'Fractional duration, 1080p, seed, a timed middle frame and target-audio controls depend on the selected provider/operation. Output duration can drift. No unsupported controls are silently discarded.',
+      'Fractional duration, 1080p, seed and target-audio controls depend on the selected provider/operation. Output duration can drift. No unsupported controls are silently discarded.',
     ],
   });
 video('pika/h3-flex', {
@@ -593,18 +587,16 @@ video('google/gemini-omni-1.1-flash', {
   resolutions: ['360p', '720p', '1080p', '4K'],
   minimum: 3,
   maximum: 10,
-  referenceMaximum: { video: 3 },
+  referenceMaximum: { image: 10, video: 3 },
   mix: true,
   operations: [...videoOps, 'video-edit', 'video-extend'],
   audio: 'always-on',
   verification: 'model-guided-partial',
   aspectRatios: ['16:9', '9:16', 'source'],
   notices: [
-    'Image-reference maximum is not documented; the generic broker bound is not a provider guarantee. Image references are supported despite no qualified maximum. Standalone audio references/negative prompts/seed are unqualified. URI delivery and stored interaction IDs are broker-owned. Uploaded-video edit/extend varies by region.',
+    'fal and Atlas Cloud take up to 10 image references, Google, Pika and Replicate 6, and Runway 5. Pika and Replicate choose the length of the video themselves. For a set duration, use another supplier. Standalone audio references/negative prompts/seed are unqualified. URI delivery and stored interaction IDs are broker-owned. Uploaded-video edit/extend varies by region.',
   ],
 });
-// Unknown provider maximum remains absent, rather than copying the old adapter limit of four.
-defs['google/gemini-omni-1.1-flash']!.capabilities.references.types = ['image', 'video'];
 defs['google/gemini-omni-1.1-flash']!.commonArguments = videoCommon.filter(
   (field) => !['negativePrompt', 'seed'].includes(field),
 );
@@ -624,7 +616,7 @@ video('google/gemini-omni-1.2-flash', {
   verification: 'model-guided-partial',
   aspectRatios: ['16:9', '9:16', 'source'],
   notices: [
-    'Gemini Omni 1.2 Flash expands generation duration up to 15 seconds while capping video extension and end-frame interpolation at 10 seconds per call. Stateful previousJobId continuation remains pinned to the originating deployment and model version.',
+    'Gemini Omni 1.2 Flash expands generation duration up to 15 seconds while capping video extension and end-frame interpolation at 10 seconds per call. fal and Atlas Cloud take up to 10 image references, Google 6 and Runway 5. Stateful previousJobId continuation remains pinned to the originating deployment and model version.',
   ],
 });
 defs['google/gemini-omni-1.2-flash']!.commonArguments = videoCommon.filter(
@@ -1103,13 +1095,13 @@ image('bytedance/seedream-5.5', {
     'https://fal.ai/models/bytedance/seedream/v5.5/edit/api',
   ],
   resolutions: ['1K', '1.5K', '2K'],
-  maxReferences: 14,
+  maxReferences: 10,
   countMaximum: 6,
   extra: ['background', 'watermark'],
   aspectRatios: ['auto', '21:9', '16:9', '4:3', '3:2', '1:1', '2:3', '3:4', '9:16'],
   promptMax: 4000,
   notices: [
-    'Named resolution tiers are 1K, 1.5K, and 2K (custom pixel size up to 8,294,400 px is also accepted on BytePlus and fal). Native BytePlus synchronous generation returns one image and accepts up to 14 edit references; fal v5.5 accepts up to 10 edit references and 1–6 outputs.',
+    'Named resolution tiers are 1K, 1.5K, and 2K (custom pixel size up to 8,294,400 px is also accepted on BytePlus and fal). An edit takes up to 10 references. Native BytePlus synchronous generation returns one image, and fal v5.5 returns 1–6.',
   ],
 });
 image('bytedance/seedream-5.0-pro', {
@@ -1138,7 +1130,7 @@ image('bytedance/seedream-5.0-flash', {
   aspectRatios: ['auto', '1:1', '4:3', '3:4', '16:9', '9:16'],
   promptMax: 4000,
   notices: [
-    'Fast Seedream 5.0 release; native BytePlus returns one image synchronously while both native BytePlus and fal v5/flash accept up to 10 edit references.',
+    'Fast Seedream 5.0 release; native BytePlus returns one image synchronously while both native BytePlus and fal v5/flash accept up to 10 edit references. Atlas Cloud delivers 1K at the 1.5K size, for the same price.',
   ],
 });
 image('bytedance/seedream-5.0-lite', {

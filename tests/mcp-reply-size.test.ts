@@ -244,9 +244,11 @@ describe('MCP reply size', () => {
   });
 
   it('prices only what a route sells for that operation, at the lowest rate it publishes', async () => {
-    // Pika sells this model from 360p, but edits only at 720p.
+    // Pika sells this model from 360p, but an edit has the resolution of its source.
     const edit = await find({ providerId: 'pika', operation: 'video-edit' });
-    expect(lineFor(edit, 'google/gemini-omni-1.1-flash')).toContain('at 720p');
+    expect(lineFor(edit, 'google/gemini-omni-1.1-flash')).toContain(
+      'From about $0.0695 per output-second (video-edit)',
+    );
     const all = (await find({ providerId: 'pika' })).body.models.find(
       (model) => model.id === 'google/gemini-omni-1.1-flash',
     )!;

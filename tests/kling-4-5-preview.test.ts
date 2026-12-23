@@ -465,9 +465,11 @@ describe('Kling 4.5 Preview canonical contracts and per-route validation', () =>
 
     // Standalone lastFrame & omitted i2v prompt allowed on fal, Pika, Runway; rejected on Kling AI & Replicate
     for (const id of [ROUTE_FAL, ROUTE_PIKA, ROUTE_RUNWAY]) {
-      expect(
-        check(id, 'image-to-video', { lastFrame: IMG_2, duration: 5, resolution: '1080p' }),
-      ).toEqual([]);
+      for (const input of [{ lastFrame: IMG_2, prompt: 'Test' }, { firstFrame: IMG_1 }]) {
+        expect(check(id, 'image-to-video', { ...input, duration: 5, resolution: '1080p' })).toEqual(
+          [],
+        );
+      }
     }
     for (const id of [ROUTE_KLING, ROUTE_REPLICATE]) {
       expect(

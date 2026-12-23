@@ -1293,6 +1293,14 @@ export function snapKeyframeSeconds(seconds: number, oneThirdGrid: boolean): num
   return Math.round(nonNegative * 3) / 3;
 }
 
+/** Only xAI needs a time. Elsewhere the order places it, and fal and Atlas Cloud refuse `at`. */
+export function newKeyframe(count: number, maxSeconds: number, oneThirdGrid: boolean): Keyframe {
+  const image = { url: '' };
+  return oneThirdGrid
+    ? { image, at: snapKeyframeSeconds(Math.min(maxSeconds, count), true) }
+    : { image };
+}
+
 export function KeyframesEditor({
   value = EMPTY_KEYFRAMES,
   maxKeyframes = 10,
@@ -1557,13 +1565,8 @@ export function KeyframesEditor({
           className={styles.subtleAction}
           disabled={disabled || value.length >= maxKeyframes}
           onClick={() => {
-            const defaultAt: Keyframe['at'] = snapOneThirdSecond
-              ? snapKeyframeSeconds(Math.min(maxSeconds, value.length), true)
-              : value.length === 0
-                ? 'start'
-                : 'end';
             rowKeys.markAdd(1);
-            commit([...value, { image: { url: '' }, at: defaultAt }]);
+            commit([...value, newKeyframe(value.length, maxSeconds, snapOneThirdSecond)]);
           }}
         >
           + Add keyframe

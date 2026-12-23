@@ -40,6 +40,16 @@ const fixedRates = (
     ...(options.note ? { note: options.note } : {}),
   }));
 
+const seedreamFlashRates = [
+  ...fixedRates('image', [['1K', 19_800]], {
+    note: 'Atlas Cloud delivers 1K at the 1.5K size, 1536x1536 for a square image. The price is the same.',
+  }),
+  ...fixedRates('image', [
+    ['1.5K', 19_800],
+    ['2K', 19_800],
+  ]),
+];
+
 const approxRates = (
   unit: Rate['unit'],
   entries: ReadonlyArray<readonly [resolution: string, usdMicros: number]>,
@@ -2551,20 +2561,12 @@ export const atlasCloudRoutes: Route[] = [
     providerModelName: 'Seedream 5.0 Flash',
     operations: [...imgOps],
     resolutions: ['1K', '1.5K', '2K'],
-    rates: fixedRates('image', [
-      ['1K', 19_800],
-      ['1.5K', 19_800],
-      ['2K', 19_800],
-    ]),
+    rates: seedreamFlashRates,
     publishedPricing: tariff(
       'Per image: $0.0198 across 1K, 1.5K, and 2K (text-to-image and image-edit).',
       atlasCloudPricingUrl,
       ['Flat per-image tariff across supported resolutions.'],
-      fixedRates('image', [
-        ['1K', 19_800],
-        ['1.5K', 19_800],
-        ['2K', 19_800],
-      ]),
+      seedreamFlashRates,
     ),
     pricingNote: 'Published Atlas Cloud Seedream 5.0 Flash flat tariff: $0.0198/image.',
     liveVerification: {

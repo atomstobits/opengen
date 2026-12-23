@@ -52,6 +52,10 @@ export function generationExamples(definition: GenerationDefinition) {
   if (definition.operation === 'text-to-audio')
     input.prompt =
       '[An instrumental score builds from soft piano to strings. Rain on glass in the background. No speech.]';
+  // The schema can leave the prompt out where most suppliers of the model still need one.
+  const properties = schema.properties as Record<string, Schema>;
+  if (definition.modality === 'video' && properties.prompt && !input.prompt)
+    input.prompt = sample(properties.prompt, 'prompt') as string;
   if (isAudioTask(definition.operation))
     Object.assign(input, audioTaskExample(definition.operation));
   // The arguments-only schema cannot express this full-request continuation requirement.

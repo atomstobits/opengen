@@ -316,11 +316,10 @@ export function createXaiAdapter(
           model: route.upstreamModelId,
           prompt: input.input.prompt,
           resolution: (input.input.resolution ?? '').toLowerCase(),
-          ...(args.aspectRatio && args.aspectRatio !== 'source'
+          // xAI keeps the shape of the image in an edit, and asks not to set a ratio for one.
+          ...(args.aspectRatio && args.aspectRatio !== 'source' && input.operation !== 'image-edit'
             ? { aspect_ratio: args.aspectRatio }
-            : input.operation === 'image-edit' && args.aspectRatio === 'source'
-              ? { aspect_ratio: 'auto' }
-              : {}),
+            : {}),
           ...(image
             ? {
                 n: 1,

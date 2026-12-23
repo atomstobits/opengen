@@ -2349,10 +2349,7 @@ const published: Record<string, PublishedPricing> = {
     'https://dev.pika.art/models/x-ai/grok-imagine-video/video-to-video',
     ['Applies to Pika’s Grok Imagine video-to-video editing endpoint.'],
     recheckedAt,
-    outputRates('output-second', [
-      ['480p', 84_000],
-      ['720p', 84_000],
-    ]),
+    outputRates('output-second', [['', 84_000]]),
   ),
 
   // Replicate aggregator routes
@@ -2714,10 +2711,7 @@ const published: Record<string, PublishedPricing> = {
     recheckedAt,
     outputRates(
       'output-second',
-      [
-        ['480p', 50_000],
-        ['720p', 50_000],
-      ],
+      [['', 50_000]],
       'Video-edit output rate ($0.05/sec); non-edit 720p generation is $0.07/sec.',
     ),
   ),
@@ -3869,6 +3863,32 @@ const publishedByOperation: Record<string, PublishedPricing> = {
         ['8K', 400_234],
       ],
       'Published image-output token equivalent (1,680 / 3,780 / 11,340 tokens at $35.294/1M); input image tokens ($1.764/1M) add cost.',
+    ),
+  ),
+  'fal-undisclosed|xai/grok-imagine-video|video-edit': tariff(
+    'Output video: $0.05 / second at 480p; $0.07 at 720p (+$0.01 / second of input video).',
+    'https://fal.ai/models/xai/grok-imagine-video/edit-video',
+    ['Bills output duration by resolution plus $0.01 per second of source input video.'],
+    pricingAuditDate,
+    outputRates(
+      'output-second',
+      [
+        ['480p', 50_000],
+        ['720p', 70_000],
+      ],
+      'Output-video component; source input video adds $0.01 per second. fal scales the source video to at most 854x480 pixels and cuts it after 8 seconds.',
+    ),
+  ),
+  'pika-undisclosed|google/gemini-omni-1.1-flash|video-edit': tariff(
+    'Per 1M tokens: $1.50 input; $9 thinking/text output; $12 video output.',
+    'https://dev.pika.art/models/google/gemini-omni-1.1-flash/video-to-video',
+    [
+      'Token-based billing across the source video, prompt, thinking and generated video tokens. The output keeps the resolution of the source.',
+    ],
+    pricingAuditDate,
+    approxVideoRates(
+      [['', 69_500]],
+      'Video-output token equivalent of 720p at $12.00 / 1M tokens (5,792 tokens/sec); input ($1.50/1M) and text/thinking ($9/1M) tokens add cost.',
     ),
   ),
   'bfl-undisclosed|bfl/flux-3-video|video-edit': tariff(

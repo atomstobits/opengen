@@ -29,7 +29,7 @@ import { routeInputRuleIssues } from './route-input-rules';
 export * from './generation-assets';
 export { generationWebhookEvents, defaultGenerationWebhookEvents } from './generation-types';
 export type * from './generation-types';
-export { routeInputRuleIssues, supplierNames } from './route-input-rules';
+export { routeInputRuleIssues, routeInputRules, supplierNames } from './route-input-rules';
 
 const ids = z.array(z.string().min(1).max(160)).min(1).max(100);
 export const routingSchema = z
@@ -430,11 +430,8 @@ function operationDefinition(
   if (model.modality === 'audio') capabilities.audioTasks = taskCapabilities(modelId, operation);
   if (video && ['always-on', 'switchable'].includes(capabilities.audio))
     capabilities.audioTasks = ['native-audio'];
-  if (modelId === 'minimax/h3-max' && operation !== 'reference-to-video') {
+  if (modelId === 'minimax/h3-max' && operation !== 'reference-to-video')
     capabilities.frameReferenceMix = false;
-    capabilities.frames.keyframesMaximum = 0;
-    capabilities.frames.timed = false;
-  }
   if (
     operation === 'text-to-image' ||
     operation === 'text-to-video' ||
@@ -559,9 +556,7 @@ function operationDefinition(
     ? []
     : model.modelSpecificArguments.filter((field) =>
         field === 'keyframes'
-          ? modelId === 'minimax/h3-max'
-            ? operation === 'reference-to-video' && capabilities.frames.keyframesMaximum > 0
-            : operation === 'image-to-video'
+          ? operation === 'image-to-video'
           : field === 'elements'
             ? operation === 'image-to-video' ||
               operation === 'reference-to-video' ||
@@ -597,6 +592,7 @@ function operationDefinition(
       (operation === 'video-edit' &&
         (modelId === 'bfl/flux-3-video' || modelId.startsWith('kling/kling-4.0'))) ||
       (isSeedance25Or26(modelId) && (operation === 'video-edit' || operation === 'video-extend')) ||
+      modelId === 'pika/h3-flex' ||
       isMuseVideo2(modelId),
     defaults: isNanoBanana3Upscale
       ? { resolution: '2K' }
@@ -1612,6 +1608,9 @@ const argumentDescriptions: Partial<Record<keyof GenerationArguments, string>> =
   speed: 'Speaking rate multiplier for text-to-speech.',
 };
 
+/** Only these have a supplier with levels of prompt expansion. The others can turn it on or off. */
+const promptExpansionLevelModels = new Set(['minimax/h3', 'minimax/h3-max', 'fal/h3-max-turbo']);
+
 let cachedArgumentJsonSchema: Record<string, unknown> | undefined;
 function baseArgumentJsonSchema(): Record<string, unknown> {
   cachedArgumentJsonSchema ??= z.toJSONSchema(generationArgumentSchema) as Record<string, unknown>;
@@ -1726,7 +1725,14 @@ export function getGenerationSchema(
       properties.promptExpansion = {
         oneOf: [
           { type: 'boolean' },
-          { type: 'string', enum: ['disabled', 'none', 'balanced', 'quality'] },
+          {
+            type: 'string',
+            enum: [
+              'disabled',
+              'none',
+              ...(promptExpansionLevelModels.has(modelId) ? ['balanced', 'quality'] : []),
+            ],
+          },
         ],
         description: properties.promptExpansion.description ?? argumentDescriptions.promptExpansion,
       };
@@ -2083,6 +2089,7 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         'This provider route does not support watermark configuration. Omit watermark or choose a supporting route.',
     });
   }
+  const supplierIssues = routeInputRuleIssues(request, route);
   const allowedResolutions = routeResolutionsForOperation(route, request.operation);
   const runwaySeedanceVideoTransform =
     isSeedance25Or26(request.modelId) &&
@@ -2096,7 +2103,9 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
   if (
     args.resolution &&
     !allowedResolutions.includes(args.resolution) &&
-    !runwaySeedanceDraftResAllowed
+    !runwaySeedanceDraftResAllowed &&
+    // The supplier's own reason says more, for example that an edit keeps the resolution.
+    !supplierIssues.some(({ field }) => field === 'input.resolution')
   )
     issues.push({
       code: 'unsupported_resolution',
@@ -2310,18 +2319,14 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
     });
   }
   if (request.modelId.startsWith('bytedance/seedance-2.') && route.adapter === 'runway') {
-    if (
-      !args.draftJobId &&
-      request.operation === 'image-to-video' &&
-      (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto')
-    )
+    if (!args.draftJobId && request.operation === 'image-to-video' && args.aspectRatio === 'auto')
       issues.push({
         code: 'unsupported_aspect_ratio',
         field: 'input.aspectRatio',
         message:
-          'Runway Seedance image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.',
-        limit: '21:9,16:9,4:3,1:1,3:4,9:16',
-        received: args.aspectRatio ?? 'source',
+          'Runway Seedance image-to-video keeps the shape of firstFrame. Set aspectRatio to source.',
+        limit: 'source',
+        received: args.aspectRatio,
       });
     if (
       !args.draftJobId &&
@@ -2434,12 +2439,14 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         field: 'input.prompt',
         message: 'This route requires a non-empty prompt.',
       });
-    if ((args.prompt ?? '').length > 20_000)
+    // https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/text-to-video
+    const promptMax = route.adapter === 'fal' ? 25_000 : 20_000;
+    if ((args.prompt ?? '').length > promptMax)
       issues.push({
         code: 'invalid_value',
         field: 'input.prompt',
-        message: 'This route limits prompts to 20,000 characters.',
-        limit: 20_000,
+        message: `This route limits prompts to ${promptMax.toLocaleString('en-US')} characters.`,
+        limit: promptMax,
         received: (args.prompt ?? '').length,
       });
   }
@@ -2942,7 +2949,8 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
   if (isMuseVideo2(request.modelId)) {
     const videoRefs = (args.references ?? []).filter((ref) => ref.type === 'video');
     if (route.adapter === 'fal') {
-      const falPromptMax = request.operation === 'image-to-video' ? 9_964 : 10_000;
+      // https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=meta/muse-video-2/image-to-video
+      const falPromptMax = request.operation === 'image-to-video' ? 31_964 : 32_000;
       if (typeof args.prompt === 'string' && args.prompt.length > falPromptMax) {
         issues.push({
           code: 'invalid_value',
@@ -3052,6 +3060,6 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       });
     }
   }
-  issues.push(...routeInputRuleIssues(request, route));
+  issues.push(...supplierIssues);
   return issues;
 }

@@ -45,6 +45,25 @@ const models = new Set([
   'seedance-1-0-pro-fast-251015',
 ]);
 const ratios = new Set(['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', 'adaptive']);
+const videoTasks = {
+  'video-edit': {
+    start: 'Edit @Video 1.',
+    words: /\b(?:edit|add|delete|remove|modify|replace|change)\b/i,
+  },
+  'video-extend': { start: 'Extend @Video 1.', words: /\b(?:extend|continue)\b/i },
+};
+
+/**
+ * BytePlus has no field for the source video, and it reads from the prompt what to do and with which
+ * video. The source goes first, as @Video 1. A prompt that leaves out either gets one line in front.
+ */
+function taskPrompt({ operation, input }: AdapterContext['input'], prompt: string): string {
+  if (operation !== 'video-edit' && operation !== 'video-extend') return prompt;
+  const { start, words } = videoTasks[operation];
+  const oneVideo = !input.references?.some(({ type }) => type === 'video');
+  const clear = oneVideo || /(?:video|视频)[\s_-]*1(?!\d)/i.test(prompt);
+  return clear && words.test(prompt) ? prompt : `${start} ${prompt}`;
+}
 export const isBytePlusVideoModel = (model: string) => models.has(model);
 
 function settledVideoCost(
@@ -621,7 +640,7 @@ export function createBytePlusVideoAdapter(
             content: [
               ...(input.input.prompt === undefined
                 ? []
-                : [{ type: 'text', text: input.input.prompt }]),
+                : [{ type: 'text', text: taskPrompt(input, input.input.prompt) }]),
               ...(firstFrameUrl
                 ? [
                     {
@@ -758,10 +777,10 @@ export function createBytePlusVideoAdapter(
           billedCostMicros: null,
         };
       if (body.status === 'failed') {
-        const classified = classifyProviderErrorBody(
-          body.error !== undefined && body.error !== null ? { error: body.error } : body,
-          { provider: 'byteplus' },
-        );
+        const error = body.error ?? undefined;
+        const classified = classifyProviderErrorBody(error === undefined ? body : { error }, {
+          provider: 'byteplus',
+        });
         const hasOutput = hasNonEmptyStringField(body.content, 'video_url');
         const hasUsage = hasNonZeroUsage(body.usage, [
           'completion_tokens',

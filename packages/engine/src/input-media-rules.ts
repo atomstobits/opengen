@@ -1,4 +1,10 @@
-import type { Operation, ReferenceType, Route, Source } from '@media-router/contracts';
+import type {
+  GenerationArguments,
+  Operation,
+  ReferenceType,
+  Route,
+  Source,
+} from '@media-router/contracts';
 import { supplierNames } from '@media-router/contracts/generation';
 import { alibabaMediaRules } from './input-media-rules/alibaba.js';
 import { atlascloudMediaRules } from './input-media-rules/atlascloud.js';
@@ -56,6 +62,11 @@ export interface InputMediaRule {
   image?: MediaLimits;
   video?: MediaLimits;
   audio?: MediaLimits;
+  /**
+   * Anything the limits cannot say, such as a shape that depends on the request. Here too
+   * durationSeconds is the playing time.
+   */
+  check?(manifest: readonly MeasuredInput[], args: GenerationArguments): MediaRuleIssue | undefined;
 }
 
 export interface MediaRuleIssue {
@@ -81,8 +92,13 @@ export const inputMediaRules: Partial<Record<Adapter, readonly InputMediaRule[]>
   xai: xaiMediaRules,
 };
 
-/** Encoders often add a frame or some padding, so a 15-second clip can measure 15.08. */
-const secondsOfGrace = 0.1;
+/**
+ * A difference below this is forgiven. Encoders and cutters often add some frames, so a 15-second
+ * clip can measure 15.17. For Seedance, fal gives 1.8 to 30.2 seconds where others say 2 to 30. An
+ * MP3 also gets a few frames of silence, which are longer at low sample rates.
+ * https://fal.ai/models/bytedance/seedance-2.5/reference-to-video/llms.txt
+ */
+const secondsOfGrace = (type: ReferenceType) => (type === 'audio' ? 0.3 : 0.2);
 
 const plural: Partial<Record<ReferenceType, string>> = {
   image: 'images',
@@ -142,10 +158,11 @@ function fileIssue(limits: MediaLimits, file: MeasuredInput): [string, string] |
   }
   if (known(file.durationSeconds)) {
     const seconds = file.durationSeconds;
+    const grace = secondsOfGrace(file.type);
     const has = `has ${number(seconds)} seconds`;
-    if (limits.minSeconds !== undefined && seconds < limits.minSeconds - secondsOfGrace)
+    if (limits.minSeconds !== undefined && seconds <= limits.minSeconds - grace)
       return [`of at least ${number(limits.minSeconds)} seconds`, has];
-    if (limits.maxSeconds !== undefined && seconds > limits.maxSeconds + secondsOfGrace)
+    if (limits.maxSeconds !== undefined && seconds >= limits.maxSeconds + grace)
       return [`of at most ${number(limits.maxSeconds)} seconds`, has];
   }
   return undefined;
@@ -176,7 +193,7 @@ export function mediaRuleIssue(
     const total = files.reduce((sum, file) => sum + (file.durationSeconds ?? 0), 0);
     if (
       limits.totalSeconds !== undefined &&
-      total > limits.totalSeconds + secondsOfGrace * files.length
+      total > limits.totalSeconds + secondsOfGrace(type) * files.length
     )
       return {
         path: files[0]!.path,
@@ -193,8 +210,13 @@ export function inputMediaIssue(
   route: Route,
   operation: Operation,
   manifest: readonly MeasuredInput[],
+  args: GenerationArguments = {},
 ): MediaRuleIssue | null {
   if (!route.adapter || !manifest.length) return null;
+  // Limits are about what plays. The longer length, with hidden frames, is only for money.
+  const files = manifest.map((file) =>
+    known(file.playingSeconds) ? { ...file, durationSeconds: file.playingSeconds } : file,
+  );
   for (const rule of inputMediaRules[route.adapter] ?? []) {
     if (
       !rule.modelIds.includes(route.modelId) ||
@@ -202,7 +224,8 @@ export function inputMediaIssue(
       (rule.deploymentIds && !rule.deploymentIds.includes(route.deploymentId))
     )
       continue;
-    const issue = mediaRuleIssue(supplierNames[route.adapter], rule, manifest);
+    const issue =
+      mediaRuleIssue(supplierNames[route.adapter], rule, files) ?? rule.check?.(files, args);
     if (issue) return issue;
   }
   return null;
