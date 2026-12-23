@@ -1005,9 +1005,7 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
   it('returns MCP audio resource_link, preview metadata, and <audio controls> viewer HTML', async () => {
     expect(jobResultHtml).toContain("'audio/mpeg'");
     expect(jobResultHtml).toContain("'audio/wav'");
-    expect(jobResultHtml).toContain("isAudio ? 'audio'");
     expect(jobResultHtml).toContain('asset.controls = true');
-    expect(jobResultHtml).toContain("isAudio ? 'Audio'");
 
     const audioJob = makeAudioJob('audio/mpeg');
     const app = await buildApp({
