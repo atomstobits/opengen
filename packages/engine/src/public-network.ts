@@ -267,6 +267,11 @@ export function createPublicPinnedFetch(options: PublicPinnedFetchOptions = {}):
         },
       );
       outgoing.once('error', reject);
+      // A `101 Switching Protocols` answer closes the connection without a response or an error.
+      // After a complete response this changes nothing.
+      outgoing.once('close', () =>
+        reject(new Error('Provider endpoint closed the connection without a complete response.')),
+      );
       if (bodyBuffer !== undefined) {
         outgoing.end(bodyBuffer);
       } else {

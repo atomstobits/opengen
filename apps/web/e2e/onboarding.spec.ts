@@ -329,6 +329,17 @@ test('consent names an app by the address that vouches for it, not by the name i
   await expect(card).not.toContainText(unconfirmed);
   await expect(card).not.toContainText(local);
 
+  // Anyone can publish a file on some hosts. This one says nothing about where the sign-in goes.
+  await show({
+    id: 'https://cdn.example/npm/some-package/client.json',
+    name: 'Claude',
+    host: 'cdn.example',
+    redirectOrigin: 'https://attacker.example',
+  });
+  await expect(card.getByRole('heading', { name: 'cdn.example', exact: true })).toBeVisible();
+  await expect(card).toContainText('Client origin: https://attacker.example');
+  await expect(card).toContainText(unconfirmed);
+
   // An app that registered can call itself anything, so its name never stands alone.
   await show({
     id: 'og_client_fixture',

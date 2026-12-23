@@ -11,6 +11,7 @@ import {
   assertClientDocumentUrl,
   clientDocumentHost,
   readClientDocument,
+  type ClientDocument,
   type ClientDocumentNetwork,
 } from './mcp-client-document.js';
 import { McpOAuthError } from './mcp-oauth-error.js';
@@ -181,6 +182,29 @@ function clientName(value: string | undefined, fallback: string): string {
       'Client name must be 1–120 printable characters.',
     );
   return name;
+}
+/**
+ * What OpenGen uses of an app's document. The document is the same for every service, so it may list
+ * redirect addresses that OpenGen refuses. Those are left out, and a sign-in that asks for one fails.
+ */
+function acceptedDetails(document: ClientDocument, host: string) {
+  const redirects = document.redirectUris.filter((value) => {
+    try {
+      return validateOAuthRedirect(value, { anyLocalhostPort: true });
+    } catch {
+      return false;
+    }
+  });
+  if (!redirects.length)
+    throw new McpOAuthError(
+      'invalid_client',
+      `The details that ${host} publishes for this app have no HTTPS or loopback redirect address.`,
+    );
+  return {
+    name: clientName(document.clientName, host.slice(0, 120)),
+    redirects: [...new Set(redirects)],
+    cacheSeconds: document.cacheSeconds,
+  };
 }
 export function intersectOAuthPolicy(
   snapshot?: RoutingPolicy,
@@ -433,40 +457,37 @@ export class McpOAuthStore {
       )
     ).rows[0];
     if (copy?.current) return;
-    let document;
+    let details: ReturnType<typeof acceptedDetails>;
     try {
       const { document: limit } = mcpOAuthHourlyLimits;
       await this.rateLimit('document', requester, limit.address);
       await this.rateLimit('document-global', 'installation', limit.installation);
-      document = await readClientDocument(clientId, { network: this.clientDocumentNetwork });
+      details = acceptedDetails(
+        await readClientDocument(clientId, { network: this.clientDocumentNetwork }),
+        host,
+      );
     } catch (error) {
+      const status = error instanceof McpOAuthError ? error.statusCode : 500;
       // The site gave no answer, or it is not its turn to be asked. Neither says that the app changed.
-      const noAnswer = error instanceof McpOAuthError && [429, 503].includes(error.statusCode);
-      if (noAnswer && copy?.usable) return;
+      if ([429, 503].includes(status) && copy?.usable) return;
+      // The document is gone or no longer valid. End its copy, or the next failure to read the
+      // document would bring it back.
+      if (status === 400)
+        await this.pool.query(
+          `UPDATE mr_mcp_oauth_clients
+           SET document_expires_at=LEAST(document_expires_at,now()-$2::int*interval '1 hour')
+           WHERE id=$1`,
+          [clientId, documentGraceHours],
+        );
       throw error;
     }
-    // The document is the same for every service, so it may list addresses that OpenGen refuses.
-    // Those are left out, and a sign-in that asks for one fails.
-    const redirects = document.redirectUris.filter((value) => {
-      try {
-        return validateOAuthRedirect(value, { anyLocalhostPort: true });
-      } catch {
-        return false;
-      }
-    });
-    if (!redirects.length)
-      throw new McpOAuthError(
-        'invalid_client',
-        `The details that ${host} publishes for this app have no HTTPS or loopback redirect address.`,
-      );
-    const name = clientName(document.clientName, host);
     await this.transaction(async (client) => {
       await client.query(
         `INSERT INTO mr_mcp_oauth_clients(id,name,redirect_uris,document_expires_at)
          VALUES($1,$2,$3,now()+$4::int*interval '1 second')
          ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,redirect_uris=EXCLUDED.redirect_uris,
            document_expires_at=EXCLUDED.document_expires_at`,
-        [clientId, name, JSON.stringify([...new Set(redirects)]), document.cacheSeconds],
+        [clientId, details.name, JSON.stringify(details.redirects), details.cacheSeconds],
       );
       await this.removeUnapprovedClients(client);
     });
@@ -495,10 +516,12 @@ export class McpOAuthStore {
     );
     await this.transaction(async (client) => {
       // Holds the app record until the sign-in is saved, so removeUnapprovedClients skips it.
+      // With documents switched off, nothing keeps their copies up to date, so none may serve.
       const row = (
         await client.query(
-          'SELECT id,redirect_uris FROM mr_mcp_oauth_clients WHERE id=$1 FOR KEY SHARE',
-          [input.clientId],
+          `SELECT id,redirect_uris FROM mr_mcp_oauth_clients
+           WHERE id=$1 AND (document_expires_at IS NULL OR $2) FOR KEY SHARE`,
+          [input.clientId, this.clientIdDocuments],
         )
       ).rows[0];
       if (!row)
@@ -595,7 +618,7 @@ export class McpOAuthStore {
       client: {
         id: request.client_id,
         name: request.client_name,
-        // Only the owner of this host can publish the app's document. A name can be anything.
+        // The site that serves the app's document. A name can be anything.
         host: clientDocumentHost(request.client_id),
         redirectOrigin: new URL(request.redirect_uri).origin,
       },

@@ -10,7 +10,7 @@ import { CopyButton, Icon } from '../../ui';
 import styles from './consent.module.css';
 
 interface View {
-  /** `host` publishes the app's details. It is null when the app registered and chose its own name. */
+  /** `host` serves the app's details. It is null when the app registered instead. */
   client: { id: string; name: string; host?: string | null; redirectOrigin: string };
   requestedScopes: ('read' | 'generate')[];
   availableScopes: ('read' | 'generate')[];
@@ -126,6 +126,14 @@ export function McpConsent({
     }
   }
   const appName = view ? (view.client.host ?? view.client.name) : '';
+  // Only an address on this computer may use plain HTTP.
+  const isLocal = Boolean(view?.client.redirectOrigin.startsWith('http://'));
+  // Some hosts serve files that anyone can publish. A host speaks for the app only when the sign-in
+  // also returns there. A program on this computer has a warning of its own.
+  const isConfirmed = Boolean(
+    view?.client.host &&
+    (isLocal || new URL(view.client.redirectOrigin).hostname === view.client.host),
+  );
   const selectedWorkspace = view?.workspaces.find((item) => item.id === workspace);
   const selectedBalanceMicros =
     typeof selectedWorkspace?.availableMicros === 'number'
@@ -236,13 +244,12 @@ export function McpConsent({
                   <p className={styles.origin}>Client origin: {view.client.redirectOrigin}</p>
                 </div>
               </div>
-              {!view.client.host && (
+              {!isConfirmed && (
                 <p className={styles.note}>
                   This app chose its own name. OpenGen has not confirmed who runs it.
                 </p>
               )}
-              {/* Only an address on this computer may use plain HTTP. */}
-              {view.client.redirectOrigin.startsWith('http://') && (
+              {isLocal && (
                 <p className={styles.note}>
                   It returns to a program on this computer. Continue only if you just started it.
                 </p>

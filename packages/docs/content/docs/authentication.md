@@ -151,7 +151,7 @@ Publish a JSON document about your app, and send its address as `client_id`:
 - Serve it as `application/json` with status `200`, without a redirect, in at most `5` KB and within `5` seconds.
 - Redirect addresses follow the same rules as for registration. `http://localhost/callback` without a port matches any port.
 - OpenGen keeps a copy for as long as your `Cache-Control` allows, between `5` minutes and `24` hours. A change can take that long to apply.
-- The approval page shows the host of your `client_id` as the app that asks for access, with `client_name` below it.
+- The approval page shows the host of your `client_id` as the app that asks for access, with `client_name` below it. If your redirect address is on another host, the page adds that OpenGen has not confirmed who runs the app.
 
 ### RFC 8707 audience isolation
 

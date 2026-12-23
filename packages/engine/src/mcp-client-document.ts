@@ -1,7 +1,12 @@
+import { Resolver } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { McpOAuthError } from './mcp-oauth-error.js';
-import { createPublicPinnedFetch, type PublicPinnedFetchOptions } from './public-network.js';
+import {
+  createPublicPinnedFetch,
+  type PublicPinnedFetchOptions,
+  type PublicResolver,
+} from './public-network.js';
 
 /**
  * OAuth Client ID Metadata Documents
@@ -11,7 +16,13 @@ import { createPublicPinnedFetch, type PublicPinnedFetchOptions } from './public
  * to register. The caller chooses that address, so it is read through the guard for outside requests:
  * public addresses only, checked when connecting, and no redirects.
  */
-export type ClientDocumentNetwork = Pick<PublicPinnedFetchOptions, 'resolve' | 'httpsRequest'>;
+export interface ClientDocumentNetwork extends Pick<
+  PublicPinnedFetchOptions,
+  'resolve' | 'httpsRequest'
+> {
+  /** Name servers to ask instead of the system's. */
+  dnsServers?: string[];
+}
 export interface ClientDocument {
   clientName?: string;
   /** As published. The caller decides which of them it accepts. */
@@ -80,6 +91,32 @@ function cacheSeconds(cacheControl: string | null): number {
   return Math.min(Math.max(asked, minimumCacheSeconds), maximumCacheSeconds);
 }
 /**
+ * Looks a name up with requests that stop when the signal says so. The usual lookup of the system
+ * cannot be stopped, and Node runs only a few at a time. Anyone can start a sign-in with a name whose
+ * name server never answers, and that would hold up every other lookup of the process.
+ */
+function stoppableResolver(signal: AbortSignal, servers?: string[]): PublicResolver {
+  return async (hostname) => {
+    const resolver = new Resolver({ timeout: 1_000, tries: 2 });
+    if (servers) resolver.setServers(servers);
+    const stop = () => resolver.cancel();
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      const [v4, v6] = await Promise.allSettled([
+        resolver.resolve4(hostname),
+        resolver.resolve6(hostname),
+      ]);
+      // The first one is used. Many servers have no route for IPv6.
+      return [
+        ...(v4.status === 'fulfilled' ? v4.value.map((address) => ({ address, family: 4 })) : []),
+        ...(v6.status === 'fulfilled' ? v6.value.map((address) => ({ address, family: 6 })) : []),
+      ];
+    } finally {
+      signal.removeEventListener('abort', stop);
+    }
+  };
+}
+/**
  * Reads and checks the document. A 503 means that the site gave no usable answer this time, so an
  * earlier copy may still serve. Any other error is about the document itself.
  */
@@ -88,12 +125,18 @@ export async function readClientDocument(
   options: { network?: ClientDocumentNetwork; timeoutMs?: number } = {},
 ): Promise<ClientDocument> {
   const host = clientDocumentHost(clientId);
-  const read = createPublicPinnedFetch({ ...options.network, maxBytes: maximumBytes });
+  const signal = AbortSignal.timeout(options.timeoutMs ?? defaultTimeoutMs);
+  const { resolve, httpsRequest, dnsServers } = options.network ?? {};
+  const read = createPublicPinnedFetch({
+    resolve: resolve ?? stoppableResolver(signal, dnsServers),
+    httpsRequest,
+    maxBytes: maximumBytes,
+  });
   let response: Response;
   try {
     response = await read(clientId, {
       redirect: 'error',
-      signal: AbortSignal.timeout(options.timeoutMs ?? defaultTimeoutMs),
+      signal,
       headers: { accept: 'application/json', 'user-agent': 'OpenGen-OAuth/0.1' },
     });
   } catch {

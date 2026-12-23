@@ -5,11 +5,14 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createSocket } from 'node:dgram';
 import type { LookupAddress } from 'node:dns';
+import dns from 'node:dns/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import type { AddressInfo } from 'node:net';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createEngine, type Principal } from '@media-router/engine';
 import { McpOAuthStore } from '../packages/engine/src/mcp-oauth';
 import {
@@ -214,6 +217,91 @@ describe('reading the document an app publishes about itself', () => {
         expect(performance.now() - started).toBeLessThan(2_000);
       }
     }));
+  it('gives up after 5 seconds unless told otherwise', () =>
+    withSite(json(details()), async (s) => {
+      const limit = vi.spyOn(AbortSignal, 'timeout');
+      try {
+        await readClientDocument(appUrl, { network: s.network });
+        expect(limit.mock.calls[0]).toEqual([5_000]);
+      } finally {
+        limit.mockRestore();
+      }
+    }));
+  it('does not wait for a site that switches to another protocol', () =>
+    withSite(json(details()), async (s) => {
+      s.answer((request) => {
+        request.socket.end(
+          'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n',
+        );
+      });
+      const outcome = await Promise.race([
+        readClientDocument(appUrl, { network: s.network, timeoutMs: 200 }).catch(
+          (error: { code: string }) => error.code,
+        ),
+        new Promise((done) => setTimeout(done, 2_000, 'still waiting')),
+      ]);
+      expect(outcome).toBe('temporarily_unavailable');
+    }));
+  it('looks names up without holding up the other lookups of the process', async () => {
+    // Node runs only a few system lookups at a time, and one cannot be stopped. A name server that
+    // never answers would make every provider call and database connection wait for its turn.
+    const system = vi.spyOn(dns, 'lookup');
+    syncBuiltinESMExports();
+    const server = createSocket('udp4');
+    const asked: Buffer[] = [];
+    let address: number[] | undefined;
+    server.on('message', (query, from) => {
+      asked.push(query);
+      if (!address) return;
+      // Repeat the question, and answer it only when it asks for an IPv4 address (type 1).
+      const end = query.indexOf(0, 12) + 5;
+      const isV4 = query.readUInt16BE(end - 4) === 1;
+      const head = Buffer.from(query.subarray(0, 12));
+      head.writeUInt16BE(0x8180, 2);
+      head.writeUInt16BE(isV4 ? 1 : 0, 6);
+      head.writeUInt32BE(0, 8);
+      const record = Buffer.from([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, ...address]);
+      server.send(
+        Buffer.concat([head, query.subarray(12, end), ...(isV4 ? [record] : [])]),
+        from.port,
+        from.address,
+      );
+    });
+    await new Promise<void>((ready) => server.bind(0, '127.0.0.1', ready));
+    try {
+      await withSite(json(details()), async (s) => {
+        const network: ClientDocumentNetwork = {
+          httpsRequest: s.network.httpsRequest,
+          dnsServers: [`127.0.0.1:${server.address().port}`],
+        };
+        const started = performance.now();
+        await expect(readClientDocument(appUrl, { network, timeoutMs: 300 })).rejects.toMatchObject(
+          { code: 'temporarily_unavailable' },
+        );
+        expect(performance.now() - started).toBeLessThan(2_000);
+        expect(asked.length).toBeGreaterThan(0);
+        // It stops asking as soon as the sign-in has its answer.
+        const stopped = asked.length;
+        await new Promise((done) => setTimeout(done, 1_500));
+        expect(asked).toHaveLength(stopped);
+
+        address = [10, 0, 0, 12];
+        await expect(readClientDocument(appUrl, { network })).rejects.toMatchObject({
+          code: 'temporarily_unavailable',
+        });
+        expect(s.seen).toHaveLength(0);
+        address = [93, 184, 216, 34];
+        await expect(readClientDocument(appUrl, { network })).resolves.toMatchObject({
+          clientName: 'Example App',
+        });
+        expect(system).not.toHaveBeenCalled();
+      });
+    } finally {
+      server.close();
+      system.mockRestore();
+      syncBuiltinESMExports();
+    }
+  });
   it('refuses anything that is not a usable JSON document', () =>
     withSite(json(details()), async (s) => {
       const text =
@@ -226,7 +314,7 @@ describe('reading the document an app publishes about itself', () => {
         'not JSON': text('<html></html>'),
         'a list': text('[]'),
         nothing: text(''),
-        // Anyone can post text on many trusted sites. A JSON type means the site meant to serve it.
+        // Many trusted sites serve text that anyone posted. Few of them serve it as JSON.
         'JSON served as text': text(JSON.stringify(details()), 'text/plain'),
         'no redirect addresses': json(details({ redirect_uris: undefined })),
         'an empty list of redirect addresses': json(details({ redirect_uris: [] })),
@@ -344,6 +432,12 @@ databaseDescribe('signing in with the address of a client document', () => {
     });
     const subject = randomUUID();
     const browser = await engine.accounts.identity('https://identity.example', subject);
+    const useUpReads = () =>
+      engine.pool.query(
+        `INSERT INTO mr_mcp_oauth_limits(bucket,window_start,count) VALUES($1,date_trunc('hour',now()),500)
+         ON CONFLICT(bucket) DO UPDATE SET window_start=EXCLUDED.window_start,count=500`,
+        [createHash('sha256').update('document-global:installation').digest('hex')],
+      );
     const reset = () =>
       engine.pool.query('DELETE FROM mr_mcp_oauth_limits WHERE bucket=ANY($1::text[])', [
         ['authorize', 'register', 'document'].map((action) =>
@@ -389,7 +483,7 @@ databaseDescribe('signing in with the address of a client document', () => {
     };
     return {
       ...{ engine, store, browser, subject, url, s, close },
-      ...{ document, begin, expireCopy, expireSignIns, exists },
+      ...{ document, begin, expireCopy, expireSignIns, exists, useUpReads, resetReads: reset },
     };
   }
   async function connect(f: Awaited<ReturnType<typeof fixture>>, redirectUri = callback) {
@@ -554,18 +648,31 @@ databaseDescribe('signing in with the address of a client document', () => {
       await f.close();
     }
   });
-  it('stops using its copy as soon as the site takes the document away or changes its owner', async () => {
+  it('stops using its copy as soon as the document is gone or no longer valid', async () => {
     const f = await fixture();
+    const withdrawn: Record<string, Answer> = {
+      gone: (_request, response) => response.writeHead(404).end(),
+      'someone else’s': json(f.document({ client_id: 'https://other.example/client.json' })),
+      'without an address OpenGen accepts': json(f.document({ redirect_uris: ['myapp://back'] })),
+      'without a usable name': json(f.document({ client_name: 'x'.repeat(121) })),
+    };
     try {
-      await f.begin();
-      for (const answer of [
-        ((_request, response) => response.writeHead(404).end()) satisfies Answer,
-        json(f.document({ client_id: 'https://other.example/client.json' })),
-      ]) {
-        f.s.answer(answer);
+      for (const [reason, answer] of Object.entries(withdrawn)) {
+        f.s.answer(json(f.document()));
+        await expect(f.begin(), reason).resolves.toBeTruthy();
         await f.expireCopy(0);
-        await expect(f.begin()).rejects.toMatchObject({ code: 'invalid_client' });
+        f.s.answer(answer);
+        await expect(f.begin(), reason).rejects.toMatchObject({ statusCode: 400 });
+        // Neither a site that is down nor a used-up limit brings the old copy back.
+        f.s.answer((_request, response) => response.writeHead(500).end());
+        await expect(f.begin(), reason).rejects.toMatchObject({ statusCode: 503 });
+        await f.useUpReads();
+        await expect(f.begin(), reason).rejects.toMatchObject({ statusCode: 429 });
+        await f.resetReads();
       }
+      // The app publishes its document again.
+      f.s.answer(json(f.document()));
+      await expect(f.begin()).resolves.toBeTruthy();
     } finally {
       await f.close();
     }
@@ -613,9 +720,30 @@ databaseDescribe('signing in with the address of a client document', () => {
       await expect(f.store.consentView(requestId, f.browser)).resolves.toMatchObject({
         client: { name: 'app.example', host: 'app.example' },
       });
-      f.s.answer(json(f.document({ client_name: 'x'.repeat(121) })));
-      await f.expireCopy(0);
-      await expect(f.begin()).rejects.toMatchObject({ code: 'invalid_client_metadata' });
+      const host = `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(50)}.example`;
+      const clientId = `https://${host}/${randomUUID()}.json`;
+      f.s.answer(json(details({ client_id: clientId, client_name: undefined })));
+      const long = await f.begin({ clientId });
+      await expect(f.store.consentView(long.requestId, f.browser)).resolves.toMatchObject({
+        client: { name: host.slice(0, 120), host },
+      });
+    } finally {
+      await f.close();
+    }
+  });
+  it('never reads its own address, or one that can be written in another way', async () => {
+    const f = await fixture();
+    try {
+      for (const clientId of [
+        `${issuer}/client.json`,
+        'https://app.example/a/../client.json',
+        'https://APP.example/client.json',
+        'https://app.example/',
+      ])
+        await expect(f.begin({ clientId }), clientId).rejects.toMatchObject({
+          code: 'invalid_client',
+        });
+      expect(f.s.seen).toHaveLength(0);
     } finally {
       await f.close();
     }
@@ -769,8 +897,14 @@ databaseDescribe('signing in with the address of a client document', () => {
           .catch((error: { code: string }) => error.code);
       for (let index = 0; index < 30; index++)
         expect(await unknown()).toBe('temporarily_unavailable');
-      expect(await unknown()).toBe('slow_down');
+      for (let index = 0; index < 5; index++) expect(await unknown()).toBe('slow_down');
       expect(f.s.seen).toHaveLength(30);
+      // The five that were refused took nothing from everyone else.
+      const installation = await f.engine.pool.query<{ count: number }>(
+        'SELECT count FROM mr_mcp_oauth_limits WHERE bucket=$1',
+        [createHash('sha256').update('document-global:installation').digest('hex')],
+      );
+      expect(installation.rows).toEqual([{ count: 30 }]);
       f.s.answer(json(f.document()));
       await expect(f.begin()).rejects.toMatchObject({ statusCode: 429 });
       await expect(f.begin({}, 'another person')).resolves.toBeTruthy();
@@ -789,9 +923,7 @@ databaseDescribe('signing in with the address of a client document', () => {
     const f = await fixture();
     try {
       await f.begin();
-      await f.engine.pool.query(`UPDATE mr_mcp_oauth_limits SET count=500 WHERE bucket=$1`, [
-        createHash('sha256').update('document-global:installation').digest('hex'),
-      ]);
+      await f.useUpReads();
       await expect(
         f.begin({ clientId: 'https://app.example/one-too-many.json' }, 'another person'),
       ).rejects.toMatchObject({ statusCode: 429 });
@@ -816,7 +948,8 @@ databaseDescribe('signing in with the address of a client document', () => {
       await connect(f);
       for (const id of [unapproved, recent, f.url]) await f.expireSignIns(id);
       for (const id of [unapproved, signingIn, f.url]) await f.expireCopy(26, id);
-      await f.expireCopy(23, recent);
+      // A sign-in that is starting may still use this one, which ran out a day ago.
+      await f.expireCopy(24, recent);
       await store('next');
       expect(await f.exists(unapproved)).toBe(false);
       for (const id of [recent, signingIn, f.url]) expect(await f.exists(id), id).toBe(true);
@@ -861,11 +994,26 @@ databaseDescribe('signing in with the address of a client document', () => {
         expect('client_id_metadata_document_supported' in mcpOAuth.metadata(), value).toBe(offered);
       }
       expect(f.store.metadata()).not.toHaveProperty('client_id_metadata_document_supported');
+      // This app connected before the switch. Its copy may be old, and is not read again now.
+      const before = new McpOAuthStore(f.engine.pool, f.engine.accounts, {
+        issuer,
+        clientDocumentNetwork: f.s.network,
+      });
+      await before.beginAuthorization(
+        {
+          clientId: f.url,
+          redirectUri: callback,
+          responseType: 'code',
+          codeChallenge: challenge,
+          codeChallengeMethod: 'S256',
+        },
+        f.subject,
+      );
       await expect(f.begin()).rejects.toMatchObject({
         code: 'invalid_request',
         message: expect.stringContaining('connect it again'),
       });
-      expect(f.s.seen).toHaveLength(0);
+      expect(f.s.seen).toHaveLength(1);
       const registered = await f.store.registerClient({ redirectUris: [callback] }, f.subject);
       const { requestId } = await f.begin({ clientId: registered.client_id });
       await expect(f.store.consentView(requestId, f.browser)).resolves.toMatchObject({
