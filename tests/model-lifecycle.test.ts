@@ -3,8 +3,9 @@ import { createRequire } from 'node:module';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { catalog, getModelDetail } from '@media-router/catalog';
+import { catalog, getModelDetail, getSeriesForModel } from '@media-router/catalog';
 import { modelLifecycles } from '@media-router/contracts';
+import { renderSeriesMarkdownShell } from '../apps/web/app/agentic-markdown';
 
 let AudioCapabilities: typeof import('../apps/web/app/audio-capabilities').AudioCapabilities;
 beforeAll(async () => {
@@ -49,6 +50,18 @@ describe('models that their maker is withdrawing', () => {
       expect(lifecycle(id)).toMatchObject({ status: 'deprecated' });
       expect(lifecycle(id)).not.toHaveProperty('shutdownOn');
       expect(notice(id)).toContain('Deprecated</strong>');
+    },
+  );
+
+  it.each(Object.entries(modelLifecycles))(
+    'says the same about %s in the Markdown model page',
+    (id, { shutdownOn, recommendation, source }) => {
+      const { variantsSection } = renderSeriesMarkdownShell(getSeriesForModel(id)!);
+      const own = variantsSection.split('\n### ').find((block) => block.includes(`(\`${id}\`)`))!;
+      expect(own).toContain(
+        `> **Deprecated${shutdownOn ? `. Shuts down ${shutdownOn}` : ''}.** ${recommendation}`,
+      );
+      expect(own).toContain(source.url);
     },
   );
 
