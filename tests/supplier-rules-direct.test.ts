@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalog } from '@media-router/catalog';
 import type { GenerateInput, GenerationArguments, Route } from '@media-router/contracts';
 import { parseGenerationRequest, validateRouteInput } from '@media-router/contracts/generation';
@@ -641,6 +641,10 @@ describe('What the direct adapters send', () => {
   describe('ElevenLabs voices', () => {
     const create = (options: { fetch: typeof fetch }) =>
       createElevenLabsAdapter({ ...options, env: { ELEVENLABS_API_KEY: 'x' }, storeOutput });
+    const LAST_DAY = '2026-12-30T23:59:59Z';
+    const AFTER = '2026-12-31T00:00:00Z';
+    beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: new Date(AFTER) }));
+    afterEach(() => vi.useRealTimers());
     const voiceSent = async (voice?: string, modelId = 'elevenlabs/eleven-v4') => {
       const { url: target } = await send(
         create,
@@ -675,6 +679,13 @@ describe('What the direct adapters send', () => {
     ])('sends %s (%s) as its replacement %s', async (oldName, oldId, newName, newId) => {
       for (const voice of [oldName, oldName.toLowerCase(), oldId, newName, newId])
         expect(await voiceSent(voice), voice).toBe(newId);
+
+      // A free ElevenLabs account cannot use the replacements, so the old voice stays while it lasts.
+      vi.setSystemTime(new Date(LAST_DAY));
+      for (const voice of [oldName, oldName.toLowerCase(), oldId])
+        expect(await voiceSent(voice), voice).toBe(oldId);
+      expect(await voiceSent(newId)).toBe(newId);
+      if (newName !== oldName) expect(await voiceSent(newName)).toBe(newId);
     });
 
     it('keeps sending the old ID of Callum, whose replacement ElevenLabs does not serve', async () => {
@@ -695,8 +706,10 @@ describe('What the direct adapters send', () => {
       catalog.routes
         .filter((entry) => entry.adapter === 'elevenlabs')
         .map((entry) => [entry.modelId]),
-    )('uses the replacement of George when %s gets no voice', async (modelId) => {
+    )('uses George, then his replacement, when %s gets no voice', async (modelId) => {
       expect(await voiceSent(undefined, modelId)).toBe('6WwXjDDEMyNmFG95zycZ');
+      vi.setSystemTime(new Date(LAST_DAY));
+      expect(await voiceSent(undefined, modelId)).toBe('JBFqnCBsd6RMkjVDRZzb');
     });
 
     it('uses the replacements in a dialogue', async () => {

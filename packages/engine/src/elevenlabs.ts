@@ -109,9 +109,12 @@ export const ELEVENLABS_PRESET_VOICE_IDS: Readonly<Record<string, string>> = {
 const ELEVENLABS_STANDARD_VOICE_ID_SET = new Set(Object.values(ELEVENLABS_PRESET_VOICE_IDS));
 const ELEVENLABS_DEFAULT_VOICE_ID = ELEVENLABS_PRESET_VOICE_IDS.george!;
 
+const ELEVENLABS_DEFAULT_VOICES_END = Date.parse('2026-12-31T00:00:00Z');
+
 /**
  * ElevenLabs stops serving its Default voices on 2026-12-31. This is its own table of the voice
- * that replaces each one, by the old name.
+ * that replaces each one, by the old name. The replacements are Voice Library voices, which a free
+ * ElevenLabs account cannot use through the API, so an old name keeps its voice until that day.
  * https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices
  *
  * Checked against its Voice Library on 2026-12-23, with two differences from the table:
@@ -144,7 +147,7 @@ const ELEVENLABS_REPLACEMENTS: Readonly<Record<string, readonly [name: string, i
 /** ElevenLabs sends the IDs of these older voices on to the replacement, and gives no new ID. */
 const ELEVENLABS_FORWARDED = { rachel: 'janet', aria: 'zoe', charlotte: 'helen' } as const;
 
-/** The ID to send for an old name, an old ID, a new name or a new ID. */
+/** The ID to send for an old name, an old ID, a new name or a new ID, once the old voices end. */
 const ELEVENLABS_CURRENT_VOICE_IDS = new Map<string, string>([
   ...Object.entries(ELEVENLABS_REPLACEMENTS).flatMap(([oldName, [name, id]]) =>
     [oldName, ELEVENLABS_PRESET_VOICE_IDS[oldName]!, name, id].map((key) => [key, id] as const),
@@ -187,11 +190,13 @@ export function resolveElevenLabsVoiceId(
 }
 
 /** For ElevenLabs itself. */
-function currentVoiceId(voice = 'eldrin'): ReturnType<typeof resolveElevenLabsVoiceId> {
+function currentVoiceId(voice = 'george'): ReturnType<typeof resolveElevenLabsVoiceId> {
+  const old = resolveElevenLabsVoiceId(voice);
+  if (old.ok && Date.now() < ELEVENLABS_DEFAULT_VOICES_END) return old;
   const key = voice.trim();
   const voiceId =
     ELEVENLABS_CURRENT_VOICE_IDS.get(key) ?? ELEVENLABS_CURRENT_VOICE_IDS.get(key.toLowerCase());
-  return voiceId ? { ok: true, voiceId } : resolveElevenLabsVoiceId(voice);
+  return voiceId ? { ok: true, voiceId } : old;
 }
 
 /** First-party ElevenLabs Text-to-Speech HTTP adapter (`POST /v1/text-to-speech/{voice_id}`). */
