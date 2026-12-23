@@ -11,7 +11,10 @@
     "./route-order": "./src/route-order.ts",
     "./rate-units": "./src/rate-units.ts",
     "./displayed-price": "./src/displayed-price.ts",
-    "./expected-costs": "./src/expected-costs.ts"
+    "./expected-costs": "./src/expected-costs.ts",
+    "./starting-prices": "./src/starting-prices.ts",
+    "./unsold-models": "./src/unsold-models.ts",
+    "./model-search": "./src/model-search.ts"
   },
   "dependencies": {
     "@media-router/contracts": "*"

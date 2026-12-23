@@ -51,15 +51,17 @@ import {
   generationProfiles,
   catalogSearchQuerySchema,
   resolveCatalogSearchTerm,
+  collectionNotFound,
+  getCollection,
   getCollectionDetail,
   getModelDetail,
   getModelRoutes,
   listCollections,
   listRoutePricing,
   modelNotFound,
-  searchCatalog,
   withRoutePrivacyDisclosure,
 } from '@media-router/catalog';
+import { searchHelp } from '@media-router/catalog/model-search';
 import type {
   GenerateInput,
   JobOutputsPurgeResult,
@@ -75,7 +77,7 @@ import {
   mapGenerationAssets,
   parseGenerationRequest,
 } from '@media-router/contracts/generation';
-import { MCP_CLIENT, registerMcp } from './mcp.js';
+import { findModels, MCP_CLIENT, registerMcp } from './mcp.js';
 import { registerMcpAuthorization } from './mcp-authorization.js';
 import { registerPublicHttp } from './public-http.js';
 import { registerRateLimitHeaders } from './rate-limit-headers.js';
@@ -90,6 +92,7 @@ import { registerDoctor } from './doctor.js';
 import type { EventStore } from '@media-router/engine';
 import { registerComparison, type ComparisonEngine } from './comparison.js';
 import {
+  collectExtensionRouteOffers,
   composeAuthProviderExtensions,
   emitTelemetryEvent,
   mergeExtensionInsufficientBalanceExtras,
@@ -554,10 +557,7 @@ export async function buildApp(options: AppOptions = {}) {
   });
   app.get<{ Params: { slug: string } }>('/v1/collections/:slug', async (request, reply) => {
     const entry = getCollectionDetail(request.params.slug, catalog);
-    if (!entry)
-      return reply
-        .code(404)
-        .send({ error: { code: 'collection_not_found', message: 'Collection not found.' } });
+    if (!entry) return reply.code(404).send(collectionNotFound(request.params.slug));
     reply.header('Cache-Control', 'public, max-age=0, s-maxage=60');
     return {
       ...entry,
@@ -567,19 +567,31 @@ export async function buildApp(options: AppOptions = {}) {
       })),
     };
   });
-  app.get('/v1/models', async (request) => {
+  app.get('/v1/models', async (request, reply) => {
     const rawQuery = (request.query ?? {}) as Record<string, unknown>;
     if (Object.keys(rawQuery).length === 0) return { data: catalog.models };
     const parsedQuery = readQuery(catalogSearchQuerySchema, rawQuery);
-    const { q: _q, query: _query, expand, limit, ...filters } = parsedQuery;
+    const { q: _q, query: _query, expand, limit, sort, ...filters } = parsedQuery;
     const searchTerm = resolveCatalogSearchTerm(parsedQuery);
+    if (filters.collection && !getCollection(filters.collection, catalog))
+      return reply.code(404).send(collectionNotFound(filters.collection));
     const hasFilters =
-      Boolean(searchTerm) || Object.values(filters).some((value) => value !== undefined);
+      Boolean(searchTerm || sort) || Object.values(filters).some((value) => value !== undefined);
     if (!hasFilters) {
       const all = expand === 'schemas' ? discoveredModels : catalog.models;
       return { data: all.slice(0, limit) };
     }
-    const matching = searchCatalog(searchTerm, filters).slice(0, limit);
+    const found = findModels(
+      searchTerm,
+      filters,
+      collectExtensionRouteOffers(options.extensions),
+      sort,
+    );
+    const matching = found.models.slice(0, limit);
+    const help = {
+      ...searchHelp(found),
+      ...(found.asksFree && found.offers.length ? { offers: found.offers } : {}),
+    };
     if (expand === 'schemas') {
       return {
         data: matching.map(
@@ -589,9 +601,10 @@ export async function buildApp(options: AppOptions = {}) {
               generationProfiles: generationProfiles(model.id),
             },
         ),
+        ...help,
       };
     }
-    return { data: matching };
+    return { data: matching, ...help };
   });
   app.get('/v1/models/schema', async (request, reply) => {
     const { modelId, operation } = modelSchemaQuerySchema.parse(request.query);

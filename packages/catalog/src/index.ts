@@ -55,6 +55,7 @@ import {
   validatePreviewModels,
 } from './preview-models';
 import { generationExamples } from './examples';
+import { describeUnsoldModel, findUnsoldModel } from './unsold-models';
 import {
   boundedTokenEstimate,
   type BoundedTokenEstimate,
@@ -64,6 +65,7 @@ import {
 import { boundedManagedRouteQuote } from './managed-pricing';
 import { expectedRateUnitsForModality, listRoutePricing, validateCatalogPricing } from './pricing';
 import {
+  collectionNotFound,
   collectionOperations,
   getCollection,
   getCollectionDetail,
@@ -79,7 +81,13 @@ import {
 export { catalog } from './data';
 export { groupRoutesByProvider } from './route-order';
 export { expectedRateUnitsForModality, listRoutePricing, validateCatalogPricing };
-export { listCollections, getCollection, getCollectionDetail, validateCollectionsCatalog };
+export {
+  listCollections,
+  getCollection,
+  getCollectionDetail,
+  collectionNotFound,
+  validateCollectionsCatalog,
+};
 export { getRoutePrivacyDisclosure, withRoutePrivacyDisclosure, validatePrivacyDisclosures };
 export {
   atlasCloudSeedanceTokenRateNano,
@@ -240,7 +248,8 @@ export function closestModelIds(id: string): string[] {
 }
 export function modelNotFound(id: string): string {
   const closest = closestModelIds(id);
-  return `Model "${id}" was not found.${closest.length ? ` Closest: ${closest.join(', ')}.` : ''}`;
+  const unsold = closest.length ? undefined : findUnsoldModel(id);
+  return `Model "${id}" was not found.${closest.length ? ` Closest: ${closest.join(', ')}.` : ''}${unsold ? ` ${describeUnsoldModel(unsold)}` : ''}`;
 }
 export function getModelDetail(
   id: string,

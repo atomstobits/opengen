@@ -4,6 +4,7 @@ import type {
   CatalogCollectionDetail,
   CatalogCollectionSummary,
   CatalogModelsExpand,
+  CatalogModelsSort,
   CatalogSearchFilters,
   ComparisonRun,
   ComparisonSummary,
@@ -40,6 +41,7 @@ import type {
   RouteMetrics,
   RoutePricing,
   RoutingPolicy,
+  Source,
 } from '@media-router/contracts';
 
 export type {
@@ -47,6 +49,7 @@ export type {
   CatalogCollectionDetail,
   CatalogCollectionSummary,
   CatalogModelsExpand,
+  CatalogModelsSort,
   ComparisonRun,
   ComparisonSummary,
   GenerationArguments,
@@ -271,7 +274,9 @@ export interface OperationInputs {
   'jobs.lookup': { idempotencyKey: string };
   'collections.list': Empty;
   'collections.get': { slug: string };
-  'models.list': Partial<CatalogSearchFilters & { q: string; expand?: CatalogModelsExpand }>;
+  'models.list': Partial<
+    CatalogSearchFilters & { q: string; expand?: CatalogModelsExpand; sort?: CatalogModelsSort }
+  >;
   'models.get': { provider: string; model: string; operation?: Operation };
   'models.schema': { modelId: string; operation: Operation };
   'routes.list': { modelId?: string; operation?: Operation };
@@ -337,7 +342,20 @@ export interface OperationOutputs extends Record<RegisteredOperation, unknown> {
   'jobs.lookup': Job;
   'collections.list': { data: CatalogCollectionSummary[] };
   'collections.get': CatalogCollectionDetail;
-  'models.list': { data: ModelSummary[] };
+  'models.list': {
+    data: ModelSummary[];
+    /** How plain words such as "cheap video" were read. */
+    note?: string;
+    /** What to use instead when nothing matches. These are never matches. */
+    suggestion?: {
+      kind: 'replacement' | 'alternatives' | 'outside-filters';
+      message: string;
+      source?: Source;
+      models: Model[];
+    };
+    /** Free generations and who gets them, for a search that asks what is free. */
+    offers?: { modelIds: string[]; modelCount?: number; note: string }[];
+  };
   'models.get': {
     model: Model & { generationProfiles: GenerationProfile[] };
     series: ModelSeries | null;
@@ -641,7 +659,7 @@ export class OpenGen {
   async search(
     query: string,
     options?: RequestOptions,
-    filters: CatalogSearchFilters & { expand?: CatalogModelsExpand } = {},
+    filters: CatalogSearchFilters & { expand?: CatalogModelsExpand; sort?: CatalogModelsSort } = {},
   ) {
     return (await this.call('models.list', { q: query, ...filters }, options)).data;
   }
@@ -657,10 +675,7 @@ export class OpenGen {
   lookupMediaTask(idempotencyKey: string, options?: RequestOptions) {
     return this.call('media.lookupTask', { idempotencyKey }, options);
   }
-  async models(
-    query: Partial<CatalogSearchFilters & { q: string; expand?: CatalogModelsExpand }> = {},
-    options?: RequestOptions,
-  ) {
+  async models(query: OperationInputs['models.list'] = {}, options?: RequestOptions) {
     return (await this.call('models.list', query, options)).data;
   }
   model(id: string, query: { operation?: Operation } = {}, options?: RequestOptions) {
