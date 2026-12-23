@@ -834,6 +834,34 @@ describe('Normal-case estimates vs internal conservative reservations', () => {
     expect(gpt26Medium.candidates[0]!.estimatedCostMicros).toBeLessThan(50_000);
   });
 
+  // Output tokens from the calculator on
+  // https://developers.openai.com/api/docs/guides/image-generation, read on 2026-12-23.
+  it.each([
+    ['openai/gpt-image-2.5-flare', 'high', { '1K': 1_756, '2K': 3_568, '4K': 3_336 }],
+    ['openai/gpt-image-2.5-flare', 'xhigh', { '1K': 3_122, '2K': 6_343, '4K': 5_930 }],
+    ['openai/gpt-image-2.6-flare', 'medium', { '1K': 1_449, '2K': 2_944, '4K': 2_855 }],
+    ['openai/gpt-image-2.6-flare', 'high', { '1K': 1_756, '2K': 3_568, '4K': 3_336 }],
+    ['openai/gpt-image-2.6-flare', 'xhigh', { '1K': 3_122, '2K': 6_343, '4K': 5_930 }],
+    ['openai/gpt-image-2.6-sunburst', 'high', { '1K': 1_756, '2K': 3_568, '4K': 3_336 }],
+  ] as const)('estimates %s at %s quality as OpenAI does', (modelId, quality, tokens) => {
+    const routeId = `openai-undisclosed/${modelId.replace('/', '-')}`;
+    for (const resolution of ['1K', '2K', '4K'] as const) {
+      const plan = quote(
+        {
+          modelId,
+          operation: 'text-to-image',
+          routeId,
+          input: { prompt: 'Mug.', resolution, aspectRatio: '16:9', quality },
+        },
+        { executableRouteIds: [routeId] },
+      );
+      // $30 per million output tokens, and less than $0.0001 for the prompt.
+      const promptCost = plan.candidates[0]!.estimatedCostMicros! - tokens[resolution] * 30;
+      expect(promptCost).toBeGreaterThanOrEqual(0);
+      expect(promptCost).toBeLessThan(100);
+    }
+  });
+
   // Atlas Cloud says it reserves 8,000 text-output tokens at $6.50/1M per image and settles to the
   // tokens used (https://www.atlascloud.ai/pricing/models, 2026-12-22). Nobody has seen such a bill,
   // so the estimate counts them until one shows they are not charged.
