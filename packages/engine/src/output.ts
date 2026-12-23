@@ -137,6 +137,7 @@ export async function readPublicAsset(
   );
   signal.throwIfAborted();
   const result = await new Promise<{ bytes: Buffer; declaredType?: string }>((resolve, reject) => {
+    let answered = false;
     const incoming = request(
       target.url,
       {
@@ -153,6 +154,7 @@ export async function readPublicAsset(
         },
       },
       async (response) => {
+        answered = true;
         try {
           if (response.statusCode !== 200) throw new Error('Asset download failed.');
           const length = Number(response.headers['content-length']);
@@ -187,6 +189,10 @@ export async function readPublicAsset(
       },
     );
     incoming.once('error', reject);
+    // A `101 Switching Protocols` answer closes the connection without a response or an error.
+    incoming.once('close', () => {
+      if (!answered) reject(new Error('Asset download failed.'));
+    });
     incoming.end();
   });
   const mediaType = detectedMediaType(result.bytes);
