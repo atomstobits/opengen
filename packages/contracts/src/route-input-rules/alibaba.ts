@@ -95,22 +95,6 @@ export const alibabaInputRules: readonly RouteInputRule[] = [
         : undefined,
   },
   {
-    modelIds: ['qwen/image-2.1-turbo', 'alibaba/qwen-image-2.1-pro'],
-    source: {
-      ...qwenImageSource,
-      note: 'Only the qwen-image-3.0 series supports negative_prompt.',
-    },
-    check: ({ negativePrompt }) =>
-      negativePrompt?.trim()
-        ? {
-            code: 'unsupported_argument',
-            field: 'input.negativePrompt',
-            message:
-              'Alibaba Cloud does not use a negative prompt with Qwen Image 2.1. Say what to avoid in the prompt, or use alibaba/qwen-image-3.0-pro.',
-          }
-        : undefined,
-  },
-  {
     modelIds: ['qwen/image-2.1-turbo', 'alibaba/qwen-image-2.1-pro', 'alibaba/qwen-image-3.0-pro'],
     source: qwenImageSource,
     // The adapter leaves out -1, our value for a random seed.

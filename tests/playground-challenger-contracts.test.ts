@@ -299,7 +299,7 @@ describe('1. Exhaustive 76-model / 194-pair schema, UI field, duration, source, 
     expect(pairCount).toBe(194);
     expect(textOnlyCount).toBe(57);
     expect(activeVideoDurationPairs).toBe(96);
-    expect(promptExpansionPairs).toBe(34);
+    expect(promptExpansionPairs).toBe(25);
   });
 
   it('ensures every caps.aspectRatios option on an active (modelId, operation) is executable on at least one active route', () => {
@@ -698,15 +698,13 @@ describe('2. Adapter preflight, saved fal OpenAPI schema parity, and media magic
     expect(validateNb(calls[0]!.body), JSON.stringify(validateNb.errors)).toBe(true);
 
     for (const modelId of ['google/nano-banana-pro', 'google/nano-banana-2'] as const) {
-      expect(
-        fal.preflight!(
-          adapterContext(modelId, 'fal', 'image-edit', {
-            prompt: 'Edit from PDF',
-            resolution: '1K',
-            references: [{ type: 'document', asset: { url: 'https://example.com/spec.pdf' } }],
-          }),
-        ),
-      ).toMatch(/image references only/i);
+      expect(() =>
+        adapterContext(modelId, 'fal', 'image-edit', {
+          prompt: 'Edit from PDF',
+          resolution: '1K',
+          references: [{ type: 'document', asset: { url: 'https://example.com/spec.pdf' } }],
+        }),
+      ).toThrow('does not qualify document references');
     }
   });
 

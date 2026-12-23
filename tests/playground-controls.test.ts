@@ -264,7 +264,7 @@ describe('CanonicalControls modern primitives, TTS, media slots, and route badge
     const h3MaxHtml = renderToStaticMarkup(
       createElement(CanonicalControls, {
         modelId: 'minimax/h3-max',
-        operation: 'reference-to-video',
+        operation: 'text-to-video',
         routes: catalog.routes.filter((r) => r.modelId === 'minimax/h3-max'),
         value: { prompt: 'Orbit camera', duration: 6.5 },
         authenticated: true,
@@ -276,7 +276,7 @@ describe('CanonicalControls modern primitives, TTS, media slots, and route badge
     expect(h3MaxHtml).toContain('>5s<');
     expect(h3MaxHtml).toContain('>10s<');
     expect(h3MaxHtml).toContain('Native audio included');
-    expect(h3MaxHtml).toContain('1 of 3 routes support target audio');
+    expect(h3MaxHtml).toContain('1 of 4 routes support target audio');
     expect(h3MaxHtml).not.toContain('Keyframe');
 
     // Over-limit prompt warning / danger counter on clarity/clarity-upscaler (max 4,000)

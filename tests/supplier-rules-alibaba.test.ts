@@ -113,24 +113,6 @@ describe('What Alibaba Cloud accepts', () => {
       'input.duration',
       /30 seconds of input and output video/,
     ],
-    [
-      'Qwen Image 2.1 Turbo negative prompt',
-      'qwen/image-2.1-turbo',
-      'text-to-image',
-      { prompt: 'A cat', negativePrompt: 'dogs' },
-      { prompt: 'A cat', negativePrompt: ' ' },
-      'input.negativePrompt',
-      /in the prompt/,
-    ],
-    [
-      'Qwen Image 2.1 Pro negative prompt',
-      'alibaba/qwen-image-2.1-pro',
-      'image-edit',
-      { ...edit, negativePrompt: 'dogs' },
-      edit,
-      'input.negativePrompt',
-      /in the prompt/,
-    ],
     ...['qwen/image-2.1-turbo', 'alibaba/qwen-image-2.1-pro', 'alibaba/qwen-image-3.0-pro'].flatMap(
       (modelId) =>
         [-1, 2_147_483_647].map(

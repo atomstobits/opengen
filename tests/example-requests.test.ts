@@ -1,36 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { catalog } from '@media-router/catalog';
 import type { GenerateInput } from '@media-router/contracts';
-import {
-  mapGenerationAssets,
-  parseGenerationRequest,
-  validateRouteInput,
-} from '@media-router/contracts/generation';
-import { createDefaultAdapters } from '@media-router/engine';
+import { mapGenerationAssets } from '@media-router/contracts/generation';
 import { playgroundExamples } from '../apps/web/app/playground-example-data';
-
-const adapters = createDefaultAdapters({ env: {} });
-/** Why each route that the request can go to would refuse it. Null for a route that takes it. */
-function refusals(request: GenerateInput): (string | null)[] {
-  const input = parseGenerationRequest(request);
-  return catalog.routes
-    .filter(
-      (route) =>
-        route.modelId === input.modelId &&
-        route.status !== 'retired' &&
-        route.operations.includes(input.operation) &&
-        (!input.routeId || route.id === input.routeId),
-    )
-    .map((route) => {
-      const deployment = catalog.deployments.find(({ id }) => id === route.deploymentId)!;
-      const adapter = adapters.find(({ id }) => id === route.adapter);
-      const issue =
-        validateRouteInput(input, route)[0]?.message ??
-        adapter?.preflight?.({ workspaceId: 'a', input, route, deployment });
-      return issue ? `${route.id}: ${issue}` : null;
-    });
-}
+import { refusals } from './helpers/route-refusals';
 
 it('has a supplier for every example of the Playground', () => {
   const asset = { url: 'https://example.com/file' };

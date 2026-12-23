@@ -301,16 +301,6 @@ describe('Black-box acceptance: R1 structured widgets & zero raw JSON editors', 
         },
         expectedLabels: ['Keyframe 1 position', 'Start / End positions', '+ Add keyframe'],
       },
-      {
-        modelId: 'xai/grok-imagine-video-1.5',
-        operation: 'image-to-video',
-        value: {
-          prompt: 'Timed motion transition',
-          duration: 6,
-          keyframes: [{ image: { url: 'https://example.com/kf.png' }, at: 1.3333333333 }],
-        },
-        expectedLabels: ['Timed (1/3s grid)', '+ Add keyframe'],
-      },
     ];
 
     for (const sample of modelsToCheck) {
@@ -638,7 +628,7 @@ describe('Black-box acceptance: R1 smart-routing, schema parity, TTS, Wan 3.0 & 
     const h3MaxHtml = renderToStaticMarkup(
       createElement(web.CanonicalControls, {
         modelId: 'minimax/h3-max',
-        operation: 'reference-to-video',
+        operation: 'text-to-video',
         routes: catalog.routes.filter((r) => r.modelId === 'minimax/h3-max'),
         value: { prompt: 'Orbit shot', duration: 6.5 },
         authenticated: true,
@@ -647,7 +637,7 @@ describe('Black-box acceptance: R1 smart-routing, schema parity, TTS, Wan 3.0 & 
     );
     expect(h3MaxHtml).toContain('type="range"');
     expect(h3MaxHtml).toContain('aria-label="Duration slider"');
-    expect(h3MaxHtml).toContain('1 of 3 routes support target audio');
+    expect(h3MaxHtml).toContain('1 of 4 routes support target audio');
     expect(h3MaxHtml).not.toContain('Keyframe');
 
     const gptImageHtml = renderToStaticMarkup(

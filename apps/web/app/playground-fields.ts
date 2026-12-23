@@ -653,12 +653,6 @@ function routeSupportsField(
     }
     return true;
   }
-  if (field === 'layers') {
-    if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter !== 'fal') {
-      return false;
-    }
-    return true;
-  }
   if (field === 'size' || field === 'seed') {
     if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter === 'replicate') return false;
     if (

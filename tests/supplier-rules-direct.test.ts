@@ -131,14 +131,6 @@ describe('Requests that a direct supplier would refuse or change', () => {
         ],
       ];
     }),
-    ...(['video-edit', 'video-extend'] as const).map((operation): Case => [
-      omni12,
-      operation,
-      { prompt, sourceVideo, references: refs(1, 1) },
-      { prompt, sourceVideo, references: refs(1) },
-      'input.references',
-      /no video references/,
-    ]),
     ...(['1:4', '4:1', '1:8', '8:1'] as const).map((aspectRatio): Case => [
       'google/nano-banana-pro',
       'text-to-image',

@@ -582,14 +582,14 @@ describe.skipIf(!databaseUrl)('PostgreSQL engine invariants', () => {
       await expect(
         engine.submit({
           workspaceId,
-          idempotencyKey: 'unsupported-layer-decomposition',
+          idempotencyKey: 'unsupported-prompt-expansion',
           input: {
             modelId: 'bytedance/seedream-5.0-pro',
             operation: 'text-to-image',
             input: {
               prompt: 'A calm sea.',
               resolution: '1K',
-              layers: 2,
+              promptExpansion: 'fast',
             },
           },
         }),

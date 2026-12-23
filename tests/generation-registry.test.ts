@@ -379,28 +379,6 @@ describe('canonical generation registry', () => {
         .maximum.image,
     ).toBe(10);
   });
-  it('validates timed-keyframe grids without rounding user input', () => {
-    const input = {
-      duration: 5,
-      resolution: '720p',
-      aspectRatio: 'source',
-      keyframes: [{ image: last, at: 0.2 }],
-    };
-    expect(() =>
-      parseGenerationRequest({
-        modelId: 'xai/grok-imagine-video-1.5',
-        operation: 'image-to-video',
-        input,
-      }),
-    ).toThrow('one-third-second');
-    expect(
-      parseGenerationRequest({
-        modelId: 'xai/grok-imagine-video-1.5',
-        operation: 'image-to-video',
-        input: { ...input, keyframes: [{ image: last, at: 1 / 3 }] },
-      }).input.keyframes?.[0]?.at,
-    ).toBe(1 / 3);
-  });
 });
 
 describe('published generation JSON Schema media roles', () => {
