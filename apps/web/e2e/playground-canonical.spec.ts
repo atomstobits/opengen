@@ -983,14 +983,15 @@ test('Kling and Google Omni keep reference prompt tags accurate with frames, sou
   await expect(page.getByText(/Pin a provider route to insert exact prompt tags/i)).toBeVisible();
 
   // Under Smart routing on Google Omni with firstFrame, emit <IMAGE_REF_0> rather than @Image1.
+  // Google combines a frame with references only for image-to-video.
   await Promise.all([
     page.waitForResponse('**/api/session'),
     page.goto(
-      `/playground?model=${encodeURIComponent('google/gemini-omni-1.2-flash')}&operation=reference-to-video`,
+      `/playground?model=${encodeURIComponent('google/gemini-omni-1.2-flash')}&operation=image-to-video`,
     ),
   ]);
   await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
-  await expectPlaygroundOperation(page, 'reference-to-video');
+  await expectPlaygroundOperation(page, 'image-to-video');
   await page
     .getByRole('textbox', { name: 'First frame URL', exact: false })
     .fill('https://media.example.com/first.png');
