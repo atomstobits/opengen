@@ -182,8 +182,8 @@ export default function DocsClientsPage() {
               discovery in <code>Hermes Agent v0.16.0</code>, live OAuth login and MCP connection in{' '}
               <code>Claude Code 2.1.301</code>, and live OAuth browser login and token exchange in{' '}
               <code>Muse Code 1.4.25</code>. Unexercised models and operations, upload/edit flows,
-              authenticated <code>@opengen-dev/cli 0.1.4</code> login/generation (clean isolated
-              install and unauthenticated catalog/pricing verified 2026-12-02), other clients
+              authenticated <code>@opengen-dev/cli 0.1.5</code> login/generation (clean isolated
+              install and unauthenticated catalog/pricing verified 2026-12-23), other clients
               (including desktop/mobile apps, Grok CLI, hosted <code>Meta Muse</code>,{' '}
               <code>Cursor</code>, <code>OpenClaw</code>, <code>OpenCode</code>, and <code>pi</code>
               ), token refresh in other clients (including OpenGen CLI), and billable runs in other

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cliFreeImage, firstImage } from '../app/agent-setup-prompt';
+import { firstImage } from '../app/agent-setup-prompt';
 import { connectActions, otherAppAction } from '../app/docs/clients/connect-actions';
 
 const isOss = process.env.OPENGEN_EDITION === 'oss';
@@ -548,7 +548,7 @@ test('client setup pages avoid 390px overflow, expose AgentPromptBox, first-prom
   await expect(page.locator('main')).toContainText('opengen generate --input request.json');
   await page.getByRole('button', { name: 'Copy first prompt', exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-    isOss || !cliFreeImage.published ? 'openai/gpt-image-2' : firstImage.modelId,
+    isOss ? 'openai/gpt-image-2' : firstImage.modelId,
   );
 
   await page.goto('/bytedance/seedance-2.5');
