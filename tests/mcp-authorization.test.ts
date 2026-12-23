@@ -11,6 +11,7 @@ import {
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import { registerMcpAuthorization } from '../apps/server/src/mcp-authorization';
+import { CLIENT_IP_PROOF_HEADER, createClientIpProof } from '../apps/server/src/client-ip';
 
 const issuer = 'https://opengen.example';
 const verifier = 'a'.repeat(43),
@@ -184,6 +185,118 @@ describe('MCP OAuth protocol boundaries', () => {
         expect(refused.statusCode, JSON.stringify(metadata)).toBe(400);
         expect(refused.json().error).toBe('invalid_client_metadata');
         expect(refused.json().error_description).toContain(field);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+  it('limits OAuth callers by the address the website signed, and never by one a caller claims', async () => {
+    const secret = 'p'.repeat(40);
+    const proxyAddress = '10.0.0.8';
+    const seen: string[] = [];
+    const app = Fastify();
+    const refuse = async (): Promise<Principal> => {
+      throw new Error('No session');
+    };
+    await registerMcpAuthorization(app, {
+      store: {
+        registerClient: async (_input: unknown, requester: string) => {
+          seen.push(requester);
+          return { client_id: 'cid-1' };
+        },
+        beginAuthorization: async (_input: unknown, requester: string) => {
+          seen.push(requester);
+          return { requestId: 'og_req_x', consentUrl: `${issuer}/oauth/consent` };
+        },
+        rateLimit: async (action: string, requester: string) => {
+          if (requester !== 'installation') seen.push(requester);
+        },
+        exchangeCode: async () => ({}),
+        revoke: async () => undefined,
+      } as unknown as McpOAuthStore,
+      publicUrl: issuer,
+      signInEnabled: false,
+      env: { OPENGEN_PROXY_CLIENT_SECRET: secret },
+      authenticateBrowser: refuse,
+      authenticate: refuse,
+    });
+    const requests = [
+      {
+        method: 'POST',
+        path: '/oauth/register',
+        payload: { redirect_uris: ['https://client.example/callback'] },
+      },
+      {
+        method: 'GET',
+        path: '/oauth/authorize',
+        query: {
+          client_id: 'cid-1',
+          redirect_uri: 'https://client.example/callback',
+          response_type: 'code',
+          code_challenge: challenge,
+          code_challenge_method: 'S256',
+        },
+      },
+      {
+        method: 'POST',
+        path: '/oauth/token',
+        payload: {
+          grant_type: 'authorization_code',
+          client_id: 'cid-1',
+          code: 'code',
+          redirect_uri: 'https://client.example/callback',
+          code_verifier: verifier,
+        },
+      },
+      { method: 'POST', path: '/oauth/revoke', payload: { client_id: 'cid-1', token: 'token' } },
+    ] as const;
+    const sign = (
+      method: string,
+      pathname: string,
+      change: Partial<Parameters<typeof createClientIpProof>[0]> = {},
+    ) => createClientIpProof({ secret, ip: '198.51.100.77', method, pathname, ...change })!;
+    try {
+      for (const request of requests) {
+        const limitedBy = async (headers: Record<string, string>) => {
+          seen.length = 0;
+          const response = await app.inject({
+            method: request.method,
+            url: request.path,
+            remoteAddress: proxyAddress,
+            headers,
+            ...('payload' in request ? { payload: request.payload } : {}),
+            ...('query' in request ? { query: request.query } : {}),
+          });
+          expect(response.statusCode, request.path).toBeLessThan(400);
+          expect(seen, request.path).toHaveLength(1);
+          return seen[0];
+        };
+        const { method, path } = request;
+        expect(await limitedBy({ [CLIENT_IP_PROOF_HEADER]: sign(method, path) }), path).toBe(
+          '198.51.100.77',
+        );
+        for (const [claim, headers] of Object.entries({
+          'no proof': {},
+          'unsigned address headers': {
+            'x-forwarded-for': '203.0.113.99',
+            'x-real-ip': '203.0.113.99',
+            'x-vercel-forwarded-for': '203.0.113.99',
+          },
+          'a proof signed with another secret': {
+            [CLIENT_IP_PROOF_HEADER]: sign(method, path, { secret: 'x'.repeat(40) }),
+          },
+          'a proof for another path': { [CLIENT_IP_PROOF_HEADER]: sign(method, '/auth/login') },
+          'an old proof': {
+            [CLIENT_IP_PROOF_HEADER]: sign(method, path, { nowMs: Date.now() - 120_000 }),
+          },
+          'a proof whose address was swapped': {
+            [CLIENT_IP_PROOF_HEADER]: sign(method, path).replace(
+              Buffer.from('198.51.100.77').toString('base64url'),
+              Buffer.from('203.0.113.99').toString('base64url'),
+            ),
+          },
+        }))
+          expect(await limitedBy(headers), `${path} with ${claim}`).toBe(proxyAddress);
       }
     } finally {
       await app.close();
@@ -957,6 +1070,220 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
     } finally {
       await f.engine.close();
     }
+  });
+  describe('hourly limits', () => {
+    // Counting happens before validation, so a registration without a callback is counted and
+    // leaves no record behind.
+    const attempt = (f: Awaited<ReturnType<typeof fixture>>, address: string) =>
+      f.store.registerClient({ redirectUris: [] }, address).then(
+        () => 'registered',
+        (error: { code: string }) => error.code,
+      );
+    const counted = 'invalid_client_metadata';
+    async function limits() {
+      const f = await fixture();
+      const reset = () => f.engine.pool.query('DELETE FROM mr_mcp_oauth_limits');
+      await reset();
+      return {
+        f,
+        close: async () => {
+          await reset();
+          await f.engine.close();
+        },
+      };
+    }
+    it('gives each address 250 registrations, and a refused one takes nothing from the others', async () => {
+      const { f, close } = await limits();
+      try {
+        for (let index = 0; index < 250; index++)
+          expect(await attempt(f, '198.51.100.1')).toBe(counted);
+        // Together with the 250 above, this is more than the whole installation may register.
+        for (let index = 0; index < 300; index++)
+          expect(await attempt(f, '198.51.100.1')).toBe('slow_down');
+        expect(await attempt(f, '198.51.100.2')).toBe(counted);
+      } finally {
+        await close();
+      }
+    });
+    it('still stops at 500 registrations for the whole installation', async () => {
+      const { f, close } = await limits();
+      try {
+        for (const address of ['198.51.100.1', '198.51.100.2'])
+          for (let index = 0; index < 250; index++) expect(await attempt(f, address)).toBe(counted);
+        expect(await attempt(f, '198.51.100.3')).toBe('slow_down');
+      } finally {
+        await close();
+      }
+    });
+    it('does not count a refused sign-in against the installation either', async () => {
+      const { f, close } = await limits();
+      try {
+        const begin = () =>
+          f.store
+            .beginAuthorization(
+              {
+                clientId: 'og_client_missing',
+                redirectUri: 'https://client.example/callback',
+                responseType: 'code',
+                codeChallenge: challenge,
+                codeChallengeMethod: 'S256',
+              },
+              '198.51.100.1',
+            )
+            .catch((error: { code: string }) => error.code);
+        for (let index = 0; index < 120; index++) expect(await begin()).toBe('invalid_request');
+        for (let index = 0; index < 5; index++) expect(await begin()).toBe('slow_down');
+        const counts = await f.engine.pool.query<{ count: number }>(
+          'SELECT count FROM mr_mcp_oauth_limits ORDER BY count',
+        );
+        expect(counts.rows.map((row) => row.count)).toEqual([120, 125]);
+      } finally {
+        await close();
+      }
+    });
+  });
+  describe('app records nobody approved', () => {
+    const callback = 'https://client.example/callback';
+    async function records() {
+      const f = await fixture();
+      const register = async (name: string) =>
+        (await f.store.registerClient({ clientName: name, redirectUris: [callback] }, f.subject))
+          .client_id;
+      const age = (id: string, days: number) =>
+        f.engine.pool.query(
+          `UPDATE mr_mcp_oauth_clients SET created_at=now()-$2::int*interval '24 hours' WHERE id=$1`,
+          [id, days],
+        );
+      const begin = async (clientId: string) =>
+        (
+          await f.store.beginAuthorization(
+            {
+              clientId,
+              redirectUri: callback,
+              responseType: 'code',
+              codeChallenge: challenge,
+              codeChallengeMethod: 'S256',
+            },
+            f.subject,
+          )
+        ).requestId;
+      const expire = (requestId: string) =>
+        f.engine.pool.query(
+          `UPDATE mr_mcp_oauth_requests SET expires_at=now()-interval '2 hours' WHERE id=$1`,
+          [requestId],
+        );
+      // The sign-in itself is long over by the time a record is old enough to remove.
+      const approve = async (clientId: string) => {
+        const request = await begin(clientId);
+        const approved = await f.store.approve(request, f.browser, f.browser.workspaceId, ['read']);
+        const tokens = await f.store.exchangeCode({
+          clientId,
+          code: new URL(approved.redirectTo).searchParams.get('code')!,
+          redirectUri: callback,
+          verifier,
+        });
+        await expire(request);
+        return tokens;
+      };
+      const exists = async (id: string) =>
+        Boolean(
+          (await f.engine.pool.query('SELECT 1 FROM mr_mcp_oauth_clients WHERE id=$1', [id]))
+            .rowCount,
+        );
+      return { ...f, register, age, begin, approve, expire, exists };
+    }
+    it('removes one after 14 days, when the next app registers', async () => {
+      const f = await records();
+      try {
+        const untouched = await f.register('Never opened');
+        const abandoned = await f.register('Sign-in left open');
+        const refused = await f.register('Sign-in refused');
+        const recent = await f.register('Registered 13 days ago');
+        await f.expire(await f.begin(abandoned));
+        const refusal = await f.begin(refused);
+        await f.store.approve(refusal, f.browser, f.browser.workspaceId, [], false);
+        await f.expire(refusal);
+        for (const id of [untouched, abandoned, refused]) await f.age(id, 15);
+        await f.age(recent, 13);
+        await f.register('Next app');
+        for (const id of [untouched, abandoned, refused]) expect(await f.exists(id)).toBe(false);
+        expect(await f.exists(recent)).toBe(true);
+        // A person who comes back to a removed app sees this in the browser.
+        await expect(f.begin(untouched)).rejects.toMatchObject({
+          code: 'invalid_request',
+          message: expect.stringContaining('connect it again'),
+        });
+      } finally {
+        await f.engine.close();
+      }
+    });
+    it('keeps any record with an approval, a live connection or a sign-in in progress', async () => {
+      const f = await records();
+      try {
+        const connected = await f.register('Connected');
+        const tokens = await f.approve(connected);
+        const ended = await f.register('Connection ended');
+        await f.approve(ended);
+        await f.engine.pool.query(
+          `UPDATE mr_mcp_oauth_grants SET revoked_at=now(),expires_at=now()-interval '24 hours' WHERE client_id=$1`,
+          [ended],
+        );
+        const signingIn = await f.register('Signing in');
+        for (const id of [connected, ended, signingIn]) await f.age(id, 400);
+        const request = await f.begin(signingIn);
+        await f.register('Next app');
+        for (const id of [connected, ended, signingIn]) expect(await f.exists(id)).toBe(true);
+        await expect(
+          f.store.refresh({ clientId: connected, refreshToken: tokens.refresh_token }),
+        ).resolves.toMatchObject({ token_type: 'Bearer' });
+        await expect(
+          f.store.approve(request, f.browser, f.browser.workspaceId, ['read']),
+        ).resolves.toMatchObject({ redirectTo: expect.stringContaining('code=') });
+      } finally {
+        await f.engine.close();
+      }
+    });
+    it.skipIf(process.env.TEST_NATIVE_POSTGRES !== '1')(
+      'leaves a record alone while a sign-in for it is being saved',
+      async () => {
+        const f = await records();
+        const signIn = await f.engine.pool.connect();
+        try {
+          const id = await f.register('Starting to sign in');
+          await f.age(id, 15);
+          await signIn.query('BEGIN');
+          await signIn.query(
+            `INSERT INTO mr_mcp_oauth_requests(id,client_id,redirect_uri,scopes,challenge,resource,expires_at) VALUES($1,$2,$3,'["read"]',$4,$5,now()+interval '10 minutes')`,
+            [`og_req_${randomUUID()}`, id, callback, challenge, f.store.resource],
+          );
+          await f.register('Next app');
+          await signIn.query('COMMIT');
+          expect(await f.exists(id)).toBe(true);
+        } finally {
+          signIn.release();
+          await f.engine.close();
+        }
+      },
+    );
+    it('counts only them towards the 5,000 records an installation keeps', async () => {
+      const f = await records();
+      const filler = `filler-${randomUUID()}`;
+      try {
+        await f.engine.pool.query(
+          `INSERT INTO mr_mcp_oauth_clients(id,name,redirect_uris)
+           SELECT $1||n,$1,'[]' FROM generate_series(1,5000-(SELECT count(*) FROM mr_mcp_oauth_clients c
+             WHERE NOT EXISTS (SELECT 1 FROM mr_mcp_oauth_grants g WHERE g.client_id=c.id))) n`,
+          [filler],
+        );
+        await expect(f.register('One too many')).rejects.toMatchObject({ statusCode: 503 });
+        await f.approve(f.client.client_id);
+        await expect(f.register('Room again')).resolves.toMatch(/^og_client_/);
+        await expect(f.register('Full again')).rejects.toMatchObject({ statusCode: 503 });
+      } finally {
+        await f.engine.pool.query('DELETE FROM mr_mcp_oauth_clients WHERE name=$1', [filler]);
+        await f.engine.close();
+      }
+    });
   });
   it('uses standard protocol forms and explicit browser consent rather than bearer-only authorization', async () => {
     const f = await fixture();
