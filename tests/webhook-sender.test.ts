@@ -36,7 +36,9 @@ const server = createServer((socket) => {
   socket.once('data', (head) => {
     const path = head.toString('latin1').split(' ')[1]!;
     received.push(path);
-    answers.get(path)!(socket);
+    const answer = answers.get(path);
+    if (typeof answer === 'function') answer(socket);
+    else socket.destroy();
   });
 });
 /** Registers an answer, and returns the address that gives it. */
