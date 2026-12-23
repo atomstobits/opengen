@@ -578,6 +578,10 @@ export function classifyProviderErrorBody(
     }
   }
 
+  // ElevenLabs sends this with HTTP 403, but the key works: another voice does too.
+  if (codes.includes('voice_access_denied'))
+    return buildClassified('invalid', 'unsupported_voice', 'input.voice');
+
   // TaskTypeMismatch and TaskTypeConstraint: the messages name a ratio or a duration, but the
   // prompt is what asks for another task.
   if (
