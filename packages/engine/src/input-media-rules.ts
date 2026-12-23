@@ -1,0 +1,209 @@
+import type { Operation, ReferenceType, Route, Source } from '@media-router/contracts';
+import { supplierNames } from '@media-router/contracts/generation';
+import { alibabaMediaRules } from './input-media-rules/alibaba.js';
+import { atlascloudMediaRules } from './input-media-rules/atlascloud.js';
+import { byteplusMediaRules } from './input-media-rules/byteplus.js';
+import { elevenlabsMediaRules } from './input-media-rules/elevenlabs.js';
+import { falMediaRules } from './input-media-rules/fal.js';
+import { googleMediaRules } from './input-media-rules/google.js';
+import { klingMediaRules } from './input-media-rules/kling.js';
+import { minimaxMediaRules } from './input-media-rules/minimax.js';
+import { openaiMediaRules } from './input-media-rules/openai.js';
+import { pikaMediaRules } from './input-media-rules/pika.js';
+import { replicateMediaRules } from './input-media-rules/replicate.js';
+import { runwayMediaRules } from './input-media-rules/runway.js';
+import { xaiMediaRules } from './input-media-rules/xai.js';
+import type { InputManifestEntry } from './owned-assets.js';
+import { megabyte } from './units.js';
+
+export type MeasuredInput = Omit<InputManifestEntry, 'assetKey' | 'sha256'>;
+
+export interface MediaLimits {
+  mediaTypes?: readonly string[];
+  maxBytes?: number;
+  /** Pixels, for the shorter and the longer side. */
+  minSide?: number;
+  maxSide?: number;
+  minPixels?: number;
+  maxPixels?: number;
+  /** The least and the most width for one unit of height. */
+  ratio?: readonly [number, number];
+  /** Seconds in each file, and in all files of this type that the rule is about. */
+  minSeconds?: number;
+  maxSeconds?: number;
+  totalSeconds?: number;
+}
+
+/** The first part of an input path, such as `references` in `references[0].asset`. */
+export type InputField =
+  | 'firstFrame'
+  | 'lastFrame'
+  | 'references'
+  | 'sourceVideo'
+  | 'elements'
+  | 'keyframes'
+  | 'mask'
+  | 'targetAudio';
+
+/** The files that one supplier accepts. Add only limits that it publishes at `source`. */
+export interface InputMediaRule {
+  modelIds: readonly string[];
+  operations?: readonly Operation[];
+  deploymentIds?: readonly string[];
+  /** Every input when left out. */
+  paths?: readonly InputField[];
+  source: Source;
+  image?: MediaLimits;
+  video?: MediaLimits;
+  audio?: MediaLimits;
+}
+
+export interface MediaRuleIssue {
+  path: string;
+  message: string;
+}
+
+type Adapter = NonNullable<Route['adapter']>;
+
+export const inputMediaRules: Partial<Record<Adapter, readonly InputMediaRule[]>> = {
+  alibaba: alibabaMediaRules,
+  atlascloud: atlascloudMediaRules,
+  byteplus: byteplusMediaRules,
+  elevenlabs: elevenlabsMediaRules,
+  fal: falMediaRules,
+  google: googleMediaRules,
+  kling: klingMediaRules,
+  minimax: minimaxMediaRules,
+  openai: openaiMediaRules,
+  pika: pikaMediaRules,
+  replicate: replicateMediaRules,
+  runway: runwayMediaRules,
+  xai: xaiMediaRules,
+};
+
+/** Encoders often add a frame or some padding, so a 15-second clip can measure 15.08. */
+const secondsOfGrace = 0.1;
+
+const plural: Partial<Record<ReferenceType, string>> = {
+  image: 'images',
+  video: 'videos',
+  audio: 'audio files',
+};
+const formatNames: Record<string, string> = {
+  'image/png': 'PNG',
+  'image/jpeg': 'JPEG',
+  'image/webp': 'WebP',
+  'image/gif': 'GIF',
+  'video/mp4': 'MP4',
+  'video/quicktime': 'MOV',
+  'video/webm': 'WebM',
+  'audio/mpeg': 'MP3',
+  'audio/wav': 'WAV',
+  'audio/x-wav': 'WAV',
+  'audio/ogg': 'OGG',
+  'audio/flac': 'FLAC',
+  'audio/mp4': 'M4A',
+  'audio/webm': 'WebM audio',
+};
+const formatName = (mediaType: string) => formatNames[mediaType] ?? mediaType;
+const listed = (values: readonly string[]) =>
+  [...new Set(values)].join(', ').replace(/, ([^,]*)$/, ' or $1');
+const number = (value: number) =>
+  value.toLocaleString('en-US', { maximumFractionDigits: value < 10 ? 2 : 1 });
+const known = (value: number | undefined): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+/** What is wrong with one file: what the supplier takes, and what this file has. */
+function fileIssue(limits: MediaLimits, file: MeasuredInput): [string, string] | undefined {
+  const { mediaTypes, maxBytes, minSide, maxSide, minPixels, maxPixels, ratio } = limits;
+  if (mediaTypes && !mediaTypes.includes(file.mediaType))
+    return [`as ${listed(mediaTypes.map(formatName))}`, `is ${formatName(file.mediaType)}`];
+  if (maxBytes !== undefined && file.byteLength > maxBytes)
+    return [
+      `up to ${number(maxBytes / megabyte)} MB`,
+      `has ${number(file.byteLength / megabyte)} MB`,
+    ];
+  if (known(file.width) && known(file.height)) {
+    const { width, height } = file;
+    const has = `is ${width}x${height}`;
+    if (minSide !== undefined && Math.min(width, height) < minSide)
+      return [`with sides of at least ${number(minSide)} pixels`, has];
+    if (maxSide !== undefined && Math.max(width, height) > maxSide)
+      return [`with sides of at most ${number(maxSide)} pixels`, has];
+    if (minPixels !== undefined && width * height < minPixels)
+      return [`of at least ${number(minPixels)} pixels, width times height`, has];
+    if (maxPixels !== undefined && width * height > maxPixels)
+      return [`of at most ${number(maxPixels)} pixels, width times height`, has];
+    if (ratio && (width < ratio[0] * height || width > ratio[1] * height))
+      return [
+        `that are ${number(ratio[0])} to ${number(ratio[1])} times as wide as they are high`,
+        has,
+      ];
+  }
+  if (known(file.durationSeconds)) {
+    const seconds = file.durationSeconds;
+    const has = `has ${number(seconds)} seconds`;
+    if (limits.minSeconds !== undefined && seconds < limits.minSeconds - secondsOfGrace)
+      return [`of at least ${number(limits.minSeconds)} seconds`, has];
+    if (limits.maxSeconds !== undefined && seconds > limits.maxSeconds + secondsOfGrace)
+      return [`of at most ${number(limits.maxSeconds)} seconds`, has];
+  }
+  return undefined;
+}
+
+/** Files that could not be measured pass, because the supplier may well accept them. */
+export function mediaRuleIssue(
+  supplier: string,
+  rule: InputMediaRule,
+  manifest: readonly MeasuredInput[],
+): MediaRuleIssue | null {
+  for (const type of ['image', 'video', 'audio'] as const) {
+    const limits = rule[type];
+    if (!limits) continue;
+    const files = manifest.filter(
+      (file) =>
+        file.type === type &&
+        (!rule.paths || rule.paths.includes(file.path.split(/[[.]/, 1)[0] as InputField)),
+    );
+    for (const file of files) {
+      const issue = fileIssue(limits, file);
+      if (issue)
+        return {
+          path: file.path,
+          message: `${supplier} takes ${plural[type]} ${issue[0]}. input.${file.path} ${issue[1]}.`,
+        };
+    }
+    const total = files.reduce((sum, file) => sum + (file.durationSeconds ?? 0), 0);
+    if (
+      limits.totalSeconds !== undefined &&
+      total > limits.totalSeconds + secondsOfGrace * files.length
+    )
+      return {
+        path: files[0]!.path,
+        message: `${supplier} takes at most ${number(limits.totalSeconds)} seconds of ${
+          type === 'audio' ? 'audio' : 'video'
+        } in total. These files have ${number(total)} seconds in total.`,
+      };
+  }
+  return null;
+}
+
+/** Why the supplier behind this route would refuse these files. */
+export function inputMediaIssue(
+  route: Route,
+  operation: Operation,
+  manifest: readonly MeasuredInput[],
+): MediaRuleIssue | null {
+  if (!route.adapter || !manifest.length) return null;
+  for (const rule of inputMediaRules[route.adapter] ?? []) {
+    if (
+      !rule.modelIds.includes(route.modelId) ||
+      (rule.operations && !rule.operations.includes(operation)) ||
+      (rule.deploymentIds && !rule.deploymentIds.includes(route.deploymentId))
+    )
+      continue;
+    const issue = mediaRuleIssue(supplierNames[route.adapter], rule, manifest);
+    if (issue) return issue;
+  }
+  return null;
+}

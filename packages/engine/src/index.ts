@@ -133,11 +133,13 @@ import {
   type ProviderResult,
 } from './adapters.js';
 import { createDefaultAdapters } from './providers.js';
+import { inputMediaIssue } from './input-media-rules.js';
 import { generationReuseIssue } from './reverse-video.js';
 import {
   GenerationValidationError,
   mapGenerationAssets,
   parseGenerationRequest,
+  routeInputRuleIssues,
   reverseVideoPolicy,
 } from '@media-router/contracts/generation';
 import { AccountStore, type Principal } from './accounts.js';
@@ -228,6 +230,10 @@ export class EngineError extends Error {
     this.name = 'EngineError';
   }
 }
+
+/** Adds what each supplier refused, so the reply says what to change. */
+const withReasons = (message: string, reasons: readonly (string | undefined)[]) =>
+  [...new Set([message, ...reasons])].filter(Boolean).slice(0, 5).join(' ');
 
 class InsufficientBalanceEngineError extends EngineError {
   constructor(
@@ -2709,7 +2715,9 @@ export class Engine {
         if (adapter.supportedOperations && !adapter.supportedOperations.includes(input.operation))
           return false;
         const refusal =
-          adapter.preflight?.({ input, route, deployment, previousUpstreamId }) ?? null;
+          routeInputRuleIssues(input, route)[0]?.message ??
+          adapter.preflight?.({ input, route, deployment, previousUpstreamId }) ??
+          null;
         if (refusal !== null) refusalReasons?.set(route.id, refusal);
         return refusal === null;
       })
@@ -3956,10 +3964,12 @@ export class Engine {
           : asset,
       ),
     };
+    const refusalReasons = new Map<string, string>();
     const preliminaryRoutes = await this.executableForWorkspace(
       workspaceId,
       preflightInput,
       initial,
+      refusalReasons,
     );
     if (
       !preliminaryRoutes.length ||
@@ -3967,7 +3977,10 @@ export class Engine {
     )
       throw new EngineError(
         'no_executable_route',
-        'No configured, compatible route can execute this request.',
+        withReasons(
+          'No configured, compatible route can execute this request.',
+          initial.routeId ? [refusalReasons.get(initial.routeId)] : [...refusalReasons.values()],
+        ),
         422,
       );
     const frozenPreparation = await this.ownedAssets!.prepare({
@@ -4239,6 +4252,33 @@ export class Engine {
         );
       }
     }
+    // Files are measured only now, so this is the first step that can tell which suppliers take them.
+    const refusedFiles = new Map<string, string>();
+    for (const routeId of admissionExecutableRouteIds) {
+      const route = this.catalog.routes.find((entry) => entry.id === routeId);
+      const issue = route && inputMediaIssue(route, prepared.operation, frozenPreparation.manifest);
+      if (issue) refusedFiles.set(routeId, issue.message);
+    }
+    if (refusedFiles.size) {
+      const pinnedRouteId = comparisonRouteId ?? prepared.routeId;
+      admissionExecutableRouteIds = admissionExecutableRouteIds.filter(
+        (routeId) => !refusedFiles.has(routeId),
+      );
+      const reasons = pinnedRouteId
+        ? [refusedFiles.get(pinnedRouteId)]
+        : [...refusedFiles.values()];
+      if (pinnedRouteId ? reasons[0] : !admissionExecutableRouteIds.length)
+        throw new EngineError(
+          'input_media_not_accepted',
+          withReasons('', [
+            ...reasons,
+            pinnedRouteId
+              ? 'Change the file, or leave routeId out to use another supplier, and submit again with a new idempotency key.'
+              : 'Change the file and submit again with a new idempotency key.',
+          ]),
+          422,
+        );
+    }
     const inputMedia: InputMediaHints | undefined =
       manifestMedia || (draftMedia && Object.keys(draftMedia).length > 0)
         ? { ...manifestMedia, ...draftMedia }
@@ -4290,7 +4330,15 @@ export class Engine {
       }
       throw new EngineError(
         'no_executable_route',
-        'No configured, compatible route with supported pricing can execute this request.',
+        withReasons(
+          'No configured, compatible route with supported pricing can execute this request.',
+          [
+            ...refusedFiles.values(),
+            ...plan.candidates
+              .filter(({ routeId }) => executableRouteIds.includes(routeId))
+              .map(({ issues }) => issues?.[0]?.message),
+          ],
+        ),
         422,
       );
     }

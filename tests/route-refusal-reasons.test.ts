@@ -5,7 +5,7 @@ import type { GenerateInput } from '@media-router/contracts';
 import { createEngine, type Engine, type ProviderAdapter } from '@media-router/engine';
 import { createDefaultAdapters } from '../packages/engine/src/providers.js';
 import { isolatedEngineDatabase } from './helpers/isolated-engine.js';
-import { privateStorageFixture } from './helpers/private-storage.js';
+import { privateReadyInputFixture, privateStorageFixture } from './helpers/private-storage.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const NOT_CONFIGURED = 'No qualified adapter and regional credentials are configured.';
@@ -156,6 +156,82 @@ describe.skipIf(!databaseUrl)('Engine reasons for a route that cannot run', () =
     ).rejects.toMatchObject({
       code: 'comparison_route_unavailable',
       message: expect.stringContaining(refusal),
+    });
+  });
+
+  describe('at submission', () => {
+    const KLING = 'pika-undisclosed/kling-kling-4.0';
+    const submitted: string[] = [];
+    const accepts = (id: string): ProviderAdapter => ({
+      id,
+      isConfigured: () => true,
+      submit: async ({ route }) => {
+        submitted.push(route.id);
+        return { status: 'running', upstreamId: randomUUID() };
+      },
+      poll: async () => ({ status: 'running' }),
+    });
+    const character = (
+      images: { assetKey: string }[],
+      extra: Partial<GenerateInput> = {},
+    ): GenerateInput =>
+      ({
+        modelId: 'kling/kling-4.0',
+        operation: 'reference-to-video',
+        billing: 'managed',
+        input: {
+          prompt: '@hero walks through the rain',
+          duration: 5,
+          resolution: '720p',
+          aspectRatio: '16:9',
+          elements: [{ id: 'hero', images }],
+        },
+        ...extra,
+      }) as GenerateInput;
+    const submit = (input: GenerateInput) =>
+      engine.submit({ workspaceId, idempotencyKey: randomUUID(), input });
+    const jobs = async () =>
+      Number((await engine.pool.query('SELECT count(*) FROM mr_jobs')).rows[0].count);
+    const picture = async () => {
+      const { assetKey } = await privateReadyInputFixture(engine, workspaceId);
+      return { assetKey };
+    };
+
+    it('says what to change when the only supplier needs more pictures', async () => {
+      await start([accepts('pika')]);
+      await expect(submit(character([await picture()]))).rejects.toMatchObject({
+        code: 'no_executable_route',
+        statusCode: 422,
+        message: expect.stringMatching(/Pika needs 2 to 4 pictures of each element/),
+      });
+      expect(await jobs()).toBe(0);
+    });
+
+    it('names the file when the only supplier would refuse it', async () => {
+      await start([accepts('pika')]);
+      const pictures = [await picture(), await picture()];
+      for (const routeId of [undefined, KLING])
+        await expect(submit(character(pictures, routeId ? { routeId } : {}))).rejects.toMatchObject(
+          {
+            code: 'input_media_not_accepted',
+            statusCode: 422,
+            message: expect.stringMatching(
+              /Pika takes images with sides of at least 300 pixels\. input\.elements\[0\]\.images\[0\] is 1x1\..*submit again with a new idempotency key\./,
+            ),
+          },
+        );
+      expect(await jobs()).toBe(0);
+    });
+
+    it('sends the request to a supplier that takes the file', async () => {
+      await start([accepts('pika'), accepts('fal')]);
+      const job = await submit(character([await picture(), await picture()]));
+      const { rows } = await engine.pool.query(
+        'SELECT route_snapshot, fallback_routes FROM mr_jobs WHERE id=$1',
+        [job.id],
+      );
+      expect(rows[0].route_snapshot.adapter).toBe('fal');
+      expect(JSON.stringify(rows[0].fallback_routes ?? [])).not.toContain('pika-');
     });
   });
 });

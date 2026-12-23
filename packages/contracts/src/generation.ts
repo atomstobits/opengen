@@ -25,9 +25,11 @@ import {
 import { canonicalModelId } from './model-identity';
 import { routeDurationsForOperation, routeResolutionsForOperation } from './route-features';
 import { collectGenerationAssets } from './generation-assets';
+import { routeInputRuleIssues } from './route-input-rules';
 export * from './generation-assets';
 export { generationWebhookEvents, defaultGenerationWebhookEvents } from './generation-types';
 export type * from './generation-types';
+export { routeInputRuleIssues, supplierNames } from './route-input-rules';
 
 const ids = z.array(z.string().min(1).max(160)).min(1).max(100);
 export const routingSchema = z
@@ -3050,5 +3052,6 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       });
     }
   }
+  issues.push(...routeInputRuleIssues(request, route));
   return issues;
 }
