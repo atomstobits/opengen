@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { CopyButton } from '../ui';
 import { useDialogFocus } from './dialog-focus';
+import { FirstRequestPanel, type FirstRequestPanelProps } from './first-request-panel';
 import styles from './settings-console.module.css';
 
 export interface CreatedKeyDialogProps {
@@ -11,6 +12,8 @@ export interface CreatedKeyDialogProps {
   keyName?: string | null;
   onConfirmSaved: () => void;
   fallbackFocusRef?: RefObject<HTMLElement | null>;
+  /** Set for a new key that can generate. A rotated key belongs to something already running. */
+  firstRequest?: Omit<FirstRequestPanelProps, 'token'> | null;
 }
 
 /**
@@ -23,6 +26,7 @@ export function CreatedKeyDialog({
   keyName,
   onConfirmSaved,
   fallbackFocusRef,
+  firstRequest,
 }: CreatedKeyDialogProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const confirmCheckboxRef = useRef<HTMLInputElement | null>(null);
@@ -104,6 +108,8 @@ export function CreatedKeyDialog({
               Copied to clipboard. Store it in your secret manager before confirming below.
             </p>
           )}
+
+          {firstRequest && <FirstRequestPanel token={token} {...firstRequest} />}
 
           <label
             className={styles.confirmCheck}

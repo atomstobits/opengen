@@ -8,6 +8,9 @@ import { usePublicOrigin } from '../public-origin';
 import type { ActivityItem } from './activity-view';
 import { moneyMicros } from './activity-view';
 import { AppLink, CopyButton, Icon } from '../ui';
+import { playgroundHref } from '../links';
+import { firstImage } from '../agent-setup-prompt';
+import type { FreeImage } from './first-request';
 import { DashboardModelSearch } from './model-search';
 import styles from './console.module.css';
 
@@ -18,6 +21,8 @@ interface WorkspaceOverviewProps {
   recentActivity: ActivityItem[];
   hasMoreActivity: boolean;
   loading: boolean;
+  /** Set while this workspace has a free image left. Only the hosted site has them. */
+  freeImage: FreeImage | null;
 }
 
 function statusClass(status: string): string {
@@ -55,6 +60,7 @@ export function WorkspaceOverview({
   recentActivity,
   hasMoreActivity,
   loading,
+  freeImage,
 }: WorkspaceOverviewProps) {
   const origin = usePublicOrigin();
   const showBilling = webEditionClient.features.billing;
@@ -62,6 +68,7 @@ export function WorkspaceOverview({
     origin === 'https://opengen.dev'
       ? 'npx @opengen-dev/cli login'
       : `OPENGEN_API_URL='${origin.replace(/'/g, "'\\''")}' npx @opengen-dev/cli login`;
+  const free = showBilling ? freeImage : null;
   const isZeroCredit = availableMicros !== null && availableMicros <= 0;
   const hasRuns = recentActivity.length > 0;
   const countLabel = !hasReadPermission
@@ -88,17 +95,34 @@ export function WorkspaceOverview({
                     ? 'Loading workspace balance…'
                     : 'Balance unavailable'
                   : 'Read permission required to view balance'
-                : reservedMicros !== null && reservedMicros > 0
-                  ? `${formatRemainingUsd(reservedMicros)} reserved for running jobs · 0% model markup`
-                  : isZeroCredit
-                    ? showBilling
-                      ? 'Add prepaid credit (from $5) or connect a BYOK provider key.'
-                      : 'Connect a BYOK provider key or configure workspace credit on your gateway.'
-                    : 'Pay as you go · 0% model route markup'}
+                : free
+                  ? `You have ${free.remaining} free ${free.remaining === 1 ? 'image' : 'images'} left. No credit needed.`
+                  : reservedMicros !== null && reservedMicros > 0
+                    ? `${formatRemainingUsd(reservedMicros)} reserved for running jobs · 0% model markup`
+                    : isZeroCredit
+                      ? showBilling
+                        ? 'Add prepaid credit (from $5) or connect a BYOK provider key.'
+                        : 'Connect a BYOK provider key or configure workspace credit on your gateway.'
+                      : 'Pay as you go · 0% model route markup'}
             </p>
           </div>
-          <div className={styles.creditActions}>
-            {showBilling ? (
+          <div
+            className={styles.creditActions}
+            data-checking={showBilling && loading && availableMicros === null ? 'true' : undefined}
+          >
+            {free ? (
+              <>
+                <AppLink
+                  className="button button-dark button-sm"
+                  href={playgroundHref(firstImage.modelId, free.routeId, firstImage.operation)}
+                >
+                  <Icon name="spark" size={14} /> Make a free image
+                </AppLink>
+                <AppLink className={styles.panelAction} href="/billing">
+                  Add credit <Icon name="arrow" size={13} />
+                </AppLink>
+              </>
+            ) : showBilling ? (
               <>
                 <AppLink className="button button-dark button-sm" href="/billing">
                   <Icon name="plus" size={14} /> Add credit
