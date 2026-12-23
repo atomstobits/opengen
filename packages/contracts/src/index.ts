@@ -34,6 +34,7 @@ export const keyScopes = [
 ] as const;
 export type KeyScope = (typeof keyScopes)[number];
 export * from './audio';
+export * from './lifecycle';
 export type Operation =
   | import('./audio').AudioTask
   | 'text-to-image'
@@ -82,7 +83,7 @@ export interface Model {
   familyId: string;
   modality: 'image' | 'video' | 'audio';
   audioCapabilities?: import('./audio').AudioCapability[];
-  lifecycle?: import('./audio').AudioLifecycle;
+  lifecycle?: import('./lifecycle').ModelLifecycle;
   aliases: string[];
   openness: 'closed' | 'open-weights';
   license: string;

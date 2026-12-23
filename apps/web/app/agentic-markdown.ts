@@ -35,6 +35,7 @@ import {
   operationLabel,
   sortOperations,
   type Model,
+  type ModelLifecycle,
   type ModelProvider,
   type ModelSeries,
   type Operation,
@@ -1500,6 +1501,11 @@ export interface SeriesMarkdownShell {
   reviewDate?: string;
 }
 
+function lifecycleNote({ shutdownOn, recommendation, source }: ModelLifecycle): string {
+  const day = shutdownOn ? `. Shuts down ${shutdownOn}` : '';
+  return `> **Deprecated${day}.** ${recommendation} [Provider notice (${source.checkedAt})](${source.url})`;
+}
+
 export function renderSeriesMarkdownShell(
   series: ModelSeries,
   origin?: string,
@@ -1585,6 +1591,7 @@ export function renderSeriesMarkdownShell(
         '',
         model.description,
         '',
+        ...(model.lifecycle ? [lifecycleNote(model.lifecycle), ''] : []),
         `- **Exact model ID:** \`${model.id}\``,
         `- **Creator:** ${model.creator}`,
         `- **Modality:** ${model.modality}`,
