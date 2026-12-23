@@ -331,6 +331,11 @@ export async function sendPublicWebhook(
       },
     );
     outgoing.once('error', reject);
+    // As above, for a `101 Switching Protocols` answer. The worker sends one webhook at a time, so a
+    // delivery that never settles would also hold up all the others.
+    outgoing.once('close', () =>
+      reject(new Error('Webhook receiver closed the connection without a complete response.')),
+    );
     outgoing.end(body);
   });
 }
