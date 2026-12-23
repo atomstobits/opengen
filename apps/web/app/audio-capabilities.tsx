@@ -14,8 +14,8 @@ export function AudioCapabilities({
   model: Model;
   operations?: Operation[];
 }) {
-  if (!model.audioCapabilities) return null;
-  const status = model.lifecycle;
+  const { audioCapabilities, lifecycle: status } = model;
+  if (!audioCapabilities && !status) return null;
   return (
     <div className={s.group}>
       {status && (
@@ -27,10 +27,10 @@ export function AudioCapabilities({
           </a>
         </p>
       )}
-      {operations && (
+      {audioCapabilities && operations && (
         <>
           <ul aria-label={model.name + ' capabilities'} className={s.tags}>
-            {model.audioCapabilities.map((c) => (
+            {audioCapabilities.map((c) => (
               <li key={c}>{audioCapabilityLabel(c)}</li>
             ))}
           </ul>
