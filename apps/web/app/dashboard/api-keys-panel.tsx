@@ -16,6 +16,7 @@ import {
 import { KeyGovernanceEditor, type GovernanceKey } from '../governance/key-editor';
 import { PolicyGovernanceEditor, type GovernancePolicy } from '../governance/policy-editor';
 import { CreatedKeyDialog } from './created-key-dialog';
+import type { KeyProfile } from './first-request';
 import { connectionExpiry } from './connection-expiry';
 import { isTimestampExpired, useDialogFocus } from './dialog-focus';
 import consoleStyles from './console.module.css';
@@ -267,6 +268,10 @@ function ApiKeysInner({
   const [createdKeyId, setCreatedKeyId] = useState('');
   const [createdKey, setCreatedKey] = useState('');
   const [createdKeyName, setCreatedKeyName] = useState('');
+  const [firstRequestKey, setFirstRequestKey] = useState<{
+    id: string;
+    profile?: KeyProfile;
+  } | null>(null);
 
   // Manage existing key modal (Governance editor)
   const [managingKeyId, setManagingKeyId] = useState<string | null>(null);
@@ -1156,6 +1161,22 @@ function ApiKeysInner({
                     setCreatedKey(result.token);
                     setCreatedKeyId(result.id);
                     setCreatedKeyName(result.name || requestedName);
+                    const profile = policies.find((item) => item.id === keyPolicy);
+                    setFirstRequestKey(
+                      keyScopes.includes('generate') && permissions.includes('read')
+                        ? {
+                            id: result.id,
+                            ...(profile && {
+                              profile: {
+                                policy: profile.policy,
+                                ...(profile.max_cost_micros !== null && {
+                                  maxCostMicros: Number(profile.max_cost_micros),
+                                }),
+                              },
+                            }),
+                          }
+                        : null,
+                    );
                     setKeyName('');
                     setModalError('');
                     setCreateKeyOpen(false);
@@ -1341,7 +1362,15 @@ function ApiKeysInner({
           workspaceId={workspaceId}
           keyName={createdKeyName}
           fallbackFocusRef={addKeyButtonRef}
+          firstRequest={
+            firstRequestKey && {
+              keyId: firstRequestKey.id,
+              profile: firstRequestKey.profile,
+              authority: { workspaceId, recoveryScope },
+            }
+          }
           onConfirmSaved={() => {
+            setFirstRequestKey(null);
             setCreatedKey('');
             setCreatedKeyId('');
             setCreatedKeyName('');
@@ -1435,6 +1464,7 @@ function ApiKeysInner({
                       setCreatedKey(result.token);
                       setCreatedKeyId(id);
                       setCreatedKeyName(govKeys[id]?.name ?? '');
+                      setFirstRequestKey(null);
                       setManagingKeyId(null);
                     }
                     return result;
