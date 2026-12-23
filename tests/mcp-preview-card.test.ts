@@ -72,6 +72,37 @@ describe('preview card updates', () => {
     expect(askedAt.length).toBeLessThanOrEqual(30);
   });
 
+  /** Answers every check at once with "running" for this many minutes. */
+  function stayRunning({ checks, answer }: ReturnType<typeof openRunningCard>, minutes: number) {
+    let answered = checks().length;
+    for (let second = 1; second <= minutes * 60; second += 1) {
+      vi.advanceTimersByTime(1_000);
+      if (checks().length === answered) continue;
+      answered = checks().length;
+      answer(checks().at(-1), preview('running'));
+    }
+  }
+
+  it('still shows a video that takes 25 minutes', () => {
+    const card = openRunningCard();
+    stayRunning(card, 25);
+    const before = card.checks().length;
+    vi.advanceTimersByTime(25_000);
+    expect(card.checks()).toHaveLength(before + 1);
+    card.answer(card.checks().at(-1), finished());
+    expect(card.elements.badge.textContent).toBe('Ready');
+  });
+
+  it('stops asking within 30 minutes and offers Refresh', () => {
+    const card = openRunningCard();
+    stayRunning(card, 30);
+    const before = card.checks().length;
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(card.checks()).toHaveLength(before);
+    expect(card.elements.status.textContent).toContain('Click Refresh');
+    expect(card.elements.refresh.hidden).toBe(false);
+  });
+
   it('asks again when the chat app never answers a check, then shows the video', () => {
     const { checks, answer, elements } = openRunningCard();
     vi.advanceTimersByTime(4_000);

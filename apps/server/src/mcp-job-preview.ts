@@ -139,7 +139,8 @@ export const jobResultHtml = String.raw`<!doctype html>
     const pollDelaysMs = [4000, 5000, 5000, 10000, 10000, 15000, 15000, 25000];
     const pollErrorDelaysMs = [15000, 25000];
     const pollReplyTimeoutMs = 20000;
-    const maxPolls = 40;
+    // With the delays above, a card keeps asking for about 27 minutes.
+    const maxPolls = 70;
     const maxPollErrors = 3;
     const cleanup = new Set();
     let hostOrigin;
