@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.5 — 2026-12-23
+
+- **Portable CLI (`@opengen-dev/cli` `0.1.5`)**: Added `opengen media recover` and `opengen media task` to find a media task again after a lost reply, PDF and QuickTime uploads, and support for models added since `0.1.4`, including Kling Image 4.0, which new accounts opened with Google or GitHub can use for their free images on the hosted service.
+- **More models and suppliers**: Added Seedance 2.6, Kling 4.5 Preview, Kling Image 4.0, Nano Banana 3, HappyWan and HappyWan Prime, Muse Video 2, speech models from ElevenLabs, MiniMax, Alibaba, xAI and ByteDance, and Atlas Cloud, ElevenLabs and Meta as direct suppliers. Every executable route supports managed billing. A daily check compares catalog prices with the suppliers' published prices.
+- **Connecting an assistant**: One connect button or command for each supported assistant, sign-in with a client ID document the app publishes, registration limits per caller, and removal of app records nobody approved. Connections in use stay alive.
+- **MCP tools**: Added batch price estimates, server-side video inspection, clip preparation and rendering, and the `reverse-video` skill. Preview cards show the result first, and keep updating when several jobs run at once or a video takes 25 minutes. `estimate_cost` says how to add credit when credit is all that is missing, and every instruction checks the price before the balance.
+- **Finding a model**: A search that finds nothing names the closest models, and says why a well-known one is missing. Models whose makers are withdrawing them carry the date and what to use instead.
+- **Clearer refusals and safer retries**: Supplier failures are classified, with the reason and, where one exists, an alternative route. A managed request can move to another route before a supplier accepts it, and a request known to have cost nothing releases its hold. The gateway checks what a supplier accepts before it holds money: it picks a supplier that takes the request, or says what to change.
+- **Prices**: The estimate for GPT Image 2.5 and 2.6 at high quality uses OpenAI's own token counts.
+- **ElevenLabs voices**: ElevenLabs retires its default voices on 31 December 2026. From that day the old names use the replacements ElevenLabs published, or the voice of the same name for Adam and Bella. ElevenLabs does not let a free account use the replacements through its API, and Callum has none.
+- **Webhooks and downloads**: A server that answers `101 Switching Protocols`, or closes without an answer, no longer blocks later webhooks or leaves a download waiting.
+- **Self-hosting**: Apply the new database migrations in `packages/engine/migrations` before starting the new version.
+
 ## 0.1.4 — 2026-12-02
 
 - **Portable CLI (`@opengen-dev/cli` `0.1.4`) & SDK alignment**: Added `opengen pricing estimate`, `opengen collections`, `opengen assets list`, `opengen job cancel`, `opengen job purge-outputs`, and `--wait <0-25>` support on `opengen generate`; updated `opengen upload` to the unified `POST /v1/assets` endpoint; added `client.model()`, `client.analytics()`, `client.getAsset()`, `client.prepareUpload()`, `client.importAsset()`, and `client.reuseAsset()` on `@media-router/sdk` (enforcing `idempotencyKey` for `url` and `job_output` asset creation); removed deprecated company API helpers; and synchronized version `0.1.4` across workspace manifests, server/OpenAPI/MCP version headers, and onboarding artifacts.

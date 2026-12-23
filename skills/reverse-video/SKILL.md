@@ -5,7 +5,7 @@ description: Reverse-engineer a reference video URL or uploaded clip into a shot
 
 # Reverse Video on OpenGen
 
-Use this workflow to break down a reference video and recreate or remix it with OpenGen's image, video, and audio models ([`/mcp`](https://opengen.dev/mcp) or REST `/v1/*` on https://opengen.dev). This skill is version 0.1.4 and is designed for zero local installs — never require the user to install local rendering CLIs or third-party paid subscriptions.
+Use this workflow to break down a reference video and recreate or remix it with OpenGen's image, video, and audio models ([`/mcp`](https://opengen.dev/mcp) or REST `/v1/*` on https://opengen.dev). This skill is version 0.1.5 and is designed for zero local installs — never require the user to install local rendering CLIs or third-party paid subscriptions.
 
 ## 1. Confirm rights, scope, and budget posture
 
