@@ -324,7 +324,7 @@ video('kling/kling-4.0', {
   resolutions: ['720p', '1080p', '4K'],
   minimum: 3,
   maximum: 30,
-  referenceMaximum: { image: 10, video: 5, audio: 3 },
+  referenceMaximum: { image: 10, video: 5 },
   totalMaximum: 15,
   keyframes: 10,
   mix: true,
@@ -492,7 +492,7 @@ for (const [id, resolutions] of [
     minimum: id === 'minimax/h3-max' ? 5 : 4,
     maximum: 15,
     referenceMaximum: { image: 9, video: 3, audio: 3 },
-    extra: ['promptExpansion'],
+    extra: id === 'minimax/h3' || id === 'minimax/h3-max' ? ['promptExpansion'] : [],
     promptMax: 7000,
     notices: [
       'Native frames and omni references are separate modes. Native last-only support is conflicting in prose/child descriptions and remains unqualified. Video and audio each have a combined 15-second input budget; byte/duration inspection is required separately.',
@@ -569,11 +569,9 @@ video('pika/h3-flex', {
   defaultResolution: '768p',
   minimum: 5,
   maximum: 15,
-  referenceMaximum: { image: 9, video: 3, audio: 3 },
-  totalMaximum: 12,
+  referenceMaximum: { image: 9 },
+  totalMaximum: 9,
   lastOnly: true,
-  mix: true,
-  extra: ['promptExpansion', 'targetAudio'],
   promptMax: 8000,
   notices: [
     'Higher output tiers can be upscaled; do not label every tier native. Media completion and settled provider billing are distinct. Draft finishing/audio stems/prompt rewriting are separate operations, not implicit generation steps.',
@@ -668,16 +666,12 @@ video('xai/grok-imagine-video-1.5', {
   minimum: 1,
   maximum: 15,
   referenceMaximum: { image: 14, audio: 3 },
-  lastOnly: true,
-  keyframes: 4,
-  timed: true,
-  mix: true,
-  extra: ['keyframes'],
   aspectRatios: ['source', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9', '5:2'],
   notices: [
-    'Reference output is qualified only up to 720p. Timed keyframes use a one-third-second grid. Preset voice references are a typed audio role, not arbitrary generic audio conditioning.',
+    'Reference output is qualified only up to 720p. Preset voice references are a typed audio role, not arbitrary generic audio conditioning.',
   ],
 });
+defs['xai/grok-imagine-video-1.5']!.capabilities.frames.last = false;
 video('xai/grok-imagine-video-1.5-lite', {
   sources: ['https://docs.x.ai/developers/model-capabilities/video/generation'],
   resolutions: ['480p', '720p', '1080p'],
@@ -823,7 +817,7 @@ image('google/nano-banana-2.1', {
     'https://fal.ai/models/google/nano-banana-2.1/edit/api',
   ],
   maxReferences: 14,
-  types: ['image', 'video', 'document'],
+  types: ['image', 'document'],
   countMaximum: 4,
   extra: ['thinkingLevel', 'systemPrompt', 'grounding'],
   aspectRatios: [
@@ -845,7 +839,7 @@ image('google/nano-banana-2.1', {
     '1:8',
   ],
   notices: [
-    'Video/PDF context is model/route-specific. Native model thinking/grounding is not a generic provider URL option. A transparent prompt is not a native background-setting guarantee.',
+    'PDF context is route-specific. Native model thinking/grounding is not a generic provider URL option. A transparent prompt is not a native background-setting guarantee.',
   ],
 });
 image('google/nano-banana-pro', {
@@ -855,7 +849,6 @@ image('google/nano-banana-pro', {
   ],
   resolutions: ['1K', '2K', '4K'],
   maxReferences: 14,
-  types: ['image', 'document'],
   countMaximum: 4,
   extra: ['thinkingLevel', 'systemPrompt', 'grounding'],
   aspectRatios: [
@@ -889,7 +882,6 @@ image('google/nano-banana-2', {
   resolutions: ['0.5K', '1K', '2K', '4K'],
   defaultResolution: '1K',
   maxReferences: 14,
-  types: ['image', 'video', 'document'],
   countMaximum: 4,
   extra: ['thinkingLevel', 'systemPrompt', 'grounding'],
   aspectRatios: [
@@ -1111,11 +1103,11 @@ image('bytedance/seedream-5.0-pro', {
   ],
   resolutions: ['1K', '1.5K', '2K'],
   maxReferences: 10,
-  extra: ['background', 'layers', 'watermark', 'promptExpansion'],
+  extra: ['background', 'watermark', 'promptExpansion'],
   aspectRatios: ['auto', 'source', '21:9', '16:9', '4:3', '3:2', '1:1', '2:3', '3:4', '9:16'],
   promptMax: 4000,
   notices: [
-    'Layer decomposition and constrained transparent image editing are distinct modes; source/PNG requirements cannot be inferred from a background flag. Some wrappers silently retain only the last ten references; OpenGen rejects overflow.',
+    'Transparent output needs one reference image and PNG. Some wrappers silently retain only the last ten references; OpenGen rejects overflow.',
   ],
 });
 image('bytedance/seedream-5.0-flash', {
@@ -1197,6 +1189,11 @@ for (const [id, verification] of [
     aspectRatios: ['1:1', '4:3', '3:4', '16:9', '9:16'],
     verification,
     notices: [
+      ...(verification === 'documented' && id !== 'alibaba/qwen-image-3.0-pro'
+        ? [
+            'Qwen Image 2.1 has no negative prompt. Say what to avoid in the prompt, or use alibaba/qwen-image-3.0-pro.',
+          ]
+        : []),
       'Published weights do not establish a hosted offering. Base/Turbo/hosted Pro identities differ. Prompt-guided RGBA is not a native background-control guarantee. Regional model access must be independently qualified.',
     ],
   });
@@ -1240,20 +1237,26 @@ for (const id of [
 for (const [id, model] of Object.entries(defs))
   if (model.modality === 'image') {
     const qwen = id.includes('qwen');
+    const qwen21Hosted = id === 'qwen/image-2.1-turbo' || id === 'alibaba/qwen-image-2.1-pro';
     const gpt = id.startsWith('openai/');
     const grok = id.startsWith('xai/');
     const minimaxImage = id.startsWith('minimax/h3-image');
     model.commonArguments = model.commonArguments.filter((field) =>
       field === 'negativePrompt'
-        ? qwen
+        ? qwen && !qwen21Hosted
         : field === 'quality'
           ? gpt || grok
           : field === 'size'
             ? id !== 'bfl/flux-3-image' &&
-              id !== 'google/nano-banana-3' &&
-              id !== 'kling/kling-image-4.0'
+              id !== 'kling/kling-image-4.0' &&
+              id !== 'xai/grok-imagine-image-2.0' &&
+              !id.startsWith('google/nano-banana-')
             : field === 'outputFormat'
-              ? id !== 'kling/kling-image-4.0'
+              ? id !== 'kling/kling-image-4.0' &&
+                id !== 'bytedance/seedream-4.0' &&
+                id !== 'bytedance/seedream-4.5' &&
+                id !== 'alibaba/qwen-image-3.0-pro' &&
+                !qwen21Hosted
               : field === 'seed'
                 ? qwen ||
                   id.startsWith('google/nano-banana-') ||

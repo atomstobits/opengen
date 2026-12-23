@@ -99,7 +99,6 @@ describe('model schemas offer only what a supplier takes', () => {
     ['bfl/flux-3-klein', 'text-to-image', false],
     ['bfl/flux-3-image', 'text-to-image', false],
     ['minimax/h3-image', 'text-to-image', false],
-    ['pika/h3-flex', 'text-to-video', false],
   ] as const)('offers levels of prompt expansion for %s %s: %s', (modelId, operation, levels) => {
     const choices = field(modelId, operation, 'promptExpansion')!.choices!;
     expect(choices).toEqual(expect.arrayContaining([true, false]));

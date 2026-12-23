@@ -641,10 +641,10 @@ describe('Smart-routing duration, schema-derived promptExpansion, TTS, compatibi
 
     const h3MaxCompat = computeControlRouteCompatibility({
       modelId: 'minimax/h3-max',
-      operation: 'reference-to-video',
+      operation: 'text-to-video',
       args: { prompt: 'Test', targetAudio: { url: 'https://example.com/a.mp3' } },
     });
-    expect(h3MaxCompat.totalEligible).toBe(3);
+    expect(h3MaxCompat.totalEligible).toBe(4);
     expect(h3MaxCompat.byField.targetAudio?.supportedCount).toBe(1);
     expect(h3MaxCompat.byField.keyframes).toBeUndefined();
 

@@ -605,29 +605,16 @@ describe('M1: Seedream 5.0 Pro promptExpansion & Nano Banana 2.1 PDF pdf_url', (
       pdf_url: 'https://media.example.com/report.pdf',
     });
 
-    expect(
-      fal.preflight?.(
-        adapterContext('google/nano-banana-pro', 'fal', 'image-edit', {
+    for (const modelId of ['google/nano-banana-pro', 'google/nano-banana-2'])
+      expect(() =>
+        adapterContext(modelId, 'fal', 'image-edit', {
           prompt: 'Edit with PDF',
           resolution: '1K',
           references: [
             { type: 'document', asset: { url: 'https://media.example.com/report.pdf' } },
           ],
         }),
-      ),
-    ).toMatch(/image references only/i);
-
-    expect(
-      fal.preflight?.(
-        adapterContext('google/nano-banana-2', 'fal', 'image-edit', {
-          prompt: 'Edit with PDF',
-          resolution: '1K',
-          references: [
-            { type: 'document', asset: { url: 'https://media.example.com/report.pdf' } },
-          ],
-        }),
-      ),
-    ).toMatch(/image references only/i);
+      ).toThrow('does not qualify document references');
   });
 });
 

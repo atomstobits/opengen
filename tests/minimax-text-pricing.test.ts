@@ -100,7 +100,10 @@ describe('native MiniMax H3 text-only tariffs', () => {
           operation: 'reference-to-video',
           input: { ...input.input, references: [{ type: 'image', asset }] },
         },
-        { ...input, input: { ...input.input, promptExpansion: 'quality' } },
+        // MiniMax expands prompts only with H3 Max.
+        ...(modelId === 'minimax/h3' || modelId === 'minimax/h3-max'
+          ? [{ ...input, input: { ...input.input, promptExpansion: 'quality' as const } }]
+          : []),
       ];
       for (const candidate of candidates) {
         const result = quoted(candidate);

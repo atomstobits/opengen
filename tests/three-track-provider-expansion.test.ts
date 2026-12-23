@@ -148,8 +148,10 @@ describe('Track 2: BytePlus ModelArk Seedream & Seedance expansion + token billi
         modelId,
         routeId,
         operation: 'text-to-image',
-        input: { prompt: 'Still life.', resolution: '2K', outputFormat: 'png' },
+        input: { prompt: 'Still life.', resolution: '2K' },
       });
+      // The model refuses PNG too, so the format is set after that check.
+      ctx.input.input.outputFormat = 'png';
       await expect(adapter.submit(ctx)).rejects.toThrow(SubmissionRejected);
     }
   });

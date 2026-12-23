@@ -432,6 +432,24 @@ function operationDefinition(
     capabilities.audioTasks = ['native-audio'];
   if (modelId === 'minimax/h3-max' && operation !== 'reference-to-video')
     capabilities.frameReferenceMix = false;
+  // No supplier takes the media that is left out here. tests/offered-fields.test.ts finds such cases.
+  const videoTransform = operation === 'video-edit' || operation === 'video-extend';
+  if (isGoogleOmni(modelId) && operation === 'reference-to-video')
+    capabilities.frameReferenceMix = false;
+  if (
+    (modelId.startsWith('kling/kling-4.0') && operation === 'image-to-video') ||
+    (modelId === 'google/gemini-omni-1.1-flash' && operation === 'image-to-video') ||
+    (isGoogleOmni(modelId) && videoTransform)
+  ) {
+    const { image } = capabilities.references.maximum;
+    capabilities.references = { ...capabilities.references, types: ['image'], maximum: { image } };
+  }
+  if (modelId === 'xai/grok-imagine-video' && videoTransform) {
+    capabilities.references = { types: [], maximum: {}, totalMaximum: 0 };
+    capabilities.audio = 'always-on';
+  }
+  if (modelId === 'google/nano-banana-2-lite' && operation === 'image-edit')
+    capabilities.countMaximum = 1;
   if (
     operation === 'text-to-image' ||
     operation === 'text-to-video' ||
@@ -474,7 +492,11 @@ function operationDefinition(
     (operation === 'text-to-video' || operation === 'reference-to-video')
   )
     capabilities.aspectRatios = capabilities.aspectRatios.filter(
-      (ratio) => ratio !== 'auto' && ratio !== 'source',
+      (ratio) =>
+        ratio !== 'auto' &&
+        // With a first frame, H3 Max keeps the shape of that frame.
+        (ratio !== 'source' ||
+          (modelId === 'minimax/h3-max' && operation === 'reference-to-video')),
     );
   if (modelId === 'minimax/h3' && operation === 'text-to-video')
     capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'auto');
@@ -529,6 +551,11 @@ function operationDefinition(
                 : ['firstFrame', 'lastFrame', 'mask'],
   );
   if (!capabilities.references.types.length) forbidden.add('references');
+  if (!capabilities.frames.first) forbidden.add('firstFrame');
+  if (!capabilities.frames.last) forbidden.add('lastFrame');
+  if (capabilities.audio === 'unsupported') forbidden.add('audio');
+  if (modelId === 'google/nano-banana-2-lite' && operation === 'image-edit')
+    forbidden.add('outputFormat');
   if (
     (modelId === 'xai/grok-imagine-video' ||
       modelId === 'bfl/flux-3-video' ||
@@ -558,16 +585,18 @@ function operationDefinition(
         field === 'keyframes'
           ? operation === 'image-to-video'
           : field === 'elements'
-            ? operation === 'image-to-video' ||
-              operation === 'reference-to-video' ||
-              operation === 'video-edit'
+            ? operation === 'reference-to-video' || operation === 'video-edit'
             : field === 'shots'
               ? operation !== 'video-edit' && operation !== 'video-extend'
               : field === 'watermark' && modelId === 'minimax/h3'
                 ? operation !== 'video-edit' && operation !== 'video-extend'
                 : field === 'promptExpansion' && modelId.startsWith('minimax/h3-image')
                   ? operation === 'text-to-image'
-                  : true,
+                  : field === 'targetAudio'
+                    ? modelId === 'minimax/h3' || operation !== 'reference-to-video'
+                    : field === 'codec'
+                      ? !isSeedance25(modelId) || !videoTransform
+                      : true,
       );
   const omniVideoEdit = isGoogleOmni(modelId) && operation === 'video-edit';
   const xaiVideoEdit = modelId === 'xai/grok-imagine-video' && operation === 'video-edit';
@@ -647,6 +676,47 @@ export function promptCharacterCount(
   return UNICODE_COUNTED_TTS_MODELS.has(modelId) ? unicodeCharacterCount(text) : text.length;
 }
 
+/**
+ * Some models listed these fields until December 2026, although no supplier takes them.
+ * A client may still send the value that means the same as leaving the field out.
+ */
+function changesNothing(
+  { modelId, operation, input: args }: GenerationRequest,
+  field: string,
+): boolean {
+  switch (field) {
+    case 'references':
+      return (
+        args.references?.length === 0 &&
+        (operation === 'image-to-video'
+          ? modelId === 'pika/h3-flex' || modelId === 'xai/grok-imagine-video-1.5'
+          : modelId === 'xai/grok-imagine-video' &&
+            (operation === 'video-edit' || operation === 'video-extend'))
+      );
+    case 'promptExpansion':
+      return (
+        modelId === 'pika/h3-flex' &&
+        (args.promptExpansion === false ||
+          args.promptExpansion === 'disabled' ||
+          args.promptExpansion === 'none')
+      );
+    case 'outputFormat':
+      return (
+        args.outputFormat === 'jpeg' &&
+        ['bytedance/seedream-4.0', 'bytedance/seedream-4.5', 'google/nano-banana-2-lite'].includes(
+          modelId,
+        )
+      );
+    case 'negativePrompt':
+      return (
+        !args.negativePrompt?.trim() &&
+        ['qwen/image-2.1-turbo', 'alibaba/qwen-image-2.1-pro'].includes(modelId)
+      );
+    default:
+      return false;
+  }
+}
+
 function inputIssues(
   request: GenerationRequest,
   definition: GenerationDefinition,
@@ -672,7 +742,8 @@ function inputIssues(
   for (const key of Object.keys(args))
     if (
       args[key as keyof GenerationArguments] !== undefined &&
-      !allowed.has(key as keyof GenerationArguments)
+      !allowed.has(key as keyof GenerationArguments) &&
+      !changesNothing(request, key)
     )
       issue(
         'unsupported_argument',
@@ -833,27 +904,6 @@ function inputIssues(
       'unsupported_resolution',
       'resolution',
       'xAI reference generation is qualified only up to 720p.',
-    );
-  if (
-    request.modelId === 'xai/grok-imagine-video-1.5' &&
-    args.keyframes?.some((frame) => typeof frame.at !== 'number')
-  )
-    issue(
-      'required_argument',
-      'keyframes.at',
-      'xAI keyframes require an explicit numeric timestamp.',
-    );
-  if (
-    request.modelId === 'xai/grok-imagine-video-1.5' &&
-    args.keyframes?.some(
-      (frame) =>
-        typeof frame.at === 'number' && Math.abs(frame.at * 3 - Math.round(frame.at * 3)) > 1e-6,
-    )
-  )
-    issue(
-      'invalid_value',
-      'keyframes.at',
-      'xAI timed keyframes must follow its one-third-second grid.',
     );
   if (
     request.modelId.startsWith('bytedance/seedance-2.0') &&
@@ -1843,14 +1893,14 @@ export function getGenerationSchema(
           }),
     };
   }
-  if (isKling45Preview(modelId)) {
-    if (properties.audio) {
-      properties.audio = { ...properties.audio, const: true };
-    }
-    if (properties.count) {
-      properties.count = { ...properties.count, const: 1, minimum: 1, maximum: 1 };
-    }
-  }
+  if (properties.audio && caps.audio === 'always-on')
+    properties.audio = { ...properties.audio, const: true };
+  if (properties.count)
+    properties.count = {
+      ...properties.count,
+      ...(caps.countMaximum === 1 ? { const: 1 } : {}),
+      maximum: caps.countMaximum,
+    };
   if (supportsDraftJobContinuation) {
     const immutableWhenFinalizing = [
       ...(isKling45Preview(modelId) ? ['prompt'] : []),
