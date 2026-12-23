@@ -450,6 +450,39 @@ describe('a model search that finds no name', () => {
     }
   });
 
+  it('does not show an offer on one operation for a search about another', async () => {
+    const note = 'One free image from text.';
+    const offering = await start([
+      {
+        id: 'test-offer',
+        getRouteOffers: () => [
+          {
+            routeIds: ['kling-ap-southeast-1/kling-kling-image-4.0'],
+            operations: ['text-to-image'],
+            freeNote: note,
+          },
+        ],
+      },
+    ]);
+    const model = 'kling/kling-image-4.0';
+    try {
+      expect(ids((await rest({ q: 'free text to image' }, offering)).body.data)).toEqual([model]);
+      const free = await mcp({ query: 'free image editing' }, offering);
+      expect(free.body).toMatchObject({ models: [] });
+      expect(free.body).not.toHaveProperty('offers');
+      expect(free.text).toContain(`Outside this search: ${note}`);
+      const { body } = await rest({ q: 'free image editing' }, offering);
+      expect(body.data).toEqual([]);
+      expect(body.offers).toBeUndefined();
+      // The model is a match here, but the offer does not cover this work.
+      const cheap = await mcp({ query: 'cheap image editing' }, offering);
+      expect(ids(cheap.body.models)).toContain(model);
+      expect(cheap.text).not.toContain(note);
+    } finally {
+      await offering.close();
+    }
+  });
+
   it('changes nothing about a search that finds a name', async () => {
     const queries = catalog.models.flatMap((model) => [model.id, model.name, ...model.aliases]);
     expect(queries.length).toBeGreaterThan(150);
@@ -483,6 +516,7 @@ describe('a model search that finds no name', () => {
       const tool = await mcp({ collection });
       expect(tool.isError).toBe(true);
       expect(tool.body).toEqual({ error });
+      expect(tool.text).toBe(error.message);
       expect(await rest({ collection })).toEqual({ status: 404, body: { error } });
       const path = `/v1/collections/${collection}`;
       const response = await app.inject({ url: path });

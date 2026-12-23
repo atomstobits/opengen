@@ -423,7 +423,6 @@ export function findModels(
   offers: readonly ServerRouteOffer[],
   sort?: CatalogModelsSort,
 ) {
-  const free = freeOffersFor(offers, filters);
   const options = { sort, discounts: offers };
   let found = findCatalogModels(query, filters, options);
   let notes: string[] = [];
@@ -434,13 +433,15 @@ export function findModels(
   const asksFree =
     rest !== query.replace(/\s+/g, ' ').trim() && !searchCatalog(query, filters).length;
   if (asksFree) {
-    const covered = new Set(free.flatMap((offer) => offer.modelIds));
     // The other words count when they mean something. Words such as "stuff" do not.
     const others = findCatalogModels(rest, filters, options);
     const meant =
       others.models.length || searchCatalog(rest).length || findUnsoldModel(rest)
         ? others
         : findCatalogModels('', filters, options);
+    const covered = new Set(
+      freeOffersFor(offers, meant.filters).flatMap((offer) => offer.modelIds),
+    );
     const models = meant.models.filter((model) => covered.has(model.id));
     // The search asked what is free, so it still says so when the filters leave nothing.
     if (models.length) found = { models, filters: meant.filters };
@@ -449,7 +450,11 @@ export function findModels(
         .slice(0, offerNoteLimit)
         .map((offer) => `Outside this search: ${offer.note}`);
   }
-  const shown = offersInReply(free, new Set(found.models.map((model) => model.id)));
+  // The words may have named an operation that an offer does not cover.
+  const shown = offersInReply(
+    freeOffersFor(offers, found.filters),
+    new Set(found.models.map((model) => model.id)),
+  );
   return {
     ...found,
     asksFree,
@@ -2238,7 +2243,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             ? getCollection(filters.collection, catalog)
             : undefined;
           if (filters.collection && !collection) {
-            return { ...result(collectionNotFound(filters.collection)), isError: true };
+            const notFound = collectionNotFound(filters.collection);
+            return { ...compactResult(notFound, notFound.error.message), isError: true };
           }
           const offers = collectExtensionRouteOffers(context.extensions);
           const found = findModels(query ?? '', filters, offers, sort);
