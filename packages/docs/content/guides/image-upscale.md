@@ -14,7 +14,15 @@ agentPrompt: |
   3. Upload the single private source image with POST {{ORIGIN}}/v1/assets (or MCP upload_asset) and verify state="ready".
   4. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) to inspect workspaceEligibility and megapixel pricing disclosures. Stop and report if the route is documented/comparison-only on the current gateway.
   5. Only when an executable route is eligible and I confirm the spend cap, submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations or MCP generate.
-keywords: [image-upscale API, Clarity Upscaler API, AI image upscaling, megapixel pricing, OpenGen]
+keywords:
+  - image-upscale API
+  - Clarity Upscaler API
+  - AI image upscaling
+  - megapixel pricing
+  - OpenGen
+  - make an image bigger
+  - enlarge
+  - sharper
 schemaType: HowTo
 supportedOperation: image-upscale
 reviewedAt: 2026-12-22

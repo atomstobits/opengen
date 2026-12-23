@@ -14,7 +14,13 @@ agentPrompt: |
   3. Either upload/reuse a private source clip via POST {{ORIGIN}}/v1/assets (placed in input.sourceVideo) or pass top-level previousJobId for an owned continuation pinned to the original deployment.
   4. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and wait for my confirmation of the selected route and maxCostMicros spend cap.
   5. Submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations or MCP generate, then follow via job_get until delivered.
-keywords: [video-extend API, video continuation, FLUX 3 Video, Gemini Omni 1.2, OpenGen]
+keywords:
+  - video-extend API
+  - video continuation
+  - FLUX 3 Video
+  - Gemini Omni 1.2
+  - OpenGen
+  - longer video
 schemaType: HowTo
 supportedOperation: video-extend
 reviewedAt: 2026-12-18

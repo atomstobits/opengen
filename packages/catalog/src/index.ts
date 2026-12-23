@@ -211,6 +211,37 @@ export function getModel(id: string): Model | undefined {
   const canonicalId = canonicalModelId(id);
   return catalog.models.find((item) => item.id === canonicalId || item.aliases.includes(id));
 }
+/** Exact IDs for an ID that does not exist: a model series, or the start of a model's name. */
+export function closestModelIds(id: string): string[] {
+  const series = modelSeries.find((entry) => entry.id === id.toLowerCase());
+  if (series) return series.modelIds.slice(0, 5);
+  const words = (value: string) =>
+    ` ${value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()} `;
+  const parts = id.split('/');
+  const name = words(parts.at(-1)!);
+  // Longer addresses belong to a provider and often end in the name of a job.
+  if (parts.length > 2 || !name.trim()) return [];
+  const maker = parts.length === 2 ? words(parts[0]!) : undefined;
+  const named = catalog.models
+    .filter((model) => !maker || words(model.id.split('/')[0]!) === maker)
+    .map((model) => ({
+      id: model.id,
+      names: [model.id, ...model.aliases].map((value) => words(value.split('/').at(-1)!)),
+      title: words(model.name),
+    }));
+  const same = named.filter((model) => model.names.includes(name) || model.title === name);
+  const close = same.length
+    ? same
+    : named.filter(({ names, title }) => [...names, title].some((value) => value.startsWith(name)));
+  return close.slice(0, 5).map((model) => model.id);
+}
+export function modelNotFound(id: string): string {
+  const closest = closestModelIds(id);
+  return `Model "${id}" was not found.${closest.length ? ` Closest: ${closest.join(', ')}.` : ''}`;
+}
 export function getModelDetail(
   id: string,
   operation?: Operation,

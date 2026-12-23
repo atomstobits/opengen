@@ -14,7 +14,15 @@ agentPrompt: |
   3. Upload the user's private image via POST {{ORIGIN}}/v1/assets (or MCP upload_asset / upload_attachment) and require state="ready" before placing its assetKey in input.firstFrame.
   4. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and wait for my confirmation of the selected route, billing payer, and maxCostMicros spend cap.
   5. Persist a unique Idempotency-Key and submit once via POST {{ORIGIN}}/v1/generations or MCP generate, then follow via job_get(id, afterRevision, waitMs=40000) without ever resubmitting under a new key.
-keywords: [image-to-video API, Seedance 2.5, Wan 3.0, firstFrame video, OpenGen]
+keywords:
+  - image-to-video API
+  - Seedance 2.5
+  - Wan 3.0
+  - firstFrame video
+  - OpenGen
+  - photo to video
+  - animate a photo
+  - start and end
 schemaType: HowTo
 supportedOperation: image-to-video
 reviewedAt: 2026-12-18

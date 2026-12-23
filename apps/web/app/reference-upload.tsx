@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { usePlaygroundAuthority } from './playground-authority';
+import { pageError, RequestError } from './sign-in-expired';
 import controlStyles from './playground-controls.module.css';
 import mediaStyles from './media-widgets.module.css';
 
@@ -138,7 +139,9 @@ export async function uploadFileToWorkspaceAssets(
     });
     const preparedBody: unknown = await prepared.json();
     if (!prepared.ok) {
-      throw new Error(extractApiError(preparedBody, 'Upload could not be prepared.'));
+      throw new Error(
+        pageError(prepared, extractApiError(preparedBody, 'Upload could not be prepared.')),
+      );
     }
     const plan = ((preparedBody as { data?: unknown }).data ?? preparedBody) as {
       key: string;
@@ -168,7 +171,9 @@ export async function uploadFileToWorkspaceAssets(
     });
     const completedBody: unknown = await completed.json();
     if (!completed.ok) {
-      throw new Error(extractApiError(completedBody, 'Upload could not be verified.'));
+      throw new Error(
+        pageError(completed, extractApiError(completedBody, 'Upload could not be verified.')),
+      );
     }
     const asset = ((completedBody as { data?: unknown }).data ?? completedBody) as {
       state: string;
@@ -381,7 +386,7 @@ export function ReferenceUpload({
       </span>
       {error && (
         <p className="access-error" role="alert">
-          {error}
+          <RequestError text={error} />
         </p>
       )}
     </div>

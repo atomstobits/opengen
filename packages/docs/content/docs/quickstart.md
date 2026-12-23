@@ -11,12 +11,32 @@ agentPrompt: |
   Follow {{ORIGIN}}/docs/quickstart to run a safe, budget-checked OpenGen generation:
   1. Check gateway health at GET {{ORIGIN}}/health and discover models via GET {{ORIGIN}}/v1/models (or MCP find_models on {{ORIGIN}}/mcp/readonly with zero auth).
   2. Inspect an exact variant such as openai/gpt-image-2 via GET {{ORIGIN}}/v1/models/openai/gpt-image-2?operation=text-to-image (or MCP get_model with detail="full" for the full JSON Schema, or omit detail for a compact summary).
-  3. Estimate cost without spending via POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and check balance via GET {{ORIGIN}}/v1/balance (or MCP balance).
+  3. Estimate cost without spending via POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and check balance via GET {{ORIGIN}}/v1/balance (or MCP balance). With no credit on opengen.dev, estimate kling/kling-image-4.0 while signed in first. It is $0 for some new accounts. Say it is free only when that estimate is $0.
   4. Ask the user to confirm the exact model, route, and maxCostMicros spend cap before submitting.
   5. Persist a unique Idempotency-Key before calling POST {{ORIGIN}}/v1/generations with Prefer: wait=20 (or MCP generate with waitMs=20000). Never blind-retry on timeout; recover with GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or job_get({ idempotencyKey }).
-keywords: [quickstart, raw http, curl, typescript, python, mcp, cli, idempotency-key]
+keywords:
+  - quickstart
+  - raw http
+  - curl
+  - typescript
+  - python
+  - mcp
+  - cli
+  - idempotency-key
+  - what is opengen
+  - get started
+  - start
+  - sign up
+  - create an account
+  - free images
+  - free trial
+  - free credit
+  - install the cli
+  - javascript
+  - node
+  - try it
 schemaType: HowTo
-reviewedAt: 2026-12-15
+reviewedAt: 2026-12-22
 mcpTopic: quickstart
 ---
 
@@ -42,6 +62,25 @@ Choose the fastest path to get connected:
 
 > [!NOTE]
 > **Workspace funding & BYOK:** New personal workspaces start with `$0` managed credit. On hosted [opengen.dev](https://opengen.dev) (and billing-enabled EE deployments), add prepaid USD credit in [`/billing`](/billing) (minimum `$5` USD top-up) or connect your own encrypted provider key per deployment in [`/app/providers`](/app/providers) and pass `"billing": "byok"` (0% OpenGen markup). On self-hosted OSS gateways without OIDC, configure OIDC or use the operator bootstrap described in [Self-Hosting](/docs/guides/self-hosting): `MR_INITIAL_BALANCE_MICROS` seeds only the bootstrap workspace when it is first created, and operators fund any workspace via `POST /v1/workspaces/{id}/credits` authenticated with the `MR_API_TOKEN` Bearer token.
+
+## Free images for new accounts
+
+On hosted [opengen.dev](https://opengen.dev), a new account opened with Google or GitHub gets 2 free Kling Image 4.0 generations. An account opened with an emailed code gets none. The offer covers `kling/kling-image-4.0` on Kling's official route only. Self-hosted gateways do not include it.
+
+Check before you generate. Sign in, or send your API key, and estimate this request:
+
+```json
+{
+  "modelId": "kling/kling-image-4.0",
+  "operation": "text-to-image",
+  "routeId": "kling-ap-southeast-1/kling-kling-image-4.0",
+  "input": { "prompt": "A red paper boat on a calm lake" },
+  "billing": "managed",
+  "maxCostMicros": 0
+}
+```
+
+If `recommendedMaxCostMicros` is `0`, the image is free for this workspace. Submit the same request once, with `maxCostMicros` still `0` so it cannot spend credit. If it is `null` or more than `0`, the image is not free. An estimate without sign-in never shows the free price.
 
 ## 1. Check gateway liveness and discover models
 

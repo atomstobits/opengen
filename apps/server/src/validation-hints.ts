@@ -1,5 +1,5 @@
 import { canonicalModelId } from '@media-router/contracts';
-import { generationProfiles } from '@media-router/catalog';
+import { closestModelIds, generationProfiles } from '@media-router/catalog';
 
 export interface GenerationValidationHint {
   hint: string;
@@ -49,6 +49,15 @@ export function buildGenerationValidationHint(
       hint: `Model "${canonicalId}" supports operations: ${supportedOperations.join(', ')}. Pass one of those in "operation" and inspect fields via get_model({ id: "${canonicalId}" }).`,
       supportedOperations,
       ...(profiles[0]?.examples.request ? { example: profiles[0].examples.request } : {}),
+    };
+  }
+  const closest = closestModelIds(rawModelId.slice(0, 160));
+  if (closest.length) {
+    const offered = generationProfiles(closest[0]!);
+    return {
+      hint: `No model has this exact ID. Closest: ${closest.join(', ')}. Inspect one with get_model({ id }).`,
+      example: (offered.find(({ operation }) => operation === rawOperation) ?? offered[0])?.examples
+        .request,
     };
   }
   return {

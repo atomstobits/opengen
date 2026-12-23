@@ -13,9 +13,22 @@ agentPrompt: |
   2. Never treat a 404 lookup on an in-flight request as proof of rejection, and NEVER submit a replacement job when status is submission-unknown or structuredError.recovery is "operator".
   3. Inspect RateLimit, RateLimit-Policy, and Retry-After headers on 429 responses before backing off; only retry read/status polls automatically, or replay POST with the exact persisted Idempotency-Key and byte-identical payload.
   4. On 400 invalid_generation, read error.issues[] and inspect GET {{ORIGIN}}/v1/models/{provider}/{model} (or MCP get_model with detail="full") to correct unsupported arguments before asking the user to re-confirm budget.
-keywords: [errors, error codes, rate limit, retry-after, submission-unknown, recovery]
+keywords:
+  - errors
+  - error codes
+  - rate limit
+  - retry-after
+  - submission-unknown
+  - recovery
+  - too many requests
+  - timeout
+  - timed out
+  - generation failed
+  - paying twice
+  - charged twice
+  - retry safely
 schemaType: TechArticle
-reviewedAt: 2026-12-02
+reviewedAt: 2026-12-22
 mcpTopic: recovery
 ---
 
@@ -41,6 +54,22 @@ Every HTTP error response is served with `Cache-Control: no-store` and returns a
 }
 ```
 
+A `401` says whether a key was missing or not accepted, and where to go next:
+
+```json
+{
+  "error": {
+    "code": "unauthorized",
+    "message": "No API key or sign-in was sent. Send a key as Authorization: Bearer <key>.",
+    "signUpUrl": "{{ORIGIN}}/auth/login?returnTo=%2Fapp%2Fkeys",
+    "apiKeysUrl": "{{ORIGIN}}/app/keys",
+    "docsUrl": "{{ORIGIN}}/docs/authentication"
+  }
+}
+```
+
+The links point at the gateway you called. A gateway without sign-in leaves out `signUpUrl` and `apiKeysUrl`. The reply never says whether a rejected key once existed. A `401` from `/mcp` or `/mcp/readonly` has the same `message` and links beside `"error": "unauthorized"`.
+
 Over Streamable HTTP MCP (`/mcp` and `/mcp/readonly`), tool failures set `isError: true` and carry the same `{ "error": { "code", "message" } }` object in `structuredContent` and text content.
 
 ## HTTP status codes and API error codes
@@ -48,7 +77,7 @@ Over Streamable HTTP MCP (`/mcp` and `/mcp/readonly`), tool failures set `isErro
 | Status | Verified `error.code` Values                                                                                                                                                                                                                                               | Cause & Recommended Action                                                                                                                                                                                                                                                      |
 | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `400`  | `invalid_generation`, `invalid_input`, `idempotency_key_required`, `idempotency_required`, `invalid_prefer_header`, `invalid_status_wait`, `invalid_upload`, `invalid_asset_query`, `invalid_activity_query`, `invalid_input_url`, `invalid_input_media`, `invalid_base64` | Request failed schema, header, or container validation. Inspect `error.issues[]` or `GET /v1/models/{provider}/{model}` and fix the request before retrying                                                                                                                     |
-| `401`  | `unauthorized`                                                                                                                                                                                                                                                             | Missing, expired, malformed, or revoked Bearer token, session cookie, or audience-mismatched OAuth token. Refresh OAuth token or rotate API key                                                                                                                                 |
+| `401`  | `unauthorized`                                                                                                                                                                                                                                                             | Missing, expired, malformed, or revoked Bearer token, session cookie, or audience-mismatched OAuth token. Follow the links in the reply, refresh the OAuth token or create a new API key                                                                                        |
 | `402`  | `insufficient_balance`, `budget_exceeded`                                                                                                                                                                                                                                  | Workspace `availableMicros` is below the required reservation, or the route estimate exceeds `maxCostMicros`. Add workspace credit (via `/billing` on hosted gateways or operator credit grant / BYOK on self-hosted OSS) or adjust `maxCostMicros` with explicit user approval |
 | `403`  | `insufficient_scope`, `policy_denied`, `origin_denied`                                                                                                                                                                                                                     | Token lacks `read`/`generate` scope, request violates a governance routing policy or spend cap, or a cookie-bearing request failed CSRF `Origin` validation                                                                                                                     |
 | `404`  | `not_found`, `collection_not_found`, `generation_schema_not_found`, `asset_not_found`, `workspace_not_found`                                                                                                                                                               | Owned job, asset, model, or collection does not exist in this workspace. Note: `404` on `/v1/generations/lookup` is **not** proof that a still-in-flight submission failed                                                                                                      |

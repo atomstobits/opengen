@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { OwnedAssetView } from '@media-router/contracts';
 import { usePlaygroundAuthority } from './playground-authority';
+import { pageError, RequestError } from './sign-in-expired';
 import styles from './media-widgets.module.css';
 
 export type WorkspaceAssetMediaPrefix = 'image/' | 'video/' | 'audio/' | 'application/pdf';
@@ -156,7 +157,9 @@ export function WorkspaceAssetPicker({
         });
         const body: unknown = await response.json();
         if (!response.ok) {
-          throw new Error(extractErrorMessage(body, 'Could not load workspace assets.'));
+          throw new Error(
+            pageError(response, extractErrorMessage(body, 'Could not load workspace assets.')),
+          );
         }
         const parsed = parseWorkspaceAssetListResponse(body, response.headers);
         if (controller.signal.aborted) return;
@@ -275,7 +278,7 @@ export function WorkspaceAssetPicker({
 
           {error && (
             <p className={styles.errorBanner} role="alert">
-              {error}
+              <RequestError text={error} />
             </p>
           )}
 

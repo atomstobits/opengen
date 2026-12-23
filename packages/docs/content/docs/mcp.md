@@ -13,7 +13,20 @@ agentPrompt: |
   2. To try read-only model/pricing discovery with zero login first, connect to {{ORIGIN}}/mcp/readonly: unauthenticated tools/list advertises only the 4 public discovery tools (find_models, get_model, estimate_cost, search_docs) plus opengen:// resources. Supply read auth on /mcp/readonly to unlock the 7 workspace-private read tools (balance, analytics, job_get, job_preview, jobs_list, assets_list, media_task_get); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. Switch to {{ORIGIN}}/mcp when ready to generate.
   3. Always call get_model, estimate_cost, and balance before generate. A request that estimate_cost prices at $0 (a selectedRouteId with recommendedMaxCostMicros 0) needs no credit, so it can run at a $0 balance with maxCostMicros 0. For paid requests, when balance reports availableMicros === 0 and a topUpTool is advertised, call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Confirm the exact model, route, and maxCostMicros spend cap with the user, persist an idempotencyKey, and never call generate a second time to recover a timed-out job — use headless job_get({ idempotencyKey }) instead. For multi-minute video models (120–240s), follow recommendedWaitMs (up to waitMs=40000), avoid tight-looping job_get back-to-back, and do NOT call job_cancel while a job is within typicalDurationSeconds or when cancellable is false.
   4. Use job_preview({ id }) once when the user asks to view, play, or refresh the interactive preview card for an existing job ID. When job_get, job_preview, or generate returns private delivery URLs, include clickable Open/Download links alongside expiresAt and the job ID in your response.
-keywords: [mcp, streamable http, mcp readonly, oauth, tools, mcp apps, resources, cli]
+keywords:
+  - mcp
+  - connect
+  - claude
+  - chatgpt
+  - cursor
+  - streamable http
+  - mcp readonly
+  - oauth
+  - tools
+  - mcp apps
+  - resources
+  - cli
+  - vs code
 schemaType: TechArticle
 reviewedAt: 2026-12-20
 mcpTopic: mcp-cli

@@ -1,4 +1,9 @@
-import { pricingQuerySchema } from '@media-router/contracts';
+import {
+  modelGetQuerySchema,
+  pricingQuerySchema,
+  readCatalogQuery,
+  routesListQuerySchema,
+} from '@media-router/contracts';
 import {
   catalog,
   CatalogError,
@@ -14,6 +19,7 @@ import {
   getModelRoutes,
   listCollections,
   listRoutePricing,
+  modelNotFound,
   searchCatalog,
   withRoutePrivacyDisclosure,
 } from '@media-router/catalog';
@@ -37,6 +43,16 @@ const publicJson = (value: unknown, method: string, status = 200) =>
       'Cache-Control': 'public, max-age=0, s-maxage=60',
     },
   });
+const invalidQuery = (method: string, message: string) =>
+  publicJson({ error: { code: 'invalid_input', message } }, method, 400);
+/** A parameter sent twice becomes a list, as it does on the server. */
+const queryOf = (url: URL) =>
+  Object.fromEntries(
+    [...new Set(url.searchParams.keys())].map((key) => {
+      const values = url.searchParams.getAll(key);
+      return [key, values.length > 1 ? values : values[0]];
+    }),
+  );
 function hasSessionCookie(cookieHeader: string | null): boolean {
   if (!cookieHeader) return false;
   for (const part of cookieHeader.split(';')) {
@@ -94,32 +110,16 @@ export function localCatalog(request: Request): Response | undefined {
     if ([...url.searchParams.keys()].length === 0) {
       return publicJson({ data: catalog.models }, method);
     }
-    const parsed = catalogSearchQuerySchema.safeParse(Object.fromEntries(url.searchParams));
-    if (
-      !parsed.success ||
-      [...url.searchParams.keys()].some((key) => url.searchParams.getAll(key).length !== 1)
-    ) {
-      const firstIssue = !parsed.success ? parsed.error.issues[0] : undefined;
-      const customMessage =
-        firstIssue?.code === 'custom' && typeof firstIssue.message === 'string'
-          ? firstIssue.message
-          : undefined;
-      return publicJson(
-        {
-          error: {
-            code: 'invalid_input',
-            message: customMessage ?? 'Request parameters do not match the documented schema.',
-          },
-        },
-        method,
-        400,
-      );
-    }
-    const { q: _q, query: _query, expand, ...filters } = parsed.data;
+    const parsed = readCatalogQuery(catalogSearchQuerySchema, queryOf(url));
+    if ('problem' in parsed) return invalidQuery(method, parsed.problem);
+    const { q: _q, query: _query, expand, limit, ...filters } = parsed.data;
     const searchTerm = resolveCatalogSearchTerm(parsed.data);
     const hasFilters =
       Boolean(searchTerm) || Object.values(filters).some((value) => value !== undefined);
-    const matching = hasFilters ? searchCatalog(searchTerm, filters) : catalog.models;
+    const matching = (hasFilters ? searchCatalog(searchTerm, filters) : catalog.models).slice(
+      0,
+      limit,
+    );
     return publicJson(
       {
         data:
@@ -134,34 +134,13 @@ export function localCatalog(request: Request): Response | undefined {
     );
   }
   if (input[1] === 'models' && input.length === 4) {
-    const keys = [...url.searchParams.keys()];
-    const operationParam = url.searchParams.get('operation');
-    const parsedOperation =
-      operationParam === null ? null : generationSchema.shape.operation.safeParse(operationParam);
-    if (
-      keys.some((key) => key !== 'operation') ||
-      keys.some((key) => url.searchParams.getAll(key).length !== 1) ||
-      (parsedOperation !== null && !parsedOperation.success)
-    )
-      return publicJson(
-        {
-          error: {
-            code: 'invalid_input',
-            message: 'Request parameters do not match the documented schema.',
-          },
-        },
-        method,
-        400,
-      );
+    const parsed = readCatalogQuery(modelGetQuerySchema, queryOf(url));
+    if ('problem' in parsed) return invalidQuery(method, parsed.problem);
     const id = `${input[2]!}/${input[3]!}`;
-    const operation = parsedOperation?.success ? parsedOperation.data : undefined;
+    const { operation } = parsed.data;
     const detail = getModelDetail(id, operation, catalog);
     if (!detail)
-      return publicJson(
-        { error: { code: 'not_found', message: `Model "${id}" was not found.` } },
-        method,
-        404,
-      );
+      return publicJson({ error: { code: 'not_found', message: modelNotFound(id) } }, method, 404);
     if (operation && !detail.model.generationProfiles.length)
       return publicJson(
         {
@@ -215,29 +194,10 @@ export function localCatalog(request: Request): Response | undefined {
         );
   }
   if (url.pathname === '/v1/routes') {
-    const keys = [...url.searchParams.keys()];
-    const modelParam = url.searchParams.get('modelId');
-    const operationParam = url.searchParams.get('operation');
-    const parsedOperation =
-      operationParam === null ? null : generationSchema.shape.operation.safeParse(operationParam);
-    if (
-      keys.some((key) => key !== 'modelId' && key !== 'operation') ||
-      keys.some((key) => url.searchParams.getAll(key).length !== 1) ||
-      (modelParam !== null && (!modelParam.length || modelParam.length > 160)) ||
-      (parsedOperation !== null && !parsedOperation.success)
-    )
-      return publicJson(
-        {
-          error: {
-            code: 'invalid_input',
-            message: 'Request parameters do not match the documented schema.',
-          },
-        },
-        method,
-        400,
-      );
-    const operation = parsedOperation?.success ? parsedOperation.data : undefined;
-    const routes = modelParam ? getModelRoutes(modelParam) : catalog.routes;
+    const parsed = readCatalogQuery(routesListQuerySchema, queryOf(url));
+    if ('problem' in parsed) return invalidQuery(method, parsed.problem);
+    const { modelId, operation } = parsed.data;
+    const routes = modelId ? getModelRoutes(modelId) : catalog.routes;
     const filtered = operation
       ? routes.filter((route) => route.operations.includes(operation))
       : routes;
@@ -249,21 +209,8 @@ export function localCatalog(request: Request): Response | undefined {
     );
   }
   if (url.pathname === '/v1/pricing') {
-    const parsed = pricingQuerySchema.safeParse(Object.fromEntries(url.searchParams));
-    if (
-      !parsed.success ||
-      [...url.searchParams.keys()].some((key) => url.searchParams.getAll(key).length !== 1)
-    )
-      return publicJson(
-        {
-          error: {
-            code: 'invalid_input',
-            message: 'Request parameters do not match the documented schema.',
-          },
-        },
-        method,
-        400,
-      );
+    const parsed = readCatalogQuery(pricingQuerySchema, queryOf(url));
+    if ('problem' in parsed) return invalidQuery(method, parsed.problem);
     return publicJson({ data: listRoutePricing(parsed.data, catalog) }, method);
   }
   return undefined;

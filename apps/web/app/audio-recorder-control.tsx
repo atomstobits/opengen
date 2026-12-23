@@ -7,6 +7,7 @@ import {
   uploadFileToWorkspaceAssets,
   type UploadedReference,
 } from './reference-upload';
+import { RequestError } from './sign-in-expired';
 import styles from './media-widgets.module.css';
 
 export const SUPPORTED_RECORDER_MIME_TYPES = ['audio/webm', 'audio/ogg', 'audio/mp4'] as const;
@@ -380,7 +381,7 @@ export function AudioRecorderControl({
 
       {error && (
         <p className={styles.errorBanner} role="alert">
-          {error}
+          <RequestError text={error} />
         </p>
       )}
     </div>

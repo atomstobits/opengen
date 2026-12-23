@@ -102,10 +102,16 @@ import {
 import { jobResultHtml } from './mcp-job-preview.js';
 import { DOC_TOPICS, searchOpenGenDocs } from './mcp-docs.js';
 import { publicCorsHeaders } from './public-http.js';
+import {
+  missingCredentialMessage,
+  rejectedCredentialMessage,
+  type unauthorizedLinks,
+} from './unauthorized.js';
 
 interface Context {
   oauthEnabled?: boolean;
   signInEnabled?: boolean;
+  unauthorizedLinks?: ReturnType<typeof unauthorizedLinks>;
   billingAvailable?: boolean;
   paymentsAvailable?: boolean;
   minTopUpUsd?: number;
@@ -1386,7 +1392,14 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             'WWW-Authenticate',
             `Bearer resource_metadata="${metadataUrl}", scope="${mode === 'readonly' ? 'read' : 'read generate'}"`,
           )
-          .send({ error: 'unauthorized' });
+          .send({
+            error: 'unauthorized',
+            message:
+              request.headers.authorization === undefined
+                ? missingCredentialMessage
+                : rejectedCredentialMessage,
+            ...context.unauthorizedLinks,
+          });
       // Full /mcp always requires OAuth/Bearer when oauthEnabled is active (triggers OAuth DCR/PKCE discovery).
       // Read-only /mcp/readonly permits zero-auth public discovery (4 public tools: find_models, get_model,
       // estimate_cost, search_docs, plus public opengen:// resources), authenticates and fails closed whenever

@@ -34,6 +34,12 @@ import {
 import { moneyMicros, sumMicros } from '../../dashboard/activity-view';
 import { formatUsdPrice } from '../../format-usd';
 import { formatDisclosedRegion } from '../../route-identity';
+import {
+  pageError,
+  RequestError,
+  signInExpiredMessage,
+  useSignInExpired,
+} from '../../sign-in-expired';
 import styles from './comparison.module.css';
 
 const runPath = (id: string) => `/v1/comparisons/${encodeURIComponent(id)}`;
@@ -185,6 +191,12 @@ export function shouldAutoRestoreSavedComparisonRun({
   return !hasRoutes;
 }
 
+/** This page with its two routes chosen, for coming back after sign-in. */
+const comparisonHref = ([first, second]: readonly [string, string]) =>
+  first && second
+    ? `/playground/compare?routes=${encodeURIComponent(first)},${encodeURIComponent(second)}`
+    : '/playground/compare';
+
 export function areComparisonRoutesDistinct(
   first?: { route: { id: string } },
   second?: { route: { id: string } },
@@ -202,6 +214,7 @@ export function PrivateComparison({
   const [session, setSession] = useState<BrowserSession>(
     () => readCachedBrowserSession() ?? { authenticated: false },
   );
+  const { expired: signInExpired, observe: observeSignIn } = useSignInExpired();
   const preAuthEdits = useRef<{ prompt?: string; routeIds?: [string, string] }>({});
   const active = Boolean(session.authenticated && !session.checkingAuthority);
   const context = recoveryContext(
@@ -238,6 +251,7 @@ export function PrivateComparison({
           catalog={catalog}
           choices={choices}
           checkingAuthority={Boolean(session.checkingAuthority)}
+          signInExpired={signInExpired}
           initialSearch={initialSearch}
           onDraftEdit={(patch) => {
             preAuthEdits.current = { ...preAuthEdits.current, ...patch };
@@ -259,7 +273,14 @@ export function PrivateComparison({
         <p role="status">This workspace session needs read access to open comparisons.</p>
       )}
       <div className={styles.accessFooter}>
-        <GatewayAccess compact onChange={() => {}} onSession={setSession} />
+        <GatewayAccess
+          compact
+          onChange={() => {}}
+          onSession={(next) => {
+            observeSignIn(next);
+            setSession(next);
+          }}
+        />
       </div>
     </>
   );
@@ -295,12 +316,14 @@ function PublicComparisonPreview({
   catalog,
   choices,
   checkingAuthority,
+  signInExpired,
   initialSearch,
   onDraftEdit,
 }: {
   catalog: Catalog;
   choices: Choice[];
   checkingAuthority: boolean;
+  signInExpired: boolean;
   initialSearch?: string;
   onDraftEdit?: (patch: { prompt?: string; routeIds?: [string, string] }) => void;
 }) {
@@ -361,160 +384,162 @@ function PublicComparisonPreview({
         })()
       : null;
 
-  const returnTo =
-    routeIds[0] && routeIds[1]
-      ? `/playground/compare?routes=${encodeURIComponent(routeIds[0])},${encodeURIComponent(routeIds[1])}`
-      : '/playground/compare';
-  const loginHref = buildLoginHref({ returnTo });
+  const returnTo = comparisonHref(routeIds);
+  /** Both sign-in links bring back the prompt and routes that this preview shows. */
+  const keepDraft = () => {
+    if (prompt.trim() && routeIds[0] && routeIds[1]) {
+      writeComparisonPromptHandoff({ prompt, routeIds });
+    }
+  };
 
   return (
-    <div className={styles.workspace} data-testid="comparison-public-preview">
-      <section className={styles.panel} aria-labelledby="comparison-preview-input">
-        <span className="eyebrow">01 / SIDE-BY-SIDE COMPARE</span>
-        <h2 id="comparison-preview-input">One prompt, two models or providers</h2>
-        <p className={styles.note}>
-          Compare output quality and per-image pricing across any two text-to-image routes before
-          committing to one. Your prompt and selected routes carry straight through sign-in.
+    <>
+      {signInExpired && (
+        <p role="alert" className="error-notice">
+          <RequestError text={signInExpiredMessage} returnTo={returnTo} onSignIn={keepDraft} />
         </p>
-        <div className={styles.presetRow} role="group" aria-label="Comparison presets">
-          <button
-            type="button"
-            className={styles.presetChip}
-            onClick={() => {
-              setRouteIds(crossModelPair);
-              onDraftEdit?.({ routeIds: crossModelPair });
-            }}
-          >
-            Two models A vs B
-          </button>
-          {providerSpreadPair && (
+      )}
+      <div className={styles.workspace} data-testid="comparison-public-preview">
+        <section className={styles.panel} aria-labelledby="comparison-preview-input">
+          <span className="eyebrow">01 / SIDE-BY-SIDE COMPARE</span>
+          <h2 id="comparison-preview-input">One prompt, two models or providers</h2>
+          <p className={styles.note}>
+            Compare output quality and per-image pricing across any two text-to-image routes before
+            committing to one. Your prompt and selected routes carry straight through sign-in.
+          </p>
+          <div className={styles.presetRow} role="group" aria-label="Comparison presets">
             <button
               type="button"
               className={styles.presetChip}
               onClick={() => {
-                setRouteIds(providerSpreadPair);
-                onDraftEdit?.({ routeIds: providerSpreadPair });
+                setRouteIds(crossModelPair);
+                onDraftEdit?.({ routeIds: crossModelPair });
               }}
             >
-              Cheapest vs. alternate provider
+              Two models A vs B
             </button>
-          )}
-        </div>
-        <fieldset disabled={!hydrated}>
-          <legend className={styles.srOnly}>Comparison preview settings</legend>
-          <label className={styles.field} htmlFor="comparison-preview-prompt">
-            Shared prompt
-            <textarea
-              id="comparison-preview-prompt"
-              rows={3}
-              maxLength={32_000}
-              placeholder="Describe the image you want to compare across both routes…"
-              value={prompt}
-              onChange={(event) => {
-                userEditedPrompt.current = true;
-                setPrompt(event.target.value);
-                onDraftEdit?.({ prompt: event.target.value });
-              }}
-            />
-          </label>
-          <div className={styles.pair}>
-            {routeIds.map((routeId, index) => (
-              <div key={index} className={styles.route}>
-                <label className={styles.field}>
-                  Model {index + 1} and route
-                  <select
-                    value={routeId}
-                    onChange={(event) => {
-                      const next: [string, string] = [...routeIds];
-                      next[index] = event.target.value;
-                      setRouteIds(next);
-                      onDraftEdit?.({ routeIds: next });
-                    }}
-                  >
-                    <option value="">Choose a route</option>
-                    {choices.map((choice) => (
-                      <option key={choice.route.id} value={choice.route.id}>
-                        {[choice.modelName, choice.providerLabel, choice.region]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {selected[index] && <RouteRate choice={selected[index]} />}
-              </div>
-            ))}
+            {providerSpreadPair && (
+              <button
+                type="button"
+                className={styles.presetChip}
+                onClick={() => {
+                  setRouteIds(providerSpreadPair);
+                  onDraftEdit?.({ routeIds: providerSpreadPair });
+                }}
+              >
+                Cheapest vs. alternate provider
+              </button>
+            )}
           </div>
-        </fieldset>
-        <div className={styles.actions}>
-          {checkingAuthority ? (
-            <button type="button" className="button button-dark" disabled>
-              Checking workspace access…
-            </button>
-          ) : (
-            <a
-              className="button button-dark"
-              href={loginHref}
-              rel="nofollow"
-              data-testid="comparison-signin-cta"
-              onClick={() => {
-                if (prompt.trim() && routeIds[0] && routeIds[1]) {
-                  writeComparisonPromptHandoff({
-                    prompt,
-                    routeIds,
-                  });
-                }
-              }}
-            >
-              Sign in to run comparison →
-            </a>
-          )}
-        </div>
-        {!distinct && (
-          <p className={styles.note}>
-            Choose two different exact routes with priced text-to-image support.
-          </p>
-        )}
-      </section>
-
-      <section className={styles.panel} aria-labelledby="comparison-preview-cost">
-        <span className="eyebrow">02 / LIVE COST COMPARISON</span>
-        <h2 id="comparison-preview-cost">Published route pricing</h2>
-        <dl className={styles.money}>
-          <div>
-            <dt>{selected[0]?.modelName ?? 'Model 1'}</dt>
-            <dd>{firstRate !== null ? formatUsdPrice(firstRate) : '—'}</dd>
-          </div>
-          <div>
-            <dt>{selected[1]?.modelName ?? 'Model 2'}</dt>
-            <dd>{secondRate !== null ? formatUsdPrice(secondRate) : '—'}</dd>
-          </div>
-          {combinedListedMicros !== null && (
-            <div>
-              <dt>Combined 2-image listed rate</dt>
-              <dd>{formatUsdPrice(combinedListedMicros)}</dd>
+          <fieldset disabled={!hydrated}>
+            <legend className={styles.srOnly}>Comparison preview settings</legend>
+            <label className={styles.field} htmlFor="comparison-preview-prompt">
+              Shared prompt
+              <textarea
+                id="comparison-preview-prompt"
+                rows={3}
+                maxLength={32_000}
+                placeholder="Describe the image you want to compare across both routes…"
+                value={prompt}
+                onChange={(event) => {
+                  userEditedPrompt.current = true;
+                  setPrompt(event.target.value);
+                  onDraftEdit?.({ prompt: event.target.value });
+                }}
+              />
+            </label>
+            <div className={styles.pair}>
+              {routeIds.map((routeId, index) => (
+                <div key={index} className={styles.route}>
+                  <label className={styles.field}>
+                    Model {index + 1} and route
+                    <select
+                      value={routeId}
+                      onChange={(event) => {
+                        const next: [string, string] = [...routeIds];
+                        next[index] = event.target.value;
+                        setRouteIds(next);
+                        onDraftEdit?.({ routeIds: next });
+                      }}
+                    >
+                      <option value="">Choose a route</option>
+                      {choices.map((choice) => (
+                        <option key={choice.route.id} value={choice.route.id}>
+                          {[choice.modelName, choice.providerLabel, choice.region]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {selected[index] && <RouteRate choice={selected[index]} />}
+                </div>
+              ))}
             </div>
+          </fieldset>
+          <div className={styles.actions}>
+            {checkingAuthority ? (
+              <button type="button" className="button button-dark" disabled>
+                Checking workspace access…
+              </button>
+            ) : (
+              <a
+                className="button button-dark"
+                href={buildLoginHref({ returnTo })}
+                rel="nofollow"
+                data-testid="comparison-signin-cta"
+                onClick={keepDraft}
+              >
+                Sign in to run comparison →
+              </a>
+            )}
+          </div>
+          {!distinct && (
+            <p className={styles.note}>
+              Choose two different exact routes with priced text-to-image support.
+            </p>
           )}
-        </dl>
-        {savingsInfo && savingsInfo.percent > 0 && (
-          <p className={styles.savingsCallout} data-testid="comparison-savings-callout">
-            <strong>{savingsInfo.percent}% lower per image</strong> on{' '}
-            {savingsInfo.sameModel
-              ? savingsInfo.cheaper.providerLabel
-              : `${savingsInfo.cheaper.modelName} (${savingsInfo.cheaper.providerLabel})`}
+        </section>
+
+        <section className={styles.panel} aria-labelledby="comparison-preview-cost">
+          <span className="eyebrow">02 / LIVE COST COMPARISON</span>
+          <h2 id="comparison-preview-cost">Published route pricing</h2>
+          <dl className={styles.money}>
+            <div>
+              <dt>{selected[0]?.modelName ?? 'Model 1'}</dt>
+              <dd>{firstRate !== null ? formatUsdPrice(firstRate) : '—'}</dd>
+            </div>
+            <div>
+              <dt>{selected[1]?.modelName ?? 'Model 2'}</dt>
+              <dd>{secondRate !== null ? formatUsdPrice(secondRate) : '—'}</dd>
+            </div>
+            {combinedListedMicros !== null && (
+              <div>
+                <dt>Combined 2-image listed rate</dt>
+                <dd>{formatUsdPrice(combinedListedMicros)}</dd>
+              </div>
+            )}
+          </dl>
+          {savingsInfo && savingsInfo.percent > 0 && (
+            <p className={styles.savingsCallout} data-testid="comparison-savings-callout">
+              <strong>{savingsInfo.percent}% lower per image</strong> on{' '}
+              {savingsInfo.sameModel
+                ? savingsInfo.cheaper.providerLabel
+                : `${savingsInfo.cheaper.modelName} (${savingsInfo.cheaper.providerLabel})`}
+              .
+            </p>
+          )}
+          <p className={styles.note}>
+            Sign in to generate both outputs side by side in your private workspace, or test single
+            models in{' '}
+            <a className="text-link" href="/playground">
+              Playground
+            </a>
             .
           </p>
-        )}
-        <p className={styles.note}>
-          Sign in to generate both outputs side by side in your private workspace, or test single
-          models in{' '}
-          <a className="text-link" href="/playground">
-            Playground
-          </a>
-          .
-        </p>
-      </section>
-    </div>
+        </section>
+      </div>
+    </>
   );
 }
 
@@ -593,9 +618,12 @@ export function ComparisonWorkspace({
     const body = await response.json();
     if (!response.ok)
       throw new GatewayError(
-        typeof body.error === 'string'
-          ? body.error
-          : (body.error?.message ?? 'The comparison gateway could not complete this request.'),
+        pageError(
+          response,
+          typeof body.error === 'string'
+            ? body.error
+            : (body.error?.message ?? 'The comparison gateway could not complete this request.'),
+        ),
         response.status,
       );
     return body as T;
@@ -1259,7 +1287,17 @@ export function ComparisonWorkspace({
           </p>
           {error && (
             <p role="alert" className="error-notice">
-              {error}
+              <RequestError
+                text={error}
+                returnTo={comparisonHref(routeIds)}
+                onSignIn={() =>
+                  writeComparisonPromptHandoff({
+                    prompt,
+                    routeIds,
+                    workspaceId: context.workspaceId,
+                  })
+                }
+              />
             </p>
           )}
         </section>

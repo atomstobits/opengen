@@ -14,7 +14,15 @@ agentPrompt: |
   3. Upload each private source image (and optional mask) using POST {{ORIGIN}}/v1/assets (or MCP upload_asset) and confirm state="ready" before referencing its assetKey.
   4. Estimate spend via POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and confirm the route and maxCostMicros cap with me.
   5. Submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations (Prefer: wait=20) or MCP generate (waitMs=20000), then follow or refresh private output links via job_get without blind resubmission.
-keywords: [image-edit API, AI image editing, inpainting mask, GPT Image 2, Seedream, OpenGen]
+keywords:
+  - image-edit API
+  - AI image editing
+  - inpainting mask
+  - GPT Image 2
+  - Seedream
+  - OpenGen
+  - sketch
+  - change a photo
 schemaType: HowTo
 supportedOperation: image-edit
 reviewedAt: 2026-12-15

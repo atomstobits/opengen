@@ -158,9 +158,11 @@ describe('native authorization configuration', () => {
         302,
         `${issuer}/auth/login`,
       ]);
+      // No assistant is waiting for an approval, so this is an ordinary sign-in.
+      for (const url of ['/oauth/login', '/oauth/login?utm_source=chatgpt.com'])
+        expect(await open(url), url).toEqual([302, `${issuer}/auth/login`]);
       for (const url of [
         `${approval}&request=${requestId}`,
-        '/oauth/login?utm_source=chatgpt.com',
         '/oauth/login?request=unknown&utm_source=chatgpt.com',
       ])
         expect((await open(url))[0], url).toBe(400);

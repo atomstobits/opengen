@@ -20,6 +20,7 @@ import {
 } from '@media-router/contracts/generation';
 import { eligibleReuseRoutes, initialPlaygroundRequest } from './playground-request';
 import { formatRouteLabel, isDisclosedRegion, routeIdentity } from './route-identity';
+import { pageError, RequestError } from './sign-in-expired';
 import styles from './private-playground.module.css';
 
 type Destination = {
@@ -273,9 +274,12 @@ export async function registerJobOutputAsOwnedAsset({
   const body = await response.json();
   if (!response.ok) {
     throw new Error(
-      typeof body?.error === 'string'
-        ? body.error
-        : (body?.error?.message ?? 'This output is unavailable for owned input reuse.'),
+      pageError(
+        response,
+        typeof body?.error === 'string'
+          ? body.error
+          : (body?.error?.message ?? 'This output is unavailable for owned input reuse.'),
+      ),
     );
   }
   const asset = body.data ?? body;
@@ -1032,7 +1036,7 @@ function ReuseAction({
       </p>
       {error && (
         <p className="error-notice" role="alert">
-          {error}
+          <RequestError text={error} />
         </p>
       )}
     </>

@@ -17,12 +17,63 @@ const SECTION_LABELS: Record<DocSection, string> = {
   reference: 'Reference',
 };
 
+/** Words that carry no subject. "How do I get an API key?" is about "api" and "key". */
+const FILLER_WORDS = new Set(
+  (
+    'a about all also an and any are as at be been but by can could did do does doing example ' +
+    'examples for from get gets getting give go got had has have here how if in into is it its just ' +
+    'know let like make many me mean means much my need no not of on one or our out please see ' +
+    'should show so some tell than that the their them then there these they this those to too up ' +
+    'us use using want was we were what when where which who whose why will with would yes you ' +
+    'your opengen'
+  ).split(' '),
+);
+
+/** Lowercase words, keeping names such as `seedance-2.5`, `upload_asset` and `v1/assets` whole. */
+function words(input: string): string[] {
+  return input.toLowerCase().match(/[a-z0-9_]+(?:[./-][a-z0-9_]+)*/g) ?? [];
+}
+
 function tokenize(input: string): string[] {
-  return input
-    .toLowerCase()
-    .split(/[^a-z0-9/_-]+/)
-    .map((token) => token.trim())
-    .filter((token) => token.length >= 2);
+  const all = [...new Set(words(input))].filter((word) => word.length >= 2);
+  const subject = all.filter((word) => !FILLER_WORDS.has(word));
+  return subject.length > 0 ? subject : all;
+}
+
+/**
+ * A plain word as it may be written: itself, its singular and their plurals. English endings are
+ * ambiguous ("statuses", "movies"), so every reading counts, and each gets only its own regular
+ * plural: "status" is not in "statues". Names with digits or symbols stay as they are.
+ */
+function wordForms(word: string): string[] {
+  if (!/^[a-z]{3,}$/.test(word)) return [word];
+  const readings = [
+    word,
+    word.replace(/([^s])s$/, '$1'),
+    word.replace(/^(.+(?:ch|sh|.[sxz]))es$/, '$1'),
+    word.replace(/ies$/, 'y'),
+  ];
+  const forms = readings.flatMap((reading) => [
+    reading,
+    /[^aeiou]y$/.test(reading)
+      ? reading.replace(/y$/, 'ies')
+      : `${reading}${/(?:ch|sh|[sxz])$/.test(reading) ? 'es' : 's'}`,
+  ]);
+  return [...new Set(forms)];
+}
+
+/**
+ * Matches terms next to each other, never inside a longer word: "art" is not in "start", and
+ * "rate limit" is in "rate-limit". Plain words match their plural.
+ */
+function termPattern(terms: readonly string[]): RegExp {
+  const sources = terms.map(
+    (term) =>
+      `(?:${wordForms(term)
+        .map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .join('|')})`,
+  );
+  return new RegExp(`(?:^|[^a-z0-9])${sources.join('[^a-z0-9]+')}(?![a-z0-9])`);
 }
 
 const DEFAULT_COMPACT_DOC_MAX_CHARS = 2_200;
@@ -55,8 +106,8 @@ function truncateAtBoundary(text: string, maxChars: number): string {
 
 function extractRelevantDocExcerpt(
   body: string,
-  tokens: readonly string[],
-  queryLower: string,
+  tokens: readonly RegExp[],
+  phrase: RegExp | null,
   maxChars: number,
 ): { content: string; truncated: boolean } {
   if (body.length <= maxChars) return { content: body, truncated: false };
@@ -77,13 +128,11 @@ function extractRelevantDocExcerpt(
     ).toLowerCase();
     const bodyLower = section.toLowerCase();
     let score = index === 0 && section.length <= 600 ? 1 : 0;
-    if (queryLower.length >= 2) {
-      if (headingLower.includes(queryLower)) score += 10;
-      if (bodyLower.includes(queryLower)) score += 6;
-    }
+    if (phrase?.test(headingLower)) score += 10;
+    if (phrase?.test(bodyLower)) score += 6;
     for (const token of tokens) {
-      if (headingLower.includes(token)) score += 4;
-      if (bodyLower.includes(token)) score += 1;
+      if (token.test(headingLower)) score += 4;
+      if (token.test(bodyLower)) score += 1;
     }
     return { section, index, score };
   });
@@ -135,7 +184,10 @@ export function searchDocPagesFromList(
     20_000,
   );
   const queryLower = options.query.trim().toLowerCase();
-  const tokens = tokenize(options.query);
+  const queryWords = new Set(words(options.query).flatMap(wordForms));
+  const subject = tokenize(options.query);
+  const tokens = subject.map((token) => termPattern([token]));
+  const phrase = subject.length > 0 ? termPattern(subject) : null;
   const pool = options.topic
     ? pages.filter(
         (page) =>
@@ -144,42 +196,60 @@ export function searchDocPagesFromList(
       )
     : pages;
 
-  const rawScored = pool
-    .map((page) => {
-      const fm = page.frontmatter;
-      const titleLower = `${fm.h1} ${fm.title}`.toLowerCase();
-      const summaryLower = fm.summary.toLowerCase();
-      const headingsLower = page.headings.map((h) => h.text.toLowerCase()).join(' ');
-      const contentLower = `${page.bodyMarkdown}\n${fm.agentPrompt}`.toLowerCase();
-      const keywordsLower = fm.keywords.map((keyword) => keyword.toLowerCase());
-      const slugLower = fm.slug.toLowerCase();
-      const pathLower = fm.path.toLowerCase();
-      const opLower = fm.supportedOperation?.toLowerCase() ?? '';
+  const matches = pool.map((page) => {
+    const fm = page.frontmatter;
+    const title = `${fm.h1} ${fm.title}`.toLowerCase();
+    const summary = fm.summary.toLowerCase();
+    const headings = page.headings.map((heading) => heading.text.toLowerCase());
+    const content = `${page.bodyMarkdown}\n${fm.agentPrompt}`.toLowerCase();
+    const keywords = fm.keywords.map((keyword) => keyword.toLowerCase());
+    const names = [fm.slug, fm.path, fm.supportedOperation ?? fm.slug].map((name) =>
+      name.toLowerCase(),
+    );
 
-      let score = 0;
-      if (queryLower.length >= 2) {
-        if (slugLower === queryLower || pathLower === queryLower || opLower === queryLower) {
-          score += 14;
-        }
-        if (titleLower.includes(queryLower)) score += 12;
-        if (keywordsLower.some((keyword) => keyword === queryLower)) score += 10;
-        if (summaryLower.includes(queryLower)) score += 6;
-        if (headingsLower.includes(queryLower)) score += 5;
-        if (contentLower.includes(queryLower)) score += 4;
-      }
+    let score = 0;
+    if (names.includes(queryLower)) score += 14;
+    if (phrase) {
+      if (phrase.test(title)) score += 12;
+      if (phrase.test(summary)) score += 6;
+      if (headings.some((heading) => phrase.test(heading))) score += 5;
+      if (phrase.test(content)) score += 4;
+    }
+    // A keyword such as "add credit" counts when the question has all its words, and more when
+    // the question is about nothing else.
+    score += Math.max(
+      0,
+      ...keywords.map((keyword) => {
+        const parts = words(keyword);
+        if (parts.length === 0 || !parts.every((part) => queryWords.has(part))) return 0;
+        const wholeQuestion = tokens.every((token) => token.test(keyword));
+        return (parts.length >= 2 ? 12 : 0) + (wholeQuestion ? 10 : 0);
+      }),
+    );
 
-      for (const token of tokens) {
-        if (slugLower === token || opLower === token) score += 8;
-        if (keywordsLower.some((keyword) => keyword === token)) score += 6;
-        else if (keywordsLower.some((keyword) => keyword.includes(token))) score += 3;
-        if (titleLower.includes(token)) score += 4;
-        if (headingsLower.includes(token)) score += 2;
-        if (summaryLower.includes(token)) score += 2;
-        if (contentLower.includes(token)) score += 1;
-      }
+    const tokenScores = tokens.map((token) => {
+      let tokenScore = 0;
+      if (names.some((name) => token.test(name))) tokenScore += 4;
+      if (keywords.some((keyword) => token.test(keyword))) tokenScore += 4;
+      if (token.test(title)) tokenScore += 4;
+      if (headings.some((heading) => token.test(heading))) tokenScore += 3;
+      if (token.test(summary)) tokenScore += 2;
+      if (token.test(content)) tokenScore += 1;
+      return tokenScore;
+    });
+    return { page, score, tokenScores };
+  });
 
-      return { page, score };
-    })
+  // A word that few pages use says more about the question than one that every page uses.
+  const tokenWeights = tokens.map((_, index) =>
+    Math.log(1 + pool.length / Math.max(1, matches.filter((m) => m.tokenScores[index]).length)),
+  );
+  const rawScored = matches
+    .map(({ page, score, tokenScores }) => ({
+      page,
+      score:
+        score + tokenScores.reduce((sum, value, index) => sum + value * tokenWeights[index]!, 0),
+    }))
     .filter((entry) => entry.score > 0 || (options.topic !== undefined && tokens.length === 0))
     .sort(
       (a, b) => b.score - a.score || a.page.frontmatter.path.localeCompare(b.page.frontmatter.path),
@@ -195,7 +265,7 @@ export function searchDocPagesFromList(
     const rawContent = buildDocContentForSearch(page, origin, includeSupportedModels);
     const rendered = fullContent
       ? { content: rawContent, truncated: false }
-      : extractRelevantDocExcerpt(rawContent, tokens, queryLower, maxContentChars);
+      : extractRelevantDocExcerpt(rawContent, tokens, phrase, maxContentChars);
     const url = `${origin}${page.frontmatter.path}`;
     return {
       id: page.frontmatter.slug,

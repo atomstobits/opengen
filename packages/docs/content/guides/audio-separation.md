@@ -9,7 +9,14 @@ description: Separate music, speech and effects using the OpenGen API or MCP. Ch
 summary: Separate music, speech and effects with the audio-separation operation. Discover compatible models, estimate your cost and retrieve the private result.
 agentPrompt: |
   Help me separate music, speech and effects on OpenGen ({{ORIGIN}}). Use find_models with operation="audio-separation", inspect the selected model with get_model and detail="full", check balance and estimate_cost, and show me the provider route and required hold. Confirm rights and spending approval before using generate. Save the idempotency key and resume with job_get.
-keywords: [audio-separation, Stem separation, bytedance/seed-audio-1.5, MCP, API]
+keywords:
+  - audio-separation
+  - Stem separation
+  - bytedance/seed-audio-1.5
+  - MCP
+  - API
+  - remove vocals
+  - isolate vocals
 schemaType: HowTo
 supportedOperation: audio-separation
 reviewedAt: 2026-12-22

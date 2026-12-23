@@ -59,11 +59,18 @@ export const catalogSearchFiltersSchema = z
   .strict();
 export const catalogModelsExpandSchema = z.enum(['schemas']);
 export type CatalogModelsExpand = z.infer<typeof catalogModelsExpandSchema>;
+const limitRule = 'Pass a whole number from 1 to 999.';
 export const catalogSearchQuerySchema = catalogSearchFiltersSchema
   .extend({
     q: z.string().max(200).optional(),
     query: z.string().max(200).optional(),
     expand: catalogModelsExpandSchema.optional(),
+    limit: z.coerce
+      .number(limitRule)
+      .int(limitRule)
+      .min(1, limitRule)
+      .max(999, limitRule)
+      .optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -77,6 +84,19 @@ export const catalogSearchQuerySchema = catalogSearchFiltersSchema
       });
     }
   });
+export const modelGetQuerySchema = z
+  .object({
+    operation: catalogSearchFiltersSchema.shape.operation,
+    // One model always comes with its schemas, so this changes nothing.
+    expand: catalogModelsExpandSchema.optional(),
+  })
+  .strict();
+export const routesListQuerySchema = z
+  .object({
+    modelId: z.string().min(1).max(160).optional(),
+    operation: catalogSearchFiltersSchema.shape.operation,
+  })
+  .strict();
 export type CatalogSearchFilters = z.infer<typeof catalogSearchFiltersSchema>;
 export type CatalogSearchQuery = z.input<typeof catalogSearchQuerySchema>;
 
@@ -84,4 +104,22 @@ export function resolveCatalogSearchTerm(parsed: { q?: string; query?: string })
   const q = parsed.q ?? '';
   const query = parsed.query ?? '';
   return q.trim() ? q : query;
+}
+
+/** Reads a public catalog query, or says which parameter is wrong so that a caller can correct it. */
+export function readCatalogQuery<S extends z.ZodObject>(
+  schema: S,
+  query: unknown,
+): { data: z.output<S> } | { problem: string } {
+  const result = schema.safeParse(query ?? {});
+  if (result.success) return { data: result.data };
+  const issue = result.error.issues[0]!;
+  if (issue.code === 'custom') return { problem: issue.message };
+  if (issue.code !== 'unrecognized_keys')
+    return { problem: `Query parameter "${issue.path.join('.')}": ${issue.message}` };
+  const unknown = issue.keys.filter((key) => /^[\w.-]{1,40}$/.test(key)).slice(0, 5);
+  const names = unknown.length ? `: ${unknown.map((key) => `"${key}"`).join(', ')}` : '';
+  return {
+    problem: `Unknown query parameter${unknown.length > 1 ? 's' : ''}${names}. Accepted: ${Object.keys(schema.shape).join(', ')}.`,
+  };
 }

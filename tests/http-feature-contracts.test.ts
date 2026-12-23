@@ -577,8 +577,11 @@ describe('source-validated raw HTTP feature examples', () => {
           token,
         );
         expect(mcp.isError).toBe(true);
-        expect(mcp.structuredContent).toEqual(http.json());
-        expect(mcp.value).toEqual(http.json());
+        // Over HTTP a 401 also links to the docs. An MCP caller got its links when it connected.
+        const { docsUrl, ...error } = http.json().error;
+        expect(docsUrl === undefined).toBe(status !== 401);
+        expect(mcp.structuredContent).toEqual({ error });
+        expect(mcp.value).toEqual({ error });
         expect(f.submit).toHaveBeenCalledTimes(kind === 'foreign' ? 1 : 0);
       } finally {
         await f.app.close();
