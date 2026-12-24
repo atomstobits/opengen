@@ -1,8 +1,10 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {
   mcpConnectionIdleDays,
   mcpConnectionMaximumDays,
+  readUserCode,
+  userCodeLetters,
   type RoutingPolicy,
 } from '@media-router/contracts';
 import { type AccountStore, type Principal, tokenHash } from './accounts.js';
@@ -21,6 +23,8 @@ import { revalidateGovernanceAuthority } from './governance-authority.js';
 export { McpOAuthError };
 export const mcpOAuthScopes = ['read', 'generate'] as const;
 export type McpOAuthScope = (typeof mcpOAuthScopes)[number];
+/** Sign-in for a program on a machine without a browser (RFC 8628). */
+export const mcpDeviceGrantType = 'urn:ietf:params:oauth:grant-type:device_code';
 /**
  * Requests allowed in one clock hour, for one caller address and for the whole installation.
  *
@@ -35,6 +39,14 @@ export type McpOAuthScope = (typeof mcpOAuthScopes)[number];
  * A `document` request is an authorization request that makes OpenGen read an app's document from
  * another site. Most find a stored copy and do not count.
  *
+ * Sign-in from another device has its own limits: `device` for starting one, `deviceCode` for typing
+ * a short code and `devicePoll` for a program that asks whether the person has answered. One such
+ * sign-in can ask 180 times, so counting that as `token` would let a few dozen of them stop every
+ * connected app from renewing. Like `revoke`, asking has no limit for the whole installation: it only
+ * reads one row, and a shared limit would let one address hold up everyone who waits. Guessing a short
+ * code gets nowhere at these rates: there are 25.6 billion, and a right guess only lets the guesser
+ * approve with their own account.
+ *
  * Check the address first. A request refused there must not use up the installation's allowance.
  */
 export const mcpOAuthHourlyLimits = {
@@ -43,7 +55,13 @@ export const mcpOAuthHourlyLimits = {
   document: { address: 30, installation: 500 },
   token: { address: 5_000, installation: 10_000 },
   revoke: { address: 1_000 },
+  device: { address: 60, installation: 2_000 },
+  deviceCode: { address: 30, installation: 3_000 },
+  devicePoll: { address: 5_000 },
 } as const;
+/** How long the person has to approve on another device, and how often the program may ask. */
+const deviceCodeSeconds = 900;
+const devicePollSeconds = 5;
 /**
  * How long an app record is kept while nobody approves it. Approval normally follows registration
  * within a minute, and seldom takes more than a few hours. An app that saved its record and comes
@@ -63,6 +81,7 @@ const opaque = (prefix: string) => `${prefix}${randomBytes(32).toString('base64u
 const requestPattern = /^og_req_[A-Za-z0-9_-]{43}$/;
 const accessPattern = /^og_mcp_a_[A-Za-z0-9_-]{43}$/;
 const refreshPattern = /^og_mcp_r_[A-Za-z0-9_-]{43}$/;
+const deviceCodePattern = /^og_dev_[A-Za-z0-9_-]{43}$/;
 const invalid = (message = 'The authorization is invalid, expired or no longer permitted.') =>
   new McpOAuthError('invalid_grant', message);
 const denied = () =>
@@ -174,6 +193,17 @@ export function matchesRegisteredRedirect(
     return !candidate.hasExplicitPort || !registered.startsWith('http://localhost');
   });
 }
+/**
+ * The address the OpenGen command-line tool registers, or null for any other app. Only that tool may
+ * sign in from another device, because the approval page then has no return address that tells apps
+ * apart. Anyone can copy the shape, so this does not prove who asks. It stops a stranger from choosing
+ * the name that the approval page shows.
+ */
+function commandLineRedirect(app?: { name: string; redirect_uris: string[] }): string | null {
+  if (app?.name !== 'OpenGen CLI' || app.redirect_uris.length !== 1) return null;
+  const redirect = loopbackParts(app.redirect_uris[0]!);
+  return redirect?.template === 'http://127.0.0.1/callback' ? app.redirect_uris[0]! : null;
+}
 function clientName(value: string | undefined, fallback: string): string {
   const name = value?.trim() || fallback;
   if (name.length > 120 || /[\u0000-\u001f]/.test(name))
@@ -280,8 +310,9 @@ export class McpOAuthStore {
       token_endpoint: `${this.issuer}/oauth/token`,
       registration_endpoint: `${this.issuer}/oauth/register`,
       revocation_endpoint: `${this.issuer}/oauth/revoke`,
+      device_authorization_endpoint: `${this.issuer}/oauth/device_authorization`,
       response_types_supported: ['code'],
-      grant_types_supported: ['authorization_code', 'refresh_token'],
+      grant_types_supported: ['authorization_code', 'refresh_token', mcpDeviceGrantType],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       scopes_supported: [...mcpOAuthScopes],
@@ -492,6 +523,28 @@ export class McpOAuthStore {
       await this.removeUnapprovedClients(client);
     });
   }
+  private requestedScopes(scope: string | undefined, resource: string) {
+    const scopes = oauthScopes(
+      scope ?? (resource === this.readonlyResource ? 'read' : 'read generate'),
+    );
+    if (resource === this.readonlyResource && scopes.some((value) => value !== 'read'))
+      throw new McpOAuthError(
+        'invalid_scope',
+        'The read-only MCP resource only supports the read scope.',
+      );
+    return scopes;
+  }
+  /**
+   * Removes sign-ins that ran out. One from another device stays an hour longer, so that a program
+   * that still asks hears that its code has ended, not that the code never existed.
+   */
+  private async removeEndedRequests() {
+    await this.pool.query(
+      `DELETE FROM mr_mcp_oauth_requests
+       WHERE expires_at<now() AND (device_code_hash IS NULL OR expires_at<now()-interval '1 hour')
+         AND id NOT IN (SELECT request_id FROM mr_mcp_oauth_codes)`,
+    );
+  }
   async beginAuthorization(input: AuthorizationParameters, requester: string) {
     const { authorize } = mcpOAuthHourlyLimits;
     await this.rateLimit('authorize', requester, authorize.address);
@@ -511,9 +564,7 @@ export class McpOAuthStore {
     const documentHost = this.clientIdDocuments ? clientDocumentHost(input.clientId) : null;
     if (documentHost) await this.loadClientDocument(input.clientId, documentHost, requester);
     const id = opaque('og_req_');
-    await this.pool.query(
-      'DELETE FROM mr_mcp_oauth_requests WHERE expires_at<now() AND id NOT IN (SELECT request_id FROM mr_mcp_oauth_codes)',
-    );
+    await this.removeEndedRequests();
     await this.transaction(async (client) => {
       // Holds the app record until the sign-in is saved, so removeUnapprovedClients skips it.
       // With documents switched off, nothing keeps their copies up to date, so none may serve.
@@ -531,14 +582,7 @@ export class McpOAuthStore {
         );
       if (!matchesRegisteredRedirect(row.redirect_uris, input.redirectUri))
         throw new McpOAuthError('invalid_request', 'The exact redirect URI is not registered.');
-      const scopes = oauthScopes(
-        input.scope ?? (targetResource === this.readonlyResource ? 'read' : 'read generate'),
-      );
-      if (targetResource === this.readonlyResource && scopes.some((scope) => scope !== 'read'))
-        throw new McpOAuthError(
-          'invalid_scope',
-          'The read-only MCP resource only supports the read scope.',
-        );
+      const scopes = this.requestedScopes(input.scope, targetResource);
       await client.query(
         `INSERT INTO mr_mcp_oauth_requests(id,client_id,redirect_uri,scopes,state,challenge,resource,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()+interval '10 minutes')`,
         [
@@ -556,6 +600,95 @@ export class McpOAuthStore {
       requestId: id,
       consentUrl: `${this.issuer}/oauth/consent?request=${encodeURIComponent(id)}`,
     };
+  }
+  /**
+   * Starts a sign-in that the person approves on another device. The program keeps `device_code` and
+   * asks with it. The person sees `user_code` in both places and compares.
+   */
+  async beginDevice(
+    input: { clientId: string; scope?: string; resource?: string },
+    requester: string,
+  ) {
+    const { device } = mcpOAuthHourlyLimits;
+    await this.rateLimit('device', requester, device.address);
+    await this.rateLimit('device-global', 'installation', device.installation);
+    this.resourceMatches(input.resource);
+    const resource = input.resource ?? this.resource;
+    const scopes = this.requestedScopes(input.scope, resource);
+    const deviceCode = opaque('og_dev_');
+    await this.removeEndedRequests();
+    const userCode = await this.transaction(async (client) => {
+      // Holds the app record until the sign-in is saved, so removeUnapprovedClients skips it.
+      const redirect = commandLineRedirect(
+        (
+          await client.query<{ name: string; redirect_uris: string[] }>(
+            `SELECT name,redirect_uris FROM mr_mcp_oauth_clients
+             WHERE id=$1 AND document_expires_at IS NULL FOR KEY SHARE`,
+            [input.clientId],
+          )
+        ).rows[0],
+      );
+      if (!redirect)
+        throw new McpOAuthError(
+          'unauthorized_client',
+          'Only the OpenGen command-line tool can sign in from another device.',
+        );
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = readUserCode(
+          Array.from({ length: 8 }, () => userCodeLetters[randomInt(userCodeLetters.length)]).join(
+            '',
+          ),
+        )!;
+        const saved = await client.query(
+          `INSERT INTO mr_mcp_oauth_requests(id,client_id,redirect_uri,scopes,challenge,resource,device_code_hash,user_code,expires_at)
+           VALUES($1,$2,$3,$4,$5,$6,$5,$7,now()+$8::int*interval '1 second') ON CONFLICT DO NOTHING`,
+          [
+            opaque('og_req_'),
+            input.clientId,
+            redirect,
+            JSON.stringify(scopes),
+            // Also stored as the challenge. No verifier can match a value of this length, so a
+            // device code is of no use as an authorization code.
+            tokenHash(deviceCode),
+            resource,
+            code,
+            deviceCodeSeconds,
+          ],
+        );
+        if (saved.rowCount) return code;
+      }
+      throw new McpOAuthError(
+        'temporarily_unavailable',
+        'No sign-in code is free. Try again in a few minutes.',
+        503,
+      );
+    });
+    return {
+      device_code: deviceCode,
+      user_code: userCode,
+      verification_uri: `${this.issuer}/device`,
+      verification_uri_complete: `${this.issuer}/device?user_code=${userCode}`,
+      expires_in: deviceCodeSeconds,
+      interval: devicePollSeconds,
+    };
+  }
+  /** Finds the sign-in that a short code belongs to, however the person typed it. */
+  async requestForUserCode(typed: string, requester: string): Promise<string> {
+    const { deviceCode } = mcpOAuthHourlyLimits;
+    await this.rateLimit('device-code', requester, deviceCode.address);
+    await this.rateLimit('device-code-global', 'installation', deviceCode.installation);
+    const userCode = readUserCode(typed);
+    const row = userCode
+      ? (
+          await this.pool.query<{ id: string }>(
+            `SELECT id FROM mr_mcp_oauth_requests
+             WHERE user_code=$1 AND resource = ANY($2::text[]) AND expires_at>now() AND completed_at IS NULL`,
+            [userCode, this.allowedResources],
+          )
+        ).rows[0]
+      : undefined;
+    if (!row) throw new McpOAuthError('invalid_user_code', 'That code is wrong or has expired.');
+    return row.id;
   }
   async pendingAuthorization(id: string) {
     if (!requestPattern.test(id)) return false;
@@ -654,14 +787,24 @@ export class McpOAuthStore {
     if (!workspaces.some((row) => row.id === workspaceId)) throw denied();
     return this.transaction(async (client) => {
       const request = await this.request(client, id, true);
-      const redirect = new URL(request.redirect_uri);
-      redirect.searchParams.set('iss', this.issuer);
-      if (!approve) {
-        await client.query('UPDATE mr_mcp_oauth_requests SET completed_at=now() WHERE id=$1', [id]);
-        redirect.searchParams.set('error', 'access_denied');
+      const complete = async (answer: { code: string } | { error: string }) => {
+        await client.query(
+          `UPDATE mr_mcp_oauth_requests SET completed_at=now()${request.device_code_hash ? ',user_code=NULL' : ''} WHERE id=$1`,
+          [id],
+        );
+        // The program that waits is on another device and asks for the answer itself. The person
+        // stays on OpenGen, and nothing in the address is worth stealing.
+        if (request.device_code_hash)
+          return {
+            redirectTo: `${this.issuer}/oauth/device?result=${'code' in answer ? 'approved' : 'denied'}`,
+          };
+        const redirect = new URL(request.redirect_uri);
+        redirect.searchParams.set('iss', this.issuer);
+        for (const [name, value] of Object.entries(answer)) redirect.searchParams.set(name, value);
         if (request.state !== null) redirect.searchParams.set('state', request.state);
         return { redirectTo: redirect.href };
-      }
+      };
+      if (!approve) return complete({ error: 'access_denied' });
       const scopes = oauthScopes(selected.join(' '));
       if (scopes.some((scope) => !request.scopes.includes(scope)))
         throw new McpOAuthError('invalid_scope', 'Consent may only narrow requested permissions.');
@@ -718,14 +861,22 @@ export class McpOAuthStore {
           mcpConnectionIdleDays,
         ],
       );
+      // An app collects its code at once. A device code serves until it ends, because the program may
+      // ask again only later, and at least another minute, so an approval in the last second counts.
       await client.query(
-        `INSERT INTO mr_mcp_oauth_codes(token_hash,request_id,grant_id,redirect_uri,challenge,expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '5 minutes')`,
-        [tokenHash(code), id, grantId, request.redirect_uri, request.challenge],
+        `INSERT INTO mr_mcp_oauth_codes(token_hash,request_id,grant_id,redirect_uri,challenge,expires_at)
+         VALUES($1,$2,$3,$4,$5,CASE WHEN $6::timestamptz IS NULL THEN now()+interval '5 minutes'
+           ELSE GREATEST($6::timestamptz,now()+interval '1 minute') END)`,
+        [
+          request.device_code_hash ?? tokenHash(code),
+          id,
+          grantId,
+          request.redirect_uri,
+          request.challenge,
+          request.device_code_hash ? request.expires_at : null,
+        ],
       );
-      await client.query('UPDATE mr_mcp_oauth_requests SET completed_at=now() WHERE id=$1', [id]);
-      redirect.searchParams.set('code', code);
-      if (request.state !== null) redirect.searchParams.set('state', request.state);
-      return { redirectTo: redirect.href };
+      return complete({ code });
     });
   }
   private async authority(client: Pool | PoolClient, grant: GrantRow): Promise<Principal | null> {
@@ -855,31 +1006,96 @@ export class McpOAuthStore {
         expected = Buffer.from(row.challenge),
         actual = Buffer.from(challenge);
       if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw invalid();
-      const grant = (
-        await client.query<GrantRow>('SELECT * FROM mr_mcp_oauth_grants WHERE id=$1 FOR UPDATE', [
-          row.grant_id,
-        ])
-      ).rows[0]!;
-      if (!this.isAllowedResource(grant.resource)) throw invalid();
-      if (row.consumed_at) {
-        await client.query(
-          'UPDATE mr_mcp_oauth_grants SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1',
-          [grant.id],
-        );
-        return null;
-      }
-      if (input.resource !== undefined && input.resource !== grant.resource)
-        throw new McpOAuthError(
-          'invalid_target',
-          'The resource must match the authorized OpenGen MCP resource.',
-        );
-      const tokens = await this.mint(client, grant);
-      await client.query('UPDATE mr_mcp_oauth_codes SET consumed_at=now() WHERE token_hash=$1', [
-        tokenHash(input.code),
-      ]);
-      return tokens;
+      return this.redeem(client, row, input.resource);
     });
     if (!outcome) throw invalid();
+    return outcome;
+  }
+  /**
+   * Connects an app with a code, once. A code that comes back may be stolen, so it ends the connection
+   * it gave. That must be saved, so the caller refuses only after the transaction: this returns null.
+   */
+  private async redeem(
+    client: PoolClient,
+    code: { token_hash: string; grant_id: string; consumed_at: Date | null },
+    resource?: string,
+  ) {
+    const grant = (
+      await client.query<GrantRow>('SELECT * FROM mr_mcp_oauth_grants WHERE id=$1 FOR UPDATE', [
+        code.grant_id,
+      ])
+    ).rows[0]!;
+    if (!this.isAllowedResource(grant.resource)) throw invalid();
+    if (code.consumed_at) {
+      await client.query(
+        'UPDATE mr_mcp_oauth_grants SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1',
+        [grant.id],
+      );
+      return null;
+    }
+    if (resource !== undefined && resource !== grant.resource)
+      throw new McpOAuthError(
+        'invalid_target',
+        'The resource must match the authorized OpenGen MCP resource.',
+      );
+    const tokens = await this.mint(client, grant);
+    await client.query('UPDATE mr_mcp_oauth_codes SET consumed_at=now() WHERE token_hash=$1', [
+      code.token_hash,
+    ]);
+    return tokens;
+  }
+  /** Tells a program on another device whether the person has answered, and connects it if so. */
+  async exchangeDevice(input: { clientId: string; deviceCode: string; resource?: string }) {
+    this.resourceMatches(input.resource);
+    if (!deviceCodePattern.test(input.deviceCode)) throw invalid();
+    const ended = () =>
+      new McpOAuthError('expired_token', 'The sign-in code has expired. Start sign-in again.');
+    // A refusal is returned and thrown afterwards. Thrown inside, it would undo what was saved: the
+    // time of this poll, or the end of a connection whose code came back.
+    const outcome = await this.transaction(async (client) => {
+      const request = (
+        await client.query<{
+          id: string;
+          client_id: string;
+          completed_at: Date | null;
+          expired: boolean;
+          early: boolean | null;
+        }>(
+          `SELECT id,client_id,completed_at,expires_at<=now() AS expired,
+             last_polled_at>now()-$3::int*interval '1 second' AS early
+           FROM mr_mcp_oauth_requests
+           WHERE device_code_hash=$1 AND resource = ANY($2::text[]) FOR UPDATE`,
+          // One second less than the program is told, because replies take different times.
+          [tokenHash(input.deviceCode), this.allowedResources, devicePollSeconds - 1],
+        )
+      ).rows[0];
+      if (request?.client_id !== input.clientId) return invalid();
+      if (request.completed_at) {
+        const code = (
+          await client.query<{
+            token_hash: string;
+            grant_id: string;
+            consumed_at: Date | null;
+            expired: boolean;
+          }>(
+            `SELECT token_hash,grant_id,consumed_at,expires_at<=now() AS expired
+             FROM mr_mcp_oauth_codes WHERE request_id=$1 FOR UPDATE`,
+            [request.id],
+          )
+        ).rows[0];
+        if (!code) return new McpOAuthError('access_denied', 'The person refused this sign-in.');
+        if (code.expired) return ended();
+        return (await this.redeem(client, code, input.resource)) ?? invalid();
+      }
+      if (request.expired) return ended();
+      await client.query('UPDATE mr_mcp_oauth_requests SET last_polled_at=now() WHERE id=$1', [
+        request.id,
+      ]);
+      return request.early
+        ? new McpOAuthError('slow_down', 'Wait five seconds longer between two requests.')
+        : new McpOAuthError('authorization_pending', 'The person has not answered yet.');
+    });
+    if (outcome instanceof McpOAuthError) throw outcome;
     return outcome;
   }
   async refresh(input: {
