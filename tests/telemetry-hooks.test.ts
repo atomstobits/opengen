@@ -637,7 +637,7 @@ describe('OSS vendor-neutral telemetry hooks', () => {
           },
           getInsufficientBalanceExtras() {
             return {
-              messagePrefix: 'This workspace has 2 free Kling Image 4.0 generations left.',
+              freeNote: 'This workspace has 2 free Kling Image 4.0 generations left.',
               freeOffer: {
                 modelId: 'kling/kling-image-4.0',
                 operation: 'text-to-image',

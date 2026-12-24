@@ -94,7 +94,10 @@ async function start(options: Options = {}) {
     id: 'test-free-offer',
     getRouteOffers: () => [{ routeIds: [routeId], freeNote: standingNote }],
     getWorkspaceFreeOffer: () => (typeof options.own === 'function' ? options.own() : options.own),
-    getInsufficientBalanceExtras: () => ({ topUpTool: 'create_topup_link', minTopUpUsd: 10 }),
+    getInsufficientBalanceExtras: ({ surface, requiredMicros, availableMicros }) =>
+      surface === 'rest'
+        ? { billingUrl: `https://opengen.example/billing?${requiredMicros}-${availableMicros}` }
+        : { topUpTool: 'create_topup_link', minTopUpUsd: 10 },
   };
   const app = await buildApp({
     engine: {
@@ -128,8 +131,23 @@ async function start(options: Options = {}) {
         payload: { jsonrpc: '2.0', id: 1, method, params },
       })
     ).json().result;
+  const post = async (more: object = {}) =>
+    app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: { authorization: 'Bearer fixture', 'idempotency-key': 'first-image' },
+      payload: {
+        modelId,
+        operation: 'text-to-image',
+        billing: 'managed',
+        input: { prompt: 'A quiet shore' },
+        maxCostMicros: 0,
+        ...more,
+      },
+    });
   return {
     app,
+    post,
     submit,
     estimateGeneration,
     rpc,
@@ -199,13 +217,25 @@ describe('a request with a $0 cap that is not free', () => {
     );
   });
 
-  it('gives the free request instead when some are left for another model', async () => {
-    const error = await refused({ own: twoLeft });
-    expect(error.message).toContain('2 free Kling Image 4.0 generations left');
-    expect(error.freeOffer).toEqual(twoLeft.freeOffer);
-    expect(error.nextAction).toContain('call generate with freeOffer.arguments');
-    expect(error.nextAction).toMatch(/tell the user this price/i);
-  });
+  it.each([
+    ['with credit', { availableMicros: 5_000_000 }],
+    ['without credit', { estimate: async () => priced(false) }],
+    ['without a price', { estimate: async () => Promise.reject(new Error('no price')) }],
+  ])(
+    'offers a free image for another model last, and only with a yes, %s',
+    async (_name, options) => {
+      const error = await refused({ own: twoLeft, ...options });
+      expect(error.freeOffer).toEqual(twoLeft.freeOffer);
+      // What the person asked for comes first: its price, and what to do about it.
+      expect(error.message).not.toContain('2 free Kling Image 4.0 generations left');
+      expect(error.nextAction).toMatch(/^(?:Tell the user this price|Call estimate_cost without)/);
+      const [request, offer] = error.nextAction.split(twoLeft.note);
+      expect(request).not.toContain('freeOffer');
+      expect(offer).toMatch(
+        /you may offer .*only if they say yes, call generate with freeOffer\.arguments/i,
+      );
+    },
+  );
 
   it('promises nothing free on a gateway without an offer', async () => {
     const error = await refused({});
@@ -228,6 +258,74 @@ describe('a request with a $0 cap that is not free', () => {
   it('leaves a refusal above a real cap as it is', async () => {
     const error = await refused({ own: usedUp }, { maxCostMicros: 10_000 });
     expect(error).toEqual({ code: 'budget_exceeded', message: engineRefusal });
+    expect(server!.estimateGeneration).not.toHaveBeenCalled();
+  });
+});
+
+describe('the same refusal over REST', () => {
+  let server: Server | undefined;
+  afterEach(async () => {
+    await server?.app.close();
+    server = undefined;
+  });
+  const refused = async (options: Options, more?: object) => {
+    server = await start(options);
+    const response = await server.post(more);
+    expect(response.statusCode).toBe(402);
+    const { error } = response.json();
+    expect(error.code).toBe('budget_exceeded');
+    return error.message as string;
+  };
+  const price =
+    'This request is not free, so OpenGen made no job and charged nothing. It costs $0.0315 on route kling-ap-southeast-1/kling-kling-image-4.0.';
+  const again = 'send it again with maxCostMicros 31500 and a new Idempotency-Key.';
+
+  it('gives the price, how to pay, and why no free image is left', async () => {
+    expect(await refused({ own: usedUp, availableMicros: 5_000_000 })).toBe(
+      `${price} If this price is approved, ${again} ${usedUp.note}`,
+    );
+    const [asked] = server!.estimateGeneration.mock.calls[0] as unknown as [object];
+    expect(asked).not.toHaveProperty('maxCostMicros');
+    expect(server!.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('says where to add credit when that is missing too', async () => {
+    expect(await refused({ own: usedUp, estimate: async () => priced(false) })).toBe(
+      `${price} If this price is approved, add credit at https://opengen.example/billing?31500-0, then ${again} ${usedUp.note}`,
+    );
+  });
+
+  it('names free images for another model last, without the tools that only MCP has', async () => {
+    const message = await refused({ own: twoLeft, availableMicros: 5_000_000 });
+    expect(message.startsWith(price)).toBe(true);
+    expect(message.endsWith(twoLeft.note)).toBe(true);
+    expect(message).not.toMatch(/freeOffer|call generate|create_topup_link/);
+  });
+
+  it('gives only the price on a gateway without an offer', async () => {
+    expect(await refused({ availableMicros: 5_000_000 })).toBe(
+      `${price} If this price is approved, ${again}`,
+    );
+    await server!.app.close();
+    // Nobody can buy credit here, so it names no page for that.
+    const poor = await refused({ estimate: async () => priced(false) });
+    expect(poor).toContain(price);
+    expect(poor).not.toMatch(/billing|free (?:image|generation)/i);
+  });
+
+  it('keeps the words of the engine when the price cannot be read', async () => {
+    const fail = async () => {
+      throw new Error('database unavailable');
+    };
+    expect(await refused({ own: usedUp, estimate: fail })).toBe(`${engineRefusal} ${usedUp.note}`);
+    await server!.app.close();
+    expect(await refused({ own: fail, estimate: fail })).toBe(engineRefusal);
+  });
+
+  it('leaves other refusals as they are', async () => {
+    expect(await refused({ own: usedUp }, { maxCostMicros: 10_000 })).toBe(engineRefusal);
+    await server!.app.close();
+    expect(await refused({ own: usedUp }, { billing: 'byok' })).toBe(engineRefusal);
     expect(server!.estimateGeneration).not.toHaveBeenCalled();
   });
 });
@@ -371,7 +469,10 @@ describe('a search that finds a free offer', () => {
     const { structuredContent, content } = await server.call('find_models', { query: 'free' });
     expect(structuredContent.freeOffer).toEqual(twoLeft.freeOffer);
     expect(content[0].text).toContain(twoLeft.note);
-    expect(content[0].text).toContain('call generate with freeOffer.arguments');
+    // A search does not show what the user asked for, so the words name the only right case.
+    expect(content[0].text).toContain(
+      'If the user asked for an image and named no model, call generate with freeOffer.arguments',
+    );
     expect(content[0].text).not.toContain(standingNote);
   });
 

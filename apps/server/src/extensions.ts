@@ -142,7 +142,7 @@ export interface ServerBalanceExtrasContext {
 
 export interface ServerCreditRefusalContext extends ServerBalanceExtrasContext {
   /**
-   * Who reads the refusal. A REST reply uses only `messagePrefix`, `freeOffer` and `billingUrl`:
+   * Who reads the refusal. A REST reply uses only `freeNote`, `freeOffer` and `billingUrl`:
    * advice that names MCP tools means nothing there.
    */
   readonly surface: 'mcp' | 'rest';
@@ -170,9 +170,13 @@ export interface ServerFreeOffer {
   };
 }
 
-/** What to do with `freeOffer.arguments`, in the words every MCP reply uses. */
+/** What to do with `freeOffer.arguments` in a reply that does not know what the user asked for. */
 export const useFreeOfferArguments =
-  'To make a free one, call generate with freeOffer.arguments, the user’s prompt as input.prompt and a new idempotencyKey. It cannot cost anything, so it needs no price check.';
+  'If the user asked for an image and named no model, call generate with freeOffer.arguments, their prompt as input.prompt and a new idempotencyKey. It cannot cost anything, so it needs no price check.';
+
+/** The same in a refusal or an estimate of something else. It comes last, and it needs a yes. */
+export const offerFreeOfferArguments =
+  'You may offer the user one instead. Only if they say yes, call generate with freeOffer.arguments, their prompt as input.prompt and a new idempotencyKey.';
 
 /** What one workspace can still make for free. */
 export interface ServerWorkspaceFreeOffer {
@@ -242,14 +246,16 @@ export interface ServerExtension {
   getBalanceExtras?(ctx: ServerBalanceExtrasContext): ServerExtras | Promise<ServerExtras>;
   /**
    * Optional extra fields for a 402 insufficient_balance error. MCP merges them all (e.g.
-   * create_topup_link guidance). REST takes only `messagePrefix`, `freeOffer` and `billingUrl`.
+   * create_topup_link guidance). REST takes only `freeNote`, `freeOffer` and `billingUrl`. `freeNote`
+   * says what is free instead. It ends the message, after the price and how to pay.
    */
   getInsufficientBalanceExtras?(
     ctx: ServerCreditRefusalContext,
   ): ServerExtras | Promise<ServerExtras>;
   /**
-   * Optional: what this workspace can still make for free. MCP uses it in a search, when it refuses a
-   * request with a $0 cap, and after a free result. Undefined when no free offer runs.
+   * Optional: what this workspace can still make for free. MCP uses it in a search and after a free
+   * result, and both MCP and REST when they refuse a request with a $0 cap. Undefined when no free
+   * offer runs.
    */
   getWorkspaceFreeOffer?(
     ctx: ServerBalanceExtrasContext,

@@ -189,8 +189,11 @@ describe('how long generate holds a request open', () => {
         idempotencyKey: 'first-image',
       });
       const { nextAction } = result.structuredContent;
-      expect(nextAction).toMatch(/do not submit it again/i);
       expect(nextAction).toMatch(/call job_get with this idempotencyKey/i);
+      // The request can also have been refused. tests/private-replay.test.ts shows why the same
+      // key is safe.
+      expect(nextAction).toMatch(/if (?:it|job_get) finds none, .*same idempotencyKey/i);
+      expect(nextAction).toMatch(/never .*new (?:key|idempotencyKey)/i);
       expect(submit).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
