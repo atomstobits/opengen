@@ -129,14 +129,16 @@ REST responses under `/v1/*` emit standard IETF draft **`RateLimit`** and **`Rat
 
 When you receive `429`, wait at least `Retry-After` seconds (adding small jitter) before retrying read/poll calls. Never loop tightly against `GET /v1/generations/{id}` — prefer `GET /v1/generations/{id}/events` (SSE), `GET /v1/generations/{id}/status?waitMs=25000`, or [webhooks](/docs/webhooks).
 
-Over REST, a `402 insufficient_balance` also carries what the next step needs as fields beside `code` and `message`:
+Over REST, on current gateways, a `402 insufficient_balance` also carries what the next step needs as fields beside `code` and `message`:
 
 - `error.requiredMicros`: the credit the request needs in all, in millionths of a US dollar.
 - `error.availableMicros`: the credit the workspace has now.
 - `error.billingUrl`: the billing page with a top-up that covers what is missing. Only on a gateway with billing.
 - `error.providersUrl`: where to connect a provider key of your own instead.
 
-On a gateway that runs a free offer, such as hosted [opengen.dev](https://opengen.dev), a `402 insufficient_balance` names the free generations before it asks for credit, unless this workspace has none. It adds `error.freeOffer`: `modelId`, `operation`, `routeId` and `remainingFreeUnits`, which is `null` when the server could not count them. With your API key, send the first three to `POST /v1/pricing/estimate` along with your `input` and `maxCostMicros: 0`, and check that the estimate is $0 before you submit.
+On a gateway that runs a free offer, such as hosted [opengen.dev](https://opengen.dev), a `402 insufficient_balance` also names the free generations that this workspace may still have. It adds `error.freeOffer`: `modelId`, `operation`, `routeId` and `remainingFreeUnits`, which is `null` when the server could not count them. With your API key, send the first three to `POST /v1/pricing/estimate` along with your `input` and `maxCostMicros: 0`, and check that the estimate is $0 before you submit.
+
+On current gateways, a managed request with `maxCostMicros: 0` that is not free gets a `402 budget_exceeded` whose message says what the request costs in US dollars and how to pay for it. On a gateway that runs a free offer, it also says what this workspace has left for free. No job is made and nothing is charged.
 
 A managed request can return `402 budget_exceeded` when the required temporary hold exceeds the effective spending limit, even when the listed estimate fits. Check `recommendedMaxCostMicros` on a fresh estimate. After a confirmed budget rejection, no job exists for that attempt. A corrected request needs its own key and an approved limit. Never treat a missing lookup as proof of rejection.
 
