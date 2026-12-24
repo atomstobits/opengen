@@ -812,7 +812,8 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
       expect(isPassThrough(proxy(makeRequest(alias, 'text/html', 'POST')))).toBe(true);
     }
 
-    for (const rule of webEdition.extraLegacyPrefixRedirects ?? []) {
+    const configuredPrefixRules = webEdition.extraLegacyPrefixRedirects ?? [];
+    for (const rule of configuredPrefixRules) {
       const from = rule.from.replace(/\/+$/, '');
       const to = rule.to.replace(/\/+$/, '');
       const suffix = rule.trailingSlash ? '/' : '';
@@ -831,6 +832,40 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
       expect(isPassThrough(proxy(makeRequest(`${from}/sample-post`, 'text/html', 'POST')))).toBe(
         true,
       );
+    }
+
+    // Exercise proxy() HTTP handling with an explicit prefix-redirect fixture even in OSS builds
+    // where webEdition.extraLegacyPrefixRedirects is unset.
+    const previousRedirects = webEdition.extraLegacyRedirects;
+    const previousPrefixRedirects = webEdition.extraLegacyPrefixRedirects;
+    Object.assign(webEdition, {
+      extraLegacyRedirects: sampleRedirects,
+      extraLegacyPrefixRedirects: samplePrefixes,
+    });
+    try {
+      for (const [slugPath, expectedDest] of [
+        ['/blog', '/resources/blog/'],
+        ['/blog/', '/resources/blog/'],
+        ['/blog/sample-post', '/resources/blog/sample-post/'],
+        ['/blog/sample-post/', '/resources/blog/sample-post/'],
+      ] as const) {
+        for (const method of ['GET', 'HEAD']) {
+          for (const accept of ['text/html', 'text/markdown']) {
+            const res = proxy(makeRequest(slugPath + query, accept, method));
+            expect(res.status, `${method} ${slugPath}`).toBe(308);
+            expect(res.headers.get('location')).toBe(`https://opengen.dev${expectedDest}${query}`);
+            expect(await res.text()).toBe('');
+          }
+        }
+      }
+      expect(isPassThrough(proxy(makeRequest('/blog/sample-post', 'text/html', 'POST')))).toBe(
+        true,
+      );
+    } finally {
+      Object.assign(webEdition, {
+        extraLegacyRedirects: previousRedirects,
+        extraLegacyPrefixRedirects: previousPrefixRedirects,
+      });
     }
   });
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, startTransition, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { McpIcon, ProviderIcon } from './brand-icons';
 import { CopyButton, Icon } from './ui';
 import { usePublicOrigin } from './public-origin';
@@ -55,11 +55,9 @@ export const HomePriceComparison = memo(function HomePriceComparison({
     dialog.current?.showModal();
   }, []);
   const change = useCallback((next: ComparisonModel, option = 0) => {
-    startTransition(() => {
-      setModel(next);
-      setIndex(option);
-      setPin(undefined);
-    });
+    setModel(next);
+    setIndex(option);
+    setPin(undefined);
   }, []);
   const preset = model?.presets[index];
   if (!model || !preset) return null;

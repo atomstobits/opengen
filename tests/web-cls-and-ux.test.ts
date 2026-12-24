@@ -428,10 +428,11 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
       /\.hero-prompt-progress-fill\s*\{[^}]*transform:\s*scaleX\(0\);[^}]*transform-origin:\s*left center;/s,
     );
 
-    // Homepage price comparator defers non-urgent model switches, search filtering, and closed popover options.
-    expect(compareTsx).toContain('startTransition(() =>');
+    // Homepage price comparator memoizes operation grouping, defers closed dialog/popover work, and defers search filtering.
+    expect(compareTsx).toContain('const modelsByOperation = useMemo(');
     expect(compareTsx).toContain('const [dialogOpen, setDialogOpen] = useState(false);');
     expect(searchTsx).toContain('useDeferredValue(query)');
+    expect(searchTsx).toContain('query === deferredQuery');
     expect(searchTsx).toContain('requestAnimationFrame(() =>');
     expect(controlsTsx).toContain('{expanded &&');
   });

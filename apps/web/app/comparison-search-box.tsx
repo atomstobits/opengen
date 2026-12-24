@@ -64,7 +64,7 @@ export const ComparisonSearchBox = memo(function ComparisonSearchBox({
       close();
     } else if (event.key === 'Enter' && open) {
       event.preventDefault();
-      if (highlighted) select(highlighted, true);
+      if (highlighted && query === deferredQuery) select(highlighted, true);
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       setOpen(true);
