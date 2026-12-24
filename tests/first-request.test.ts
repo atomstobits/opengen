@@ -26,7 +26,6 @@ import {
   loadFreeImage,
   makeFirstImage,
   pickFirstRequest,
-  saveImageCommand,
   type FirstRequest,
 } from '../apps/web/app/dashboard/first-request';
 import { runCommand, sentByCommand, shells } from './helpers/shell-command';
@@ -451,31 +450,18 @@ describe('the command beside a new key', () => {
 });
 
 describe('the quickstart', () => {
-  it('opens with the free command, and it is the one this site makes', async () => {
+  it('has one way to a first image, and nothing that could make another by accident', async () => {
     const page = await readFile(
       join(import.meta.dirname, '../packages/docs/content/docs/quickstart.md'),
       'utf8',
     );
-    const [first, second] = page.split(/^## /m).slice(1);
+    const sections = page.split(/^## /m).slice(1);
+    const [first, second] = sections;
     expect(first).toMatch(/^Make your first image\n/);
     expect(first).toContain('[`/app/keys`](/app/keys)');
     expect(first).toContain('Create key and copy the command');
     expect(second).toMatch(/^Set your key once\n/);
-    const [setKey, command] = [...second!.matchAll(/```bash\n([\s\S]+?)\n```/g)].map(
-      ([, code]) => code!,
-    );
-    expect(setKey).toContain('export OPENGEN_API_KEY=');
-    expect(command).toBe(
-      saveImageCommand({
-        origin: '{{ORIGIN}}',
-        requestKey: 'quickstart-first-image',
-        request: { ...firstImage, routeId: klingRoute },
-      }),
-    );
-    const { body } = sentByCommand(
-      `${setKey}\n${command}`.replaceAll('{{ORIGIN}}', 'https://opengen.dev'),
-    );
-    expect(body).toMatchObject({ modelId: 'kling/kling-image-4.0', maxCostMicros: 0 });
+    expect(second).toContain('export OPENGEN_API_KEY=');
     // A sample that needs credit is never the first thing a person can run.
     expect(`${first}${second}`).not.toContain('gpt-image-2');
   });
@@ -584,6 +570,26 @@ describe('the first key', () => {
       await copyFirstCommand({
         key: Promise.resolve(key),
         answer: Promise.resolve(null),
+    // Only the section that says its sample costs money has code that starts a generation.
+    for (const section of sections) {
+      const code = [...section.matchAll(/```\w+[^\n]*\n([\s\S]+?)\n```/g)].map(([, text]) => text);
+      if (/^3\. Submit once/.test(section)) {
+        expect(section).toContain('This sample costs money.');
+        expect(code.join('\n')).toContain('/v1/generations');
+      } else expect(code.join('\n')).not.toMatch(/\/v1\/generations['"`\s]|"tool": "generate"/);
+    }
+  });
+
+  it('says what budget_exceeded means and where the command with a price is', async () => {
+    const page = await readFile(
+      join(import.meta.dirname, '../packages/docs/content/docs/quickstart.md'),
+      'utf8',
+    );
+    const first = page.split(/^## /m)[1]!;
+    const answer = first.split('\n').find((line) => line.includes('budget_exceeded'));
+    expect(answer).toContain('no free image left');
+    expect(answer).toContain('[`/app/keys`](/app/keys)');
+    expect(answer).toContain('price');
         shown: null,
         origin,
       }),
