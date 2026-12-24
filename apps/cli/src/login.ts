@@ -33,6 +33,12 @@ export const loginError = () =>
   new Error(
     'OpenGen sign-in could not be completed. No tokens or private response details were printed.',
   );
+/** The connection broke before the whole answer arrived. The answer itself may have been good. */
+export class ConnectionLostError extends Error {
+  constructor() {
+    super(loginError().message);
+  }
+}
 export const cancelledError = () =>
   new Error('OpenGen login was cancelled. No generation was submitted.');
 export function baseOrigin(value: string) {
@@ -185,7 +191,9 @@ export async function boundedJson(
   let size = 0;
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(() => {
+        throw new ConnectionLostError();
+      });
       if (done) break;
       size += value.byteLength;
       if (size > 16384) {
@@ -203,8 +211,8 @@ export async function boundedJson(
     const value = JSON.parse(new TextDecoder().decode(bytes));
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw loginError();
     return value;
-  } catch {
-    throw loginError();
+  } catch (error) {
+    throw error instanceof ConnectionLostError ? error : loginError();
   } finally {
     reader.releaseLock();
   }
