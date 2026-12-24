@@ -70,7 +70,17 @@ export function DocPageView({
   const markdownUrl = `${page.frontmatter.path}.md`;
   const pageMarkdown = renderDocPageMarkdown(page, origin);
 
+  // The quickstart opens with its first section, the shortest way to an image. The price table
+  // comes after it, because the sample there costs money.
+  const nextSection = page.blocks.findIndex(
+    (block, index) => index > 0 && block.type === 'heading' && block.level === 2,
+  );
+  const opening = slug === 'quickstart' ? page.blocks.slice(0, nextSection) : [];
+  const article = { ...page, blocks: page.blocks.slice(opening.length) };
+
   const tocEntries: SectionLink[] = [];
+  for (const block of opening)
+    if (block.type === 'heading') tocEntries.push([block.id, block.text, block.level]);
   if (prices) tocEntries.push(['compare', 'Compare prices']);
   if (supportedOperation) {
     tocEntries.push(
@@ -81,6 +91,7 @@ export function DocPageView({
   if (slug === 'mcp') tocEntries.push(['tools', 'MCP tool directory']);
   if (slug === 'errors') tocEntries.push(['429', '429 · Rate limited']);
   for (const heading of page.headings) {
+    if (tocEntries.some(([id]) => id === heading.id)) continue;
     tocEntries.push([heading.id, heading.text, heading.level]);
   }
   if (supportedOperation) tocEntries.push(['supported-models', 'Supported Models']);
@@ -125,7 +136,7 @@ export function DocPageView({
             {slug === 'mcp'
               ? 'Find a tool by task or name. Public tools work without a key. Connect your workspace to use private files and start generations.'
               : slug === 'quickstart'
-                ? 'Try a free price estimate, then use the same request with your agent or in your code. Sign in when you’re ready to generate.'
+                ? 'Make your first image with one key and one command. Then compare prices, and send the same kind of request from your agent or your code.'
                 : slug === 'pricing-and-analytics'
                   ? 'Compare the same model and settings across providers. An estimate is free. Generation uses your workspace or provider balance.'
                   : page.frontmatter.description.replaceAll('{{ORIGIN}}', cleanOrigin)}
@@ -137,6 +148,9 @@ export function DocPageView({
             hasInlineCompare={prices}
             hasConnectBridge={slug === 'mcp' || slug === 'quickstart' || slug === 'authentication'}
           />
+          {opening.length > 0 && (
+            <MarkdownArticle page={{ ...page, blocks: opening }} origin={origin} />
+          )}
           {prices && <PriceLab models={docsPriceModels()} quickstart={slug === 'quickstart'} />}
           {slug === 'models-and-catalog' && (
             <ModelDirectory
@@ -217,7 +231,7 @@ export function DocPageView({
             />
           )}
 
-          <MarkdownArticle page={page} origin={origin} />
+          <MarkdownArticle page={article} origin={origin} />
 
           {(page.prev || page.next) && (
             <nav className={styles.pager} aria-label="Pagination">

@@ -456,11 +456,12 @@ describe('the quickstart', () => {
       join(import.meta.dirname, '../packages/docs/content/docs/quickstart.md'),
       'utf8',
     );
-    const [first] = page.split(/^## /m).slice(1);
+    const [first, second] = page.split(/^## /m).slice(1);
     expect(first).toMatch(/^Make your first image\n/);
     expect(first).toContain('[`/app/keys`](/app/keys)');
     expect(first).toContain('Create key and copy the command');
-    const [setKey, command] = [...first!.matchAll(/```bash\n([\s\S]+?)\n```/g)].map(
+    expect(second).toMatch(/^Set your key once\n/);
+    const [setKey, command] = [...second!.matchAll(/```bash\n([\s\S]+?)\n```/g)].map(
       ([, code]) => code!,
     );
     expect(setKey).toContain('export OPENGEN_API_KEY=');
@@ -476,7 +477,7 @@ describe('the quickstart', () => {
     );
     expect(body).toMatchObject({ modelId: 'kling/kling-image-4.0', maxCostMicros: 0 });
     // A sample that needs credit is never the first thing a person can run.
-    expect(first).not.toContain('gpt-image-2');
+    expect(`${first}${second}`).not.toContain('gpt-image-2');
   });
 });
 

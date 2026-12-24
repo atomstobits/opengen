@@ -52,7 +52,7 @@ The page shows the price before you run anything. On hosted [opengen.dev](https:
 
 The button is there until you have a key. After that, use **Add key**, which gives you the same kind of command.
 
-### Set your key once
+## Set your key once
 
 The copied command sets your key for that terminal window. In a new window, set it again. Every example on this page then uses it:
 
