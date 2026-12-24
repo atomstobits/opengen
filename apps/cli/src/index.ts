@@ -148,7 +148,12 @@ async function login(
   const { baseUrl, profilePath, request, signal, onNotice, now, sleep } = options;
   const device = { baseUrl, profilePath, request, signal, onNotice, now, sleep };
   const chosen = flags.device || flags['no-wait'] || flags.resume;
-  if (chosen && timeoutMs !== undefined && !(timeoutMs >= 1 && timeoutMs <= 900_000))
+  const otherDevice = !options.openBrowser && cannotOpenBrowser(options.env);
+  if (
+    (chosen || otherDevice) &&
+    timeoutMs !== undefined &&
+    !(timeoutMs >= 1 && timeoutMs <= 900_000)
+  )
     throw new Error('Login timeout must be between 1 and 900000 milliseconds.');
   if (flags.resume)
     return resumeDeviceLogin({
@@ -157,7 +162,7 @@ async function login(
     });
   if (flags['no-wait']) return beginDeviceLogin(device);
   if (flags.device) return deviceLogin({ ...device, timeoutMs });
-  if (!options.openBrowser && cannotOpenBrowser(options.env))
+  if (otherDevice)
     try {
       return interactive
         ? await deviceLogin({ ...device, timeoutMs })

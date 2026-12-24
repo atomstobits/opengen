@@ -464,6 +464,18 @@ describe('choosing how to sign in', () => {
     });
   });
 
+  it('refuses a time limit that is not a number, instead of asking without a pause', async () => {
+    const f = await fixture();
+    const env = { ...f.options.env, SSH_CONNECTION: '10.0.0.1 1 10.0.0.2 22' };
+    for (const value of ['5m', '0', '-1', '900001'])
+      for (const flags of [['login'], ['login', '--device']])
+        await expect(
+          runCommand([...flags, `--timeout-ms=${value}`], { ...f.options, env }),
+          `${flags.join(' ')} ${value}`,
+        ).rejects.toThrow('Login timeout must be between 1 and 900000 milliseconds.');
+    expect(f.calls).toEqual([]);
+  });
+
   it('keeps the browser sign-in wherever a browser opens', async () => {
     const f = await fixture();
     const result = await runCommand(['login'], {
