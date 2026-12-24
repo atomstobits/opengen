@@ -2956,17 +2956,16 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         // What is left for another request comes last, and only as an offer.
         const canOffer = Boolean(own?.freeOffer?.arguments);
         if (own && canOffer) steps.push(own.note, offerFreeOfferArguments);
+        const explained = {
+          ...error,
+          message: own && !canOffer ? `${message} ${own.note}` : message,
+          ...price,
+          ...(own?.freeOffer ? { freeOffer: own.freeOffer } : {}),
+          ...advice?.fields,
+          nextAction: steps.join(' '),
+        };
         return {
-          ...result({
-            error: {
-              ...error,
-              message: own && !canOffer ? `${message} ${own.note}` : message,
-              ...price,
-              ...(own?.freeOffer ? { freeOffer: own.freeOffer } : {}),
-              ...advice?.fields,
-              nextAction: steps.join(' '),
-            },
-          }),
+          ...compactResult({ error: explained }, `${explained.message} ${explained.nextAction}`),
           isError: true,
         };
       };
@@ -3735,13 +3734,14 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               }
             };
             // What to answer when the time is up. It says more as the request gets further.
-            let known = (): CallToolResult =>
-              result({
-                submissionPending: true,
-                idempotencyKey,
-                nextAction:
-                  'OpenGen is still taking this request, so there is no job ID yet. In a few seconds, call job_get with this idempotencyKey to get the job. If it finds none, call generate again with the same arguments and the same idempotencyKey: one key never makes two jobs. Never send this request with a new key.',
-              });
+            let known = (): CallToolResult => {
+              const nextAction =
+                'OpenGen is still taking this request, so there is no job ID yet. In a few seconds, call job_get with this idempotencyKey to get the job. If it finds none, call generate again with the same arguments and the same idempotencyKey: one key never makes two jobs. Never send this request with a new key.';
+              return compactResult(
+                { submissionPending: true, idempotencyKey, nextAction },
+                nextAction,
+              );
+            };
             const submitAndWait = async (): Promise<CallToolResult> => {
               const submitted = await executeOperation('media.generate', payload, idempotencyKey);
               if (submitted.isError) {
