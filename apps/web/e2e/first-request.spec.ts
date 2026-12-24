@@ -176,7 +176,7 @@ for (const width of [1440, 390]) {
     const command = await page.evaluate(() => navigator.clipboard.readText());
     expect(command).toContain('/v1/generations');
     expect(command).toContain(`export OPENGEN_API_KEY='${token}'`);
-    expect(command).toContain('Idempotency-Key: first-image-key-1');
+    expect(command).toContain("key='first-image-key-1'");
     if (isOss) {
       // A self-hosted copy has no free images, so it never asks for one or mentions one.
       expect(seen.estimates.some((request) => request.maxCostMicros === 0)).toBe(false);

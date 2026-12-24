@@ -309,6 +309,7 @@ describe('the command beside a new key', () => {
 
   describe.each(shells)('run in %s', (shell) => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const otherPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 4, 5, 6]);
     let folder: string;
     let stop: () => Promise<void>;
     let seen: { headers: IncomingHttpHeaders; body: string; key: unknown }[];
@@ -318,16 +319,17 @@ describe('the command beside a new key', () => {
     /** Time does not pass in a test, so nothing waits for real. */
     const noSleep = 'sleep() { :; }';
 
-    const job = (status: string, outputs: unknown[] = []) => ({
-      id: 'job-1',
+    const firstJob = '75c4e8b1-5906-4660-bb9e-d344c1874755';
+    const job = (status: string, outputs: unknown[] = [], id = firstJob) => ({
+      id,
       status,
       input: { ...request, input: { prompt: 'A sign that says "outputs":[{"url":"http://no"' } },
       outputs,
       error: null,
     });
-    const image = (mediaType = 'image/png') => ({
+    const image = (mediaType = 'image/png', path = '/media/v1.payload.signature.png') => ({
       sha256: 'a'.repeat(64),
-      url: `${gateway}/media/v1.payload.signature.png`,
+      url: `${gateway}${path}`,
       mediaType,
     });
 
@@ -338,10 +340,18 @@ describe('the command beside a new key', () => {
         let body = '';
         incoming.on('data', (chunk) => (body += chunk));
         incoming.on('end', () => {
+          if (incoming.url!.startsWith('/media/cut')) {
+            outgoing.writeHead(200, { 'content-length': 1_000 });
+            outgoing.write('part of an image', () => incoming.socket.destroy());
+            return;
+          }
           if (incoming.url!.startsWith('/media/')) {
             // The link is enough. The key must not go with it.
             const allowed = !incoming.headers.authorization && !incoming.url!.includes('gone');
-            outgoing.writeHead(allowed ? 200 : 410).end(allowed ? png : 'gone');
+            const other = incoming.url!.includes('other');
+            outgoing
+              .writeHead(allowed ? 200 : 410)
+              .end(allowed ? (other ? otherPng : png) : 'gone');
             return;
           }
           seen.push({ headers: incoming.headers, body, key: incoming.headers['idempotency-key'] });
@@ -359,8 +369,8 @@ describe('the command beside a new key', () => {
       await stop();
       await rm(folder, { recursive: true, force: true });
     });
-    const run = (before = noSleep) =>
-      runCommand(command({ origin: gateway }), { shell, cwd: folder, before });
+    const run = (before = noSleep, options: Parameters<typeof command>[0] = {}) =>
+      runCommand(command({ origin: gateway, ...options }), { shell, cwd: folder, before });
 
     it('asks again until the image is ready, then saves it and says where', async () => {
       replies = [
@@ -369,9 +379,9 @@ describe('the command beside a new key', () => {
         { status: 200, body: job('succeeded', [image()]) },
       ];
       const { code, printed } = await run();
-      expect(printed).toMatch(/Saved .*first image .*\/opengen-first-image\.png/);
+      expect(printed).toMatch(/Saved .*first image .*\/opengen-75c4e8b1\.png/);
       expect(code).toBe(0);
-      expect(await readFile(join(folder, 'opengen-first-image.png'))).toEqual(png);
+      expect(await readFile(join(folder, 'opengen-75c4e8b1.png'))).toEqual(png);
       expect(printed).not.toContain('og_sk_');
 
       // It is one submission however often it asks.
@@ -383,16 +393,53 @@ describe('the command beside a new key', () => {
 
     it('names the file after the kind of image it got', async () => {
       replies = [{ status: 200, body: job('succeeded', [image('image/jpeg')]) }];
-      expect((await run()).printed).toContain('opengen-first-image.jpeg');
-      expect(await readdir(folder)).toEqual(['opengen-first-image.jpeg']);
+      expect((await run()).printed).toContain('opengen-75c4e8b1.jpeg');
+      expect(await readdir(folder)).toEqual(['opengen-75c4e8b1.jpeg']);
     });
 
-    it('stops at once with the server’s reply when credit is missing or the job failed', async () => {
+    it('never puts another image in the place of the first one', async () => {
+      const first = { status: 200, body: job('succeeded', [image()]) };
+      const second = {
+        status: 200,
+        body: job(
+          'succeeded',
+          [image('image/png', '/media/other.png')],
+          'c6bffb3f-ce98-4c17-bfe7-91bbe48c01ed',
+        ),
+      };
+      for (const [reply, keyId] of [
+        [first, 'key-1'],
+        [second, 'key-2'],
+        [first, 'key-1'],
+      ] as const) {
+        replies = [reply];
+        expect((await run(noSleep, { keyId })).code).toBe(0);
+      }
+      const files = (await readdir(folder)).sort();
+      expect(files).toEqual(['opengen-75c4e8b1.png', 'opengen-c6bffb3f.png']);
+      const saved = await Promise.all(files.map((file) => readFile(join(folder, file))));
+      expect(saved).toEqual([png, otherPng]);
+    });
+
+    it('keeps the saved image when a later download breaks off', async () => {
+      replies = [{ status: 200, body: job('succeeded', [image()]) }];
+      await run();
+      const files = await readdir(folder);
+      expect(files).toHaveLength(1);
+      replies = [{ status: 200, body: job('succeeded', [image('image/png', '/media/cut.png')]) }];
+      const { code, printed } = await run();
+      expect(code).toBe(1);
+      expect(printed).toContain(`${gateway}/media/cut.png`);
+      expect(printed).not.toContain('Saved');
+      expect(await readdir(folder)).toEqual(files);
+      expect(await readFile(join(folder, files[0]!))).toEqual(png);
+    });
+
+    it('stops at once with the server’s reply when credit or the key is missing', async () => {
       const refusal = { error: { code: 'insufficient_balance', message: 'Top up at 100% \\n' } };
       for (const reply of [
         { status: 402, body: refusal },
         { status: 401, body: { error: { code: 'unauthorized' } } },
-        { status: 200, body: { ...job('failed'), error: 'The supplier refused it.' } },
       ]) {
         replies = [reply];
         seen = [];
@@ -403,6 +450,65 @@ describe('the command beside a new key', () => {
         expect(code).toBe(1);
         expect(seen).toHaveLength(1);
         expect(await readdir(folder)).toEqual([]);
+      }
+    });
+
+    it.each(['failed', 'cancelled'])(
+      'says first that a %s job used no free image, and gives one new try for it',
+      async (status) => {
+        const reply = { status: 200, body: { ...job(status), error: 'The supplier refused it.' } };
+        const keys = () => seen.map(({ key }) => key);
+        // Running it again without the line starts nothing new.
+        for (const attempt of [1, 2]) {
+          replies = [reply];
+          const { code, printed } = await run();
+          expect(code).toBe(1);
+          expect(printed.split('\n').slice(1, 3)).toEqual([
+            'No image was made, and no free image was used. To try again, paste this line, then run the same command again:',
+            'export OPENGEN_RETRY=first-image-key-1-75c4e8b1',
+          ]);
+          expect(printed).toContain(JSON.stringify(reply.body));
+          expect(printed).not.toContain('og_sk_');
+          expect(keys()).toEqual(Array(attempt).fill('first-image-key-1'));
+        }
+        const line = 'export OPENGEN_RETRY=first-image-key-1-75c4e8b1';
+
+        // With the line, it is one new request, however often it runs.
+        seen = [];
+        replies = [{ status: 200, body: job('succeeded', [image()], 'c6bffb3f-ce98') }];
+        for (let times = 0; times < 2; times++)
+          expect((await run(`${noSleep}\n${line}`)).code).toBe(0);
+        expect(keys()).toEqual(Array(2).fill('first-image-key-1-75c4e8b1'));
+        expect(new Set(seen.map(({ body }) => body)).size).toBe(1);
+
+        // When that one fails too, it gives the next line, and not a longer one.
+        replies = [{ status: 200, body: job(status, [], 'd20b2f6e-0000') }];
+        expect((await run(`${noSleep}\n${line}`)).printed).toContain(
+          'export OPENGEN_RETRY=first-image-key-1-d20b2f6e\n',
+        );
+
+        // The line belongs to this command. Another one does not change.
+        seen = [];
+        await run(`${noSleep}\n${line}`, { keyId: 'key-2' });
+        expect(keys()).toEqual(['first-image-key-2']);
+      },
+    );
+
+    it('never gives a new try for a request that can cost money', async () => {
+      const paid = { ...request, maxCostMicros: 9_000 };
+      const { maxCostMicros: _cap, ...own } = { ...request, billing: 'byok' as const };
+      replies = [{ status: 200, body: job('failed') }];
+      for (const costs of [paid, own]) {
+        seen = [];
+        const line = 'export OPENGEN_RETRY=first-image-key-1-75c4e8b1';
+        const { code, printed } = await run(`${noSleep}\n${line}`, { request: costs });
+        expect(code).toBe(1);
+        expect(seen.map(({ key }) => key)).toEqual(['first-image-key-1']);
+        expect(printed.split('\n')[1]).toBe(
+          `No image was made. Look in ${gateway}/app/activity for the reason and the cost. To try again, use ${gateway}/playground, which shows the price first.`,
+        );
+        expect(printed).toContain(JSON.stringify(job('failed')));
+        expect(printed).not.toMatch(/free|OPENGEN_RETRY/);
       }
     });
 
