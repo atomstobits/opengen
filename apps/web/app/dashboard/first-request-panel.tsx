@@ -92,8 +92,10 @@ export interface FirstRequestPanelProps {
   profile?: KeyProfile;
   /** The answer the keys page already has. Without it, the panel asks for itself. */
   answer?: FirstRequestAnswer;
-  /** The press that made the key also copied the command. */
-  commandCopied?: boolean;
+  /** The clipboard holds the command. */
+  commandCopied: boolean;
+  onCopyStart?: () => void;
+  onCopied: () => void;
 }
 
 /** A command a new key can run at once. The live estimate decides which, and what it costs. */
@@ -103,7 +105,9 @@ export function FirstRequestPanel({
   authority,
   profile,
   answer,
-  commandCopied = false,
+  commandCopied,
+  onCopyStart,
+  onCopied,
 }: FirstRequestPanelProps) {
   const origin = usePublicOrigin();
   const own = useFirstRequest(!answer, authority, profile);
@@ -146,6 +150,8 @@ export function FirstRequestPanel({
       token={token}
       keyId={keyId}
       commandCopied={commandCopied}
+      onCopyStart={onCopyStart}
+      onCopied={onCopied}
       picture={picture}
       onRetry={retry}
       onMakeHere={() => void makeHere()}
@@ -189,6 +195,8 @@ export function FirstRequestView({
   token,
   keyId,
   commandCopied,
+  onCopyStart,
+  onCopied,
   picture,
   onRetry,
   onMakeHere,
@@ -200,6 +208,8 @@ export function FirstRequestView({
   token: string;
   keyId: string;
   commandCopied: boolean;
+  onCopyStart?: () => void;
+  onCopied?: () => void;
   picture: Picture;
   onRetry: () => void;
   onMakeHere: () => void;
@@ -207,6 +217,7 @@ export function FirstRequestView({
 }) {
   const first = state.status === 'ready' ? state.first : null;
   const command = first && firstRequestCurl({ origin, token, keyId, request: first.request });
+  const canRun = first?.kind === 'free' || first?.needsCredit === false;
   return (
     <section
       className={styles.firstRequest}
@@ -272,7 +283,9 @@ export function FirstRequestView({
               <CopyButton
                 text={command}
                 label="Copy command"
-                className="button button-dark button-sm"
+                className={`button ${canRun ? 'button-dark' : 'button-outline'} button-sm`}
+                onCopyStart={onCopyStart}
+                onCopied={onCopied}
               />
             </div>
             {first.kind === 'free' && (

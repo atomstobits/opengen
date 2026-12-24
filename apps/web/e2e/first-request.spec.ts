@@ -176,7 +176,7 @@ for (const width of [1440, 390]) {
     const command = await page.evaluate(() => navigator.clipboard.readText());
     expect(command).toContain('/v1/generations');
     expect(command).toContain(`export OPENGEN_API_KEY='${token}'`);
-    expect(command).toContain('Idempotency-Key: first-image-key-1');
+    expect(command).toContain("key='first-image-key-1'");
     if (isOss) {
       // A self-hosted copy has no free images, so it never asks for one or mentions one.
       expect(seen.estimates.some((request) => request.maxCostMicros === 0)).toBe(false);
@@ -201,6 +201,99 @@ for (const width of [1440, 390]) {
     await expect(dialog.locator('pre')).toHaveClass(/og-private-content/);
   });
 }
+
+test('the dialog always says what the clipboard holds', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await fixture(page, 2);
+  await page.goto('/app/keys');
+  await page.getByRole('button', { name: 'Create key and copy the command' }).click();
+  const dialog = page.getByRole('dialog', { name: 'API key created', exact: true });
+  const commandCopied = dialog.getByText('The command is copied.');
+  const keyCopied = dialog.getByText('Copied to clipboard. Store it in your secret manager');
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect(commandCopied).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Copy key', exact: true }).click();
+  await expect(keyCopied).toBeVisible();
+  await expect(commandCopied).toHaveCount(0);
+  await expect(dialog).toContainText('Copy the command, paste it into a terminal');
+  expect(await clipboard()).toBe(token);
+
+  await dialog.getByRole('button', { name: 'Copy command', exact: true }).click();
+  await expect(commandCopied).toBeVisible();
+  await expect(keyCopied).toHaveCount(0);
+  expect(await clipboard()).toBe(await dialog.locator('pre').textContent());
+
+  // Selecting the key and copying it by hand counts too.
+  await dialog.getByText(token, { exact: true }).selectText();
+  await page.keyboard.press('ControlOrMeta+c');
+  await expect(commandCopied).toHaveCount(0);
+  expect(await clipboard()).toBe(token);
+});
+
+for (const how of ['the button', 'the keyboard', 'another window'] as const) {
+  test(`a late price never replaces what the person copied with ${how}`, async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await fixture(page, 2);
+    let answer!: () => void;
+    const price = new Promise<void>((resolve) => (answer = resolve));
+    await page.route('**/v1/pricing/estimate/batch', async (route) => {
+      await price;
+      await route.fallback();
+    });
+    await page.goto('/app/keys');
+    await page.getByRole('button', { name: 'Create key and copy the command' }).click();
+    const dialog = page.getByRole('dialog', { name: 'API key created', exact: true });
+    await expect(dialog).toContainText(token);
+    let copied = token;
+    if (how === 'the button') {
+      await dialog.getByRole('button', { name: 'Copy key', exact: true }).click();
+      await expect(dialog).toContainText('Copied to clipboard.');
+    } else if (how === 'the keyboard') {
+      await dialog.getByText(token, { exact: true }).selectText();
+      await page.keyboard.press('ControlOrMeta+c');
+    } else {
+      copied = 'a note from another window';
+      await page.evaluate((text) => {
+        window.dispatchEvent(new Event('blur'));
+        return navigator.clipboard.writeText(text);
+      }, copied);
+    }
+
+    answer();
+    await expect(dialog.locator('pre')).toBeVisible();
+    await expect(dialog).toContainText('Copy the command, paste it into a terminal');
+    if (how === 'the button') await expect(dialog).toContainText('Copied to clipboard.');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(copied);
+  });
+}
+
+test('“Copy command” is the one main button while an image can be made', async ({ page }) => {
+  await fixture(page, 2);
+  let down = false;
+  await page.route('**/v1/pricing/estimate/batch', (route) =>
+    down ? route.fulfill({ status: 503, json: {} }) : route.fallback(),
+  );
+  const paint = (name: string) =>
+    page
+      .getByRole('dialog', { name: 'API key created', exact: true })
+      .getByRole('button', { name, exact: true })
+      .evaluate((button) => getComputedStyle(button).backgroundColor);
+  const dialog = await createKey(page);
+  await expect(dialog.locator('pre')).toBeVisible();
+  const main = await paint('Copy command');
+  expect(main).not.toBe('rgba(0, 0, 0, 0)');
+  expect(await paint('Copy key')).toBe('rgba(0, 0, 0, 0)');
+
+  // With no command, the key is all there is to copy.
+  down = true;
+  const other = await createKey(page);
+  await expect(other).toContainText('We couldn’t check the price');
+  expect(await paint('Copy key')).toBe(main);
+});
 
 test('a new key shows the live price when no free image is left', async ({ page }) => {
   await fixture(page, 0);

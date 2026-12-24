@@ -26,7 +26,6 @@ import {
   loadFreeImage,
   makeFirstImage,
   pickFirstRequest,
-  saveImageCommand,
   type FirstRequest,
 } from '../apps/web/app/dashboard/first-request';
 import { runCommand, sentByCommand, shells } from './helpers/shell-command';
@@ -310,6 +309,7 @@ describe('the command beside a new key', () => {
 
   describe.each(shells)('run in %s', (shell) => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const otherPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 4, 5, 6]);
     let folder: string;
     let stop: () => Promise<void>;
     let seen: { headers: IncomingHttpHeaders; body: string; key: unknown }[];
@@ -319,16 +319,17 @@ describe('the command beside a new key', () => {
     /** Time does not pass in a test, so nothing waits for real. */
     const noSleep = 'sleep() { :; }';
 
-    const job = (status: string, outputs: unknown[] = []) => ({
-      id: 'job-1',
+    const firstJob = '75c4e8b1-5906-4660-bb9e-d344c1874755';
+    const job = (status: string, outputs: unknown[] = [], id = firstJob) => ({
+      id,
       status,
       input: { ...request, input: { prompt: 'A sign that says "outputs":[{"url":"http://no"' } },
       outputs,
       error: null,
     });
-    const image = (mediaType = 'image/png') => ({
+    const image = (mediaType = 'image/png', path = '/media/v1.payload.signature.png') => ({
       sha256: 'a'.repeat(64),
-      url: `${gateway}/media/v1.payload.signature.png`,
+      url: `${gateway}${path}`,
       mediaType,
     });
 
@@ -339,10 +340,18 @@ describe('the command beside a new key', () => {
         let body = '';
         incoming.on('data', (chunk) => (body += chunk));
         incoming.on('end', () => {
+          if (incoming.url!.startsWith('/media/cut')) {
+            outgoing.writeHead(200, { 'content-length': 1_000 });
+            outgoing.write('part of an image', () => incoming.socket.destroy());
+            return;
+          }
           if (incoming.url!.startsWith('/media/')) {
             // The link is enough. The key must not go with it.
             const allowed = !incoming.headers.authorization && !incoming.url!.includes('gone');
-            outgoing.writeHead(allowed ? 200 : 410).end(allowed ? png : 'gone');
+            const other = incoming.url!.includes('other');
+            outgoing
+              .writeHead(allowed ? 200 : 410)
+              .end(allowed ? (other ? otherPng : png) : 'gone');
             return;
           }
           seen.push({ headers: incoming.headers, body, key: incoming.headers['idempotency-key'] });
@@ -360,8 +369,8 @@ describe('the command beside a new key', () => {
       await stop();
       await rm(folder, { recursive: true, force: true });
     });
-    const run = (before = noSleep) =>
-      runCommand(command({ origin: gateway }), { shell, cwd: folder, before });
+    const run = (before = noSleep, options: Parameters<typeof command>[0] = {}) =>
+      runCommand(command({ origin: gateway, ...options }), { shell, cwd: folder, before });
 
     it('asks again until the image is ready, then saves it and says where', async () => {
       replies = [
@@ -370,9 +379,9 @@ describe('the command beside a new key', () => {
         { status: 200, body: job('succeeded', [image()]) },
       ];
       const { code, printed } = await run();
-      expect(printed).toMatch(/Saved .*first image .*\/opengen-first-image\.png/);
+      expect(printed).toMatch(/Saved .*first image .*\/opengen-75c4e8b1\.png/);
       expect(code).toBe(0);
-      expect(await readFile(join(folder, 'opengen-first-image.png'))).toEqual(png);
+      expect(await readFile(join(folder, 'opengen-75c4e8b1.png'))).toEqual(png);
       expect(printed).not.toContain('og_sk_');
 
       // It is one submission however often it asks.
@@ -384,16 +393,53 @@ describe('the command beside a new key', () => {
 
     it('names the file after the kind of image it got', async () => {
       replies = [{ status: 200, body: job('succeeded', [image('image/jpeg')]) }];
-      expect((await run()).printed).toContain('opengen-first-image.jpeg');
-      expect(await readdir(folder)).toEqual(['opengen-first-image.jpeg']);
+      expect((await run()).printed).toContain('opengen-75c4e8b1.jpeg');
+      expect(await readdir(folder)).toEqual(['opengen-75c4e8b1.jpeg']);
     });
 
-    it('stops at once with the server’s reply when credit is missing or the job failed', async () => {
+    it('never puts another image in the place of the first one', async () => {
+      const first = { status: 200, body: job('succeeded', [image()]) };
+      const second = {
+        status: 200,
+        body: job(
+          'succeeded',
+          [image('image/png', '/media/other.png')],
+          'c6bffb3f-ce98-4c17-bfe7-91bbe48c01ed',
+        ),
+      };
+      for (const [reply, keyId] of [
+        [first, 'key-1'],
+        [second, 'key-2'],
+        [first, 'key-1'],
+      ] as const) {
+        replies = [reply];
+        expect((await run(noSleep, { keyId })).code).toBe(0);
+      }
+      const files = (await readdir(folder)).sort();
+      expect(files).toEqual(['opengen-75c4e8b1.png', 'opengen-c6bffb3f.png']);
+      const saved = await Promise.all(files.map((file) => readFile(join(folder, file))));
+      expect(saved).toEqual([png, otherPng]);
+    });
+
+    it('keeps the saved image when a later download breaks off', async () => {
+      replies = [{ status: 200, body: job('succeeded', [image()]) }];
+      await run();
+      const files = await readdir(folder);
+      expect(files).toHaveLength(1);
+      replies = [{ status: 200, body: job('succeeded', [image('image/png', '/media/cut.png')]) }];
+      const { code, printed } = await run();
+      expect(code).toBe(1);
+      expect(printed).toContain(`${gateway}/media/cut.png`);
+      expect(printed).not.toContain('Saved');
+      expect(await readdir(folder)).toEqual(files);
+      expect(await readFile(join(folder, files[0]!))).toEqual(png);
+    });
+
+    it('stops at once with the server’s reply when credit or the key is missing', async () => {
       const refusal = { error: { code: 'insufficient_balance', message: 'Top up at 100% \\n' } };
       for (const reply of [
         { status: 402, body: refusal },
         { status: 401, body: { error: { code: 'unauthorized' } } },
-        { status: 200, body: { ...job('failed'), error: 'The supplier refused it.' } },
       ]) {
         replies = [reply];
         seen = [];
@@ -404,6 +450,65 @@ describe('the command beside a new key', () => {
         expect(code).toBe(1);
         expect(seen).toHaveLength(1);
         expect(await readdir(folder)).toEqual([]);
+      }
+    });
+
+    it.each(['failed', 'cancelled'])(
+      'says first that a %s job used no free image, and gives one new try for it',
+      async (status) => {
+        const reply = { status: 200, body: { ...job(status), error: 'The supplier refused it.' } };
+        const keys = () => seen.map(({ key }) => key);
+        // Running it again without the line starts nothing new.
+        for (const attempt of [1, 2]) {
+          replies = [reply];
+          const { code, printed } = await run();
+          expect(code).toBe(1);
+          expect(printed.split('\n').slice(1, 3)).toEqual([
+            'No image was made, and no free image was used. To try again, paste this line, then run the same command again:',
+            'export OPENGEN_RETRY=first-image-key-1-75c4e8b1',
+          ]);
+          expect(printed).toContain(JSON.stringify(reply.body));
+          expect(printed).not.toContain('og_sk_');
+          expect(keys()).toEqual(Array(attempt).fill('first-image-key-1'));
+        }
+        const line = 'export OPENGEN_RETRY=first-image-key-1-75c4e8b1';
+
+        // With the line, it is one new request, however often it runs.
+        seen = [];
+        replies = [{ status: 200, body: job('succeeded', [image()], 'c6bffb3f-ce98') }];
+        for (let times = 0; times < 2; times++)
+          expect((await run(`${noSleep}\n${line}`)).code).toBe(0);
+        expect(keys()).toEqual(Array(2).fill('first-image-key-1-75c4e8b1'));
+        expect(new Set(seen.map(({ body }) => body)).size).toBe(1);
+
+        // When that one fails too, it gives the next line, and not a longer one.
+        replies = [{ status: 200, body: job(status, [], 'd20b2f6e-0000') }];
+        expect((await run(`${noSleep}\n${line}`)).printed).toContain(
+          'export OPENGEN_RETRY=first-image-key-1-d20b2f6e\n',
+        );
+
+        // The line belongs to this command. Another one does not change.
+        seen = [];
+        await run(`${noSleep}\n${line}`, { keyId: 'key-2' });
+        expect(keys()).toEqual(['first-image-key-2']);
+      },
+    );
+
+    it('never gives a new try for a request that can cost money', async () => {
+      const paid = { ...request, maxCostMicros: 9_000 };
+      const { maxCostMicros: _cap, ...own } = { ...request, billing: 'byok' as const };
+      replies = [{ status: 200, body: job('failed') }];
+      for (const costs of [paid, own]) {
+        seen = [];
+        const line = 'export OPENGEN_RETRY=first-image-key-1-75c4e8b1';
+        const { code, printed } = await run(`${noSleep}\n${line}`, { request: costs });
+        expect(code).toBe(1);
+        expect(seen.map(({ key }) => key)).toEqual(['first-image-key-1']);
+        expect(printed.split('\n')[1]).toBe(
+          `No image was made. Look in ${gateway}/app/activity for the reason and the cost. To try again, use ${gateway}/playground, which shows the price first.`,
+        );
+        expect(printed).toContain(JSON.stringify(job('failed')));
+        expect(printed).not.toMatch(/free|OPENGEN_RETRY/);
       }
     });
 
@@ -451,33 +556,40 @@ describe('the command beside a new key', () => {
 });
 
 describe('the quickstart', () => {
-  it('opens with the free command, and it is the one this site makes', async () => {
+  it('has one way to a first image, and nothing that could make another by accident', async () => {
     const page = await readFile(
       join(import.meta.dirname, '../packages/docs/content/docs/quickstart.md'),
       'utf8',
     );
-    const [first, second] = page.split(/^## /m).slice(1);
+    const sections = page.split(/^## /m).slice(1);
+    const [first, second] = sections;
     expect(first).toMatch(/^Make your first image\n/);
     expect(first).toContain('[`/app/keys`](/app/keys)');
     expect(first).toContain('Create key and copy the command');
     expect(second).toMatch(/^Set your key once\n/);
-    const [setKey, command] = [...second!.matchAll(/```bash\n([\s\S]+?)\n```/g)].map(
-      ([, code]) => code!,
-    );
-    expect(setKey).toContain('export OPENGEN_API_KEY=');
-    expect(command).toBe(
-      saveImageCommand({
-        origin: '{{ORIGIN}}',
-        requestKey: 'quickstart-first-image',
-        request: { ...firstImage, routeId: klingRoute },
-      }),
-    );
-    const { body } = sentByCommand(
-      `${setKey}\n${command}`.replaceAll('{{ORIGIN}}', 'https://opengen.dev'),
-    );
-    expect(body).toMatchObject({ modelId: 'kling/kling-image-4.0', maxCostMicros: 0 });
+    expect(second).toContain('export OPENGEN_API_KEY=');
     // A sample that needs credit is never the first thing a person can run.
     expect(`${first}${second}`).not.toContain('gpt-image-2');
+    // Only the section that says its sample costs money has code that starts a generation.
+    for (const section of sections) {
+      const code = [...section.matchAll(/```\w+[^\n]*\n([\s\S]+?)\n```/g)].map(([, text]) => text);
+      if (/^3\. Submit once/.test(section)) {
+        expect(section).toContain('This sample costs money.');
+        expect(code.join('\n')).toContain('/v1/generations');
+      } else expect(code.join('\n')).not.toMatch(/\/v1\/generations['"`\s]|"tool": "generate"/);
+    }
+  });
+
+  it('says what budget_exceeded means and where the command with a price is', async () => {
+    const page = await readFile(
+      join(import.meta.dirname, '../packages/docs/content/docs/quickstart.md'),
+      'utf8',
+    );
+    const first = page.split(/^## /m)[1]!;
+    const answer = first.split('\n').find((line) => line.includes('budget_exceeded'));
+    expect(answer).toContain('no free image left');
+    expect(answer).toContain('[`/app/keys`](/app/keys)');
+    expect(answer).toContain('price');
   });
 });
 
@@ -496,6 +608,7 @@ describe('the first key', () => {
     request: { ...firstImage, modelId: 'bfl/flux-3-klein', maxCostMicros: 9_000 },
   };
   const origin = 'https://opengen.dev';
+  const { signal } = new AbortController();
   afterEach(() => vi.unstubAllGlobals());
 
   /** A browser that copies only inside the press, as Safari does, or only plain text later. */
@@ -539,6 +652,7 @@ describe('the first key', () => {
       answer: Promise.resolve(freeFirst),
       shown: null,
       origin,
+      signal,
     });
     release();
     created(key);
@@ -550,7 +664,7 @@ describe('the first key', () => {
 
   it('tries once more in a browser that has no copy inside the press', async () => {
     const { copied } = clipboard({ inPress: false });
-    const asked = { key: Promise.resolve(key), answer: Promise.resolve(freeFirst), origin };
+    const asked = { key: Promise.resolve(key), answer: Promise.resolve(freeFirst), origin, signal };
     expect(await copyFirstCommand({ ...asked, shown: freeFirst })).toBe(true);
     vi.stubGlobal('ClipboardItem', undefined);
     expect(await copyFirstCommand({ ...asked, shown: freeFirst })).toBe(true);
@@ -560,9 +674,29 @@ describe('the first key', () => {
     expect(await copyFirstCommand({ ...asked, shown: freeFirst })).toBe(false);
   });
 
+  it.each([
+    ['inside the press', { later: false }],
+    ['after it', { inPress: false }],
+  ])('copies nothing any more once the person copied something (%s)', async (_, browser) => {
+    const { copied } = clipboard(browser);
+    const person = new AbortController();
+    let price!: (value: FirstRequest) => void;
+    const result = copyFirstCommand({
+      key: Promise.resolve(key),
+      answer: new Promise((resolve) => (price = resolve)),
+      shown: null,
+      origin,
+      signal: person.signal,
+    });
+    person.abort();
+    price(freeFirst);
+    expect(await result).toBe(false);
+    expect(copied).toEqual([]);
+  });
+
   it('copies a command that costs money only when its price was on the page', async () => {
     const { copied } = clipboard();
-    const asked = { key: Promise.resolve(key), answer: Promise.resolve(paidFirst), origin };
+    const asked = { key: Promise.resolve(key), answer: Promise.resolve(paidFirst), origin, signal };
     expect(await copyFirstCommand({ ...asked, shown: null })).toBe(false);
     expect(copied).toEqual([]);
     expect(await copyFirstCommand({ ...asked, shown: paidFirst })).toBe(true);
@@ -578,6 +712,7 @@ describe('the first key', () => {
         answer: Promise.resolve(freeFirst),
         shown: freeFirst,
         origin,
+        signal,
       }),
     ).toBe(false);
     expect(
@@ -586,6 +721,7 @@ describe('the first key', () => {
         answer: Promise.resolve(null),
         shown: null,
         origin,
+        signal,
       }),
     ).toBe(false);
     expect(copied).toEqual([]);
@@ -602,6 +738,7 @@ describe('the first key', () => {
         answer: Promise.resolve(freeFirst),
         shown: freeFirst,
         origin,
+        signal,
       }),
     ).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 20));

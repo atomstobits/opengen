@@ -325,10 +325,16 @@ export async function makeFirstImage({
  * image is ready, so it can never make or pay for a second one. The server holds each request open
  * for up to 25 seconds. A reply that is not an image is printed as it came.
  *
+ * The server keeps a failed job under its request key, so a new try needs a new key. Only the free
+ * command offers one. It makes that key from the failed job, so however often it then runs, it is
+ * one new request. A request that can cost money keeps its one key.
+ *
+ * The file is named after the job. The same image lands on the same name, and another one never does.
+ *
  * It needs only curl, and runs in sh, bash, zsh and dash. It has no comments and no “!”, because an
  * interactive shell changes both. The brackets keep its variables out of the person's own shell.
  */
-export function saveImageCommand({
+function saveImageCommand({
   origin,
   requestKey,
   request,
@@ -337,14 +343,24 @@ export function saveImageCommand({
   requestKey: string;
   request: GenerateInput;
 }): string {
+  const free = request.maxCostMicros === 0;
+  const retry = free
+    ? `
+  case \${OPENGEN_RETRY-} in "$key"-*) key=$OPENGEN_RETRY ;; esac`
+    : '';
+  const failed = free
+    ? `echo 'No image was made, and no free image was used. To try again, paste this line, then run the same command again:'
+        echo ${quote(`export OPENGEN_RETRY=${requestKey}-`)}"$id" ;;`
+    : `echo ${quote(`No image was made. Look in ${origin}/app/activity for the reason and the cost. To try again, use ${origin}/playground, which shows the price first.`)} ;;`;
   return `(
   echo 'Making your image. This can take a minute.'
+  key=${quote(requestKey)}${retry}
   stop=$(($(date +%s) + ${GIVE_UP_AFTER_SECONDS})); misses=0
   while :; do
     reply=$(curl -sS --max-time 60 -w '%{http_code}' -X POST ${quote(`${origin}/v1/generations`)} \\
       -H "Authorization: Bearer $OPENGEN_API_KEY" \\
       -H 'Content-Type: application/json' \\
-      -H ${quote(`Idempotency-Key: ${requestKey}`)} \\
+      -H "Idempotency-Key: $key" \\
       -H 'Prefer: wait=25' \\
       -d ${quote(JSON.stringify(request))})
     body=\${reply%???}; code=\${reply#"\${reply%???}"}
@@ -356,15 +372,22 @@ export function saveImageCommand({
     if [ $misses -ge 3 ] || [ "$(date +%s)" -ge $stop ]; then break; fi
     sleep 2
   done
+  id=\${body#*'"id":"'}; id=\${id%%'"'*}; id=\${id%%-*}
   output=\${body#*'"outputs":['}
   url=\${output#*'"url":"'}; url=\${url%%'"'*}
   type=\${output#*'"mediaType":"image/'}; type=\${type%%'"'*}
   case $url in
     http*)
-      file=opengen-first-image.$type
-      if curl -fsSL --max-time 120 -o "$file" "$url"; then echo "Saved $PWD/$file"; exit 0; fi
+      file=opengen-$id.$type
+      if curl -fsSL --max-time 120 -o "$file.part" "$url" && mv -f "$file.part" "$file"; then
+        echo "Saved $PWD/$file"; exit 0
+      fi
+      rm -f "$file.part"
       echo "The image is ready but was not saved. Open this link: $url" ;;
     *)
+      case $body in *'"status":"failed"'* | *'"status":"cancelled"'*)
+        ${failed}
+      esac
       case $code in 202) ;; *) printf '%s\\n' "$body" ;; esac
       case $code in 202 | 000 | 429 | 5??)
         echo ${quote(`No image yet. Run the same command again later, or look in ${origin}/app/activity`)}

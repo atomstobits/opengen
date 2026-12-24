@@ -111,6 +111,14 @@ describe('the request beside a new key', () => {
     for (const html of [copied, notCopied]) expect(buttons(html)).toContain('Copy command');
   });
 
+  it('makes “Copy command” the main button only when the command can run now', () => {
+    const copyButton = (first: FirstRequest) =>
+      ready(first).match(/<button(?:(?!<button)[\s\S])*?Copy command/)![0];
+    for (const first of [free, paid(false), paid(false, 'byok')])
+      expect(copyButton(first)).toContain('button-dark');
+    expect(copyButton(paid(true))).toContain('button-outline');
+  });
+
   it('can make the image on the page, but only when it is free', () => {
     expect(buttons(ready(free))).toContain('Make it here');
     for (const first of [paid(false), paid(true), paid(false, 'byok')])

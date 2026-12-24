@@ -52,6 +52,10 @@ The page shows the price before you run anything. On hosted [opengen.dev](https:
 
 The button is there until you have a key. After that, use **Add key**, which gives you the same kind of command.
 
+If a free image fails, the command says so and prints a line for one new try. A failed try uses no free image.
+
+If the free command prints `budget_exceeded`, your account has no free image left. Nothing was made and nothing was charged. For a command with a price, use **Add key** on [`/app/keys`](/app/keys). It shows the price before you run it.
+
 ## Set your key once
 
 The copied command sets your key for that terminal window. In a new window, set it again. Every example on this page then uses it:
@@ -61,48 +65,11 @@ export OPENGEN_API_URL="{{ORIGIN}}"
 export OPENGEN_API_KEY="og_sk_..."
 ```
 
-With the key set, this is the whole command for the free image on opengen.dev:
+Check that the key works. This shows your credit. It makes nothing and costs nothing:
 
 ```bash
-(
-  echo 'Making your image. This can take a minute.'
-  stop=$(($(date +%s) + 240)); misses=0
-  while :; do
-    reply=$(curl -sS --max-time 60 -w '%{http_code}' -X POST '{{ORIGIN}}/v1/generations' \
-      -H "Authorization: Bearer $OPENGEN_API_KEY" \
-      -H 'Content-Type: application/json' \
-      -H 'Idempotency-Key: quickstart-first-image' \
-      -H 'Prefer: wait=25' \
-      -d '{"modelId":"kling/kling-image-4.0","operation":"text-to-image","billing":"managed","input":{"prompt":"A paper boat drifts across a sunlit pond."},"maxCostMicros":0,"routeId":"kling-ap-southeast-1/kling-kling-image-4.0"}')
-    body=${reply%???}; code=${reply#"${reply%???}"}
-    case $code in
-      202) echo 'Still working on it.' ;;
-      000 | 429 | 5??) misses=$((misses + 1)) ;;
-      *) break ;;
-    esac
-    if [ $misses -ge 3 ] || [ "$(date +%s)" -ge $stop ]; then break; fi
-    sleep 2
-  done
-  output=${body#*'"outputs":['}
-  url=${output#*'"url":"'}; url=${url%%'"'*}
-  type=${output#*'"mediaType":"image/'}; type=${type%%'"'*}
-  case $url in
-    http*)
-      file=opengen-first-image.$type
-      if curl -fsSL --max-time 120 -o "$file" "$url"; then echo "Saved $PWD/$file"; exit 0; fi
-      echo "The image is ready but was not saved. Open this link: $url" ;;
-    *)
-      case $code in 202) ;; *) printf '%s\n' "$body" ;; esac
-      case $code in 202 | 000 | 429 | 5??)
-        echo 'No image yet. Run the same command again later, or look in {{ORIGIN}}/app/activity'
-        echo 'It gives you the same image, not a second one.' ;;
-      esac ;;
-  esac
-  exit 1
-)
+curl --fail-with-body "$OPENGEN_API_URL/v1/balance" -H "Authorization: Bearer $OPENGEN_API_KEY"
 ```
-
-`maxCostMicros` is `0`, so this request can never spend credit. If your account has no free image left, it makes nothing and prints why. On a self-hosted gateway, use the command from [`/app/keys`](/app/keys) instead.
 
 ## When to use OpenGen
 
@@ -144,7 +111,7 @@ Check before you generate. Sign in, or send your API key, and estimate this requ
 }
 ```
 
-If `recommendedMaxCostMicros` is `0`, the image is free for this workspace. Submit the same request once, with `maxCostMicros` still `0` so it cannot spend credit. If it is `null` or more than `0`, the image is not free. An estimate without sign-in never shows the free price.
+If `recommendedMaxCostMicros` is `0`, the image is free for this workspace. Submit the same request once, with `maxCostMicros` still `0` so it cannot spend credit. Each new request makes another image and uses another free one. If it is `null` or more than `0`, the image is not free. An estimate without sign-in never shows the free price.
 
 ## 1. Check gateway liveness and discover models
 
@@ -343,7 +310,7 @@ curl --fail-with-body "$OPENGEN_API_URL/v1/balance" -H "Authorization: Bearer $O
 
 ## 3. Submit once with an Idempotency-Key
 
-This sample costs money. It needs credit in [`/billing`](/billing), or a provider key of your own with `"billing": "byok"`. For a first run at $0, use [the command above](#make-your-first-image).
+This sample costs money. It needs credit in [`/billing`](/billing), or a provider key of your own with `"billing": "byok"`. For a first run at $0, start with [your first image](#make-your-first-image).
 
 Every `POST /v1/generations` call requires a caller-generated `Idempotency-Key` header (1–200 characters). Persist both the key and the exact request payload into a private per-submission file before sending, and refuse to overwrite an existing unresolved submission record so retries never create a second paid job.
 
