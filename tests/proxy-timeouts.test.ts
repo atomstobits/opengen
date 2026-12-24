@@ -218,16 +218,59 @@ describe('when the website stops waiting for POST /mcp', () => {
     expect(startedBeforeIdentity).toBe(true);
   });
 
-  it('keeps the setup advice for a gateway that nobody can reach', async () => {
-    const forward = createForwarder({
+  const failing = (error: unknown) =>
+    createForwarder({
       env: { NODE_ENV: 'test', MEDIA_ROUTER_API_URL: backend },
       transport: async () => undefined,
       request: async () => {
-        throw new TypeError('fetch failed');
+        throw error;
       },
     });
-    const response = await forward(post('/mcp'), '/mcp');
+  const fetchFailed = (code: string) =>
+    new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) });
+
+  it.each(['ECONNREFUSED', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT'])(
+    'keeps the setup advice for a gateway that nobody can reach (%s)',
+    async (code) => {
+      for (const path of ['/mcp', '/v1/generations']) {
+        const response = await failing(fetchFailed(code))(post(path), path);
+        expect(response.status).toBe(503);
+        expect((await response.json()).error).toContain('The gateway is not reachable.');
+      }
+    },
+  );
+
+  it.each(['ECONNRESET', 'UND_ERR_SOCKET', 'UND_ERR_HEADERS_TIMEOUT'])(
+    'never says that nothing was submitted when the connection broke later (%s)',
+    async (code) => {
+      const mcp = await failing(fetchFailed(code))(post('/mcp'), '/mcp');
+      expect(mcp.status).toBe(504);
+      expect((await mcp.json()).error).toMatch(/may have been accepted.*job_get.*new key/i);
+      const rest = await failing(fetchFailed(code))(post('/v1/generations'), '/v1/generations');
+      expect(rest.status).toBe(504);
+      expect(rest.headers.get('cache-control')).toContain('no-store');
+      const { error } = await rest.json();
+      expect(error).toMatch(/may have been accepted/i);
+      expect(error).toContain('GET /v1/generations/lookup');
+      expect(error).toMatch(/never use a new key/i);
+    },
+  );
+
+  it('says the same when the time for a generation request is over', async () => {
+    stopWaiting();
+    const forward = createForwarder({
+      env: { NODE_ENV: 'test', MEDIA_ROUTER_API_URL: backend },
+      transport: async () => undefined,
+      request: silent,
+    });
+    const response = await forward(post('/v1/generations'), '/v1/generations');
+    expect(response.status).toBe(504);
+    expect((await response.json()).error).toMatch(/may have been accepted/i);
+  });
+
+  it('keeps the short answer for a request that submits nothing', async () => {
+    const request = new Request(`${origin}/v1/models`);
+    const response = await failing(fetchFailed('ECONNRESET'))(request, '/v1/models');
     expect(response.status).toBe(503);
-    expect((await response.json()).error).toContain('The gateway is not reachable.');
   });
 });

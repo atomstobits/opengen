@@ -243,12 +243,25 @@ const unavailable = () =>
     { status: 503, headers: { 'Cache-Control': 'no-store' } },
   );
 
-/** An assistant reads this. The server may still be working on the request. */
-const noMcpAnswerInTime = () =>
+/** No connection was made, so the server cannot have seen the request. Any other error leaves that open. */
+const neverConnected = new Set([
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+const mayHaveArrived = (error: unknown) =>
+  !neverConnected.has(String((error as { cause?: { code?: unknown } } | null)?.cause?.code));
+
+/** The answer is lost, and the server may have accepted the work. An assistant or a script reads this. */
+const answerLost = (mcp: boolean) =>
   Response.json(
     {
-      error:
-        'No answer in time. The request may have been accepted. If it was a generation, call job_get with the same idempotencyKey to find the job. If job_get finds none, send the same request again with the same idempotencyKey. Never send it with a new key.',
+      error: mcp
+        ? 'No answer in time. The request may have been accepted. If it was a generation, call job_get with the same idempotencyKey to find the job. If job_get finds none, send the same request again with the same idempotencyKey. Never send it with a new key.'
+        : 'No answer in time. The request may have been accepted. Look for the job with GET /v1/generations/lookup and the same Idempotency-Key as idempotencyKey. If it finds none, send the same request again with the same Idempotency-Key. Never use a new key.',
     },
     { status: 504, headers: { 'Cache-Control': 'no-store' } },
   );
@@ -424,6 +437,8 @@ export function createForwarder(
     const startTimeout = () => AbortSignal.timeout(proxyUpstreamTimeoutMs(request, pathname));
     // Its limit is close to that of the function, so what happens before the request counts too.
     const mcpTimeout = mcpPost ? startTimeout() : undefined;
+    const submits = mcpPost || (request.method === 'POST' && pathname === '/v1/generations');
+    let sent = false;
     try {
       const backend = new URL(env.MEDIA_ROUTER_API_URL ?? 'http://127.0.0.1:4310');
       if (
@@ -514,6 +529,7 @@ export function createForwarder(
       const upstreamSignal = request.signal
         ? AbortSignal.any([request.signal, timeoutSignal])
         : timeoutSignal;
+      sent = true;
       const response = await requestBackend(`${backend.origin}${backendPath}`, {
         method: request.method,
         headers,
@@ -677,7 +693,8 @@ export function createForwarder(
           },
           { status: Number(error.status), headers: { 'Cache-Control': 'no-store' } },
         );
-      if (mcpTimeout?.aborted) return noMcpAnswerInTime();
+      if (mcpTimeout?.aborted || (submits && sent && mayHaveArrived(error)))
+        return answerLost(mcpPost);
       return unavailable();
     }
   };
