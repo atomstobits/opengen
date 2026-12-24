@@ -640,9 +640,11 @@ describe('3. Challenger UI probes: Result Studio, History, Pricing, Compare & Ex
         onChange: () => {},
       }),
     );
-    expect(slot).toMatch(
-      /<div class="[^"]*\bog-private-content ph-no-capture\b[^"]*">(?:(?!<\/div>).)*ada-passport\.png/,
-    );
+    // No `</div>` between the marked card and the name means that the name is inside the card.
+    const insideCard =
+      '<div class="[^"]*\\bog-private-content ph-no-capture\\b[^"]*">(?:(?!</div>).)*';
+    expect(slot).toMatch(new RegExp(`${insideCard}<strong>ada-passport\\.png</strong>`));
+    expect(slot).toMatch(new RegExp(`${insideCard}<img [^>]*ada-passport\\.png`));
   });
 
   it('buildSeedanceDraftFinalizationRequest omits original media, sets draftJobId, clears draft, sets 1080p, pins routeId, and passes parseGenerationRequest', () => {
