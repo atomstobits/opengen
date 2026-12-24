@@ -9,6 +9,7 @@ import {
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
+import { longRequestFetch } from './long-request.js';
 import { providerObject, submitProviderBytes, submitProviderJson } from './provider-http.js';
 import { detectedMediaType } from './output.js';
 import {
@@ -300,6 +301,8 @@ export function createOpenAIAdapter(
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
+  // A picture can take up to ten minutes, twice as long as the built-in `fetch` waits.
+  const requestImage = options.fetch ?? longRequestFetch;
   const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] => {
     if (context.route.upstreamModelId === OPENAI_TTS_MODEL) {
       return ['prompt', 'outputFormat', 'voice', 'speed', 'systemPrompt'];
@@ -439,7 +442,7 @@ export function createOpenAIAdapter(
         };
       }
       const body = await submitProviderJson(
-        request,
+        requestImage,
         'OpenAI',
         `https://api.openai.com/v1/images/${context.input.operation === 'image-edit' ? 'edits' : 'generations'}`,
         { Authorization: `Bearer ${env.OPENAI_API_KEY}` },

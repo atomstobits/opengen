@@ -12,6 +12,7 @@ import {
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
 import type { DeliverySource } from './delivery.js';
 import { inspectInputImageDimensions } from './input-media.js';
+import { longRequestFetch } from './long-request.js';
 import { readPublicAsset } from './output.js';
 import { providerObject, submitProviderJson } from './provider-http.js';
 import { providerFailureError } from './execution-telemetry.js';
@@ -159,7 +160,7 @@ export function createMiniMaxImageAdapter(
   } = {},
 ): ProviderAdapter {
   const env = options.env ?? process.env;
-  const request = options.fetch ?? fetch;
+  const request = options.fetch ?? longRequestFetch;
   const readAsset = options.readAsset ?? readPublicAsset;
 
   /** MiniMax picks the shape itself for "auto", so "source" has to go out as numbers. */

@@ -119,7 +119,7 @@ export async function resolvePublicTarget(
   return { url, address: addresses[0]! };
 }
 
-function normalizeRequestHeaders(headers: HeadersInit | undefined): Record<string, string> {
+export function normalizeRequestHeaders(headers: HeadersInit | undefined): Record<string, string> {
   const normalized: Record<string, string> = {};
   if (!headers) return normalized;
   new Headers(headers).forEach((value, key) => {
@@ -128,7 +128,7 @@ function normalizeRequestHeaders(headers: HeadersInit | undefined): Record<strin
   return normalized;
 }
 
-function normalizeRequestBody(body: BodyInit | null | undefined): Buffer | undefined {
+export function normalizeRequestBody(body: BodyInit | null | undefined): Buffer | undefined {
   if (body === undefined || body === null) return undefined;
   if (typeof body === 'string') return Buffer.from(body, 'utf8');
   if (Buffer.isBuffer(body)) return body;
@@ -137,7 +137,7 @@ function normalizeRequestBody(body: BodyInit | null | undefined): Buffer | undef
   throw new PublicTargetRejectedError('Unsupported request body for pinned public HTTPS request.');
 }
 
-function toWebHeaders(headers: IncomingHttpHeaders): Headers {
+export function toWebHeaders(headers: IncomingHttpHeaders): Headers {
   const result = new Headers();
   for (const [key, value] of Object.entries(headers)) {
     if (value === undefined) continue;
