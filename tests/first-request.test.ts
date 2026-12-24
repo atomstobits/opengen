@@ -828,6 +828,105 @@ describe('making the image on the page', () => {
     await expect(result).rejects.toThrow(/abort/i);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  describe('when an answer does not come', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      // The test clock does not move this one by itself.
+      vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
+        const limit = new AbortController();
+        const over = () => limit.abort(new DOMException('Time is over.', 'TimeoutError'));
+        setTimeout(over, milliseconds);
+        return limit.signal;
+      });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    type Answer = (signal: AbortSignal) => Promise<Response>;
+    const running = async () => Response.json(job({}), { status: 202 });
+    // As in a browser, only the request’s own signal ends either wait.
+    const noReply: Answer = (signal) =>
+      new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    const halfReply: Answer = async (signal) =>
+      new Response(
+        new ReadableStream({
+          start(body) {
+            body.enqueue(new TextEncoder().encode('{"id":"job-1",'));
+            signal.addEventListener('abort', () => body.error(signal.reason));
+          },
+        }),
+      );
+
+    /** Presses the button. The last answer repeats. */
+    function press(...answers: Answer[]) {
+      const sent: RequestInit[] = [];
+      vi.stubGlobal('fetch', async (_path: string, init: RequestInit) => {
+        sent.push(init);
+        return (answers.length > 1 ? answers.shift()! : answers[0]!)(init.signal!);
+      });
+      const dialog = new AbortController();
+      const shown: { end?: unknown } = {};
+      make({ signal: dialog.signal, everyMs: 1_000 }).then(
+        (made) => (shown.end = made),
+        (cause) => (shown.end = cause),
+      );
+      return { dialog, sent, shown };
+    }
+
+    const stalls: [string, Answer[]][] = [
+      ['the first request gets no reply', [noReply]],
+      ['the first reply stops half way', [halfReply]],
+      ['a later question gets no reply', [running, running, noReply]],
+      ['a later reply stops half way', [running, running, halfReply]],
+      [
+        'the first reply takes most of the time',
+        [() => new Promise((resolve) => setTimeout(() => resolve(running()), 200_000)), running],
+      ],
+    ];
+
+    it.each(stalls)('ends the wait after four minutes when %s', async (_, answers) => {
+      const { shown } = press(...answers);
+      await vi.advanceTimersByTimeAsync(239_000);
+      expect(shown.end).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2_000);
+      // The image may exist. This says where it will be, and leaves “Try again” on the page.
+      expect(shown.end).toMatchObject({
+        name: 'FirstImageError',
+        message: 'This is taking longer than usual. Look in Activity in a while.',
+        ended: false,
+      });
+    });
+
+    it('asks for the same image when the person tries again', async () => {
+      const first = press(noReply);
+      await vi.advanceTimersByTimeAsync(241_000);
+      expect(first.shown.end).toBeInstanceOf(Error);
+      const again = press(async () =>
+        Response.json(job({ status: 'succeeded', outputs: [image] })),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(again.shown.end).toEqual(image);
+      const [before, after] = [first.sent[0]!, again.sent[0]!];
+      expect(after.body).toBe(before.body);
+      expect(after.headers).toEqual(before.headers);
+      expect(new Headers(after.headers).get('idempotency-key')).toBe('first-image-key-1');
+    });
+
+    it.each(stalls.slice(0, 4))(
+      'stops at once when the dialog closes and %s',
+      async (_, answers) => {
+        const { dialog, shown } = press(...answers);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(shown.end).toBeUndefined();
+        dialog.abort();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(shown.end).toBe(dialog.signal.reason);
+      },
+    );
+  });
 });
 
 describe('asking the live estimate', () => {

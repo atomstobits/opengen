@@ -273,22 +273,36 @@ export async function makeFirstImage({
 }): Promise<OutputAsset> {
   // A press here says nothing about a price, so it may never cost anything.
   if (request.maxCostMicros !== 0) throw new FirstImageError('This image is not free.', true);
+  // One limit, counted from the press. It also ends a request or a reply that hangs.
+  const timeUp = AbortSignal.timeout(GIVE_UP_AFTER_SECONDS * 1_000);
+  const stop = AbortSignal.any([signal, timeUp]);
+  const throwIfStopped = () => {
+    signal.throwIfAborted();
+    // The image may still be made, or be ready. Another press asks for the same one.
+    if (timeUp.aborted)
+      throw new FirstImageError('This is taking longer than usual. Look in Activity in a while.');
+  };
   const ask = async (path: string, init: RequestInit = {}) => {
     let response: Response;
     try {
       response = await fetch(path, {
         ...init,
         headers: { ...init.headers, ...privateWorkspaceHeaders(authority) },
-        signal,
+        signal: stop,
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'error',
       });
-    } catch (cause) {
-      signal.throwIfAborted();
+    } catch {
+      throwIfStopped();
       throw new FirstImageError('We got no answer. Check your connection and try again.');
     }
-    return readApiJson<Job>(response, 'Something went wrong. Try again.', { signal });
+    try {
+      return await readApiJson<Job>(response, 'Something went wrong. Try again.', { signal: stop });
+    } catch (cause) {
+      throwIfStopped();
+      throw cause;
+    }
   };
   let job = await ask('/api/generations', {
     method: 'POST',
@@ -296,16 +310,13 @@ export async function makeFirstImage({
     body: JSON.stringify(request),
   });
   onAccepted?.();
-  const giveUpAt = Date.now() + GIVE_UP_AFTER_SECONDS * 1_000;
   while (!isFinished(job)) {
-    if (Date.now() >= giveUpAt)
-      throw new FirstImageError('This is taking longer than usual. Look in Activity in a while.');
     await new Promise((resolve) => setTimeout(resolve, everyMs));
-    signal.throwIfAborted();
+    throwIfStopped();
     try {
       job = await ask(`/api/generations/${encodeURIComponent(job.id)}`);
     } catch (cause) {
-      signal.throwIfAborted();
+      throwIfStopped();
       // The image is still being made. Only a refusal ends the wait.
       if (cause instanceof ApiResponseError && [401, 403, 404, 409].includes(cause.status))
         throw cause;
