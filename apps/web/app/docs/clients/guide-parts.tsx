@@ -65,7 +65,13 @@ export function PressCopy({
       {...(main && { 'data-main-action': true })}
       className={styles.press}
     >
-      <CopyButton text={text} label={label} ariaLabel={ariaLabel} className={className} />
+      <CopyButton
+        text={text}
+        label={label}
+        ariaLabel={ariaLabel}
+        className={className}
+        manualCopyLabel="Text to copy"
+      />
     </span>
   );
 }
@@ -107,6 +113,7 @@ export function MainButton({
         text={action.copies}
         label={action.label}
         note={action.note}
+        phoneNote={action.phoneNote}
         className={className}
       />
     );

@@ -245,7 +245,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
                 className={`button button-outline ${styles.secondButton}`}
               />
             )}
-            {(client.kind !== 'Hosted assistant' || cli) && (
+            {(client.kind !== 'Hosted assistant' || cli || assistant === 'chatgpt') && (
               <p className={styles.onPhone} data-testid="guide-on-phone">
                 <a href="/docs/clients/claude">On your phone? Add OpenGen to Claude instead.</a>
               </p>

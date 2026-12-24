@@ -38,7 +38,7 @@ const steps: Record<string, GuideContent['steps']> = {
   chatgpt: [
     {
       title: 'Add a custom MCP server',
-      help: 'On the plugins page, select the plus button, then Add custom MCP server.',
+      help: 'In ChatGPT on the web, open your plugins, select the plus button, then Add custom MCP server.',
     },
     {
       title: 'Paste the address and create it',
@@ -162,15 +162,22 @@ export type MainAction = {
   label: string;
   /** A second line inside the button, when pressing it does more than the label says. */
   note?: string;
+  /** What a phone shows instead of the note. */
+  phoneNote?: string;
 } & ({ href: string; copies?: string; text?: undefined } | { text: string; href?: undefined });
 
-/** ChatGPT has no link that fills OpenGen in, so its button copies the address on the way. */
+/**
+ * ChatGPT has no link that fills OpenGen in, so its button copies the address on the way. It only
+ * takes custom servers on the web, not in its phone app:
+ * https://help.openai.com/en/articles/12584461
+ */
 export function connectChatgpt(action: ConnectAction): MainAction {
   return {
     assistant: 'chatgpt',
     action: 'open',
     label: 'Connect ChatGPT',
     note: 'Copies our address, opens your plugins',
+    phoneNote: 'Needs a computer',
     href: action.link!.href,
     copies: action.copy!.text,
   };

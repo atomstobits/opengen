@@ -303,6 +303,8 @@ export function CopyButton({
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
   const isCopied = copied || copiedExternal;
+  // An input drops line breaks, which would turn two commands into one.
+  const ManualField = text.includes('\n') ? 'textarea' : 'input';
   async function copy() {
     onCopyStart?.();
     try {
@@ -333,8 +335,7 @@ export function CopyButton({
         <span aria-live="polite">{isCopied ? copiedLabel : failed ? 'Select text' : label}</span>
       </button>
       {failed && manualCopyLabel && (
-        <input
-          type="text"
+        <ManualField
           aria-label={manualCopyLabel}
           readOnly
           autoFocus

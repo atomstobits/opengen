@@ -94,7 +94,8 @@ export default function DocsClientsPage() {
         <ResultMock />
         <div className={styles.commands}>
           <p className={styles.hint}>
-            ChatGPT needs a few more clicks. <a href="/docs/clients/chatgpt">See the steps</a>
+            ChatGPT needs a computer and a few more clicks.{' '}
+            <a href="/docs/clients/chatgpt">See the steps</a>
           </p>
         </div>
       </header>

@@ -162,6 +162,24 @@ describe('the first screen of a setup guide', () => {
     expect(html.indexOf('id="support-matrix"')).toBeGreaterThan(html.indexOf('More apps'));
   });
 
+  // OpenAI: custom MCP servers cannot be connected on a phone.
+  it('says that ChatGPT needs a computer, and puts Claude first', async () => {
+    for (const hosted of [true, false]) {
+      const hub = firstScreen(await page(null, hosted));
+      expect(hub.indexOf('Add to Claude')).toBeLessThan(hub.indexOf('Connect ChatGPT'));
+      const button = /<a[^>]*href="https:\/\/chatgpt\.com\/plugins"[\s\S]*?<\/a>/;
+      expect(text(button.exec(hub)![0])).toContain('Needs a computer');
+      expect(text(hub)).toContain('ChatGPT needs a computer and a few more clicks.');
+
+      const html = await page('chatgpt', hosted);
+      expect(text(button.exec(firstScreen(html))![0])).toContain('Needs a computer');
+      expect(firstScreen(html)).toContain('data-testid="guide-on-phone"');
+      expect(text(html)).toContain('In ChatGPT on the web, open your plugins');
+      // Claude works on a phone, so its guide sends nobody away.
+      expect(await page('claude', hosted)).not.toContain('data-testid="guide-on-phone"');
+    }
+  });
+
   it('shows no offer on a self-hosted copy', async () => {
     for (const slug of [...slugs, null]) {
       const html = await page(slug, false);
@@ -330,6 +348,18 @@ describe('the page around it', () => {
         } else expect(link).not.toContain('target=');
       }
     }
+  });
+
+  it('shows a command on a card unless the button above does the same', async () => {
+    const html = await page(null, true);
+    const card = (id: string) =>
+      text(new RegExp(`<(article|details)[^>]* id="${id}"[\\s\\S]*?</\\1>`).exec(html)![0]);
+    // The Hermes button is for its desktop app. The command is for the terminal.
+    expect(card('hermes')).toContain('Add to Hermes Desktop');
+    expect(card('hermes')).toContain(connectCommand('hermes', ORIGIN));
+    expect(card('codex')).toContain(connectCommand('codex', ORIGIN));
+    expect(card('vscode')).toContain('Copy address');
+    expect(card('vscode')).not.toContain(`${ORIGIN}/mcp`);
   });
 
   it('counts every button with fixed words only', async () => {

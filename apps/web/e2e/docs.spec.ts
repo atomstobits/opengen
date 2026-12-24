@@ -1385,3 +1385,58 @@ test('opening the MCP address in a browser leads to a connect button or command 
   await page.getByRole('heading', { name: 'Good to know' }).scrollIntoViewIfNeeded();
   await expect(bar.getByRole('link', { name: /^Add to Claude/ })).toBeInViewport();
 });
+
+test('a setup guide opens with a cut-off percent sign after the # in its address', async ({
+  page,
+}) => {
+  for (const [path, block] of [
+    ['/docs/clients#100%', 'gemini'],
+    ['/docs/clients/claude#50%-off', 'evidence'],
+  ] as const) {
+    await page.goto(path);
+    // Opening a block needs the page's scripts, so by then the address has been read.
+    await expect(async () => {
+      await page.evaluate((id) => {
+        window.location.hash = '';
+        window.location.hash = id;
+      }, block);
+      await expect(page.locator(`details#${block}`)).toHaveAttribute('open', '', { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+    await expect(page.getByTestId('guide-first-screen')).toBeVisible();
+  }
+});
+
+test('a setup guide shows the text when the browser refuses to copy it', async ({
+  page,
+  context,
+}) => {
+  await context.route('https://chatgpt.com/**', (route) => route.fulfill({ body: 'ChatGPT' }));
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: () => Promise.reject(new Error('Denied')) },
+    }),
+  );
+  await page.goto('/docs/clients');
+  const { origin } = new URL((await page.locator('link[rel=canonical]').getAttribute('href'))!);
+  const first = page.getByTestId('guide-first-screen');
+  const chatgpt = first.getByRole('link', { name: /^Connect ChatGPT/ });
+  const opened = context.waitForEvent('page');
+  await chatgpt.click();
+  await (await opened).close();
+  await expect(chatgpt).toContainText('Copy the address below');
+  await expect(first.getByRole('textbox')).toHaveValue(`${origin}/mcp`);
+
+  // These cards do not print what they copy. Two lines must stay two lines.
+  for (const name of ['VS Code', 'Cursor']) {
+    const card = page.locator(`[data-connect="${name}"]`);
+    await card.getByRole('button', { name: `for ${name}` }).click();
+    await expect(card.getByRole('textbox')).toHaveValue(
+      connectActions(origin).find((action) => action.name === name)!.copy!.text,
+    );
+  }
+
+  await page.goto('/docs/clients/claude');
+  const example = page.getByTestId('guide-examples').getByRole('listitem').first();
+  await example.getByRole('button', { name: /^Copy prompt/ }).click();
+  await expect(example.getByRole('textbox')).toHaveValue(/^Use OpenGen to make this picture with /);
+});

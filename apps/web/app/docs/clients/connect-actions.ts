@@ -104,7 +104,7 @@ export function connectActions(origin: string): ConnectAction[] {
       link: { label: 'Open ChatGPT plugins', href: 'https://chatgpt.com/plugins', adds: false },
       copy: address,
       steps: [
-        'Select the plus button, then Add custom MCP server. If it’s missing, your plan or workspace doesn’t allow it yet.',
+        'In ChatGPT on the web, select the plus button, then Add custom MCP server. If it’s missing, your plan or workspace doesn’t allow it yet.',
         'Name it OpenGen, paste the address and choose OAuth.',
         'Accept the notice, select Create as a plugin, then install it from your plugins.',
       ],

@@ -15,8 +15,9 @@ function CopyLine({ action }: { action: ConnectAction }) {
       className={styles.copy}
     />
   );
-  // The button above already fills this in, so it is only there to fall back on.
-  if (action.link?.adds) return button;
+  // An app's button already fills this in, so the text is only there to fall back on. A terminal
+  // app's button is for its desktop version, and people read a command before they run it.
+  if (action.link?.adds && action.place === 'app') return button;
   return (
     <div className={styles.copyLine}>
       <pre>
