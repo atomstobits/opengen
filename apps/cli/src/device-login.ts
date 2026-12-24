@@ -1,0 +1,295 @@
+import { unlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import {
+  baseOrigin,
+  boundedJson,
+  cancelledError,
+  defaultLoginProfile,
+  deviceGrantType,
+  discoverAuthority,
+  keysForScripts,
+  loginAuthority,
+  loginError,
+  post,
+  privateProfileExists,
+  profileFromResponse,
+  readPrivateJson,
+  registerClient,
+  savePrivateJson,
+  storeLogin,
+} from './login.js';
+
+/** A sign-in that waits for the person. The private file holds it, so another command can finish it. */
+interface PendingLogin {
+  version: 1;
+  baseUrl: string;
+  issuer: string;
+  resource: string;
+  clientId: string;
+  deviceCode: string;
+  userCode: string;
+  verificationUrl: string;
+  expiresAt: string;
+  intervalSeconds: number;
+}
+interface DeviceLoginOptions {
+  baseUrl: string;
+  profilePath?: string;
+  request?: typeof fetch;
+  signal?: AbortSignal;
+  onNotice?: (text: string) => void;
+  /** Longest wait for the person. By default, until the code ends. */
+  timeoutMs?: number;
+  /** For tests, which must not wait for real minutes. */
+  now?: () => number;
+  sleep?: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
+}
+/** The gateway is older than sign-in from another device. */
+export class DeviceLoginUnavailableError extends Error {
+  constructor(readonly keys: string) {
+    super(
+      `This OpenGen server cannot sign in from another device yet. Run opengen login on a computer with a browser, or ${keys}.`,
+    );
+    this.name = 'DeviceLoginUnavailableError';
+  }
+}
+
+/** Whether a browser opened here would not be in front of the person, or could not open at all. */
+export function cannotOpenBrowser(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return true;
+  if (env.CI && !['0', 'false'].includes(env.CI.toLowerCase())) return true;
+  return platform !== 'darwin' && platform !== 'win32' && !env.DISPLAY && !env.WAYLAND_DISPLAY;
+}
+
+const pendingPath = (profilePath?: string) =>
+  join(dirname(profilePath ?? defaultLoginProfile()), 'login-pending.json');
+const timedOut = (pending: PendingLogin) =>
+  new Error(
+    `Sign-in timed out. Run opengen login again. For scripts, ${keysForScripts(pending.issuer)}.`,
+  );
+
+function verified(pending: PendingLogin): PendingLogin {
+  const { issuer } = loginAuthority(baseOrigin(pending.baseUrl), pending.issuer, pending.resource);
+  let link: URL;
+  try {
+    link = new URL(pending.verificationUrl);
+  } catch {
+    throw loginError();
+  }
+  if (
+    pending.version !== 1 ||
+    typeof pending.clientId !== 'string' ||
+    !/^[A-Za-z0-9._~-]{20,200}$/.test(pending.deviceCode) ||
+    // Both are printed, so neither may carry anything but itself.
+    !/^[A-Z0-9]{2,10}(?:-[A-Z0-9]{2,10})?$/.test(pending.userCode) ||
+    link.origin !== issuer ||
+    link.href !== pending.verificationUrl ||
+    link.href.length > 300 ||
+    !Number.isFinite(Date.parse(pending.expiresAt)) ||
+    !Number.isInteger(pending.intervalSeconds) ||
+    pending.intervalSeconds < 1 ||
+    pending.intervalSeconds > 60
+  )
+    throw loginError();
+  return pending;
+}
+async function readPending(options: DeviceLoginOptions): Promise<PendingLogin | undefined> {
+  const saved = (await readPrivateJson(pendingPath(options.profilePath))) as
+    PendingLogin | undefined;
+  if (!saved) return undefined;
+  verified(saved);
+  return saved.baseUrl === baseOrigin(options.baseUrl) ? saved : undefined;
+}
+
+/** Removes the saved sign-in, unless another one has replaced it. */
+async function forget(pending: PendingLogin, options: DeviceLoginOptions) {
+  const path = pendingPath(options.profilePath);
+  const saved = await readPrivateJson(path).catch(() => undefined);
+  if ((saved as PendingLogin | undefined)?.deviceCode === pending.deviceCode)
+    await unlink(path).catch(() => {});
+}
+
+async function start(options: DeviceLoginOptions): Promise<PendingLogin> {
+  const request = options.request ?? fetch,
+    baseUrl = baseOrigin(options.baseUrl);
+  const authority = await discoverAuthority(request, baseUrl, options.signal);
+  if (!authority.deviceSignIn)
+    throw new DeviceLoginUnavailableError(keysForScripts(authority.issuer));
+  // The gateway accepts sign-in from another device only from a tool registered like this one. The
+  // address is never opened: the answer comes to this process, not to a browser.
+  const clientId = await registerClient(
+    request,
+    authority,
+    'http://127.0.0.1/callback',
+    options.signal,
+  );
+  const started = await post(
+    request,
+    `${authority.issuer}/oauth/device_authorization`,
+    { client_id: clientId, scope: 'read generate', resource: authority.resource },
+    true,
+    options.signal,
+  );
+  const seconds = Number(started.expires_in);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) throw loginError();
+  const pending = verified({
+    version: 1,
+    baseUrl,
+    issuer: authority.issuer,
+    resource: authority.resource,
+    clientId,
+    deviceCode: String(started.device_code),
+    userCode: String(started.user_code),
+    verificationUrl: String(started.verification_uri_complete),
+    expiresAt: new Date((options.now ?? Date.now)() + seconds * 1000).toISOString(),
+    intervalSeconds: Number(started.interval ?? 5),
+  });
+  await savePrivateJson(pendingPath(options.profilePath), pending);
+  return pending;
+}
+
+type Answer =
+  { tokens: Record<string, unknown> } | 'waiting' | 'slow-down' | 'limited' | 'unreachable';
+async function ask(pending: PendingLogin, options: DeviceLoginOptions): Promise<Answer> {
+  let response: Response;
+  try {
+    response = await (options.request ?? fetch)(`${pending.issuer}/oauth/token`, {
+      method: 'POST',
+      redirect: 'error',
+      signal: options.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)])
+        : AbortSignal.timeout(15000),
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: deviceGrantType,
+        client_id: pending.clientId,
+        device_code: pending.deviceCode,
+        resource: pending.resource,
+      }).toString(),
+    });
+  } catch {
+    return 'unreachable';
+  }
+  if (response.status === 429) return 'limited';
+  if (response.status >= 500) return 'unreachable';
+  if (response.ok) return { tokens: await boundedJson(response) };
+  const { error } = await boundedJson(response, { refusal: true });
+  if (error === 'authorization_pending') return 'waiting';
+  if (error === 'slow_down') return 'slow-down';
+  if (error === 'expired_token') throw timedOut(pending);
+  if (error === 'access_denied')
+    throw new Error(
+      'You refused this sign-in, so nothing is connected. Run opengen login to try again.',
+    );
+  throw loginError();
+}
+function sleep(milliseconds: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, milliseconds);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+/** Asks until the person answers. Returns nothing if the time to wait ends before the code does. */
+async function finish(pending: PendingLogin, options: DeviceLoginOptions) {
+  const now = options.now ?? Date.now,
+    ends = Date.parse(pending.expiresAt),
+    until = Math.min(ends, now() + (options.timeoutMs ?? Infinity));
+  let interval = pending.intervalSeconds * 1000,
+    failures = 0,
+    waiting = false;
+  try {
+    while (true) {
+      if (options.signal?.aborted) throw cancelledError();
+      const answer = await ask(pending, options);
+      if (options.signal?.aborted) throw cancelledError();
+      if (typeof answer === 'object')
+        return await storeLogin(
+          options.profilePath ?? defaultLoginProfile(),
+          profileFromResponse(answer.tokens, pending.baseUrl, pending.clientId, pending),
+        );
+      // The last look comes when the time is up, so an approval in the last second still counts.
+      const left = until - now();
+      if (left <= 0) {
+        if (now() >= ends) throw timedOut(pending);
+        waiting = true;
+        return undefined;
+      }
+      if (answer === 'slow-down') interval += 5000;
+      failures = answer === 'unreachable' ? failures + 1 : 0;
+      // The gateway counts by the clock hour, so a refused address may be served again before the hour
+      // that it is told to wait. Once a minute is rare enough to find out.
+      const pause =
+        answer === 'limited' ? 60_000 : Math.min(60_000, interval * 2 ** Math.min(failures, 6));
+      await (options.sleep ?? sleep)(Math.min(pause, left), options.signal);
+      // Asking with a code that another command already used would revoke the login it just saved.
+      if (
+        !options.signal?.aborted &&
+        !(await privateProfileExists(pendingPath(options.profilePath)))
+      )
+        throw new Error(
+          'Another opengen command finished this sign-in. Run opengen status to check it.',
+        );
+    }
+  } finally {
+    if (!waiting) await forget(pending, options);
+  }
+}
+
+const describe = (pending: PendingLogin, status: string, message: string) => ({
+  connected: false,
+  status,
+  message,
+  verificationUrl: pending.verificationUrl,
+  userCode: pending.userCode,
+  expiresAt: pending.expiresAt,
+  nextCommand: 'opengen login --resume',
+});
+/** Shows the link and the code, then waits. */
+export async function deviceLogin(options: DeviceLoginOptions) {
+  const pending = await start(options);
+  const minutes = Math.round(
+    (Date.parse(pending.expiresAt) - (options.now ?? Date.now)()) / 60_000,
+  );
+  options.onNotice?.(
+    [
+      'To sign in, open this link on any device:',
+      `  ${pending.verificationUrl}`,
+      `Check that the page shows this code: ${pending.userCode}`,
+      `Waiting for your approval. The code works for ${minutes} minutes.`,
+    ].join('\n'),
+  );
+  const connected = await finish(pending, options);
+  if (connected) return connected;
+  await forget(pending, options);
+  throw timedOut(pending);
+}
+/** Starts a sign-in for an agent, which shows the link itself and finishes with another command. */
+export async function beginDeviceLogin(options: DeviceLoginOptions) {
+  const pending = await start(options);
+  return describe(
+    pending,
+    'approval_required',
+    `Ask the person to open verificationUrl on any device and to check that the page shows userCode. Then run nextCommand. For scripts, ${keysForScripts(pending.issuer)} instead.`,
+  );
+}
+/** Finishes a sign-in that `beginDeviceLogin` started, or that a stopped process left behind. */
+export async function resumeDeviceLogin(options: DeviceLoginOptions) {
+  const pending = await readPending(options);
+  if (!pending) throw new Error('No sign-in is waiting. Run opengen login to start one.');
+  return (
+    (await finish(pending, options)) ??
+    describe(
+      pending,
+      'waiting',
+      'The person has not answered yet. Ask them to open verificationUrl, then run nextCommand again.',
+    )
+  );
+}

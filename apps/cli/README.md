@@ -14,6 +14,27 @@ npm run cli -- logout
 
 `login` opens the gateway's browser consent flow to select a paying workspace. It saves the scoped session in a private local profile; `status`, `doctor` and bare `opengen` perform read-only gateway diagnosis without refreshing or changing credentials. They distinguish credentials present from authenticated access and generation scope, then report account, paying workspace, scopes, balance, configured routes, policy and the next blocker. A configured token alone never means connected. Other authenticated commands refresh the session when needed. `logout` revokes and removes the saved authorization. An independently configured `OPENGEN_API_KEY` (or legacy `OPENGEN_TOKEN` / `MEDIA_ROUTER_TOKEN`) remains active until you remove it from your environment.
 
+### Without a browser on this machine
+
+Your browser can be on another device. The tool then prints a link and a code. Open the link on your phone or another computer, check that the page shows the same code, and approve:
+
+```sh
+npm run cli -- login --device
+```
+
+Over SSH, in CI and on Linux without a display, `login` does this by itself. The code works for 15 minutes and for one sign-in. Only continue on the page if you ran the command yourself.
+
+An agent that cannot keep a command running uses two:
+
+```sh
+npm run cli -- login --no-wait
+npm run cli -- login --resume
+```
+
+The first prints the link and the code as JSON and ends. The second waits for the approval. Without a terminal it returns `"status": "waiting"` after about two minutes; run it again until the code ends. Between the two, the unfinished sign-in is in `login-pending.json` next to the login profile, readable only by you.
+
+For scripts and CI, create an API key at [/app/keys](https://opengen.dev/app/keys) and set `OPENGEN_API_KEY`. Then no sign-in is needed.
+
 Login itself does not submit a generation or grant managed credit. Check `/docs/clients` for dated client and route verification boundaries.
 
 ## Discover models, routes and published pricing

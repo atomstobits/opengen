@@ -48,6 +48,15 @@ Each request and refresh rechecks the authority behind the grant. An account gra
 
 `POST /oauth/revoke` revokes a client's token family. `GET /v1/oauth/grants` lists visible app authorizations for the current workspace; `DELETE /v1/oauth/grants/{id}` revokes an authorization owned by that browser membership/source key or visible to a workspace key administrator. The protocol's registration, token and revocation endpoints accept public clients without client secrets. Token and revocation requests support standard URL-encoded forms. They do not use browser cookies for authority; consent remains a separate same-origin operation.
 
+### Sign-in from another device
+
+`opengen login --device` signs in on a machine without a browser, with the device authorization grant ([RFC 8628](https://datatracker.ietf.org/doc/html/rfc8628)). `POST /oauth/device_authorization` returns a secret device code for the tool and a short code for the person. The person opens `/device`, compares the code with the one in the terminal, presses Continue, and approves on the same consent page as every other app. The tool asks `/oauth/token` until there is an answer.
+
+- **Who may start one.** Only an app registered the way OpenGen's own command-line tool registers: its name, no client secret, and `http://127.0.0.1` on `/callback` as its only callback. Client documents may not. Any program can register like this, so the page asks the person to continue only if they ran the command themselves.
+- **Codes.** Both work once and for 15 minutes. The device code is stored only as a hash. The short code has eight letters without vowels or digits; case, spaces and dashes do not matter. An approval in the last moments can still be collected for a minute.
+- **Answers.** After the approval the browser goes to `/oauth/device?result=approved`, never to the callback, and no code for tokens appears in an address. Using a device code again revokes the connection it made.
+- **Limits.** Each hour, one address may start 60 sign-ins, enter 30 codes and ask for a result 5,000 times. The whole installation may start 2,000 and enter 3,000 codes. These counts are separate from those for tokens, so waiting tools do not use up the limits that connected apps need.
+
 ### Native-client callback policy
 
 [Claude Code](https://code.claude.com/docs/en/mcp#use-a-fixed-oauth-callback-port) documents `http://localhost:PORT/callback`; [Cursor](https://cursor.com/docs/mcp#static-redirect-url) documents `http://localhost:8787/callback` alongside its HTTPS web callback. OpenGen accepts those exact registered forms for compatibility. This is protocol-fixture coverage, not a claim that an actual client/version has passed deployed authentication.

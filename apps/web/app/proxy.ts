@@ -45,6 +45,7 @@ const OAUTH_AND_WELL_KNOWN_CORS_PATHS = new Set([
   '/oauth/token',
   '/oauth/register',
   '/oauth/revoke',
+  '/oauth/device_authorization',
 ]);
 
 function allowsPublicCorsPassthrough(pathname: string): boolean {
@@ -157,6 +158,8 @@ const CLIENT_IP_PROOF_HEADER = 'x-opengen-client-ip-proof';
 /** The OAuth requests the API limits by address. Without a proof, all callers share one limit. */
 const OAUTH_ADDRESS_LIMITED_PATHS = new Set([
   '/oauth/authorize',
+  '/oauth/device',
+  '/oauth/device_authorization',
   '/oauth/register',
   '/oauth/revoke',
   '/oauth/token',
@@ -313,7 +316,7 @@ async function requestBody(
   if (!size && !loginForm) return undefined;
   const form =
     loginForm ||
-    (['/oauth/token', '/oauth/revoke'].includes(pathname) &&
+    (['/oauth/token', '/oauth/revoke', '/oauth/device_authorization'].includes(pathname) &&
       /^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(inputType));
   if (!multipart && !form && !/^application\/json(?:\s*;|$)/i.test(inputType))
     throw Object.assign(

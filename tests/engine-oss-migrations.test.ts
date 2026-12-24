@@ -158,6 +158,7 @@ describe.skipIf(!databaseUrl)('OSS core two-stream migrations and SQL compatibil
         '051.sql',
         '052.sql',
         '053.sql',
+        '054.sql',
       ]);
       expect(applied).toContain('034-core.sql');
       expect(applied).toContain('039.sql');

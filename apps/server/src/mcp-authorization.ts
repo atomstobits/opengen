@@ -6,6 +6,7 @@ import {
   assistantRedirectHost,
   McpOAuthError,
   McpOAuthStore,
+  mcpDeviceGrantType,
   mcpOAuthHourlyLimits,
   mcpOAuthScopes,
   type AssistantFamily,
@@ -84,7 +85,21 @@ const tokenSchema = z.discriminatedUnion('grant_type', [
     resource: scalar.optional(),
     client_secret: z.literal('').optional(),
   }),
+  z.object({
+    grant_type: z.literal(mcpDeviceGrantType),
+    client_id: scalar,
+    device_code: scalar,
+    resource: scalar.optional(),
+    client_secret: z.literal('').optional(),
+  }),
 ]);
+/** Addresses that a program calls. One that runs in a browser may be on any site. */
+const programPaths = [
+  '/oauth/token',
+  '/oauth/register',
+  '/oauth/revoke',
+  '/oauth/device_authorization',
+];
 function protocolError(error: unknown, reply: FastifyReply) {
   if (error instanceof McpOAuthError) {
     if (error.statusCode === 429) reply.header('Retry-After', '3600');
@@ -127,8 +142,9 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       token_endpoint: `${issuer}/oauth/token`,
       registration_endpoint: `${issuer}/oauth/register`,
       revocation_endpoint: `${issuer}/oauth/revoke`,
+      device_authorization_endpoint: `${issuer}/oauth/device_authorization`,
       response_types_supported: ['code'],
-      grant_types_supported: ['authorization_code', 'refresh_token'],
+      grant_types_supported: ['authorization_code', 'refresh_token', mcpDeviceGrantType],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       scopes_supported: [...mcpOAuthScopes],
@@ -232,7 +248,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         done(null, result);
       },
     );
-  for (const path of ['/oauth/token', '/oauth/register', '/oauth/revoke'])
+  for (const path of programPaths)
     app.options(path, async (_request, reply) =>
       reply
         .header('Access-Control-Allow-Origin', '*')
@@ -249,7 +265,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         .header('Cache-Control', 'no-store')
         .header('Pragma', 'no-cache')
         .header('Referrer-Policy', 'no-referrer');
-      if (['/oauth/token', '/oauth/register', '/oauth/revoke'].includes(request.url.split('?')[0]!))
+      if (programPaths.includes(request.url.split('?')[0]!))
         reply.header('Access-Control-Allow-Origin', '*');
       try {
         return await handler(request, reply);
@@ -265,7 +281,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       reply: FastifyReply,
     ) => {
       reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
-      if (['/oauth/token', '/oauth/register', '/oauth/revoke'].includes(request.url.split('?')[0]!))
+      if (programPaths.includes(request.url.split('?')[0]!))
         reply.header('Access-Control-Allow-Origin', '*');
       if ([400, 413, 415].includes(error.statusCode ?? 0) && !(error instanceof McpOAuthError))
         return reply.code(error.statusCode!).send({
@@ -474,13 +490,64 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
     }),
   );
   app.post(
+    '/oauth/device_authorization',
+    protocolBody,
+    oauth(async (request) => {
+      const input = z
+        .object({
+          client_id: scalar,
+          scope: z.string().max(200).optional(),
+          resource: scalar.optional(),
+          client_secret: z.literal('').optional(),
+        })
+        .parse(request.body);
+      return store().beginDevice(
+        { clientId: input.client_id, scope: input.scope, resource: input.resource },
+        callerAddress(request),
+      );
+    }),
+  );
+  // The page where a person types the code. It needs no sign-in: it only finds the request, and the
+  // approval page asks for the account.
+  app.post(
+    '/oauth/device',
+    protocolBody,
+    oauth(async (request) => {
+      if (request.headers.origin !== issuer)
+        throw new McpOAuthError(
+          'access_denied',
+          'A code must be entered on this OpenGen origin.',
+          403,
+        );
+      const { userCode } = z
+        .object({ userCode: z.string().max(100) })
+        .strict()
+        .parse(request.body);
+      return { requestId: await store().requestForUserCode(userCode, callerAddress(request)) };
+    }),
+  );
+  app.post(
     '/oauth/token',
     protocolBody,
     oauth(async (request) => {
-      const { token } = mcpOAuthHourlyLimits;
-      await store().rateLimit('token', callerAddress(request), token.address);
-      await store().rateLimit('token-global', 'installation', token.installation);
+      const { token, devicePoll } = mcpOAuthHourlyLimits;
+      // A program waiting for an approval asks every few seconds. That must not use up what every
+      // connected app needs to renew its access.
+      const polls =
+        (request.body as { grant_type?: unknown } | null | undefined)?.grant_type ===
+        mcpDeviceGrantType;
+      if (polls) await store().rateLimit('device-poll', callerAddress(request), devicePoll.address);
+      else {
+        await store().rateLimit('token', callerAddress(request), token.address);
+        await store().rateLimit('token-global', 'installation', token.installation);
+      }
       const input = tokenSchema.parse(request.body);
+      if (input.grant_type === mcpDeviceGrantType)
+        return store().exchangeDevice({
+          clientId: input.client_id,
+          deviceCode: input.device_code,
+          resource: input.resource,
+        });
       return input.grant_type === 'authorization_code'
         ? store().exchangeCode({
             clientId: input.client_id,

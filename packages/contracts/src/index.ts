@@ -431,6 +431,7 @@ export * from './privacy';
 export * from './collections';
 export * from './mcp-accept';
 export * from './mcp-connections';
+export * from './device-sign-in';
 export * from './media-tasks';
 export { reverseVideoInstructions } from './reverse-video';
 
