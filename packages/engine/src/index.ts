@@ -869,6 +869,8 @@ interface Submission {
   idempotencyKey: string;
   input: GenerateInput;
   principal?: Principal;
+  /** Called when the key already has a job, so this call returns that one and makes none. */
+  onReplay?: () => void;
 }
 
 function normalizeProviderAssetIds(ids: unknown): string[] | null {
@@ -3908,6 +3910,7 @@ export class Engine {
           'This key belongs to another request. Recover the original job with job_get or the submission lookup. Never change a request during recovery.',
           409,
         );
+      options.onReplay?.();
       return this.withFreshAssets(job(accepted));
     }
     this.assertProviderExecutionEnabled();
@@ -4133,6 +4136,7 @@ export class Engine {
           'This idempotency key already belongs to a different request.',
           409,
         );
+      options.onReplay?.();
       return job(previous.rows[0]);
     }
     // Preparation can involve storage I/O. Recheck live source/member/grant,

@@ -77,7 +77,7 @@ import {
   mapGenerationAssets,
   parseGenerationRequest,
 } from '@media-router/contracts/generation';
-import { findModels, MCP_CLIENT, registerMcp } from './mcp.js';
+import { findModels, MCP_CLIENT, priceOfRefusedFreeRequest, registerMcp } from './mcp.js';
 import { registerMcpAuthorization } from './mcp-authorization.js';
 import { registerPublicHttp } from './public-http.js';
 import { registerRateLimitHeaders } from './rate-limit-headers.js';
@@ -96,6 +96,7 @@ import {
   collectExtensionRouteOffers,
   composeAuthProviderExtensions,
   emitTelemetryEvent,
+  findWorkspaceFreeOffer,
   mergeExtensionInsufficientBalanceExtras,
   type ServerExtension,
 } from './extensions.js';
@@ -131,6 +132,7 @@ export interface EngineLike extends AccountsEngine, Partial<ComparisonEngine> {
     idempotencyKey: string;
     input: GenerateInput;
     principal?: Principal;
+    onReplay?: () => void;
   }): Promise<unknown>;
   getJob(workspaceId: string, id: string): Promise<unknown>;
   inspectJob?(workspaceId: string, id: string): Promise<Job | null>;
@@ -531,7 +533,7 @@ export async function buildApp(options: AppOptions = {}) {
   await registerDoctor(app, { authenticate, requireEngine });
   /**
    * Adds to a refusal for credit what the caller needs next: the amounts, where to add credit or a
-   * provider key, and first of all a free offer that an extension can name.
+   * provider key, and last of all a free offer that an extension can name.
    */
   const explainCreditRefusal = async (
     error: unknown,
@@ -550,7 +552,7 @@ export async function buildApp(options: AppOptions = {}) {
     // MCP calls these routes too, and adds the same extras to its own reply.
     if (request.headers['x-opengen-client'] === MCP_CLIENT) return;
     const { requiredMicros, availableMicros } = refusal;
-    const { messagePrefix, freeOffer, billingUrl } = await mergeExtensionInsufficientBalanceExtras(
+    const { freeNote, freeOffer, billingUrl } = await mergeExtensionInsufficientBalanceExtras(
       options.extensions,
       {
         surface: 'rest',
@@ -561,7 +563,7 @@ export async function buildApp(options: AppOptions = {}) {
         availableMicros,
       },
     );
-    if (typeof messagePrefix === 'string') refusal.message = `${messagePrefix} ${refusal.message}`;
+    if (typeof freeNote === 'string') refusal.message = `${refusal.message} ${freeNote}`;
     refusal.freeOffer = freeOffer;
     if (requiredMicros === undefined || availableMicros === undefined) return;
     refusal.creditRefusal = {
@@ -570,6 +572,54 @@ export async function buildApp(options: AppOptions = {}) {
       ...(typeof billingUrl === 'string' ? { billingUrl } : {}),
       providersUrl: new URL('/app/providers', publicUrl).href,
     };
+  };
+  /**
+   * Says what a managed request with a $0 cap costs when it is refused for not being free, how to
+   * pay, and what this workspace has left for free. MCP says the same with its own tools.
+   */
+  const explainFreeRefusal = async (
+    error: unknown,
+    request: FastifyRequest,
+    principal: Principal,
+    { maxCostMicros, ...uncapped }: GenerateInput,
+  ) => {
+    const refusal = error as { code?: string; message: string };
+    if (
+      refusal.code !== 'budget_exceeded' ||
+      maxCostMicros !== 0 ||
+      uncapped.billing === 'byok' ||
+      request.headers['x-opengen-client'] === MCP_CLIENT
+    )
+      return;
+    const engine = requireEngine();
+    const context = { publicUrl, workspaceId: principal.workspaceId, principal };
+    const own = await findWorkspaceFreeOffer(options.extensions, context);
+    try {
+      const estimate = await engine.estimateGeneration?.(uncapped, principal);
+      const { message, price } = priceOfRefusedFreeRequest(estimate);
+      if (price) {
+        const requiredMicros = price.recommendedMaxCostMicros;
+        // The price has changed since the refusal. The engine's own words are still true.
+        if (requiredMicros === 0) return;
+        let addCredit = '';
+        if (estimate?.workspaceEligibility?.sufficientBalance === false) {
+          const balance = (await engine.getBalance(principal.workspaceId)) as {
+            availableMicros: number;
+          };
+          const { billingUrl } = await mergeExtensionInsufficientBalanceExtras(options.extensions, {
+            ...context,
+            surface: 'rest',
+            requiredMicros,
+            availableMicros: balance.availableMicros,
+          });
+          if (typeof billingUrl === 'string') addCredit = `add credit at ${billingUrl}, then `;
+        }
+        refusal.message = `${message} If this price is approved, ${addCredit}send it again with maxCostMicros ${requiredMicros} and a new Idempotency-Key.`;
+      }
+    } catch {
+      // Without a price, the engine's own words are still true.
+    }
+    if (own) refusal.message = `${refusal.message} ${own.note}`;
   };
   registerComparison(app, authenticate, options.engine, explainCreditRefusal);
   const parseInput = (input: unknown): GenerateInput => parseGenerationRequest(input);
@@ -830,12 +880,16 @@ export async function buildApp(options: AppOptions = {}) {
               ? 'mcp'
               : 'api';
     let job: Job;
+    let replayed = false;
     try {
       job = (await engine.submit({
         workspaceId: principal.workspaceId,
         idempotencyKey: key,
         input,
         principal,
+        onReplay: () => {
+          replayed = true;
+        },
       })) as Job;
     } catch (error) {
       const cause = error as {
@@ -843,6 +897,7 @@ export async function buildApp(options: AppOptions = {}) {
         code?: string;
         freeOffer?: { remainingFreeUnits?: unknown };
       };
+      await explainFreeRefusal(error, request, principal, input);
       if (cause.code === 'insufficient_balance') {
         await explainCreditRefusal(error, request, principal);
         const freeOffer = cause.freeOffer;
@@ -874,19 +929,21 @@ export async function buildApp(options: AppOptions = {}) {
       typeof job.reservedMicros === 'number' && Number.isFinite(job.reservedMicros)
         ? job.reservedMicros
         : null;
-    emitTelemetry({
-      name: 'generation_submitted',
-      distinctId: principal.workspaceId,
-      properties: {
-        model_id: job.input?.modelId ?? input.modelId,
-        operation: job.input?.operation ?? input.operation,
-        billing_mode: billingMode,
-        surface,
-        route_id: job.routeId ?? null,
-        reserved_micros: reservedMicros,
-        is_free: billingMode === 'managed' && reservedMicros === 0,
-      },
-    });
+    // A caller that waits for its image sends the same request again. That is still one job.
+    if (!replayed)
+      emitTelemetry({
+        name: 'generation_submitted',
+        distinctId: principal.workspaceId,
+        properties: {
+          model_id: job.input?.modelId ?? input.modelId,
+          operation: job.input?.operation ?? input.operation,
+          billing_mode: billingMode,
+          surface,
+          route_id: job.routeId ?? null,
+          reserved_micros: reservedMicros,
+          is_free: billingMode === 'managed' && reservedMicros === 0,
+        },
+      });
     reply.header('Location', `/v1/generations/${job.id}`);
     if (!preferWait) {
       reply.code(202);

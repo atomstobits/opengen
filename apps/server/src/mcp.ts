@@ -101,6 +101,7 @@ import {
   mergeExtensionBalanceExtras,
   mergeExtensionInsufficientBalanceExtras,
   mergeExtensionUploadExtras,
+  offerFreeOfferArguments,
   useFreeOfferArguments,
   type ServerExtension,
   type ServerRouteOffer,
@@ -195,6 +196,24 @@ const mcpUsdFormatter = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 6,
 });
+
+/** What the refusal of a $0 request says first, over MCP and REST: nothing was charged, and the price. */
+export function priceOfRefusedFreeRequest(estimate: PricingEstimateResponse | undefined) {
+  const routeId = estimate?.selectedRouteId;
+  const cap = routeId ? estimate.recommendedMaxCostMicros : null;
+  const refused = 'This request is not free, so OpenGen made no job and charged nothing.';
+  if (!routeId || cap === null) return { message: refused };
+  const cost =
+    estimate.candidates.find((item) => item.routeId === routeId)?.estimatedCostMicros ?? cap;
+  const price =
+    cost < cap
+      ? `about ${formatMcpMicros(cost)}, and at most ${formatMcpMicros(cap)},`
+      : formatMcpMicros(cap);
+  return {
+    message: `${refused} It costs ${price} on route ${routeId}.`,
+    price: { routeId, estimatedCostMicros: cost, recommendedMaxCostMicros: cap },
+  };
+}
 
 function formatMcpMicros(microsValue: number): string {
   return `$${mcpUsdFormatter.format(microsValue / 1_000_000)}`;
@@ -2197,12 +2216,12 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               'insufficient_balance'
           ) {
             const errRecord = (body as { error: Record<string, unknown> }).error;
-            const { messagePrefix, messageSuffix, ...creditExtras } = await creditAdvice();
+            const { freeNote, messageSuffix, ...creditExtras } = await creditAdvice();
             const baseMessage =
               typeof errRecord.message === 'string'
                 ? errRecord.message
                 : 'Insufficient available credit.';
-            const enrichedMessage = [messagePrefix, baseMessage, messageSuffix]
+            const enrichedMessage = [baseMessage, messageSuffix, freeNote]
               .filter((part) => typeof part === 'string' && part.trim())
               .join(' ');
             value = {
@@ -2835,8 +2854,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         ) {
           return undefined;
         }
-        const { messagePrefix, topUpTool, billingUrl, minTopUpUsd, freeOffer } =
-          await creditAdvice();
+        const { freeNote, topUpTool, billingUrl, minTopUpUsd, freeOffer } = await creditAdvice();
         if (typeof topUpTool !== 'string' && typeof billingUrl !== 'string') return undefined;
 
         const batch = 'estimates' in estimate;
@@ -2859,7 +2877,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           Math.ceil((shortfallMicros ?? 0) / 1_000_000),
         );
         return {
-          messagePrefix,
+          freeNote,
           freeOffer,
           steps: [
             shortfallMicros === undefined
@@ -2885,7 +2903,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           PricingEstimateResponse | PricingEstimateBatchResponse | undefined;
         const advice = !response.isError && estimate ? await topUpAdvice(estimate) : undefined;
         if (!estimate || !advice) return response;
-        const nextAction = [advice.messagePrefix, ...advice.steps]
+        const nextAction = [...advice.steps, advice.freeNote]
           .filter((part) => typeof part === 'string' && part.trim())
           .join(' ');
         const funded = {
@@ -2925,41 +2943,21 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         const estimate = priced.isError
           ? undefined
           : (priced.structuredContent as unknown as PricingEstimateResponse);
-        const routeId = estimate?.selectedRouteId;
-        const cap = routeId ? estimate.recommendedMaxCostMicros : null;
+        const { message, price } = priceOfRefusedFreeRequest(estimate);
         // The price has changed since the refusal. The engine's own words are still true.
-        if (cap === 0) return refused;
+        if (price?.recommendedMaxCostMicros === 0) return refused;
 
-        const facts = ['This request is not free, so OpenGen made no job and charged nothing.'];
-        if (own) facts.push(own.note);
-        const steps = own?.freeOffer?.arguments
-          ? [useFreeOfferArguments, 'If the user wants this exact request instead, it costs money.']
-          : [];
-        if (!estimate || !routeId || cap === null) {
+        const steps: string[] = [];
+        const advice = price && estimate ? await topUpAdvice(estimate) : undefined;
+        const blockers = estimate?.workspaceEligibility?.blockers ?? [];
+        const again =
+          price &&
+          `call generate with routeId ${price.routeId}, maxCostMicros ${price.recommendedMaxCostMicros} and a new idempotencyKey`;
+        if (!price)
           steps.push(
             'Call estimate_cost without maxCostMicros to see the price and what stops this request. Submit paid work only after the user says yes to the price.',
           );
-          return {
-            ...result({
-              error: {
-                ...error,
-                message: facts.join(' '),
-                ...(own?.freeOffer ? { freeOffer: own.freeOffer } : {}),
-                nextAction: steps.join(' '),
-              },
-            }),
-            isError: true,
-          };
-        }
-        const cost =
-          estimate.candidates.find((item) => item.routeId === routeId)?.estimatedCostMicros ?? cap;
-        facts.push(
-          `It costs ${cost < cap ? `about ${formatMcpMicros(cost)}, and at most ${formatMcpMicros(cap)},` : formatMcpMicros(cap)} on route ${routeId}.`,
-        );
-        const again = `call generate with routeId ${routeId}, maxCostMicros ${cap} and a new idempotencyKey`;
-        const advice = await topUpAdvice(estimate);
-        const blockers = estimate.workspaceEligibility?.blockers ?? [];
-        if (advice)
+        else if (advice)
           steps.push(
             'Tell the user this price and wait for a yes.',
             ...advice.steps,
@@ -2968,14 +2966,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         else if (blockers.length)
           steps.push('Tell the user this price, and what stops the request now:', ...blockers);
         else steps.push(`Tell the user this price. If they say yes, ${again}.`);
+        // What is left for another request comes last, and only as an offer.
+        const canOffer = Boolean(own?.freeOffer?.arguments);
+        if (own && canOffer) steps.push(own.note, offerFreeOfferArguments);
         return {
           ...result({
             error: {
               ...error,
-              message: facts.join(' '),
-              routeId,
-              estimatedCostMicros: cost,
-              recommendedMaxCostMicros: cap,
+              message: own && !canOffer ? `${message} ${own.note}` : message,
+              ...price,
               ...(own?.freeOffer ? { freeOffer: own.freeOffer } : {}),
               ...advice?.fields,
               nextAction: steps.join(' '),
@@ -3754,7 +3753,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 submissionPending: true,
                 idempotencyKey,
                 nextAction:
-                  'OpenGen is still taking this request, so there is no job ID yet. Do not submit it again. In a few seconds, call job_get with this idempotencyKey to get the job.',
+                  'OpenGen is still taking this request, so there is no job ID yet. In a few seconds, call job_get with this idempotencyKey to get the job. If it finds none, call generate again with the same arguments and the same idempotencyKey: one key never makes two jobs. Never send this request with a new key.',
               });
             const submitAndWait = async (): Promise<CallToolResult> => {
               const submitted = await executeOperation('media.generate', payload, idempotencyKey);
