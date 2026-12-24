@@ -192,6 +192,7 @@ export * from './routing-governance.js';
 export * from './key-budgets.js';
 export * from './account-governance.js';
 export * from './mcp-oauth.js';
+export * from './mcp-assistant.js';
 export * from './storage.js';
 export * from './events.js';
 export * from './activity.js';

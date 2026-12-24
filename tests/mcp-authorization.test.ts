@@ -510,6 +510,48 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
     });
   }
 
+  it('says which assistant a request belongs to, also after it was approved or refused', async () => {
+    const f = await fixture();
+    try {
+      const start = async (clientName: string) => {
+        const redirectUri = 'http://127.0.0.1:59158/callback';
+        const { client_id: clientId } = await f.store.registerClient(
+          { clientName, redirectUris: [redirectUri] },
+          f.subject,
+        );
+        return f.store.beginAuthorization(
+          {
+            clientId,
+            redirectUri,
+            responseType: 'code',
+            codeChallenge: challenge,
+            codeChallengeMethod: 'S256',
+          },
+          f.subject,
+        );
+      };
+      const approved = await start('Claude Code (opengen)');
+      const refused = await start('Alice Smith’s helper');
+      expect([approved.assistant, refused.assistant]).toEqual(['claude_code', 'other']);
+      for (const [request, approve] of [
+        [approved, true],
+        [refused, false],
+      ] as const)
+        await f.store.approve(
+          request.requestId,
+          f.browser,
+          f.browser.workspaceId,
+          ['read'],
+          approve,
+        );
+      expect(await f.store.authorizationAssistant(approved.requestId)).toBe('claude_code');
+      expect(await f.store.authorizationAssistant(refused.requestId)).toBe('other');
+      for (const unknown of [`og_req_${'z'.repeat(43)}`, 'og_req_short', "' OR 1=1", ''])
+        expect(await f.store.authorizationAssistant(unknown), unknown).toBeNull();
+    } finally {
+      await f.engine.close();
+    }
+  });
   it('binds consent to the paying workspace and enforces redirect, PKCE and resource before issuing tokens', async () => {
     const f = await fixture();
     try {

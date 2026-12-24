@@ -24,6 +24,7 @@ import {
   type McpOAuthStore,
 } from '@media-router/engine';
 import { catalog } from '@media-router/catalog';
+import { authorizationAssistant } from './mcp-authorization.js';
 import { createOAuthResource } from './oauth.js';
 import { missingCredentialMessage, rejectedCredentialMessage } from './unauthorized.js';
 import type {
@@ -664,6 +665,7 @@ export async function registerAccounts(
         requireAccountStore: store,
         pendingMcpAuthorization: async (id: string) =>
           options.engine?.mcpOAuth?.pendingAuthorization(id),
+        mcpAssistant: (id: string) => authorizationAssistant(options.engine?.mcpOAuth, id),
         buildOidcAuthorizationUrl: async ({ redirectUri, state, nonce, codeChallenge }) =>
           oidc.buildAuthorizationUrl(await config(), {
             redirect_uri: redirectUri,
