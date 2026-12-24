@@ -204,7 +204,10 @@
     border-bottom: 1px solid var(--line-subtle);
     padding: 9px 22px;
     min-width: 0;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+  }
+  .mobileNav > details:first-child {
+    flex: 0 0 auto;
   }
   .mobileNav > details > summary {
     display: flex;
@@ -218,6 +221,7 @@
     min-height: 35px;
     padding: 6px 10px;
     border-radius: 7px;
+    white-space: nowrap;
   }
   .main {
     grid-column: 1;

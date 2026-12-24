@@ -770,12 +770,32 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
 
   it('resolves edition-owned legacy redirects as 308 while preserving query parameters', async () => {
     const sampleRedirects = new Map([['/blog', '/resources/blog/']]);
+    const samplePrefixes = [{ from: '/blog', to: '/resources/blog', trailingSlash: true }];
     expect(resolveEditionRedirect('/blog', sampleRedirects)).toBe('/resources/blog/');
     expect(resolveEditionRedirect('/blog/', sampleRedirects)).toBe('/resources/blog/');
     expect(resolveEditionRedirect('//blog', sampleRedirects)).toBeNull();
     expect(resolveEditionRedirect('/blog.md/', sampleRedirects)).toBeNull();
     expect(resolveEditionRedirect('/blog/post', sampleRedirects)).toBeNull();
     expect(resolveEditionRedirect('/blog', undefined)).toBeNull();
+
+    // Prefix redirects map child paths while rejecting traversal, double slashes, and .md/ paths.
+    expect(resolveEditionRedirect('/blog', sampleRedirects, samplePrefixes)).toBe(
+      '/resources/blog/',
+    );
+    expect(
+      resolveEditionRedirect('/blog/ai-video-api-pricing', sampleRedirects, samplePrefixes),
+    ).toBe('/resources/blog/ai-video-api-pricing/');
+    expect(
+      resolveEditionRedirect('/blog/ai-video-api-pricing/', sampleRedirects, samplePrefixes),
+    ).toBe('/resources/blog/ai-video-api-pricing/');
+    expect(resolveEditionRedirect('/blog/category/post', sampleRedirects, samplePrefixes)).toBe(
+      '/resources/blog/category/post/',
+    );
+    expect(resolveEditionRedirect('/blog/../app', sampleRedirects, samplePrefixes)).toBeNull();
+    expect(resolveEditionRedirect('/blog/%2e%2e/app', sampleRedirects, samplePrefixes)).toBeNull();
+    expect(resolveEditionRedirect('/blog/foo//bar', sampleRedirects, samplePrefixes)).toBeNull();
+    expect(resolveEditionRedirect('/blog/post.md/', sampleRedirects, samplePrefixes)).toBeNull();
+    expect(resolveEditionRedirect('/blog-other/post', sampleRedirects, samplePrefixes)).toBeNull();
 
     const query = '?utm_source=chatgpt.com&ref=home';
     for (const [alias, destination] of webEdition.extraLegacyRedirects ?? []) {
@@ -790,6 +810,27 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
         }
       }
       expect(isPassThrough(proxy(makeRequest(alias, 'text/html', 'POST')))).toBe(true);
+    }
+
+    for (const rule of webEdition.extraLegacyPrefixRedirects ?? []) {
+      const from = rule.from.replace(/\/+$/, '');
+      const to = rule.to.replace(/\/+$/, '');
+      const suffix = rule.trailingSlash ? '/' : '';
+      for (const slugPath of [`${from}/sample-post`, `${from}/sample-post/`]) {
+        for (const method of ['GET', 'HEAD']) {
+          for (const accept of ['text/html', 'text/markdown']) {
+            const res = proxy(makeRequest(slugPath + query, accept, method));
+            expect(res.status, `${method} ${slugPath}`).toBe(308);
+            expect(res.headers.get('location')).toBe(
+              `https://opengen.dev${to}/sample-post${suffix}${query}`,
+            );
+            expect(await res.text()).toBe('');
+          }
+        }
+      }
+      expect(isPassThrough(proxy(makeRequest(`${from}/sample-post`, 'text/html', 'POST')))).toBe(
+        true,
+      );
     }
   });
 

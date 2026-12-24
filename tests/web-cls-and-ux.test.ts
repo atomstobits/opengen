@@ -404,4 +404,35 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(compareTsx).toContain('data-testid="comparison-public-preview"');
     expect(compareTsx).toContain('data-testid="comparison-signin-cta"');
   });
+
+  it('stabilizes docs mobileNav + header-actions CLS and eliminates HomeHero/comparator INP bottlenecks', () => {
+    const pageOutlineTsx = readFileSync(join(webAppDir, 'docs', 'page-outline.tsx'), 'utf8');
+    const docsShellCss = readFileSync(join(webAppDir, 'docs', 'docs-shell.module.css'), 'utf8');
+    const globalsCss = readFileSync(join(webAppDir, 'globals.css'), 'utf8');
+    const uiTsx = readFileSync(join(webAppDir, 'ui.tsx'), 'utf8');
+    const compareTsx = readFileSync(join(webAppDir, 'home-price-comparison.tsx'), 'utf8');
+    const searchTsx = readFileSync(join(webAppDir, 'comparison-search-box.tsx'), 'utf8');
+    const controlsTsx = readFileSync(join(webAppDir, 'price-controls.tsx'), 'utf8');
+
+    // Docs mobile outline always reserves its 2-line subtitle height and keeps mobileNav single-row.
+    expect(pageOutlineTsx).toContain('entries[0]?.[1]');
+    expect(pageOutlineTsx).toContain("label ?? '\\u00A0'");
+    expect(docsShellCss).toMatch(/\.mobileNav\s*\{[^}]*flex-wrap:\s*nowrap;/s);
+    expect(globalsCss).toMatch(/\.header-actions\s*\{[^}]*min-height:\s*36px;/s);
+
+    // HomeHero drives its progress bar via GPU scaleX ref instead of 4 Hz React state re-renders.
+    expect(uiTsx).toContain('progressFillRef');
+    expect(uiTsx).toContain('fill.style.transform = `scaleX(');
+    expect(uiTsx).not.toContain('const [progress, setProgress] = useState(0);');
+    expect(globalsCss).toMatch(
+      /\.hero-prompt-progress-fill\s*\{[^}]*transform:\s*scaleX\(0\);[^}]*transform-origin:\s*left center;/s,
+    );
+
+    // Homepage price comparator defers non-urgent model switches, search filtering, and closed popover options.
+    expect(compareTsx).toContain('startTransition(() =>');
+    expect(compareTsx).toContain('const [dialogOpen, setDialogOpen] = useState(false);');
+    expect(searchTsx).toContain('useDeferredValue(query)');
+    expect(searchTsx).toContain('requestAnimationFrame(() =>');
+    expect(controlsTsx).toContain('{expanded &&');
+  });
 });
