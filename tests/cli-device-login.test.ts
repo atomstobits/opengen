@@ -221,6 +221,31 @@ describe('opengen login --device', () => {
     expect(f.pauses).toEqual([10, 20, 5]);
   });
 
+  it('says that the reply was lost when the code turns out to be used', async () => {
+    const lost: (() => Response)[] = [
+      () => {
+        throw new TypeError('fetch failed');
+      },
+      () => new Response('<html>Gateway timeout</html>', { status: 504 }),
+    ];
+    for (const reply of lost) {
+      const f = await fixture({ answers: [pending, reply, () => refused('invalid_grant')] });
+      await expect(runCommand(['login', '--device'], f.options)).rejects.toThrow(
+        'You approved this sign-in, but the reply with the login was lost on the way. The code works only once. Run opengen login again.',
+      );
+      expect(f.polls()).toHaveLength(3);
+      await expect(stat(f.profilePath)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(stat(f.pendingPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+    // The server answered in between, so nothing was lost and the reason is another one.
+    const answered = await fixture({
+      answers: [lost[0]!, pending, () => refused('invalid_grant')],
+    });
+    await expect(runCommand(['login', '--device'], answered.options)).rejects.toThrow(
+      'OpenGen sign-in could not be completed.',
+    );
+  });
+
   it('collects an approval that comes in the last second', async () => {
     const f = await fixture({ answers: [connected], started: { expires_in: 12 } });
     const waits = [pending, pending, pending];
