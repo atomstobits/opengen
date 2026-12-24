@@ -557,6 +557,103 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
   }
 });
 
+test('402 insufficient_balance with freeOffer renders a clickable switch button that moves to the free model and keeps the prompt', async ({
+  page,
+}) => {
+  const freeModelId = 'kling/kling-image-4.0';
+  const freeRouteId = 'kling-ap-southeast-1/kling-kling-image-4.0';
+  await page.route('**/api/session', (route) =>
+    route.fulfill({
+      json: {
+        authenticated: true,
+        workspaceId: 'fixture-workspace',
+        recoveryScope: 'fixture-identity',
+        scopes: ['read', 'generate'],
+      },
+    }),
+  );
+  await page.route('**/api/connections', (route) => route.fulfill({ json: { data: [] } }));
+  await page.route('**/api/balance', (route) =>
+    route.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+  );
+  await page.route('**/api/promotions', (route) =>
+    route.fulfill({
+      json: { data: { enabled: false, authenticated: true, promotions: [], banner: null } },
+    }),
+  );
+  await page.route('**/api/generations', (route) =>
+    route.fulfill({
+      status: 402,
+      json: {
+        error: {
+          code: 'insufficient_balance',
+          message:
+            'This request needs credit. This workspace has 2 free Kling Image 4.0 generations left, only on the official Kling AI route. Check that the estimate is $0 before you use one.',
+          freeOffer: {
+            modelId: freeModelId,
+            operation: 'text-to-image',
+            routeId: freeRouteId,
+            remainingFreeUnits: 2,
+          },
+        },
+      },
+    }),
+  );
+
+  await page.goto('/playground?model=openai%2Fgpt-image-2&operation=text-to-image');
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  const promptField = page.getByRole('textbox', { name: 'Prompt', exact: true });
+  await promptField.fill('Ceramic studio mug lit by morning sun.');
+  const generateBtn = page.getByRole('button', { name: 'Generate', exact: true });
+  await expect(generateBtn).toBeEnabled();
+  await generateBtn.click();
+
+  const errorCta = page.getByTestId('playground-error-free-offer-cta');
+  await expect(errorCta).toBeVisible();
+  await expect(errorCta).toContainText('Switch to free Kling Image 4.0 (2 left)');
+
+  const creditCta = page.getByTestId('playground-credit-free-offer-cta');
+  await expect(creditCta).toBeVisible();
+  await expect(creditCta).toContainText('Switch to free Kling Image 4.0 (2 left)');
+
+  await errorCta.click();
+
+  await expect(page).toHaveURL(
+    `/playground?model=${encodeURIComponent(freeModelId)}&operation=text-to-image&route=${encodeURIComponent(freeRouteId)}`,
+  );
+  await expect(errorCta).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveValue(
+    'Ceramic studio mug lit by morning sun.',
+  );
+  await expect(page.getByText(/Switched to Kling Image 4\.0/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Generate/i }).first()).toBeEnabled();
+
+  // Same-model wrong-route case on mobile: pin a third-party route, hit 402 with freeOffer,
+  // and verify the mobile dock error renders a clickable route-switch button that pins the official route.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    `/playground?model=${encodeURIComponent(freeModelId)}&operation=text-to-image&route=${encodeURIComponent('fal-undisclosed/kling-kling-image-4.0')}`,
+  );
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Sunlit ceramic teapot.');
+  const mobileGenerateBtn = page.getByRole('button', { name: 'Generate', exact: true });
+  await expect(mobileGenerateBtn).toBeEnabled();
+  await mobileGenerateBtn.click();
+
+  const mobileCta = page.getByTestId('playground-mobile-error-free-offer-cta');
+  await expect(mobileCta).toBeVisible();
+  await expect(mobileCta).toContainText('Use free official Kling AI route (2 left)');
+  await mobileCta.click();
+
+  await expect(page).toHaveURL(
+    `/playground?model=${encodeURIComponent(freeModelId)}&operation=text-to-image&route=${encodeURIComponent(freeRouteId)}`,
+  );
+  await expect(mobileCta).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveValue(
+    'Sunlit ceramic teapot.',
+  );
+});
+
 test('signed-out sign-in CTA passes returnTo and restores the sanitized draft once without cross-identity leakage', async ({
   page,
 }) => {

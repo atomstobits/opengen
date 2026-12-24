@@ -56,6 +56,13 @@ import { CanonicalControls } from './playground-controls';
 import { getAssetOperationShortcuts } from './playground-fields';
 import { getPlaygroundExample, playgroundExamples, PlaygroundExample } from './playground-example';
 import { PlaygroundPricing, routeIdentity, usd } from './playground-pricing';
+import {
+  buildFreeOfferDraft,
+  formatFreeOfferActionLabel,
+  formatFreeOfferSwitchNotice,
+  parsePlaygroundFreeOffer,
+  type ResolvedPlaygroundFreeOffer,
+} from './playground-free-offer';
 import { PlaygroundModelSelector } from './playground-selectors';
 import { PlaygroundOperationSelector } from './playground-operations';
 import {
@@ -480,6 +487,7 @@ export type PlaygroundDraftTransfer = {
   lineage: ReuseLineage[];
   boundary: string;
   assetPreviews?: AssetPreviewMap;
+  notice?: string;
 };
 const isLineage = (value: unknown): value is ReuseLineage[] =>
   Array.isArray(value) &&
@@ -679,6 +687,8 @@ export function Playground({
     ids: string[];
   }>({ boundary: '', loaded: false, ids: [] });
   const [insufficientBalance, setInsufficientBalance] = useState(false);
+  const [insufficientBalanceOffer, setInsufficientBalanceOffer] =
+    useState<ResolvedPlaygroundFreeOffer | null>(null);
   const headerSession = useHeaderSession();
   const wasAuthenticated = useRef(Boolean(session.authenticated));
   const lastOwner = useRef(draftOwner(session));
@@ -822,6 +832,7 @@ export function Playground({
         setAuthorityPending(true);
         setByokConnections({ boundary: '', loaded: false, ids: [] });
         setInsufficientBalance(false);
+        setInsufficientBalanceOffer(null);
         setJob(null);
         setBusy(false);
         return;
@@ -872,6 +883,7 @@ export function Playground({
         setNewAttempt(null);
         setByokConnections({ boundary: '', loaded: false, ids: [] });
         setInsufficientBalance(false);
+        setInsufficientBalanceOffer(null);
       }
       setSession(next);
     },
@@ -959,6 +971,7 @@ export function Playground({
     dismissSignInExpired();
     setNotice('');
     setInsufficientBalance(false);
+    setInsufficientBalanceOffer(null);
   }
   function buildRequest() {
     if (jsonDirty) throw new Error('Apply or discard your JSON edits before continuing.');
@@ -1389,11 +1402,15 @@ export function Playground({
       setAssetPreviews((current) => ({ ...current, ...transferredDraft.assetPreviews }));
     }
     setMode('form');
+    setJson(JSON.stringify(next, null, 2));
     setJsonDirty(false);
     setControlsRevision((revision) => revision + 1);
     setControlsValid(true);
     update(next);
-    setNotice('Private output attached to this draft. Review settings before generating.');
+    setNotice(
+      transferredDraft.notice ??
+        'Private output attached to this draft. Review settings before generating.',
+    );
   }, [transferredDraft, resultKey, authorityPending]);
 
   const { savedSubmission, hasResultSubmission } = useMemo(() => {
@@ -1456,6 +1473,7 @@ export function Playground({
     setBusy(true);
     setError('');
     setInsufficientBalance(false);
+    setInsufficientBalanceOffer(null);
     let submissionSent = false;
     try {
       if (!context) return;
@@ -1511,7 +1529,10 @@ export function Playground({
       if (!response.ok) {
         const rejectionKey = `${response.status}:${body.error?.code}`;
         if (!recover && rejectionKey === '402:insufficient_balance') {
-          if (snapshot.version === live.current.version) setInsufficientBalance(true);
+          if (snapshot.version === live.current.version) {
+            setInsufficientBalance(true);
+            setInsufficientBalanceOffer(parsePlaygroundFreeOffer(body.error?.freeOffer, catalog));
+          }
           notifyHeaderBalanceChanged();
         }
         if (
@@ -1742,6 +1763,60 @@ export function Playground({
     headerSession.balance
       ? headerSession.balance.availableMicros
       : null;
+  function applyFreeOffer(offer: ResolvedPlaygroundFreeOffer) {
+    const { draft: next, preservedPrompt } = buildFreeOfferDraft(offer, draftRef.current, catalog);
+    const switchNotice = formatFreeOfferSwitchNotice(offer, preservedPrompt);
+    trackClientEvent('playground_free_offer_clicked', {
+      from_model_id: model.id,
+      from_operation: draftRef.current.operation,
+      to_model_id: offer.model.id,
+      to_operation: offer.operation,
+      to_route_id: offer.route.id,
+      remaining_free_units: offer.remainingFreeUnits,
+      preserved_prompt: preservedPrompt,
+    });
+    if (offer.model.id !== model.id) {
+      onModelDraft?.({
+        draft: next,
+        lineage: [],
+        boundary,
+        notice: switchNotice,
+      });
+      return;
+    }
+    const target = recoveryContext(session, model.id, next.operation);
+    if (target) writeRecovery(sessionStorage, target, 'lineage', []);
+    setLineage([]);
+    setMode('form');
+    setJson(JSON.stringify(next, null, 2));
+    setJsonDirty(false);
+    setControlsRevision((revision) => revision + 1);
+    setControlsValid(true);
+    setNewAttempt(null);
+    update(next);
+    setNotice(switchNotice);
+    setMobilePane('input');
+    const input = document.getElementById('playground-input');
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: 'start' });
+  }
+
+  const freeOfferAction = insufficientBalanceOffer
+    ? {
+        label: formatFreeOfferActionLabel(insufficientBalanceOffer, {
+          modelId: model.id,
+          operation: draft.operation,
+          routeId: draft.routeId,
+        }),
+        modelName: insufficientBalanceOffer.model.name,
+        remainingFreeUnits: insufficientBalanceOffer.remainingFreeUnits,
+        href: insufficientBalanceOffer.href,
+        ...(onModelDraft || insufficientBalanceOffer.model.id === model.id
+          ? { onApply: () => applyFreeOffer(insufficientBalanceOffer) }
+          : {}),
+      }
+    : undefined;
+
   const billingReturnTo = safeReturnToPath(selectionHref) ?? '/playground';
   const billingHref = webEditionClient.features.billing
     ? `/billing?topup=1&returnTo=${encodeURIComponent(billingReturnTo)}`
@@ -2953,6 +3028,7 @@ export function Playground({
                 canGenerate={canGenerate || canRecoverSubmission}
                 submissionLabel={submissionLabel}
                 error={error || (signInExpired ? signInExpiredMessage : '')}
+                freeOfferAction={freeOfferAction}
                 creditNotice={creditNotice}
                 signInNotice={signInNotice}
                 metrics={routeMetrics}
