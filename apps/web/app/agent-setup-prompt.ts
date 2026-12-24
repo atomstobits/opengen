@@ -36,6 +36,20 @@ export function firstImageStep(): string {
   return `run estimate_cost for ${modelId} (${billing} ${operation}, same prompt, maxCostMicros ${maxCostMicros}). If it costs $0, ask to make that image and generate it once after I say yes. If it costs anything, tell me the price and stop.`;
 }
 
+/** The one line to paste in an assistant that runs commands. setup.md tells it the rest. */
+export const setupLine = (origin: string) =>
+  `Read ${origin}/setup.md and set up OpenGen, then make my first image.`;
+
+// The guides approve the first image ahead of time. The zero cap is what makes that safe: the
+// gateway refuses the request when it costs anything, so no answer from the assistant can spend.
+export const FREE_ONLY_APPROVAL =
+  'You have my approval at $0 only: the cap refuses anything that costs money. If it is refused, tell me the price and stop.';
+
+export function freeFirstImageStep(): string {
+  const { modelId, operation, billing, input, maxCostMicros } = firstImage;
+  return `call generate once for ${modelId} (${billing} ${operation}, prompt “${input.prompt}”, maxCostMicros ${maxCostMicros}, waitMs 25000). ${FREE_ONLY_APPROVAL}`;
+}
+
 // Keep the first click synchronous and independent of the lazy client picker.
 export function publicSetupPrompt(origin: string): string {
   return `Reuse OpenGen MCP or use ${origin}/mcp/readonly. ${publicPriceCheck()} Then offer to connect ${origin}/mcp so I can make images here. Ask before changing settings and wait while I approve access in my browser. Once connected, ${firstImageStep()} Never ask for passwords or keys. If blocked, give one recovery step. For extra help see ${origin}/setup.md`;

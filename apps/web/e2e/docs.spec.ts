@@ -1308,14 +1308,20 @@ test('opening the MCP address in a browser leads to a connect button or command 
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/mcp');
     await expect(page).toHaveURL(/\/docs\/clients$/);
-    await expect(page.getByRole('link', { name: 'Add to Claude ↗' })).toBeInViewport();
+    // The first screen has the result, both large buttons and, on the hosted site, the offer.
+    const first = page.getByTestId('guide-first-screen');
+    for (const name of [/^Add to Claude/, /^Connect ChatGPT/])
+      await expect(first.getByRole('link', { name })).toBeInViewport({ ratio: 1 });
+    await expect(first.getByRole('img', { name: /Coffee dripping/ })).toBeInViewport();
+    if (isOss) await expect(first.getByTestId('guide-free')).toHaveCount(0);
+    else await expect(first.getByTestId('guide-free')).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );
   }
   const address = `${new URL(page.url()).origin}/mcp`;
   const claude = new URL(
-    (await page.getByRole('link', { name: 'Add to Claude ↗' }).getAttribute('href'))!,
+    (await page.getByRole('link', { name: /^Add to Claude/ }).getAttribute('href'))!,
   );
   expect(claude.origin + claude.pathname).toBe('https://claude.ai/customize/connectors');
   expect(claude.searchParams.get('connectorUrl')).toMatch(/\/mcp$/);
@@ -1331,7 +1337,8 @@ test('opening the MCP address in a browser leads to a connect button or command 
       ),
     ),
   ).toEqual([]);
-  expect(await cards.count()).toBeGreaterThan(20);
+  // Every assistant but Claude and ChatGPT, which have the large buttons at the top.
+  expect(await cards.count()).toBe(connectActions('').length - 2 + 1);
   const { origin } = new URL(claude.searchParams.get('connectorUrl')!);
   const actions = [...connectActions(origin), otherAppAction(origin)];
   for (const card of await cards.all()) {
@@ -1355,9 +1362,26 @@ test('opening the MCP address in a browser leads to a connect button or command 
   expect(assistant.status()).toBe(405);
   expect(await assistant.json()).toEqual({ error: 'Use Streamable HTTP POST /mcp.' });
 
-  // A guide with two ways to connect must not link to itself or skip a heading level.
+  // A guide with two ways to connect shows both and does not link to itself in the text.
   await page.goto('/docs/clients/grok-bot');
-  await expect(page.locator('main [data-connect]')).toHaveCount(2);
-  await expect(page.locator('main [data-connect] h2')).toHaveText(['Grok Bot', 'Grok Build CLI']);
-  await expect(page.locator('main [data-connect] a[href="/docs/clients/grok-bot"]')).toHaveCount(0);
+  const guide = page.getByTestId('guide-first-screen');
+  await expect(
+    guide.getByRole('button', { name: 'Copy address for Grok Bot', exact: true }),
+  ).toBeVisible();
+  await expect(
+    guide.getByRole('button', { name: 'Copy command for Grok Build CLI', exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('main a[href="/docs/clients/grok-bot"]')).toHaveCount(0);
+
+  // A link to an app without a guide opens its card.
+  await page.goto('/docs/clients/gemini');
+  await expect(page).toHaveURL(/\/docs\/clients#gemini$/);
+  await expect(page.locator('details#gemini')).toHaveAttribute('open', '');
+
+  // On a phone the main button comes back at the bottom once the first one is out of sight.
+  await page.goto('/docs/clients/claude');
+  const bar = page.getByRole('group', { name: 'Get started' });
+  await expect(bar).toHaveCount(0);
+  await page.getByRole('heading', { name: 'Good to know' }).scrollIntoViewIfNeeded();
+  await expect(bar.getByRole('link', { name: /^Add to Claude/ })).toBeInViewport();
 });

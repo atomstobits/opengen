@@ -40,6 +40,18 @@ const ASKS =
 /** Confirming the workspace or the connection is not an approval to spend. */
 const CONFIRMS_SOMETHING_ELSE = /\bconfirm\b[^,.;:\n]*\b(?:workspace|connect\w*)\b/gi;
 
-/** Whether a text that submits a generation also tells the assistant to ask first. */
-export const submitsWithoutAsking = (text: string) =>
-  SUBMITS.test(text) && !ASKS.test(text.replace(CONFIRMS_SOMETHING_ELSE, ''));
+/** A yes given ahead of time. */
+const APPROVES_AHEAD = /\b(?:you have my|is their|is your) approval\b/i;
+/** The only one allowed: the cap in the same text makes the gateway refuse anything not free. */
+const ONLY_IF_FREE = /approval at \$0 only/i;
+const ZERO_CAP = /maxCostMicros"?:? ?0(?!\d)/;
+
+/**
+ * Whether a text that submits a generation leaves out the person's yes. It has to tell the
+ * assistant to ask first, or say yes ahead of time to a request that cannot cost anything.
+ */
+export const submitsWithoutAsking = (text: string) => {
+  if (!SUBMITS.test(text)) return false;
+  if (APPROVES_AHEAD.test(text)) return !(ONLY_IF_FREE.test(text) && ZERO_CAP.test(text));
+  return !ASKS.test(text.replace(CONFIRMS_SOMETHING_ELSE, ''));
+};
