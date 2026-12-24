@@ -107,7 +107,12 @@ export function createMiniMaxTtsAdapter(
             ...(format === 'mp3' ? { bitrate: 128_000 } : {}),
           },
         },
-        { timeoutMs: 90_000, providerKind: 'minimax' },
+        {
+          timeoutMs: 90_000,
+          providerKind: 'minimax',
+          renewSubmissionLease: context.renewSubmissionLease,
+          leaseMs: context.submissionLeaseMs,
+        },
       );
 
       const baseResp = providerObject(body.base_resp);

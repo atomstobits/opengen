@@ -265,7 +265,12 @@ export function createXaiAdapter(
             },
             ...(args.speed !== undefined ? { speed: args.speed } : {}),
           },
-          { timeoutMs: 90_000, maxBytes: 48_000_000 },
+          {
+            timeoutMs: 90_000,
+            maxBytes: 48_000_000,
+            renewSubmissionLease: context.renewSubmissionLease,
+            leaseMs: context.submissionLeaseMs,
+          },
         );
         if (bytes.byteLength === 0 || detectedMediaType(bytes) !== expectedMediaType) {
           throw new SubmissionUnknown('Generated audio did not match the requested format.');

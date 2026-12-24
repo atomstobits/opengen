@@ -144,7 +144,12 @@ export function createBytePlusAudioAdapter(
           audio_config: audioConfig,
           watermark: args.watermark ?? false,
         },
-        { timeoutMs: 180_000, providerKind: 'byteplus' },
+        {
+          timeoutMs: 180_000,
+          providerKind: 'byteplus',
+          renewSubmissionLease: context.renewSubmissionLease,
+          leaseMs: context.submissionLeaseMs,
+        },
       );
 
       const error = providerObject(body.error);

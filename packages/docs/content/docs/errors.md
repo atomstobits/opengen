@@ -99,24 +99,25 @@ When an admitted generation encounters an execution, policy, or delivery issue, 
 > [!IMPORTANT]
 > `structuredError.retryable: true` means it is safe to **retry reading or resuming the same existing job** (`recovery: "same_job"`). It is **never** an authorization to submit a second paid generation!
 
-| `structuredError.code`          | Category        | `retryable` | `recovery`     | Meaning                                                                              |
-| ------------------------------- | --------------- | ----------- | -------------- | ------------------------------------------------------------------------------------ |
-| `invalid_input`                 | `invalid_input` | `false`     | `edit_request` | Request contained an invalid or unsupported parameter                                |
-| `provider_invalid_input`        | `invalid_input` | `false`     | `edit_request` | Upstream provider rejected an input parameter                                        |
-| `policy_rejected`               | `policy`        | `false`     | `edit_request` | Rejected by applicable governance or safety policy                                   |
-| `provider_policy_rejected`      | `policy`        | `false`     | `edit_request` | Upstream provider rejected the request under its content policy                      |
-| `submission_rejected`           | `unknown`       | `false`     | `edit_request` | Upstream provider explicitly rejected submission before execution                    |
-| `submission_unknown`            | `unknown`       | `false`     | `operator`     | Upstream acceptance could not be confirmed; hold stays active pending reconciliation |
-| `provider_outcome_unknown`      | `unknown`       | `false`     | `operator`     | Upstream execution outcome is unresolved; keep job for reconciliation                |
-| `provider_failed`               | `technical`     | `false`     | `operator`     | Upstream execution failed; settlement may require reconciliation                     |
-| `status_unavailable`            | `technical`     | `true`      | `same_job`     | Upstream status check temporarily unavailable; keep polling the same job             |
-| `capacity_full`                 | `technical`     | `true`      | `same_job`     | Dispatch pool at capacity; existing queued job waits for a slot                      |
-| `input_preparation_unavailable` | `technical`     | `true`      | `same_job`     | Accepted input package not yet ready for dispatch; keep existing job                 |
-| `delivery_unavailable`          | `technical`     | `true`      | `same_job`     | Output capture temporarily unavailable; resume reading the same job                  |
-| `delivery_failed`               | `technical`     | `false`     | `operator`     | Private output delivery failed; inspect with operator support, do not resubmit       |
-| `delivery_expired`              | `technical`     | `false`     | `operator`     | Upstream output expired before capture; inspect with operator support                |
-| `credentials_unavailable`       | `technical`     | `false`     | `operator`     | Original provider connection changed or unavailable for this job                     |
-| `start_deadline_exceeded`       | `technical`     | `false`     | `none`         | Local `queueStartDeadlineAt` passed before upstream submission                       |
+| `structuredError.code`          | Category        | `retryable` | `recovery`     | Meaning                                                                                                                                                                            |
+| ------------------------------- | --------------- | ----------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_input`                 | `invalid_input` | `false`     | `edit_request` | Request contained an invalid or unsupported parameter                                                                                                                              |
+| `provider_invalid_input`        | `invalid_input` | `false`     | `edit_request` | Upstream provider rejected an input parameter                                                                                                                                      |
+| `policy_rejected`               | `policy`        | `false`     | `edit_request` | Rejected by applicable governance or safety policy                                                                                                                                 |
+| `provider_policy_rejected`      | `policy`        | `false`     | `edit_request` | Upstream provider rejected the request under its content policy                                                                                                                    |
+| `submission_rejected`           | `unknown`       | `false`     | `edit_request` | Upstream provider explicitly rejected submission before execution                                                                                                                  |
+| `submission_unknown`            | `unknown`       | `false`     | `operator`     | Upstream acceptance could not be confirmed; hold stays active pending reconciliation                                                                                               |
+| `byok_submission_unknown`       | `unknown`       | `false`     | `none`         | BYOK submission timed out or acceptance could not be confirmed; no automatic retry was sent and OpenGen charged `$0` (check your provider account before submitting a new request) |
+| `provider_outcome_unknown`      | `unknown`       | `false`     | `operator`     | Upstream execution outcome is unresolved; keep job for reconciliation                                                                                                              |
+| `provider_failed`               | `technical`     | `false`     | `operator`     | Upstream execution failed; settlement may require reconciliation                                                                                                                   |
+| `status_unavailable`            | `technical`     | `true`      | `same_job`     | Upstream status check temporarily unavailable; keep polling the same job                                                                                                           |
+| `capacity_full`                 | `technical`     | `true`      | `same_job`     | Dispatch pool at capacity; existing queued job waits for a slot                                                                                                                    |
+| `input_preparation_unavailable` | `technical`     | `true`      | `same_job`     | Accepted input package not yet ready for dispatch; keep existing job                                                                                                               |
+| `delivery_unavailable`          | `technical`     | `true`      | `same_job`     | Output capture temporarily unavailable; resume reading the same job                                                                                                                |
+| `delivery_failed`               | `technical`     | `false`     | `operator`     | Private output delivery failed; inspect with operator support, do not resubmit                                                                                                     |
+| `delivery_expired`              | `technical`     | `false`     | `operator`     | Upstream output expired before capture; inspect with operator support                                                                                                              |
+| `credentials_unavailable`       | `technical`     | `false`     | `operator`     | Original provider connection changed or unavailable for this job                                                                                                                   |
+| `start_deadline_exceeded`       | `technical`     | `false`     | `none`         | Local `queueStartDeadlineAt` passed before upstream submission                                                                                                                     |
 
 ## Rate limiting & backpressure headers
 

@@ -212,7 +212,13 @@ export function createBytePlusTtsAdapter(
           enable_subtitle: false,
           ...(Object.keys(voiceSettings).length > 0 ? { voice_settings: voiceSettings } : {}),
         },
-        { timeoutMs: 90_000, maxBytes: 48_000_000, providerKind: 'byteplus' },
+        {
+          timeoutMs: 90_000,
+          maxBytes: 48_000_000,
+          providerKind: 'byteplus',
+          renewSubmissionLease: context.renewSubmissionLease,
+          leaseMs: context.submissionLeaseMs,
+        },
       );
 
       const audioChunks: Buffer[] = [];

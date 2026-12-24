@@ -313,7 +313,12 @@ export function createMiniMaxImageAdapter(
             ? { disable_prompt_enhanced: disablePromptEnhanced }
             : { images: referenceUrls(context.input).map((image_url) => ({ image_url })) }),
         },
-        { timeoutMs: 600_000, providerKind: 'minimax' },
+        {
+          timeoutMs: 600_000,
+          providerKind: 'minimax',
+          renewSubmissionLease: context.renewSubmissionLease,
+          leaseMs: context.submissionLeaseMs,
+        },
       );
 
       const topError = providerObject(body.error);

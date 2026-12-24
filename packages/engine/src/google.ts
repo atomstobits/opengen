@@ -334,7 +334,13 @@ export function createGoogleImageAdapter(
             ...(!isUpscale && args.background !== undefined ? { background: args.background } : {}),
           },
         },
-        { timeoutMs: 90_000, maxBytes: maxResponseBytes, providerKind: 'google' },
+        {
+          timeoutMs: 90_000,
+          maxBytes: maxResponseBytes,
+          providerKind: 'google',
+          renewSubmissionLease: context.renewSubmissionLease,
+          leaseMs: context.submissionLeaseMs,
+        },
       );
       if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
       return { upstreamId: body.id };

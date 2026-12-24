@@ -78,6 +78,9 @@ beforeAll(async () => {
       'utf8',
     ),
   );
+  await db.exec(
+    await readFile(new URL('../packages/engine/migrations/053.sql', import.meta.url), 'utf8'),
+  );
 }, 60_000);
 afterAll(async () => db.close());
 
@@ -246,5 +249,37 @@ describe('durable execution capacity', () => {
       status: 'succeeded',
     });
     expect((await state(accepted)).state).toBe('released');
+  });
+
+  it('allows byok_unconfirmed_timeout release only on BYOK slots and rejects managed slots', async () => {
+    const privateWs = `byok_timeout_${randomUUID()}`;
+    const managedPool = providerPoolId({ mode: 'managed', supplyId: `managed_${privateWs}` });
+    const byokPool = providerPoolId({
+      mode: 'byok',
+      workspaceId: privateWs,
+      connectionId: 'conn-openai-byok',
+    });
+    await configure(privateWs, managedPool, 1, 4);
+    await configure(privateWs, byokPool, 1, 4);
+
+    const managedJob = await job(privateWs, managedPool);
+    expect(await beginDispatchInTransaction(client, managedJob)).toBe('acquired');
+    await markDispatchUnknownInTransaction(client, managedJob);
+    await expect(
+      releaseDispatchInTransaction(client, managedJob, 'byok_unconfirmed_timeout'),
+    ).rejects.toMatchObject({ code: 'dispatch_identity_conflict' });
+    expect((await state(managedJob)).state).toBe('unknown');
+    await releaseDispatchInTransaction(client, managedJob, 'operator_reconciled');
+
+    const byokJob = await job(privateWs, byokPool);
+    expect(await beginDispatchInTransaction(client, byokJob)).toBe('acquired');
+    await markDispatchUnknownInTransaction(client, byokJob);
+    expect(await releaseDispatchInTransaction(client, byokJob, 'byok_unconfirmed_timeout')).toBe(
+      true,
+    );
+    expect(await state(byokJob)).toMatchObject({
+      state: 'released',
+      release_evidence: 'byok_unconfirmed_timeout',
+    });
   });
 });
