@@ -13,7 +13,7 @@ node http-feature-contracts.mjs --resume "$OPENGEN_JOB_ID"
 node http-feature-contracts.mjs --lookup
 ```
 
-`submission_not_found` does not establish rejection or release held exposure. Repeat lookup or ask the operator to reconcile. A new key is a separate billable request. Pending output recovery uses the same provider attempt; no customer delivery-retry operation is registered. Expired capabilities may be refreshed through the same owned job while bytes remain retained. Retention expiry/deletion cannot be repaired by replaying a generation.
+`submission_not_found` does not establish rejection. Send the identical request again with the original key: one key never makes two jobs. A new key is a separate billable request. Pending output recovery uses the same provider attempt; no customer delivery-retry operation is registered. Expired capabilities may be refreshed through the same owned job while bytes remain retained. Retention expiry/deletion cannot be repaired by replaying a generation.
 
 ## Internal source examples
 

@@ -12,8 +12,8 @@ agentPrompt: |
   1. Check gateway health at GET {{ORIGIN}}/health and discover models via GET {{ORIGIN}}/v1/models (or MCP find_models on {{ORIGIN}}/mcp/readonly with zero auth).
   2. Inspect an exact variant such as openai/gpt-image-2 via GET {{ORIGIN}}/v1/models/openai/gpt-image-2?operation=text-to-image (or MCP get_model with detail="full" for the full JSON Schema, or omit detail for a compact summary).
   3. Estimate cost without spending via POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost). Only if the price is above $0, check balance via GET {{ORIGIN}}/v1/balance (or MCP balance). With no credit on opengen.dev, estimate kling/kling-image-4.0 while signed in first. It is $0 for some new accounts. Say it is free only when that estimate is $0.
-  4. Ask the user to confirm the exact model, route, and maxCostMicros spend cap before submitting.
-  5. Persist a unique Idempotency-Key before calling POST {{ORIGIN}}/v1/generations with Prefer: wait=20 (or MCP generate with waitMs=20000). Never blind-retry on timeout; recover with GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or job_get({ idempotencyKey }).
+  4. If the price is above $0 or billing is byok, ask the user to confirm the exact model, route, price, and maxCostMicros spend cap before submitting.
+  5. Persist a unique Idempotency-Key before calling POST {{ORIGIN}}/v1/generations with Prefer: wait=20 (or MCP generate with waitMs=20000). After a timeout, look the job up with GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or job_get({ idempotencyKey }). If it finds none, send the same request again with the same key, never a new one.
 keywords:
   - quickstart
   - raw http

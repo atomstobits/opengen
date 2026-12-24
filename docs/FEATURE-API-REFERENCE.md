@@ -183,7 +183,7 @@ curl --fail-with-body "$OPENGEN_API_URL/v1/generations/$OPENGEN_JOB_ID" \
   -H "Authorization: Bearer $OPENGEN_TOKEN"
 ```
 
-If the POST response is lost before you save an ID, use the original key in a read-only lookup. URL-encode it with `--data-urlencode`; keep query logs private. A `404 submission_not_found` means no job is visible yet, not that acceptance or a charge is impossible. Repeat the same lookup or ask the operator to reconcile; do not mint a replacement key.
+If the POST response is lost before you save an ID, use the original key in a read-only lookup. URL-encode it with `--data-urlencode`; keep query logs private. A `404 submission_not_found` means no job is visible yet, not that acceptance or a charge is impossible. Send the identical request again with the original key: one key never makes two jobs. Never mint a replacement key.
 
 ```sh
 curl --fail-with-body --get "$OPENGEN_API_URL/v1/generations/lookup" \

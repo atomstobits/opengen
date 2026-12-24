@@ -54,7 +54,7 @@ describe('agent setup', () => {
     expect(guide).toContain('Refresh tools');
     expect(jsonAfter(guide, '## Check a price without an account')).toEqual(setupEstimate);
     expect(jsonAfter(guide, '## Make one image')).toEqual(firstImage);
-    expect(guide).toContain('Never retry a paid call');
+    expect(guide).toContain('Never send a paid call again with a new key');
   });
 
   it('keeps the one-click text, preview and setup document in sync', () => {

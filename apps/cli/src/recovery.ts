@@ -118,7 +118,7 @@ export function serializeCommandError(error: unknown, options: { baseUrl?: strin
               ? 'Retain the exact original input and key. This command performs read-only comparison lookup (GET /v1/comparisons/lookup). A missing lookup is not proof of rejection; repeat lookup later or ask the operator to reconcile. Never switch keys or automatically submit again.'
               : isMediaTaskUncertain
                 ? `Retain the exact original input and key. This command performs read-only media task recovery (${error.jobId ? `GET /v1/media/tasks/${error.jobId}` : 'GET /v1/media/tasks/lookup'}). A missing lookup is not proof of rejection; repeat lookup later before starting a new key.`
-                : 'Retain the exact original input and key. This command performs read-only lookup. A missing lookup is not proof of rejection; repeat lookup later or ask the operator to reconcile. Never switch keys or automatically submit again.',
+                : 'Keep the exact original input and key. This command only looks the job up. If it finds no job, run the same generate command again with the same input and key: one key never makes two jobs. Never use a new key to recover.',
           }
         : {}),
     },

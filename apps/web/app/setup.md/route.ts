@@ -25,8 +25,9 @@ export function GET() {
 - If they did not ask for an image, show the prompt and wait for a clear yes.
 - If it is refused, call estimate_cost with the same object, tell them the price and stop. It is free only when recommendedMaxCostMicros is 0. Offer paid work or credit only if they ask for it.
 - Keep billing managed. With “byok” the person’s own provider charges them whatever the cap is, so first tell them the price and the route and wait for a clear yes.`
-    : `- Call estimate_cost with this object. Tell them the prompt, the route, the price and the spending limit, which is recommendedMaxCostMicros. If they pay with their own provider keys, set billing to "byok" first. Then that provider charges them directly, and the spending limit does not apply.
-- Wait for a clear yes. The line above asks for a price and does not approve spending. Then call generate once with the same object, the agreed limit as maxCostMicros, waitMs 25000 and a saved idempotencyKey.
+    : `- Call estimate_cost with this object. Tell them the prompt, the route, the price and the spending limit, which is recommendedMaxCostMicros.
+- If they pay with their own provider keys, set billing to "byok" before the estimate. Tell them estimatedCostMicros and that their provider charges them directly. There is no spending limit then, so leave maxCostMicros out.
+- Wait for a clear yes. The line above asks for a price and does not approve spending. Then call generate once with the same object, the agreed limit as maxCostMicros if there is one, waitMs 25000 and a saved idempotencyKey.
 - If there is no key or credit to pay with, stop. Tell them to add their own provider key in ${origin}/app/providers, or to ask whoever runs this OpenGen for workspace credit.`;
   // These commands are also in version 0.1.5, which many people still have.
   const key = '--idempotency-key "$(cat first-image.key)"';
@@ -41,7 +42,7 @@ ${clientExample(findAgentClient('cli')!, origin)!.code}
     : `The same rules apply.
 
 1. Save the object above as request.json and run \`opengen pricing estimate --input request.json\`. Tell them the route, the price and the spending limit.
-2. Wait for a clear yes. Add the agreed limit to request.json as maxCostMicros. Then run this once:
+2. Wait for a clear yes. Add the agreed limit, if there is one, to request.json as maxCostMicros. Then run this once:
 
 \`\`\`bash
 test -s first-image.key || uuidgen > first-image.key
@@ -116,7 +117,7 @@ Then offer to connect ${origin}/mcp to make images here. Do it only when the per
 ## Finish or recover
 
 - After a restart, the person pastes the same line again: “${line}” If you are now connected to ${origin}/mcp, or signed in with the OpenGen CLI, continue with Make one image. If not, repeat the public estimate, then offer to connect.
-- Tools missing or “not returned by tools/list”: for a custom ChatGPT plugin open Plugins → OpenGen → Settings → Refresh tools. Otherwise reload the MCP connection. Start a fresh session and rediscover tools once. Use only advertised names. Never retry a paid call during setup.
+- Tools missing or “not returned by tools/list”: for a custom ChatGPT plugin open Plugins → OpenGen → Settings → Refresh tools. Otherwise reload the MCP connection. Start a fresh session and rediscover tools once. Use only advertised names. Never send a paid call again with a new key.
 - HTTP 401 on /mcp: they have not signed in yet. Run your client’s sign-in command again, or use /mcp/readonly without credentials.
 - Report what really happened: connected, only the public prices worked, or setup is pending. A copied prompt or saved configuration is not proof of access. Say how to undo it: remove only the opengen entry, and revoke access in ${origin}/app/apps.
 - Offer a link to ${origin}/playground with the returned model, operation and exact route as encoded query parameters. Keep private inputs out of URLs. Stop. Any further generation needs their yes to the inputs, who pays, the route and the spending limit. Follow the [generation guide](${origin}/docs/quickstart.md) for idempotency and recovery.

@@ -210,8 +210,11 @@ describe('authenticated read-only installation diagnosis', () => {
       const missing = await other.inject(request);
       expect(missing.statusCode).toBe(404);
       expect(missing.json().error.code).toBe('submission_not_found');
-      expect(missing.json().error.message).toContain('Acceptance remains unknown');
-      expect(missing.json().error.message).toContain('there is no job to poll');
+      // An assistant reads this right after a lost answer, so it must name the safe next step.
+      expect(missing.json().error.message).toContain(
+        'send the same request again with the same idempotency key',
+      );
+      expect(missing.json().error.message).toContain('Never use a new key');
     } finally {
       await app.close();
       await other.close();

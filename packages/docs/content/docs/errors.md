@@ -148,7 +148,7 @@ Follow these strict rules whenever a network error or timeout interrupts a gener
 
 1. **Persist before submitting**: Store your generated `Idempotency-Key` and exact canonical JSON body before calling `POST /v1/generations`.
 2. **Recover read-only first**: If the client disconnects before receiving the `202`/`200` response, call `GET /v1/generations/lookup?idempotencyKey=<key>` (or MCP `job_get({ idempotencyKey })` / `opengen job recover --idempotency-key <key>`).
-3. **Never mint a replacement key blindly**: If `lookup` finds the job, persist its `id` and resume polling. If the job is in `status: "submission-unknown"`, reserved funds remain held until reconciliation confirms whether the provider accepted the task — **do not** submit a second job.
+3. **Never mint a replacement key blindly**: If `lookup` finds the job, persist its `id` and resume polling. If the job is in `status: "submission-unknown"`, reserved funds remain held until reconciliation confirms whether the provider accepted the task — **do not** submit a second job. If `lookup` finds no job, send the identical request again with the same key: one key never makes two jobs.
 4. **Never mutate a replayed payload**: Re-sending the same `Idempotency-Key` with a different prompt, model, routing, `maxCostMicros`, `webhookUrl`, or `webhookEvents` fails with `409 idempotency_conflict`.
 
 ```bash tab="cURL"

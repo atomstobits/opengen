@@ -76,7 +76,7 @@ export async function registerDoctor(
     if (principal.maxCostMicros === 0)
       block(
         'spending_cap_zero',
-        'This credential has a zero managed-credit spending ceiling. Select explicit BYOK or ask a workspace administrator to change the policy.',
+        'This credential has a spending limit of $0, so it can only run free requests. Ask a workspace administrator to raise the limit.',
         'opengen catalog search',
       );
     if (!managed.length && !byok.length)
@@ -155,7 +155,7 @@ export async function registerDoctor(
         error: {
           code: 'submission_not_found',
           message:
-            'No job is visible for this workspace and key yet. Acceptance remains unknown unless you already received a definitive pre-admission rejection. If rejected, there is no job to poll. Otherwise repeat this read-only lookup or ask the operator to reconcile. Do not create a replacement submission on the basis of this lookup.',
+            'No job is visible for this workspace and key yet. If the request was refused, there is no job to look for. If its answer was lost, send the same request again with the same idempotency key: one key never makes two jobs. Never use a new key to recover.',
         },
       })
     );

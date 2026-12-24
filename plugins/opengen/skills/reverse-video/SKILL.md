@@ -87,7 +87,7 @@ Call MCP `inspect_video` ([`POST /v1/media/inspect`](https://opengen.dev/v1/medi
    - **Stage 3C (Remaining shots & audio):** submit remaining planned jobs, each with a newly generated persisted `idempotencyKey` and explicit `maxCostMicros` within the approved aggregate cap.
 3. **Follow safely without duplicate billing:**
    - Track running jobs with headless `job_get(id=..., afterRevision=..., waitMs=40000)` (following `recommendedWaitMs` and `typicalDurationSeconds`; never call `job_cancel` prematurely while a video job is still within typical duration or when `cancellable` is `false`).
-   - If a submission times out or disconnects with unknown acceptance, recover read-only via `job_get(idempotencyKey=...)` — never submit a second paid job to recover an unknown or pending request.
+   - If a submission times out or disconnects with unknown acceptance, look the job up with `job_get(idempotencyKey=...)`. If it finds no job, send the same request again with the same key: one key never makes two jobs. Never use a new key to recover.
 4. **Assemble, composite, diff-verify, and report honestly:**
    - Check every clip and audio track against the asset list and approved exceptions. Trace each new asset back to a generation job in the project. Stop if its origin is unknown. Never switch to reuse after a failed job. Report any approved reuse alongside the new outputs. Visual similarity alone cannot verify provenance.
    - Call `render_composition` ([`POST /v1/media/render`](https://opengen.dev/v1/media/render)) with all delivered shot clips (`{ jobId, outputIndex: 0 }` or `{ assetKey }`) and audio tracks:
