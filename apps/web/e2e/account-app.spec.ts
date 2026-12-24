@@ -2299,6 +2299,16 @@ test('dashboard search scrolls all models, shows user profile/avatar, consistent
   await expect(page.locator('.account-context')).toContainText('octodev@example.com');
   await expect(page.locator('.account-context')).not.toContainText('user-920f4a70');
 
+  // Everything that names the person stays out of click capture and session recordings.
+  const keptPrivate = /(?=.*\bog-private-content\b)(?=.*\bph-no-capture\b)/;
+  await expect(accountBtn).toHaveClass(keptPrivate);
+  await expect(page.locator('.account-context-wrap')).toHaveClass(keptPrivate);
+  await accountBtn.click();
+  const identity = page.locator('.header-menu-identity');
+  await expect(identity).toContainText('octodev@example.com');
+  await expect(identity).toHaveClass(keptPrivate);
+  await page.keyboard.press('Escape');
+
   // 2. Dashboard search scrolls through all catalog models (> 8) and shows bottom View activity row.
   const searchInput = page.getByRole('combobox', { name: 'Search models', exact: true });
   await searchInput.click();

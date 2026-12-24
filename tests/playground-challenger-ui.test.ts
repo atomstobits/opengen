@@ -28,7 +28,7 @@ await build({
   stdin: {
     contents: [
       "export { CanonicalControls } from './apps/web/app/playground-controls';",
-      "export { SizeInput, ShotsEditor, ElementsEditor, KeyframesEditor, snapKeyframeSeconds } from './apps/web/app/structured-inputs';",
+      "export { MediaAssetSlot, SizeInput, ShotsEditor, ElementsEditor, KeyframesEditor, snapKeyframeSeconds } from './apps/web/app/structured-inputs';",
       "export { pruneGenerationInput, validatePlaygroundRequest, initialPlaygroundRequest } from './apps/web/app/playground-request';",
       "export { insertPromptToken, promptContainsReferenceToken, getPlaygroundFields } from './apps/web/app/playground-fields';",
       "export { CORS_MASK_NOTICE, MaskBrushModal, createMaskRgbaPixels, isCanvasSecurityError } from './apps/web/app/mask-brush-modal';",
@@ -616,6 +616,33 @@ describe('3. Challenger UI probes: Result Studio, History, Pricing, Compare & Ex
       [jobA],
     );
     expect(whitespaceCursor.nextCursor).toBeNull();
+  });
+
+  it('marks a past prompt and an attached file as private, so a click on them is not recorded', () => {
+    const job = makeJob();
+    const history = renderToStaticMarkup(
+      createElement(ui.PlaygroundHistory, { catalog, initialItems: [job] }),
+    );
+    const prompt = (job.input.input as { prompt: string }).prompt;
+    expect(prompt).toBeTruthy();
+    const paragraph = history.match(/<p class="([^"]*)">([^<]*)<\/p>/g) ?? [];
+    const withPrompt = paragraph.filter((html) => html.includes(prompt));
+    expect(withPrompt).toHaveLength(1);
+    expect(withPrompt[0]).toMatch(/class="[^"]*\bog-private-content ph-no-capture\b/);
+
+    const slot = renderToStaticMarkup(
+      createElement(ui.MediaAssetSlot, {
+        label: 'First frame',
+        value: { url: 'https://files.example/ada-passport.png' },
+        media: 'image',
+        authenticated: true,
+        onRememberFile: () => {},
+        onChange: () => {},
+      }),
+    );
+    expect(slot).toMatch(
+      /<div class="[^"]*\bog-private-content ph-no-capture\b[^"]*">(?:(?!<\/div>).)*ada-passport\.png/,
+    );
   });
 
   it('buildSeedanceDraftFinalizationRequest omits original media, sets draftJobId, clears draft, sets 1080p, pins routeId, and passes parseGenerationRequest', () => {

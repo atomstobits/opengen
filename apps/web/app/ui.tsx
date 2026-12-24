@@ -830,7 +830,7 @@ export function SiteHeader({
                   <button
                     ref={accountTriggerRef}
                     type="button"
-                    className="header-action header-account-trigger"
+                    className="header-action header-account-trigger og-private-content ph-no-capture"
                     aria-haspopup="menu"
                     aria-expanded={accountOpen}
                     aria-label={`Account menu for ${workspaceLabel}`}
@@ -872,7 +872,7 @@ export function SiteHeader({
                       role="menu"
                       aria-label="Workspace account"
                     >
-                      <div className="header-menu-section header-menu-identity">
+                      <div className="header-menu-section header-menu-identity og-private-content ph-no-capture">
                         <div className="header-menu-kicker">
                           <span className="eyebrow">{accountDisplay.menuKicker}</span>
                           {session?.role && (
