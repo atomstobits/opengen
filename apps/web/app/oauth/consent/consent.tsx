@@ -141,8 +141,8 @@ export function McpConsent({
       : null;
   const needsFunding = selectedBalanceMicros === 0 && selected.includes('generate');
   const billingHref = workspace
-    ? `/billing?workspace=${encodeURIComponent(workspace)}&source=mcp&topup=1&amount=5`
-    : '/billing?source=mcp&topup=1&amount=5';
+    ? `/billing?workspace=${encodeURIComponent(workspace)}&source=mcp&topup=1&amount=10`
+    : '/billing?source=mcp&topup=1&amount=10';
   const showBilling = webEditionClient.features.billing;
   return (
     <main className={styles.page} aria-labelledby="consent-title">
@@ -283,7 +283,7 @@ export function McpConsent({
                   <p>
                     <strong>Workspace credit is $0.00.</strong>{' '}
                     {showBilling
-                      ? 'You can authorize now and add $5 prepaid credit (or configure BYOK) before your first paid generation — or try a free model in Playground.'
+                      ? 'You can authorize now and add $10 prepaid credit (or configure BYOK) before your first paid generation — or try a free model in Playground.'
                       : 'You can authorize now and connect BYOK provider keys (or request operator credit) before your first generation.'}
                   </p>
                   <div className={styles.fundingLinks}>
@@ -294,7 +294,7 @@ export function McpConsent({
                         rel="noopener noreferrer"
                         className="button button-outline"
                       >
-                        Add $5 credit
+                        Add $10 credit
                       </a>
                     ) : (
                       <a
@@ -326,7 +326,7 @@ export function McpConsent({
                   <p>
                     <strong>Authorized {appName}.</strong> Returning to your agent…{' '}
                     {showBilling
-                      ? 'Need credit to start generating? Add $5 credit or try a free model in Playground.'
+                      ? 'Need credit to start generating? Add $10 credit or try a free model in Playground.'
                       : 'Ready to test? Open Playground or configure BYOK provider keys.'}
                   </p>
                   <div className={styles.fundingLinks}>
@@ -340,7 +340,7 @@ export function McpConsent({
                         rel="noopener noreferrer"
                         className="button button-outline"
                       >
-                        Add $5 credit
+                        Add $10 credit
                       </a>
                     )}
                     <a
