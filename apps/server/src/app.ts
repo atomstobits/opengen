@@ -543,11 +543,11 @@ export async function buildApp(options: AppOptions = {}) {
     generationProfiles: generationProfiles(model.id),
   }));
   const discoveredModelsById = new Map(discoveredModels.map((model) => [model.id, model]));
-  const disclosedRoutes = catalog.routes.map((route) => withRoutePrivacyDisclosure(route, catalog));
   app.get('/v1/catalog', async () => ({
     ...catalog,
     models: discoveredModels,
-    routes: disclosedRoutes,
+    // Copied for each request, because a scheduled price can change while the server runs.
+    routes: catalog.routes.map((route) => withRoutePrivacyDisclosure(route, catalog)),
     modelProviders,
     companies: modelProviders,
     series: modelSeries,

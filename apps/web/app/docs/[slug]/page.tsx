@@ -4,6 +4,9 @@ import { DOC_PAGES, getDocBySlug } from '@media-router/docs';
 import { pageMetadata } from '../../seo';
 import { DocPageView } from '../doc-page-view';
 
+// The price tables follow scheduled supplier prices.
+export const revalidate = 3600;
+
 type Props = {
   params: Promise<{ slug: string }>;
 };

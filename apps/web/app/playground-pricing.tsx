@@ -52,6 +52,7 @@ export { routeIdentity };
 import { eligibleReuseRoutes } from './playground-request';
 import { writeComparisonPromptHandoff } from './playground-prefill';
 import { RequestError } from './sign-in-expired';
+import { useScheduledPrices } from './use-scheduled-prices';
 import styles from './playground-pricing.module.css';
 
 export const usd = (micros: number) => formatUsdPrice(micros);
@@ -1112,6 +1113,7 @@ export function PlaygroundPricing({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [nonTextInputKey, deferredPrompt, deferredNegativePrompt, deferredSystemPrompt],
   );
+  const startedPrices = useScheduledPrices();
   const costSummary = useMemo(
     () =>
       computePlaygroundCostSummary({
@@ -1126,6 +1128,8 @@ export function PlaygroundPricing({
         maxCostMicros: draft.maxCostMicros,
         metrics,
       }),
+    // `startedPrices` stands for the clock, which the estimate reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       model.id,
       draft.operation,
@@ -1137,6 +1141,7 @@ export function PlaygroundPricing({
       draft.routing,
       draft.maxCostMicros,
       metrics,
+      startedPrices,
     ],
   );
 

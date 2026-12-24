@@ -3,6 +3,8 @@ import { PlaygroundScreen } from '../../../../screen';
 import { playgroundTargets } from '../../../../targets';
 export { metadata } from '../../../../page';
 
+// The estimate on the page follows scheduled supplier prices.
+export const revalidate = 3600;
 export const dynamicParams = false;
 export function generateStaticParams() {
   return playgroundTargets();

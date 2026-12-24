@@ -1221,14 +1221,10 @@ function replicateManagedQuote(
     if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
       return null;
     const res = (args.resolution ?? '768p').toLowerCase();
-    const perSecond =
-      route.modelId === 'minimax/h3'
-        ? ({ '768p': 80_000, '2k': 130_000 }[res] ?? null)
-        : route.modelId === 'minimax/h3-highspeed'
-          ? res === '768p'
-            ? 30_000
-            : null
-          : ({ '480p': 12_500, '768p': 20_000 }[res] ?? null);
+    // Read from the route, so a job that is settled later keeps the price it was submitted at.
+    const perSecond = route.publishedPricing?.outputRates?.find(
+      (rate) => rate.unit === 'output-second' && rate.resolution?.toLowerCase() === res,
+    )?.usdMicros;
     const dur = resolveOutputDuration(input, options?.inputMedia, 4, 15, false);
     if (!perSecond || !dur) return null;
     const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15);

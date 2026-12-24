@@ -17,6 +17,9 @@ import { JsonLd, providerMetadata, providerStructuredData } from '../seo';
 import previewStyles from '../preview-model-page.module.css';
 
 type Props = { params: Promise<{ provider: string }> };
+// The model cards follow scheduled supplier prices.
+export const revalidate = 3600;
+
 export function generateStaticParams() {
   return modelProviders.map((provider) => ({ provider: provider.id }));
 }

@@ -79,6 +79,7 @@ import {
 } from './privacy';
 
 export { catalog } from './data';
+export { nextScheduledPriceAt, startedScheduledPrices } from './published-pricing';
 export { groupRoutesByProvider } from './route-order';
 export { expectedRateUnitsForModality, listRoutePricing, validateCatalogPricing };
 export {

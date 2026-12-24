@@ -4322,6 +4322,15 @@ export class Engine {
       scopeInput: storedInput,
       ...(inputMedia ? { inputMedia } : {}),
     });
+    // Copied in the same step as the plan. A scheduled price can start before the job is stored,
+    // and the job is settled from the stored route.
+    const plannedRoutes = new Map(
+      this.catalog.routes
+        .filter(({ id }) => basePlan.candidates.some(({ routeId }) => routeId === id))
+        .map((route) => [route.id, { ...route }]),
+    );
+    const plannedRoute = (id: string): Route | undefined =>
+      plannedRoutes.get(id) ?? this.catalog.routes.find((route) => route.id === id);
     const promotionAdmission =
       this.commercialHooks?.promotions && input.billing !== 'byok' && !snapshot
         ? await this.commercialHooks.promotions.prepareAdmissionInTransaction(client, {
@@ -4544,7 +4553,7 @@ export class Engine {
     if (availableMicros < amount) {
       throw this.insufficientBalanceError(amount, availableMicros);
     }
-    const route = this.catalog.routes.find((value) => value.id === candidate.routeId);
+    const route = plannedRoute(candidate.routeId);
     const deployment = this.catalog.deployments.find((value) => value.id === route?.deploymentId);
     if (!route || !deployment)
       throw new EngineError(
@@ -4553,7 +4562,7 @@ export class Engine {
         500,
       );
     const fallbackRoutes = selectedCandidates.map((candidate) => {
-      const route = this.catalog.routes.find((value) => value.id === candidate.routeId)!;
+      const route = plannedRoute(candidate.routeId)!;
       return {
         route,
         deployment: this.catalog.deployments.find((value) => value.id === route.deploymentId)!,
