@@ -674,7 +674,7 @@ const loadUpfront = { 'anthropic/alwaysLoad': true };
 const fullInstructions = [
   'Find an exact model with find_models, read its inputs, routes and prices with get_model, and price the request with estimate_cost.',
   'Unless maxCostMicros is 0, confirm the route, price and maxCostMicros with the user before generate. Use recommendedMaxCostMicros as the cap: the hold can exceed estimatedCostMicros.',
-  'When estimate_cost returns a selectedRouteId with recommendedMaxCostMicros 0, submit with maxCostMicros 0: no credit needed. Otherwise, when balance reports availableMicros === 0 or generate returns 402 insufficient_balance, and the user has no provider key (BYOK), call the tool named in topUpTool. Use billingUrl only without a topUpTool: /billing asks for sign-in inside app browsers.',
+  'If the user asked to generate and estimate_cost returns a selectedRouteId with recommendedMaxCostMicros 0, submit with maxCostMicros 0: no credit needed. Otherwise, when balance reports availableMicros === 0 or generate returns 402 insufficient_balance, and the user has no provider key (BYOK), call the tool named in topUpTool. Use billingUrl only without a topUpTool: /billing asks for sign-in inside app browsers.',
   'Save one idempotencyKey for each generate call. To wait for a job, call job_get with id. If the reply was lost, call it with the idempotencyKey. Never submit again to resume or recover a job. If a job fails with structuredError.alternativeRoute, you may offer that route: confirm its cap and use a new key.',
   'Give the user every output link in your reply, even beside a preview card. To add input files, see upload_asset.',
 ].join('\n');
