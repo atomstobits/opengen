@@ -2,10 +2,13 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  assistantFamily,
+  assistantRedirectHost,
   McpOAuthError,
   McpOAuthStore,
   mcpOAuthHourlyLimits,
   mcpOAuthScopes,
+  type AssistantFamily,
   type Principal,
 } from '@media-router/engine';
 import { resolveTrustedClientIp } from './client-ip.js';
@@ -20,6 +23,29 @@ interface Context {
   authenticateBrowser(request: FastifyRequest): Promise<Principal>;
   authenticate(request: FastifyRequest): Promise<Principal>;
   onTelemetryEvent?: (event: ServerTelemetryEvent) => void | Promise<void>;
+}
+const assistantLookupMs = 500;
+/**
+ * The assistant whose request for access this is, for analytics. It never fails and never holds up a
+ * sign-in: no answer in time, or a store that cannot tell, is the same as not knowing.
+ */
+export async function authorizationAssistant(
+  store: McpOAuthStore | undefined,
+  requestId: string,
+): Promise<AssistantFamily | null> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      store?.authorizationAssistant?.(requestId) ?? null,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(resolve, assistantLookupMs, null);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 const scalar = z.string().max(4096);
 // RFC 6749 §4.1.1 / OAuth 2.1 requires ignoring unrecognized authorization parameters
@@ -115,6 +141,14 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         503,
       );
     return context.store;
+  };
+  /** Telemetry must never disrupt a sign-in, and its sinks must never leave a rejection unhandled. */
+  const emit = (event: ServerTelemetryEvent) => {
+    try {
+      void Promise.resolve(context.onTelemetryEvent?.(event)).catch(() => {});
+    } catch {
+      // A sink that throws at once is ignored in the same way.
+    }
   };
   /** The address the website signed, or the connection's own. Never one the caller only claims. */
   const callerAddress = (request: FastifyRequest) =>
@@ -284,12 +318,8 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         { clientName: input.client_name, redirectUris: input.redirect_uris },
         callerAddress(request),
       );
-      let redirectHost: string | null = null;
-      try {
-        redirectHost = new URL(input.redirect_uris[0] ?? '').hostname || null;
-      } catch {
-        redirectHost = null;
-      }
+      const redirectUri = input.redirect_uris[0];
+      // Kept as it was for charts made before `assistant`, which is the better answer.
       const normalizedClientName = input.client_name?.trim().toLowerCase();
       const clientFamily = !normalizedClientName
         ? null
@@ -309,26 +339,19 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
                     : normalizedClientName.includes('opengen')
                       ? 'opengen'
                       : 'other';
-      try {
-        void Promise.resolve(
-          context.onTelemetryEvent?.({
-            name: 'mcp_oauth_registered',
-            anonymousId: `dcr_${createHash('sha256')
-              .update(`mcp-dcr\0${callerAddress(request)}`)
-              .digest('hex')
-              .slice(0, 24)}`,
-            processPersonProfile: false,
-            properties: {
-              client_family: clientFamily,
-              redirect_host: redirectHost,
-            },
-          }),
-        ).catch(() => {
-          // Async telemetry sinks must never produce unhandled rejections.
-        });
-      } catch {
-        // Telemetry must never disrupt OAuth DCR.
-      }
+      emit({
+        name: 'mcp_oauth_registered',
+        anonymousId: `dcr_${createHash('sha256')
+          .update(`mcp-dcr\0${callerAddress(request)}`)
+          .digest('hex')
+          .slice(0, 24)}`,
+        processPersonProfile: false,
+        properties: {
+          client_family: clientFamily,
+          assistant: assistantFamily({ name: input.client_name, redirectUri }),
+          redirect_host: assistantRedirectHost(redirectUri),
+        },
+      });
       return registered;
     }),
   );
@@ -349,6 +372,20 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         },
         callerAddress(request),
       );
+      // Once for each request: loading the approval page again does not come back here. The ID is
+      // made from the random request and never from the person's address.
+      emit({
+        name: 'mcp_oauth_started',
+        anonymousId: `mcp_start_${createHash('sha256')
+          .update(`mcp-oauth-started\0${auth.requestId}`)
+          .digest('hex')
+          .slice(0, 24)}`,
+        processPersonProfile: false,
+        properties: {
+          assistant: auth.assistant,
+          client_kind: input.client_id.startsWith('https://') ? 'document' : 'registered',
+        },
+      });
       return reply.redirect(auth.consentUrl);
     }),
   );
@@ -424,21 +461,15 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         input.scopes,
         input.approve,
       );
-      try {
-        void Promise.resolve(
-          context.onTelemetryEvent?.({
-            name: input.approve ? 'mcp_oauth_consent_approved' : 'mcp_oauth_consent_denied',
-            distinctId: input.workspaceId,
-            properties: {
-              scopes: [...input.scopes].sort().join(','),
-            },
-          }),
-        ).catch(() => {
-          // Async telemetry sinks must never produce unhandled rejections.
-        });
-      } catch {
-        // Telemetry must never disrupt OAuth consent.
-      }
+      const assistant = await authorizationAssistant(context.store, input.requestId);
+      emit({
+        name: input.approve ? 'mcp_oauth_consent_approved' : 'mcp_oauth_consent_denied',
+        distinctId: input.workspaceId,
+        properties: {
+          scopes: [...input.scopes].sort().join(','),
+          ...(assistant ? { assistant } : {}),
+        },
+      });
       return decision;
     }),
   );

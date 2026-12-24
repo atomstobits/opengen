@@ -1,7 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { AccountStore } from '@media-router/engine';
+import cookie from '@fastify/cookie';
+import Fastify from 'fastify';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AccountStore, McpOAuthStore, Principal } from '@media-router/engine';
 import { buildApp } from '../apps/server/src/app.js';
 import { emitTelemetryEvent, type ServerTelemetryEvent } from '../apps/server/src/extensions.js';
+import { registerMcpAuthorization } from '../apps/server/src/mcp-authorization.js';
 import { runCommand } from '../apps/cli/src/index.js';
 import * as analyticsConfigRoute from '../apps/web/app/api/og-events/config/route';
 import * as analyticsProxyRoute from '../apps/web/app/api/og-events/[...path]/route';
@@ -479,6 +482,8 @@ describe('OSS vendor-neutral telemetry hooks', () => {
       expect(dcrEvent).toBeDefined();
       expect(dcrEvent?.properties?.client_family).toBe('other');
       expect(dcrEvent?.properties?.redirect_host).toBe('claude.ai');
+      // The name says nothing, but the sign-in returns to Claude.
+      expect(dcrEvent?.properties?.assistant).toBe('claude');
       expect(JSON.stringify(dcrEvent)).not.toContain('Alice Smith');
     } finally {
       await app.close();
@@ -772,5 +777,163 @@ describe('OSS vendor-neutral telemetry hooks', () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe('which assistant connects', () => {
+  const issuer = 'https://opengen.example';
+  const requestId = `og_req_${'r'.repeat(43)}`;
+  const closing: (() => Promise<unknown>)[] = [];
+  afterEach(async () => {
+    await Promise.all(closing.splice(0).map((close) => close()));
+  });
+  async function connection(store: Record<string, unknown>) {
+    const events: ServerTelemetryEvent[] = [];
+    const app = Fastify();
+    closing.push(() => app.close());
+    await app.register(cookie);
+    const person = async (): Promise<Principal> => ({
+      workspaceId: 'user-1',
+      scopes: ['read', 'generate'],
+    });
+    await registerMcpAuthorization(app, {
+      store: store as unknown as McpOAuthStore,
+      publicUrl: issuer,
+      signInEnabled: true,
+      authenticateBrowser: person,
+      authenticate: person,
+      onTelemetryEvent: (event) => {
+        events.push(event);
+      },
+    });
+    return { app, events };
+  }
+  const authorize = (clientId: string) => ({
+    url: '/oauth/authorize',
+    query: {
+      client_id: clientId,
+      redirect_uri: 'https://client.example/callback',
+      response_type: 'code',
+      code_challenge: 'c'.repeat(43),
+      code_challenge_method: 'S256',
+    },
+  });
+
+  it('names the assistant that registers, and never sends a host or name from outside the list', async () => {
+    const { app, events } = await connection({ registerClient: async () => ({}) });
+    const register = async (client_name: string | undefined, redirectUri: string) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/oauth/register',
+        payload: { client_name, redirect_uris: [redirectUri] },
+      });
+      expect(response.statusCode).toBe(201);
+      return events.at(-1)!.properties;
+    };
+    const local = 'http://127.0.0.1:59158/callback';
+    // client_family keeps its old answers, so charts made before still work.
+    expect(await register('Claude Code (opengen)', local)).toEqual({
+      client_family: 'claude',
+      assistant: 'claude_code',
+      redirect_host: '127.0.0.1',
+    });
+    expect(await register('OpenAI Codex', local)).toMatchObject({
+      client_family: 'chatgpt',
+      assistant: 'codex',
+    });
+    expect(await register(undefined, 'https://alice-smith.example/callback')).toEqual({
+      client_family: null,
+      assistant: 'other',
+      redirect_host: 'other',
+    });
+    await register('Alice Smith’s helper', 'https://alice-smith.example/callback');
+    expect(JSON.stringify(events)).not.toMatch(/alice/i);
+  });
+
+  it('counts each request for access once, without the address of the person', async () => {
+    let started = 0;
+    const { app, events } = await connection({
+      beginAuthorization: async () => {
+        started += 1;
+        if (started === 3) throw new Error('refused');
+        const id = `og_req_${String(started).repeat(43)}`;
+        return {
+          requestId: id,
+          consentUrl: `${issuer}/oauth/consent?request=${id}`,
+          assistant: 'claude',
+        };
+      },
+      consentView: async () => ({}),
+    });
+    const first = await app.inject(authorize('https://claude.ai/oauth/mcp-oauth-client-metadata'));
+    expect(first.statusCode).toBe(302);
+    // Loading the approval page again belongs to the same request.
+    for (let load = 0; load < 2; load++)
+      await app.inject(new URL(first.headers.location!).pathname + '?request=' + requestId);
+    await app.inject(authorize('og_client_2f0c'));
+    expect((await app.inject(authorize('og_client_2f0c'))).statusCode).toBe(503);
+
+    expect(events.map(({ name, properties }) => ({ name, properties }))).toEqual([
+      { name: 'mcp_oauth_started', properties: { assistant: 'claude', client_kind: 'document' } },
+      { name: 'mcp_oauth_started', properties: { assistant: 'claude', client_kind: 'registered' } },
+    ]);
+    // Both came from one address. The IDs differ because they are made from the requests.
+    expect(events[0]!.anonymousId).toMatch(/^mcp_start_[0-9a-f]{24}$/);
+    expect(events[1]!.anonymousId).not.toBe(events[0]!.anonymousId);
+    for (const event of events) {
+      expect(event.distinctId).toBeUndefined();
+      expect(event.processPersonProfile).toBe(false);
+      expect(JSON.stringify(event)).not.toContain('og_req_');
+    }
+  });
+
+  const decide = (approve: boolean) => ({
+    method: 'POST' as const,
+    url: '/oauth/consent',
+    headers: { origin: issuer },
+    payload: { requestId, workspaceId: 'user-1', scopes: ['read'], approve },
+  });
+  const decision = { redirectTo: 'https://client.example/callback?code=c' };
+
+  it('names the assistant that a person approves or refuses', async () => {
+    const authorizationAssistant = vi.fn(async () => 'claude_code');
+    const { app, events } = await connection({
+      approve: async () => decision,
+      authorizationAssistant,
+    });
+    expect((await app.inject(decide(true))).json()).toEqual(decision);
+    expect((await app.inject(decide(false))).json()).toEqual(decision);
+    expect(events).toEqual([
+      {
+        name: 'mcp_oauth_consent_approved',
+        distinctId: 'user-1',
+        properties: { scopes: 'read', assistant: 'claude_code' },
+      },
+      {
+        name: 'mcp_oauth_consent_denied',
+        distinctId: 'user-1',
+        properties: { scopes: 'read', assistant: 'claude_code' },
+      },
+    ]);
+    expect(authorizationAssistant).toHaveBeenCalledWith(requestId);
+  });
+
+  it.each([
+    ['fails', { authorizationAssistant: async () => Promise.reject(new Error('no database')) }],
+    ['finds nothing', { authorizationAssistant: async () => null }],
+    ['never answers', { authorizationAssistant: () => new Promise(() => {}) }],
+    ['does not exist', {}],
+  ])('approves without naming the assistant when the lookup %s', async (_case, lookup) => {
+    const { app, events } = await connection({ approve: async () => decision, ...lookup });
+    const response = await app.inject(decide(true));
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(decision);
+    expect(events).toEqual([
+      {
+        name: 'mcp_oauth_consent_approved',
+        distinctId: 'user-1',
+        properties: { scopes: 'read' },
+      },
+    ]);
   });
 });
