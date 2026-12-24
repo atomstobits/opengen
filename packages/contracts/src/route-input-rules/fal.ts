@@ -15,8 +15,9 @@ const grokVoices = words(`
   carina zagan helix orion luna iris altair zenith perseus helios lux kepler rigel cosmo celeste
   ursa sirius lumen castor naksh atlas aurora liora ara eve leo rex sal
 `);
+/** Without Callum, which ElevenLabs retires on 2026-12-31 with no replacement that it serves. */
 const elevenLabsVoices = words(`
-  Aria Roger Sarah Laura Charlie George Callum River Liam Charlotte Alice Matilda Will Jessica Eric
+  Aria Roger Sarah Laura Charlie George River Liam Charlotte Alice Matilda Will Jessica Eric
   Bella Harry Chris Brian Daniel Lily Rachel Bill Adam
 `);
 const seedVoices = words(`

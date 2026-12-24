@@ -881,7 +881,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       reference_audios: [TEST_AUDIO_URL],
     });
 
-    // ElevenLabs v4 normalizes preset voice name & ElevenLabs v3 resolves preset voice ID
+    // ElevenLabs v4 gets the current name of a voice & ElevenLabs v3 its current ID
     await adapter.submit(
       makeContext('atlascloud-undisclosed/elevenlabs-eleven-v4', 'text-to-speech', {
         prompt: 'Clear studio narration.',
@@ -890,7 +890,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     );
     expect(captured.at(-1)!.body).toMatchObject({
       model: 'elevenlabs/v4/text-to-speech',
-      voice: 'George',
+      voice: 'Eldrin',
     });
 
     await adapter.submit(
@@ -901,7 +901,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     );
     expect(captured.at(-1)!.body).toMatchObject({
       model: 'elevenlabs/v3/text-to-speech',
-      voice: 'EXAVITQu4vr4xnSDxMaL',
+      voice: 'OZ0L6eISlOejga3XjDFt',
     });
 
     // Rejects unknown non-preset voice on ElevenLabs Atlas Cloud routes
@@ -912,7 +912,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
           voice: 'custom-cloned-voice-xyz',
         }),
       ),
-    ).toMatch(/preset/i);
+    ).toMatch(/does not have the voice custom-cloned-voice-xyz/);
   });
 
   it('classifies HTTP 4xx as SubmissionRejected, HTTP 5xx as SubmissionUnknown, moderation code 1039 as policy failure, and queued/processing as running', async () => {

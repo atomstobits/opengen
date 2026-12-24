@@ -5,6 +5,7 @@ import type { GenerateInput, Operation } from '@media-router/contracts';
 import { parseGenerationRequest, validateRouteInput } from '@media-router/contracts/generation';
 import { atlascloudInputRules } from '../packages/contracts/src/route-input-rules/atlascloud.js';
 import { createAtlasCloudAdapter } from '../packages/engine/src/atlascloud.js';
+import { ELEVENLABS_PRESET_VOICE_IDS } from '../packages/engine/src/elevenlabs.js';
 import { inputMediaIssue, type MeasuredInput } from '../packages/engine/src/input-media-rules.js';
 import { megabyte } from '../packages/engine/src/units.js';
 
@@ -482,6 +483,57 @@ describe('What Atlas Cloud is sent', () => {
     const body = (seed: number) => bodyFor('alibaba/qwen-image-3.0-pro', 'text-to-image', { seed });
     expect(await body(-1)).not.toHaveProperty('seed');
     expect(await body(0)).toMatchObject({ seed: 0 });
+  });
+});
+
+// https://static.atlascloud.ai/model/schema/elevenlabs-v4-text-to-speech.json and the same for v3
+describe('ElevenLabs voices on Atlas Cloud', () => {
+  const speech = (modelId: string, voice?: string) =>
+    context(modelId, 'text-to-speech', voice ? { voice } : {});
+  const voiceSent = async (modelId: string, voice?: string) =>
+    (await bodyFor(modelId, 'text-to-speech', voice ? { voice } : {})).voice;
+
+  it.each(['elevenlabs/eleven-v4', 'elevenlabs/eleven-v4-turbo'])(
+    'sends %s the names that Atlas Cloud lists',
+    async (modelId) => {
+      for (const voice of ['George', 'george', 'JBFqnCBsd6RMkjVDRZzb', 'Eldrin'])
+        expect(await voiceSent(modelId, voice), voice).toBe('Eldrin');
+      expect(await voiceSent(modelId, '6WwXjDDEMyNmFG95zycZ')).toBe('Eldrin');
+      // It lists neither of these, and takes any voice of the ElevenLabs Voice Library by its ID.
+      expect(await voiceSent(modelId, 'Adam')).toBe('eGSd0uV8dNQnZuEEX9lu');
+      expect(await voiceSent(modelId, 'Bella')).toBe('dsigZNN9uZvzbZVKvb6a');
+      expect(await voiceSent(modelId)).toBe('Darian');
+    },
+  );
+
+  it('sends Eleven v3 the IDs that Atlas Cloud lists', async () => {
+    for (const voice of ['George', 'JBFqnCBsd6RMkjVDRZzb', 'Eldrin', '6WwXjDDEMyNmFG95zycZ'])
+      expect(await voiceSent('elevenlabs/eleven-v3', voice), voice).toBe('6WwXjDDEMyNmFG95zycZ');
+    expect(await voiceSent('elevenlabs/eleven-v3')).toBe('OZ0L6eISlOejga3XjDFt');
+  });
+
+  it.each(['elevenlabs/eleven-v4', 'elevenlabs/eleven-v4-turbo', 'elevenlabs/eleven-v3'])(
+    'names in the price conditions of %s the presets that it refuses',
+    (modelId) => {
+      const conditions = speech(modelId).route.publishedPricing!.conditions.join(' ');
+      for (const [name, id] of Object.entries(ELEVENLABS_PRESET_VOICE_IDS)) {
+        const refused = Boolean(adapter.preflight!(speech(modelId, name)));
+        expect(Boolean(adapter.preflight!(speech(modelId, id))), name).toBe(refused);
+        expect(new RegExp(`except.*\\b${name}\\b`, 'i').test(conditions), name).toBe(refused);
+      }
+    },
+  );
+
+  it.each([
+    ['elevenlabs/eleven-v4', 'Callum'],
+    ['elevenlabs/eleven-v4', 'NoSuchVoice'],
+    ['elevenlabs/eleven-v3', 'Callum'],
+    ['elevenlabs/eleven-v3', 'Adam'],
+    ['elevenlabs/eleven-v3', 'Bella'],
+  ])('refuses on %s the voice %s', (modelId, voice) => {
+    expect(adapter.preflight!(speech(modelId, voice))).toMatch(
+      new RegExp(`does not have the voice ${voice}.*Eldrin.*Talia`),
+    );
   });
 });
 

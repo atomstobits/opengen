@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalog } from '@media-router/catalog';
 import type { GenerateInput, GenerationArguments, Route } from '@media-router/contracts';
 import { parseGenerationRequest, validateRouteInput } from '@media-router/contracts/generation';
+import { TTS_VOICE_PRESETS } from '../apps/web/app/playground-fields';
 import type { AdapterContext, ProviderAdapter } from '../packages/engine/src/adapters.js';
 import { createElevenLabsAdapter } from '../packages/engine/src/elevenlabs.js';
 import { createGoogleImageAdapter } from '../packages/engine/src/google.js';
@@ -680,9 +681,27 @@ describe('What the direct adapters send', () => {
       if (newName !== oldName) expect(await voiceSent(newName)).toBe(newId);
     });
 
-    it('keeps sending the old ID of Callum, whose replacement ElevenLabs does not serve', async () => {
-      for (const voice of ['Callum', 'callum', 'N2lVS1w4EtoT3dr4eOWO'])
-        expect(await voiceSent(voice), voice).toBe('N2lVS1w4EtoT3dr4eOWO');
+    // ElevenLabs retires Callum with the others and does not serve the replacement it published.
+    it.each([LAST_DAY, AFTER])('refuses Callum on %s, before it sends anything', async (now) => {
+      vi.setSystemTime(new Date(now));
+      const { sent, fetch } = recorder();
+      const adapter = create({ fetch });
+      for (const voice of ['Callum', 'callum', 'N2lVS1w4EtoT3dr4eOWO', 'fs2OqxduwXgp9foh2xjK'])
+        await expect(
+          adapter.submit(context('elevenlabs/eleven-v4', 'text-to-speech', { prompt, voice })),
+          voice,
+        ).rejects.toMatchObject({
+          verifiedZeroBill: true,
+          message: expect.stringMatching(/Eldrin/),
+        });
+      expect(
+        adapter.preflight!(
+          context('elevenlabs/eleven-v4', 'text-to-dialogue', {
+            prompt: 'Callum: What time is the train?\nTalia: It leaves at dawn.',
+          }),
+        ),
+      ).toMatch(/standard ElevenLabs voice/);
+      expect(sent).toEqual([]);
     });
 
     // ElevenLabs sends these three IDs on to the replacement itself, and publishes no other ID.
@@ -702,6 +721,14 @@ describe('What the direct adapters send', () => {
       expect(await voiceSent(undefined, modelId)).toBe('6WwXjDDEMyNmFG95zycZ');
       vi.setSystemTime(new Date(LAST_DAY));
       expect(await voiceSent(undefined, modelId)).toBe('JBFqnCBsd6RMkjVDRZzb');
+    });
+
+    it('takes every voice that the Playground offers', async () => {
+      const models = Object.keys(TTS_VOICE_PRESETS).filter((id) => id.startsWith('elevenlabs/'));
+      expect(models.length).toBeGreaterThan(0);
+      for (const modelId of models)
+        for (const voice of TTS_VOICE_PRESETS[modelId]!)
+          expect(await voiceSent(voice, modelId), `${modelId} ${voice}`).toMatch(/^\w{20}$/);
     });
 
     it('uses the replacements in a dialogue', async () => {
@@ -780,7 +807,7 @@ describe('What the direct adapters send', () => {
 
       it('asks only once when there is no other voice', async () => {
         vi.setSystemTime(new Date(LAST_DAY));
-        for (const voice of ['Callum', 'Eldrin', 'Rachel']) {
+        for (const voice of ['Eldrin', 'Rachel']) {
           const { sent } = await answer(404, 'voice_not_found', 'text-to-speech', {
             prompt,
             voice,

@@ -86,7 +86,6 @@ export const ELEVENLABS_PRESET_VOICE_IDS: Readonly<Record<string, string>> = {
   laura: 'FGY2WhTYpPnrIDTdsKH5',
   charlie: 'IKne3meq5aSn9XLyUdCD',
   george: 'JBFqnCBsd6RMkjVDRZzb',
-  callum: 'N2lVS1w4EtoT3dr4eOWO',
   river: 'SAz9YHcvj6GT2YYXdXww',
   harry: 'SOYHLrjzK2X1ezoPC6cr',
   liam: 'TX3LPaxmHKxFdv7VOQHJ',
@@ -123,7 +122,7 @@ const ELEVENLABS_DEFAULT_VOICES_END = Date.parse('2026-12-31T00:00:00Z');
  * Checked against its Voice Library on 2026-12-23, with two differences from the table:
  * - Adam and Bella are not in the table. The library has both under their old names.
  * - The table gives fs2OqxduwXgp9foh2xjK for Callum. The library does not have it and a request
- *   for it gets `voice_not_found`, so Callum keeps the old ID.
+ *   for it gets `voice_not_found`, so we do not offer Callum at any supplier.
  */
 const ELEVENLABS_REPLACEMENTS: Readonly<Record<string, readonly [name: string, id: string]>> = {
   roger: ['darian', 'gOupLcAkjEnguROwi4oS'],
@@ -160,12 +159,28 @@ const ELEVENLABS_CURRENT_VOICE_IDS = new Map<string, string>([
   ),
 ]);
 
+/** The voice that lasts, by an old or a new name or ID, where it has an ID of its own. */
+export function elevenLabsReplacement(
+  voice: string,
+): readonly [name: string, id: string] | undefined {
+  const id =
+    ELEVENLABS_CURRENT_VOICE_IDS.get(voice) ??
+    ELEVENLABS_CURRENT_VOICE_IDS.get(voice.toLowerCase());
+  return Object.values(ELEVENLABS_REPLACEMENTS).find((replacement) => replacement[1] === id);
+}
+
+/** Callum, and the replacement that ElevenLabs published for it but does not serve. */
+const ELEVENLABS_ENDED_VOICE_IDS = ['N2lVS1w4EtoT3dr4eOWO', 'fs2OqxduwXgp9foh2xjK'];
+
+/** The ID of a voice that is not ours, for suppliers that take any. An ID has 20 letters and digits. */
+export const isOtherElevenLabsVoiceId = (voice: string) =>
+  /^[a-z0-9]{16,}$/i.test(voice) && !ELEVENLABS_ENDED_VOICE_IDS.includes(voice);
+
 export function isElevenLabsTtsModel(upstreamModelId: string): boolean {
   return ELEVENLABS_TTS_MODELS.has(upstreamModelId);
 }
 
-/** For suppliers that resell ElevenLabs and still publish the older voice IDs. */
-export function resolveElevenLabsVoiceId(
+function resolveElevenLabsVoiceId(
   voice: string | undefined,
 ): { ok: true; voiceId: string } | { ok: false; error: string } {
   if (voice === undefined) {
@@ -200,8 +215,10 @@ function currentVoiceId(voice = 'eldrin'): ReturnType<typeof resolveElevenLabsVo
   return voiceId ? { ok: true, voiceId } : resolveElevenLabsVoiceId(voice);
 }
 
-/** For ElevenLabs itself: the voice to ask for first while the old ones are still served. */
-function firstVoiceId(voice?: string): ReturnType<typeof resolveElevenLabsVoiceId> {
+/** The voice to ask for first: the old one while ElevenLabs still serves it, then the one that lasts. */
+export function firstElevenLabsVoiceId(
+  voice?: string,
+): ReturnType<typeof resolveElevenLabsVoiceId> {
   const old = resolveElevenLabsVoiceId(voice);
   return old.ok && Date.now() < ELEVENLABS_DEFAULT_VOICES_END ? old : currentVoiceId(voice);
 }
@@ -333,7 +350,7 @@ export function createElevenLabsAdapter(
             maxBytes: spec.maxPrompt === 100_000 ? 200_000_000 : 48_000_000,
           },
         );
-      const first = requestWith(firstVoiceId);
+      const first = requestWith(firstElevenLabsVoiceId);
       const lasting = requestWith(currentVoiceId);
       const bytes = await send(first).catch((error: unknown) => {
         if (!lacksVoice(error) || isDeepStrictEqual(first, lasting)) throw error;

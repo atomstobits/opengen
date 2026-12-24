@@ -17,7 +17,7 @@ import {
   sourceVideoUrl,
   type AdapterContext,
 } from './adapters.js';
-import { ELEVENLABS_PRESET_VOICE_IDS } from './elevenlabs.js';
+import { elevenLabsReplacement } from './elevenlabs.js';
 import { firstReferenceShape, nearestShape } from './image-shape.js';
 
 export type AtlasCloudSubmitEndpoint = 'generateVideo' | 'generateImage' | 'generateAudio';
@@ -309,45 +309,12 @@ const SEEDREAM_45_SIZES: Record<string, Record<string, string>> = {
   },
 };
 
-const ELEVENLABS_ATLAS_PRESET_NAMES = [
-  'Adam',
-  'Alice',
-  'Bella',
-  'Bill',
-  'Brian',
-  'Callum',
-  'Charlie',
-  'Chris',
-  'Daniel',
-  'Eric',
-  'George',
-  'Harry',
-  'Jessica',
-  'Laura',
-  'Liam',
-  'Lily',
-  'Matilda',
-  'River',
-  'Roger',
-  'Sarah',
-  'Will',
-] as const;
-
-const ELEVENLABS_NAME_BY_LOWER = new Map<string, string>(
-  ELEVENLABS_ATLAS_PRESET_NAMES.map((name) => [name.toLowerCase(), name]),
-);
-const ELEVENLABS_ID_BY_LOWER = new Map<string, string>(
-  ELEVENLABS_ATLAS_PRESET_NAMES.map((name) => [
-    name.toLowerCase(),
-    ELEVENLABS_PRESET_VOICE_IDS[name.toLowerCase()]!,
-  ]),
-);
-const ELEVENLABS_NAME_BY_ID = new Map<string, string>(
-  ELEVENLABS_ATLAS_PRESET_NAMES.map((name) => [
-    ELEVENLABS_PRESET_VOICE_IDS[name.toLowerCase()]!,
-    name,
-  ]),
-);
+/**
+ * Atlas Cloud lists the voices that replaced the old ones at ElevenLabs, but not these two, which
+ * kept their names. It does not have Rachel, Aria or Charlotte either. Read on 2026-12-23.
+ * https://static.atlascloud.ai/model/schema/elevenlabs-v3-text-to-speech.json
+ */
+const ELEVENLABS_UNLISTED_VOICES = ['adam', 'bella'];
 
 const MINIMAX_SPEECH_VOICES = new Set([
   'English_expressive_narrator',
@@ -3394,29 +3361,17 @@ export function buildAtlasCloudPayload(
     if (!['mp3', 'wav'].includes(outFmt)) {
       return fail('Atlas Cloud ElevenLabs v4 supports mp3 or wav.');
     }
-    const rawVoice = args.voice?.trim();
-    let resolvedVoice: string;
-    if (!rawVoice) {
-      resolvedVoice = isV3 ? ELEVENLABS_ID_BY_LOWER.get('bella')! : 'Roger';
-    } else if (isV3) {
-      const byName = ELEVENLABS_ID_BY_LOWER.get(rawVoice.toLowerCase());
-      const byId = ELEVENLABS_NAME_BY_ID.has(rawVoice) ? rawVoice : undefined;
-      if (!byName && !byId) {
-        return fail(
-          'Atlas Cloud ElevenLabs v3 accepts only the 21 documented standard preset voice names or IDs.',
-        );
-      }
-      resolvedVoice = byName ?? byId!;
-    } else {
-      const byName = ELEVENLABS_NAME_BY_LOWER.get(rawVoice.toLowerCase());
-      const byId = ELEVENLABS_NAME_BY_ID.get(rawVoice);
-      if (!byName && !byId) {
-        return fail(
-          'Atlas Cloud ElevenLabs v4 accepts only the 21 documented standard preset voice names or IDs.',
-        );
-      }
-      resolvedVoice = byName ?? byId!;
+    // v3 takes only the IDs on its list. v4 takes the names on its list, and the ID of any voice in
+    // the ElevenLabs Voice Library.
+    const replacement = elevenLabsReplacement(args.voice?.trim() || (isV3 ? 'talia' : 'darian'));
+    const listed = replacement && !ELEVENLABS_UNLISTED_VOICES.includes(replacement[0]);
+    if (!replacement || (isV3 && !listed)) {
+      return fail(
+        `Atlas Cloud does not have the voice ${args.voice} for this model. Use a name such as Eldrin, Talia, Darian, George or Sarah, or choose another route.`,
+      );
     }
+    const [name, id] = replacement;
+    const resolvedVoice = isV3 || !listed ? id : name[0]!.toUpperCase() + name.slice(1);
 
     return {
       ok: true,
