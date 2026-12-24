@@ -56,6 +56,14 @@ import { CanonicalControls } from './playground-controls';
 import { getAssetOperationShortcuts } from './playground-fields';
 import { getPlaygroundExample, playgroundExamples, PlaygroundExample } from './playground-example';
 import { PlaygroundPricing, routeIdentity, usd } from './playground-pricing';
+import {
+  buildFreeOfferDraft,
+  consumeFreeOfferHandoff,
+  formatFreeOfferActionLabel,
+  formatFreeOfferSwitchNotice,
+  parsePlaygroundFreeOffer,
+  type ResolvedPlaygroundFreeOffer,
+} from './playground-free-offer';
 import { PlaygroundModelSelector } from './playground-selectors';
 import { PlaygroundOperationSelector } from './playground-operations';
 import {
@@ -480,6 +488,8 @@ export type PlaygroundDraftTransfer = {
   lineage: ReuseLineage[];
   boundary: string;
   assetPreviews?: AssetPreviewMap;
+  notice?: string;
+  focusPrompt?: boolean;
 };
 const isLineage = (value: unknown): value is ReuseLineage[] =>
   Array.isArray(value) &&
@@ -679,6 +689,8 @@ export function Playground({
     ids: string[];
   }>({ boundary: '', loaded: false, ids: [] });
   const [insufficientBalance, setInsufficientBalance] = useState(false);
+  const [insufficientBalanceOffer, setInsufficientBalanceOffer] =
+    useState<ResolvedPlaygroundFreeOffer | null>(null);
   const headerSession = useHeaderSession();
   const wasAuthenticated = useRef(Boolean(session.authenticated));
   const lastOwner = useRef(draftOwner(session));
@@ -822,6 +834,7 @@ export function Playground({
         setAuthorityPending(true);
         setByokConnections({ boundary: '', loaded: false, ids: [] });
         setInsufficientBalance(false);
+        setInsufficientBalanceOffer(null);
         setJob(null);
         setBusy(false);
         return;
@@ -872,6 +885,7 @@ export function Playground({
         setNewAttempt(null);
         setByokConnections({ boundary: '', loaded: false, ids: [] });
         setInsufficientBalance(false);
+        setInsufficientBalanceOffer(null);
       }
       setSession(next);
     },
@@ -959,6 +973,7 @@ export function Playground({
     dismissSignInExpired();
     setNotice('');
     setInsufficientBalance(false);
+    setInsufficientBalanceOffer(null);
   }
   function buildRequest() {
     if (jsonDirty) throw new Error('Apply or discard your JSON edits before continuing.');
@@ -1009,109 +1024,121 @@ export function Playground({
     let restoredNotice = '';
     if (context && !explicit) {
       try {
-        const sample = takeSample(activeDraft);
-        const handoff = sample
-          ? null
-          : consumeSignInHandoff(model.id, activeDraft.operation, draftOwner(session));
-        const prefill =
-          sample ??
-          (!handoff
-            ? consumePlaygroundPrefill(
-                model.id,
-                activeDraft.operation,
-                undefined,
-                activeDraft.routeId,
-              )
-            : null);
-        // A gallery link edits only the prompt. Restore the scoped draft before
-        // applying it, then resolve any explicit route or region below. Complete
-        // presets still start from defaults, as do unrelated or missing drafts.
-        let backupDraft: GenerateInput | null = null;
-        if (!handoff && !prefill?.settings) {
-          try {
-            backupDraft = readDraftBackup(localStorage, context, isPlaygroundDraft);
-          } catch {
-            // Optional backup; never blocks recovery when localStorage is restricted.
-          }
-        }
-        const recovered =
-          !handoff && !prefill?.settings
-            ? (readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft) ?? backupDraft)
-            : null;
-        const matching =
-          recovered?.modelId === model.id && recovered.operation === activeDraft.operation
-            ? recovered
-            : null;
-        const base = matching ?? activeDraft;
-        const rawSaved =
-          handoff ??
-          (prefill ? { ...base, input: { ...base.input, ...prefillInput(prefill) } } : matching);
-        if (
-          rawSaved &&
-          rawSaved.modelId === model.id &&
-          rawSaved.operation === activeDraft.operation
-        ) {
-          let saved = rawSaved;
-          if (rawSaved.routeId) {
-            const resolvedSaved = resolveCatalogRoute(catalog, rawSaved.routeId);
-            if (resolvedSaved?.alias) {
-              if (
-                resolvedSaved.alias.operation &&
-                resolvedSaved.alias.operation !== rawSaved.operation
-              ) {
-                const { routeId: _invalidAliasRoute, ...withoutRoute } = rawSaved;
-                saved = withoutRoute;
-              } else {
-                saved = { ...rawSaved, routeId: resolvedSaved.route.id };
-              }
+        const freeOfferHandoff = consumeFreeOfferHandoff(
+          context,
+          isPlaygroundDraft,
+          initialRouteId,
+          sessionStorage,
+        );
+        if (freeOfferHandoff) {
+          next = freeOfferHandoff.draft;
+          restoredNotice = freeOfferHandoff.notice;
+          writeRecovery(sessionStorage, context, 'lineage', []);
+        } else {
+          const sample = takeSample(activeDraft);
+          const handoff = sample
+            ? null
+            : consumeSignInHandoff(model.id, activeDraft.operation, draftOwner(session));
+          const prefill =
+            sample ??
+            (!handoff
+              ? consumePlaygroundPrefill(
+                  model.id,
+                  activeDraft.operation,
+                  undefined,
+                  activeDraft.routeId,
+                )
+              : null);
+          // A gallery link edits only the prompt. Restore the scoped draft before
+          // applying it, then resolve any explicit route or region below. Complete
+          // presets still start from defaults, as do unrelated or missing drafts.
+          let backupDraft: GenerateInput | null = null;
+          if (!handoff && !prefill?.settings) {
+            try {
+              backupDraft = readDraftBackup(localStorage, context, isPlaygroundDraft);
+            } catch {
+              // Optional backup; never blocks recovery when localStorage is restricted.
             }
           }
-          next = saved;
-          const selectedRoutes = routes.filter(
-            (route) =>
-              route.operations.includes(saved.operation) &&
-              (!initialRouteId || route.id === initialRouteId) &&
-              (!initialRegion || regionOf(route) === initialRegion),
-          );
-          const savedFiltersConflict = !selectedRoutes.some((route) => {
-            const deployment = catalog.deployments.find((item) => item.id === route.deploymentId);
-            return (
-              deployment &&
-              (!saved.routing?.providerIds ||
-                saved.routing.providerIds.includes(deployment.providerId)) &&
-              (!saved.routing?.deploymentIds ||
-                saved.routing.deploymentIds.includes(deployment.id)) &&
-              (!saved.routing?.endpointRegions ||
-                saved.routing.endpointRegions.includes(deployment.endpointRegion))
+          const recovered =
+            !handoff && !prefill?.settings
+              ? (readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft) ?? backupDraft)
+              : null;
+          const matching =
+            recovered?.modelId === model.id && recovered.operation === activeDraft.operation
+              ? recovered
+              : null;
+          const base = matching ?? activeDraft;
+          const rawSaved =
+            handoff ??
+            (prefill ? { ...base, input: { ...base.input, ...prefillInput(prefill) } } : matching);
+          if (
+            rawSaved &&
+            rawSaved.modelId === model.id &&
+            rawSaved.operation === activeDraft.operation
+          ) {
+            let saved = rawSaved;
+            if (rawSaved.routeId) {
+              const resolvedSaved = resolveCatalogRoute(catalog, rawSaved.routeId);
+              if (resolvedSaved?.alias) {
+                if (
+                  resolvedSaved.alias.operation &&
+                  resolvedSaved.alias.operation !== rawSaved.operation
+                ) {
+                  const { routeId: _invalidAliasRoute, ...withoutRoute } = rawSaved;
+                  saved = withoutRoute;
+                } else {
+                  saved = { ...rawSaved, routeId: resolvedSaved.route.id };
+                }
+              }
+            }
+            next = saved;
+            const selectedRoutes = routes.filter(
+              (route) =>
+                route.operations.includes(saved.operation) &&
+                (!initialRouteId || route.id === initialRouteId) &&
+                (!initialRegion || regionOf(route) === initialRegion),
             );
-          });
-          const selectionChanged = initialRouteId
-            ? saved.routeId !== initialRouteId || savedFiltersConflict
-            : initialRegion &&
-              (saved.routeId || singleRegion(saved) !== initialRegion || savedFiltersConflict);
-          if (!selectionEdited.current && selectionChanged) {
-            const { routeId: _savedRouteId, ...rest } = saved;
-            const {
-              endpointRegions: _savedRegions,
-              providerIds: _savedProviders,
-              deploymentIds: _savedDeployments,
-              ...routing
-            } = saved.routing ?? {};
-            next = {
-              ...rest,
-              ...(initialRouteId ? { routeId: initialRouteId } : {}),
-              routing: {
-                ...routing,
-                fallback: false,
-                ...(initialRegion ? { endpointRegions: [initialRegion] } : {}),
-              },
-            };
+            const savedFiltersConflict = !selectedRoutes.some((route) => {
+              const deployment = catalog.deployments.find((item) => item.id === route.deploymentId);
+              return (
+                deployment &&
+                (!saved.routing?.providerIds ||
+                  saved.routing.providerIds.includes(deployment.providerId)) &&
+                (!saved.routing?.deploymentIds ||
+                  saved.routing.deploymentIds.includes(deployment.id)) &&
+                (!saved.routing?.endpointRegions ||
+                  saved.routing.endpointRegions.includes(deployment.endpointRegion))
+              );
+            });
+            const selectionChanged = initialRouteId
+              ? saved.routeId !== initialRouteId || savedFiltersConflict
+              : initialRegion &&
+                (saved.routeId || singleRegion(saved) !== initialRegion || savedFiltersConflict);
+            if (!selectionEdited.current && selectionChanged) {
+              const { routeId: _savedRouteId, ...rest } = saved;
+              const {
+                endpointRegions: _savedRegions,
+                providerIds: _savedProviders,
+                deploymentIds: _savedDeployments,
+                ...routing
+              } = saved.routing ?? {};
+              next = {
+                ...rest,
+                ...(initialRouteId ? { routeId: initialRouteId } : {}),
+                routing: {
+                  ...routing,
+                  fallback: false,
+                  ...(initialRegion ? { endpointRegions: [initialRegion] } : {}),
+                },
+              };
+            }
+            restoredNotice = handoff
+              ? 'Your Playground draft was restored after sign-in. Review settings before generating.'
+              : prefill
+                ? 'Your prompt was loaded into the draft. Review settings before generating.'
+                : 'Your private draft was restored for this identity, workspace and operation. Nothing has been submitted.';
           }
-          restoredNotice = handoff
-            ? 'Your Playground draft was restored after sign-in. Review settings before generating.'
-            : prefill
-              ? 'Your prompt was loaded into the draft. Review settings before generating.'
-              : 'Your private draft was restored for this identity, workspace and operation. Nothing has been submitted.';
         }
       } catch {
         setStorageReady(false);
@@ -1376,6 +1403,23 @@ export function Playground({
     return () => clearInterval(timer);
   }, [job?.id, job?.status, job?.deliveryStatus, resultKey, authorityPending]);
 
+  const [promptFocusNonce, setPromptFocusNonce] = useState(0);
+
+  useEffect(() => {
+    if (promptFocusNonce === 0) return;
+    const field = document.querySelector<HTMLTextAreaElement>(
+      '#playground-input-form textarea[name="prompt"]',
+    );
+    if (field) {
+      field.focus({ preventScroll: true });
+      field.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    const input = document.getElementById('playground-input');
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: 'start' });
+  }, [promptFocusNonce]);
+
   useEffect(() => {
     if (!transferredDraft || authorityPending || !context) return;
     onDraftTransferConsumed?.();
@@ -1389,11 +1433,19 @@ export function Playground({
       setAssetPreviews((current) => ({ ...current, ...transferredDraft.assetPreviews }));
     }
     setMode('form');
+    setJson(JSON.stringify(next, null, 2));
     setJsonDirty(false);
     setControlsRevision((revision) => revision + 1);
     setControlsValid(true);
     update(next);
-    setNotice('Private output attached to this draft. Review settings before generating.');
+    setNotice(
+      transferredDraft.notice ??
+        'Private output attached to this draft. Review settings before generating.',
+    );
+    if (transferredDraft.focusPrompt) {
+      setMobilePane('input');
+      setPromptFocusNonce((nonce) => nonce + 1);
+    }
   }, [transferredDraft, resultKey, authorityPending]);
 
   const { savedSubmission, hasResultSubmission } = useMemo(() => {
@@ -1456,6 +1508,7 @@ export function Playground({
     setBusy(true);
     setError('');
     setInsufficientBalance(false);
+    setInsufficientBalanceOffer(null);
     let submissionSent = false;
     try {
       if (!context) return;
@@ -1511,7 +1564,10 @@ export function Playground({
       if (!response.ok) {
         const rejectionKey = `${response.status}:${body.error?.code}`;
         if (!recover && rejectionKey === '402:insufficient_balance') {
-          if (snapshot.version === live.current.version) setInsufficientBalance(true);
+          if (snapshot.version === live.current.version) {
+            setInsufficientBalance(true);
+            setInsufficientBalanceOffer(parsePlaygroundFreeOffer(body.error?.freeOffer, catalog));
+          }
           notifyHeaderBalanceChanged();
         }
         if (
@@ -1742,6 +1798,67 @@ export function Playground({
     headerSession.balance
       ? headerSession.balance.availableMicros
       : null;
+  function applyFreeOffer(offer: ResolvedPlaygroundFreeOffer) {
+    if (jsonDirty) {
+      setError('Apply or discard your JSON edits before switching to the free offer.');
+      return;
+    }
+    if (!controlsValid) {
+      setError('Apply or discard the structured field edits before switching to the free offer.');
+      return;
+    }
+    const { draft: next, preservedPrompt } = buildFreeOfferDraft(offer, draftRef.current, catalog);
+    const switchNotice = formatFreeOfferSwitchNotice(offer, preservedPrompt);
+    trackClientEvent('playground_free_offer_clicked', {
+      from_model_id: model.id,
+      from_operation: draftRef.current.operation,
+      to_model_id: offer.model.id,
+      to_operation: offer.operation,
+      to_route_id: offer.route.id,
+      remaining_free_units: offer.remainingFreeUnits,
+      preserved_prompt: preservedPrompt,
+    });
+    if (offer.model.id !== model.id) {
+      onModelDraft?.({
+        draft: next,
+        lineage: [],
+        boundary,
+        notice: switchNotice,
+        focusPrompt: true,
+      });
+      return;
+    }
+    const target = recoveryContext(session, model.id, next.operation);
+    if (target) writeRecovery(sessionStorage, target, 'lineage', []);
+    setLineage([]);
+    setMode('form');
+    setJson(JSON.stringify(next, null, 2));
+    setJsonDirty(false);
+    setControlsRevision((revision) => revision + 1);
+    setControlsValid(true);
+    setNewAttempt(null);
+    update(next);
+    setNotice(switchNotice);
+    setMobilePane('input');
+    setPromptFocusNonce((nonce) => nonce + 1);
+  }
+
+  const freeOfferAction = insufficientBalanceOffer
+    ? {
+        label: formatFreeOfferActionLabel(insufficientBalanceOffer, {
+          modelId: model.id,
+          operation: draft.operation,
+          routeId: draft.routeId,
+        }),
+        modelName: insufficientBalanceOffer.model.name,
+        remainingFreeUnits: insufficientBalanceOffer.remainingFreeUnits,
+        href: insufficientBalanceOffer.href,
+        ...(onModelDraft || insufficientBalanceOffer.model.id === model.id
+          ? { onApply: () => applyFreeOffer(insufficientBalanceOffer) }
+          : {}),
+      }
+    : undefined;
+
   const billingReturnTo = safeReturnToPath(selectionHref) ?? '/playground';
   const billingHref = webEditionClient.features.billing
     ? `/billing?topup=1&returnTo=${encodeURIComponent(billingReturnTo)}`
@@ -2953,6 +3070,7 @@ export function Playground({
                 canGenerate={canGenerate || canRecoverSubmission}
                 submissionLabel={submissionLabel}
                 error={error || (signInExpired ? signInExpiredMessage : '')}
+                freeOfferAction={freeOfferAction}
                 creditNotice={creditNotice}
                 signInNotice={signInNotice}
                 metrics={routeMetrics}

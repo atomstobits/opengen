@@ -52,6 +52,7 @@ export { routeIdentity };
 import { eligibleReuseRoutes } from './playground-request';
 import { writeComparisonPromptHandoff } from './playground-prefill';
 import { RequestError } from './sign-in-expired';
+import type { PlaygroundFreeOfferAction } from './playground-free-offer';
 import { useScheduledPrices } from './use-scheduled-prices';
 import styles from './playground-pricing.module.css';
 
@@ -1002,6 +1003,7 @@ export function PlaygroundPricing({
   showResult,
   submissionLabel = 'Generate',
   error,
+  freeOfferAction,
   creditNotice,
   signInNotice,
   metrics,
@@ -1021,6 +1023,7 @@ export function PlaygroundPricing({
   showResult?: boolean;
   submissionLabel?: string;
   error: string;
+  freeOfferAction?: PlaygroundFreeOfferAction;
   creditNotice?: {
     kind: 'zero-balance' | 'insufficient-balance';
     billingHref?: string;
@@ -1440,15 +1443,68 @@ export function PlaygroundPricing({
       </div>
 
       {error && (
-        <p className={styles.error} role="alert">
-          <RequestError text={error} />
-        </p>
+        <div className={styles.error} role="alert">
+          <p className={styles.errorText}>
+            <RequestError text={error} />
+          </p>
+          {freeOfferAction && (
+            <div className={styles.errorActions}>
+              {freeOfferAction.onApply ? (
+                <button
+                  type="button"
+                  className={styles.freeOfferAction}
+                  onClick={freeOfferAction.onApply}
+                  data-testid="playground-error-free-offer-cta"
+                >
+                  <Icon name="spark" size={14} />
+                  <span>{freeOfferAction.label}</span>
+                  <Icon name="arrow" size={14} />
+                </button>
+              ) : (
+                <a
+                  className={styles.freeOfferAction}
+                  href={freeOfferAction.href}
+                  data-testid="playground-error-free-offer-cta"
+                >
+                  <Icon name="spark" size={14} />
+                  <span>{freeOfferAction.label}</span>
+                  <Icon name="arrow" size={14} />
+                </a>
+              )}
+            </div>
+          )}
+        </div>
       )}
       <div className={styles.actionDock}>
         {error && (
-          <p className={styles.mobileDockError} role="alert">
-            <RequestError text={error} />
-          </p>
+          <div className={styles.mobileDockError} role="alert">
+            <p className={styles.errorText}>
+              <RequestError text={error} />
+            </p>
+            {freeOfferAction &&
+              (freeOfferAction.onApply ? (
+                <button
+                  type="button"
+                  className={styles.mobileFreeOfferAction}
+                  onClick={freeOfferAction.onApply}
+                  data-testid="playground-mobile-error-free-offer-cta"
+                >
+                  <Icon name="spark" size={13} />
+                  <span>{freeOfferAction.label}</span>
+                  <Icon name="arrow" size={13} />
+                </button>
+              ) : (
+                <a
+                  className={styles.mobileFreeOfferAction}
+                  href={freeOfferAction.href}
+                  data-testid="playground-mobile-error-free-offer-cta"
+                >
+                  <Icon name="spark" size={13} />
+                  <span>{freeOfferAction.label}</span>
+                  <Icon name="arrow" size={13} />
+                </a>
+              ))}
+          </div>
         )}
         {!error && effectiveCreditNotice && (
           <div className={styles.mobileDockCredit} role="status">
@@ -1783,9 +1839,13 @@ export function PlaygroundPricing({
                 : '$0.00 available credit.'}
             </strong>{' '}
             {effectiveCreditNotice.kind === 'insufficient-balance'
-              ? resolvedBillingHref
-                ? 'Top up your workspace credit, then try generating again.'
-                : 'Add workspace credit on your gateway or switch Pay with to BYOK, then try generating again.'
+              ? freeOfferAction
+                ? resolvedBillingHref
+                  ? `Try ${freeOfferAction.modelName} at $0${freeOfferAction.remainingFreeUnits != null ? ` (${freeOfferAction.remainingFreeUnits} left)` : ''}, or top up your workspace credit for this model.`
+                  : `Try ${freeOfferAction.modelName} at $0${freeOfferAction.remainingFreeUnits != null ? ` (${freeOfferAction.remainingFreeUnits} left)` : ''}, or add workspace credit / switch Pay with to BYOK.`
+                : resolvedBillingHref
+                  ? 'Top up your workspace credit, then try generating again.'
+                  : 'Add workspace credit on your gateway or switch Pay with to BYOK, then try generating again.'
               : resolvedBillingHref
                 ? effectiveCreditNotice.showByokOption
                   ? 'Add prepaid credit or switch Pay with to your provider account.'
@@ -1794,15 +1854,41 @@ export function PlaygroundPricing({
                   ? 'Switch Pay with to your provider account (BYOK) or fund workspace credit on your gateway.'
                   : 'Connect a provider key (BYOK) or fund workspace credit on your gateway.'}
           </p>
-          {resolvedBillingHref ? (
-            <a className={styles.creditAction} href={resolvedBillingHref}>
-              Add workspace credit →
-            </a>
-          ) : (
-            <a className={styles.creditAction} href="/app/providers">
-              Configure provider keys (BYOK) →
-            </a>
-          )}
+          <div className={styles.creditActions}>
+            {effectiveCreditNotice.kind === 'insufficient-balance' &&
+              freeOfferAction &&
+              (freeOfferAction.onApply ? (
+                <button
+                  type="button"
+                  className={styles.freeOfferAction}
+                  onClick={freeOfferAction.onApply}
+                  data-testid="playground-credit-free-offer-cta"
+                >
+                  <Icon name="spark" size={14} />
+                  <span>{freeOfferAction.label}</span>
+                  <Icon name="arrow" size={14} />
+                </button>
+              ) : (
+                <a
+                  className={styles.freeOfferAction}
+                  href={freeOfferAction.href}
+                  data-testid="playground-credit-free-offer-cta"
+                >
+                  <Icon name="spark" size={14} />
+                  <span>{freeOfferAction.label}</span>
+                  <Icon name="arrow" size={14} />
+                </a>
+              ))}
+            {resolvedBillingHref ? (
+              <a className={styles.creditAction} href={resolvedBillingHref}>
+                Add workspace credit →
+              </a>
+            ) : (
+              <a className={styles.creditAction} href="/app/providers">
+                Configure provider keys (BYOK) →
+              </a>
+            )}
+          </div>
         </div>
       )}
       {signInNotice && (

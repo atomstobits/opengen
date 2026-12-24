@@ -35,6 +35,14 @@ import { moneyMicros, sumMicros } from '../../dashboard/activity-view';
 import { formatUsdPrice } from '../../format-usd';
 import { formatDisclosedRegion } from '../../route-identity';
 import {
+  buildFreeOfferDraft,
+  formatFreeOfferActionLabel,
+  formatFreeOfferSwitchNotice,
+  parsePlaygroundFreeOffer,
+  writeFreeOfferHandoff,
+  type ResolvedPlaygroundFreeOffer,
+} from '../../playground-free-offer';
+import {
   pageError,
   RequestError,
   signInExpiredMessage,
@@ -90,6 +98,8 @@ class GatewayError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
+    readonly freeOffer?: unknown,
   ) {
     super(message);
   }
@@ -585,6 +595,7 @@ export function ComparisonWorkspace({
   const [history, setHistory] = useState<ComparisonSummary[]>([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [errorFreeOffer, setErrorFreeOffer] = useState<ResolvedPlaygroundFreeOffer | null>(null);
   const [notice, setNotice] = useState('');
   const [restoring, setRestoring] = useState(true);
   const [pendingSubmission, setPendingSubmission] = useState<PendingComparisonSubmission | null>(
@@ -625,6 +636,8 @@ export function ComparisonWorkspace({
             : (body.error?.message ?? 'The comparison gateway could not complete this request.'),
         ),
         response.status,
+        typeof body.error === 'object' && body.error ? body.error.code : undefined,
+        typeof body.error === 'object' && body.error ? body.error.freeOffer : undefined,
       );
     return body as T;
   }
@@ -920,6 +933,7 @@ export function ComparisonWorkspace({
   function editDraft() {
     draftRevision.current += 1;
     setError('');
+    setErrorFreeOffer(null);
     setNotice('');
   }
 
@@ -929,12 +943,21 @@ export function ComparisonWorkspace({
     draftRevision.current += 1;
     setBusy(label);
     setError('');
+    setErrorFreeOffer(null);
     setNotice('');
     try {
       await action();
     } catch (cause) {
-      if (activeRef.current)
+      if (activeRef.current) {
         setError(cause instanceof Error ? cause.message : 'Comparison action failed.');
+        setErrorFreeOffer(
+          cause instanceof GatewayError &&
+            cause.status === 402 &&
+            cause.code === 'insufficient_balance'
+            ? parsePlaygroundFreeOffer(cause.freeOffer, catalog)
+            : null,
+        );
+      }
     } finally {
       requestInFlight.current = false;
       setBusy('');
@@ -1286,7 +1309,7 @@ export function ComparisonWorkspace({
             {notice}
           </p>
           {error && (
-            <p role="alert" className="error-notice">
+            <div role="alert" className="error-notice">
               <RequestError
                 text={error}
                 returnTo={comparisonHref(routeIds)}
@@ -1298,7 +1321,54 @@ export function ComparisonWorkspace({
                   })
                 }
               />
-            </p>
+              {errorFreeOffer &&
+                (() => {
+                  const handoffFreeOffer = (event: { preventDefault: () => void }) => {
+                    const { draft: freeDraft, preservedPrompt } = buildFreeOfferDraft(
+                      errorFreeOffer,
+                      {
+                        modelId: errorFreeOffer.model.id,
+                        operation: 'text-to-image',
+                        input: { prompt },
+                      },
+                      catalog,
+                    );
+                    const saved = writeFreeOfferHandoff(
+                      {
+                        workspaceId: context.workspaceId,
+                        recoveryScope: context.recoveryScope,
+                        scopes: context.scopes,
+                        modelId: errorFreeOffer.model.id,
+                        operation: errorFreeOffer.operation,
+                      },
+                      {
+                        draft: freeDraft,
+                        notice: formatFreeOfferSwitchNotice(errorFreeOffer, preservedPrompt),
+                      },
+                    );
+                    if (!saved) {
+                      event.preventDefault();
+                      setError(
+                        'Browser tab storage could not save the clean managed free-offer draft. Free up tab storage or switch to managed billing directly in Playground.',
+                      );
+                    }
+                  };
+                  return (
+                    <>
+                      {' '}
+                      <a
+                        className="text-link"
+                        href={errorFreeOffer.href}
+                        data-testid="comparison-error-free-offer-cta"
+                        onClick={handoffFreeOffer}
+                        onAuxClick={handoffFreeOffer}
+                      >
+                        {formatFreeOfferActionLabel(errorFreeOffer)} →
+                      </a>
+                    </>
+                  );
+                })()}
+            </div>
           )}
         </section>
       </div>
