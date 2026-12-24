@@ -372,7 +372,7 @@ function saveImageCommand({
     if [ $misses -ge 3 ] || [ "$(date +%s)" -ge $stop ]; then break; fi
     sleep 2
   done
-  id=\${body#*'"id":"'}; id=\${id%%'"'*}; id=\${id%%-*}
+  id=\${body#*'"id":"'}; id=\${id%%'"'*}
   output=\${body#*'"outputs":['}
   url=\${output#*'"url":"'}; url=\${url%%'"'*}
   type=\${output#*'"mediaType":"image/'}; type=\${type%%'"'*}

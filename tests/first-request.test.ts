@@ -320,6 +320,8 @@ describe('the command beside a new key', () => {
     const noSleep = 'sleep() { :; }';
 
     const firstJob = '75c4e8b1-5906-4660-bb9e-d344c1874755';
+    /** Another job. Its ID starts the same way, as two random IDs can. */
+    const otherJob = '75c4e8b1-ce98-4c17-bfe7-91bbe48c01ed';
     const job = (status: string, outputs: unknown[] = [], id = firstJob) => ({
       id,
       status,
@@ -379,9 +381,9 @@ describe('the command beside a new key', () => {
         { status: 200, body: job('succeeded', [image()]) },
       ];
       const { code, printed } = await run();
-      expect(printed).toMatch(/Saved .*first image .*\/opengen-75c4e8b1\.png/);
+      expect(printed).toMatch(new RegExp(`Saved .*first image .*/opengen-${firstJob}\\.png`));
       expect(code).toBe(0);
-      expect(await readFile(join(folder, 'opengen-75c4e8b1.png'))).toEqual(png);
+      expect(await readFile(join(folder, `opengen-${firstJob}.png`))).toEqual(png);
       expect(printed).not.toContain('og_sk_');
 
       // It is one submission however often it asks.
@@ -393,19 +395,15 @@ describe('the command beside a new key', () => {
 
     it('names the file after the kind of image it got', async () => {
       replies = [{ status: 200, body: job('succeeded', [image('image/jpeg')]) }];
-      expect((await run()).printed).toContain('opengen-75c4e8b1.jpeg');
-      expect(await readdir(folder)).toEqual(['opengen-75c4e8b1.jpeg']);
+      expect((await run()).printed).toContain(`opengen-${firstJob}.jpeg`);
+      expect(await readdir(folder)).toEqual([`opengen-${firstJob}.jpeg`]);
     });
 
     it('never puts another image in the place of the first one', async () => {
       const first = { status: 200, body: job('succeeded', [image()]) };
       const second = {
         status: 200,
-        body: job(
-          'succeeded',
-          [image('image/png', '/media/other.png')],
-          'c6bffb3f-ce98-4c17-bfe7-91bbe48c01ed',
-        ),
+        body: job('succeeded', [image('image/png', '/media/other.png')], otherJob),
       };
       for (const [reply, keyId] of [
         [first, 'key-1'],
@@ -416,7 +414,7 @@ describe('the command beside a new key', () => {
         expect((await run(noSleep, { keyId })).code).toBe(0);
       }
       const files = (await readdir(folder)).sort();
-      expect(files).toEqual(['opengen-75c4e8b1.png', 'opengen-c6bffb3f.png']);
+      expect(files).toEqual([`opengen-${firstJob}.png`, `opengen-${otherJob}.png`]);
       const saved = await Promise.all(files.map((file) => readFile(join(folder, file))));
       expect(saved).toEqual([png, otherPng]);
     });
@@ -458,6 +456,7 @@ describe('the command beside a new key', () => {
       async (status) => {
         const reply = { status: 200, body: { ...job(status), error: 'The supplier refused it.' } };
         const keys = () => seen.map(({ key }) => key);
+        const line = `export OPENGEN_RETRY=first-image-key-1-${firstJob}`;
         // Running it again without the line starts nothing new.
         for (const attempt of [1, 2]) {
           replies = [reply];
@@ -465,26 +464,25 @@ describe('the command beside a new key', () => {
           expect(code).toBe(1);
           expect(printed.split('\n').slice(1, 3)).toEqual([
             'No image was made, and no free image was used. To try again, paste this line, then run the same command again:',
-            'export OPENGEN_RETRY=first-image-key-1-75c4e8b1',
+            line,
           ]);
           expect(printed).toContain(JSON.stringify(reply.body));
           expect(printed).not.toContain('og_sk_');
           expect(keys()).toEqual(Array(attempt).fill('first-image-key-1'));
         }
-        const line = 'export OPENGEN_RETRY=first-image-key-1-75c4e8b1';
 
         // With the line, it is one new request, however often it runs.
         seen = [];
-        replies = [{ status: 200, body: job('succeeded', [image()], 'c6bffb3f-ce98') }];
+        replies = [{ status: 200, body: job('succeeded', [image()], otherJob) }];
         for (let times = 0; times < 2; times++)
           expect((await run(`${noSleep}\n${line}`)).code).toBe(0);
-        expect(keys()).toEqual(Array(2).fill('first-image-key-1-75c4e8b1'));
+        expect(keys()).toEqual(Array(2).fill(`first-image-key-1-${firstJob}`));
         expect(new Set(seen.map(({ body }) => body)).size).toBe(1);
 
         // When that one fails too, it gives the next line, and not a longer one.
-        replies = [{ status: 200, body: job(status, [], 'd20b2f6e-0000') }];
+        replies = [{ status: 200, body: job(status, [], otherJob) }];
         expect((await run(`${noSleep}\n${line}`)).printed).toContain(
-          'export OPENGEN_RETRY=first-image-key-1-d20b2f6e\n',
+          `export OPENGEN_RETRY=first-image-key-1-${otherJob}\n`,
         );
 
         // The line belongs to this command. Another one does not change.
@@ -500,7 +498,7 @@ describe('the command beside a new key', () => {
       replies = [{ status: 200, body: job('failed') }];
       for (const costs of [paid, own]) {
         seen = [];
-        const line = 'export OPENGEN_RETRY=first-image-key-1-75c4e8b1';
+        const line = `export OPENGEN_RETRY=first-image-key-1-${firstJob}`;
         const { code, printed } = await run(`${noSleep}\n${line}`, { request: costs });
         expect(code).toBe(1);
         expect(seen.map(({ key }) => key)).toEqual(['first-image-key-1']);
