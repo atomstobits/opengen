@@ -5,6 +5,7 @@ import type { Operation } from '@media-router/contracts';
 import type { AccountStore, AssistantFamily, KeyScope, Principal } from '@media-router/engine';
 import type { AccountsEngine } from './accounts.js';
 import type { AppOptions } from './app.js';
+import { withinTime } from './within-time.js';
 
 export interface AuthProvidersSummary {
   oidc: boolean;
@@ -342,20 +343,29 @@ export async function mergeExtensionInsufficientBalanceExtras(
   return merged;
 }
 
-/** What this workspace can still make for free. It never fails, because it is only advice. */
+/** How long a reply waits to hear what is left for free. */
+const FREE_OFFER_LOOKUP_WITHIN_MS = 2_000;
+
+/**
+ * What this workspace can still make for free. It is only advice, so it never fails, and a lookup
+ * that takes too long gives no offer.
+ */
 export async function findWorkspaceFreeOffer(
   extensions: readonly ServerExtension[] | undefined,
   ctx: ServerBalanceExtrasContext,
 ): Promise<ServerWorkspaceFreeOffer | undefined> {
-  for (const ext of extensions ?? []) {
-    try {
-      const offer = await ext.getWorkspaceFreeOffer?.(ctx);
-      if (offer) return offer;
-    } catch {
-      // The reply it belongs to must still arrive.
+  const lookup = async () => {
+    for (const ext of extensions ?? []) {
+      try {
+        const offer = await ext.getWorkspaceFreeOffer?.(ctx);
+        if (offer) return offer;
+      } catch {
+        // The reply it belongs to must still arrive.
+      }
     }
-  }
-  return undefined;
+    return undefined;
+  };
+  return withinTime(lookup(), FREE_OFFER_LOOKUP_WITHIN_MS, () => undefined);
 }
 
 export function collectExtensionRouteOffers(

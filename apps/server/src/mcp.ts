@@ -106,6 +106,7 @@ import {
   type ServerExtension,
   type ServerRouteOffer,
 } from './extensions.js';
+import { withinTime } from './within-time.js';
 import { acceptedJobMessage, generationSchema } from './validation.js';
 import {
   mediaDiffSchema,
@@ -1291,21 +1292,6 @@ const MAX_GENERATE_WAIT_MS = 40_000;
 /** How long a reply that is ready waits for a sentence about the free offer. */
 const FREE_OFFER_NOTE_WITHIN_MS = 1_500;
 
-/** What `work` gives, or what `late` says when that takes longer. The work itself goes on. */
-async function withinTime<T>(work: Promise<T>, ms: number, late: () => T): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<T>((resolve) => {
-        timer = setTimeout(() => resolve(late()), Math.max(0, ms));
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function sendMcpWebResponse(
   reply: FastifyReply,
   response: Response,
@@ -1758,7 +1744,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               record?.structuredContent?.freeOffer ??
               record?.structuredContent?.error?.freeOffer ??
               null;
-            await emitToolEvent(isError, errorCode, freeOffer);
+            // Not awaited: it may look up who called, and an answer never waits for a count.
+            void emitToolEvent(isError, errorCode, freeOffer);
             return result;
           } catch (error) {
             const rawCode = (error as { code?: unknown })?.code;
@@ -1766,7 +1753,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               typeof rawCode === 'string' && rawCode.length > 0 && rawCode.length <= 80
                 ? rawCode
                 : 'unexpected_error';
-            await emitToolEvent(true, errorCode);
+            void emitToolEvent(true, errorCode);
             throw error;
           }
         };

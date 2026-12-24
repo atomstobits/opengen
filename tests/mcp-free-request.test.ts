@@ -340,20 +340,48 @@ describe('a refusal that takes long to explain', () => {
     vi.useRealTimers();
   });
 
+  /** The answer, and how long it took. */
+  async function timed<T>(request: Promise<T>) {
+    const startedAt = Date.now();
+    let answer: { value: T } | undefined;
+    void request.then((value) => {
+      answer = { value };
+    });
+    while (!answer && Date.now() - startedAt < 60_000) {
+      vi.advanceTimersByTime(250);
+      for (let turn = 0; turn < 6; turn += 1) await new Promise((done) => setImmediate(done));
+    }
+    if (!answer) throw new Error('No answer within a minute.');
+    return { value: answer.value, took: Date.now() - startedAt };
+  }
+  const never = () => new Promise<never>(() => {});
+
   it('still arrives before the stream closes', async () => {
-    const server = await start({ own: usedUp, estimate: () => new Promise(() => {}) });
+    const server = await start({ own: usedUp, estimate: never });
     try {
-      const startedAt = Date.now();
-      let answer: { structuredContent: { error: { code: string } } } | undefined;
-      void generate(server).then((value) => {
-        answer = value;
+      const { value, took } = await timed(generate(server));
+      expect(value.structuredContent.error.code).toBe('budget_exceeded');
+      expect(took).toBeLessThan(43_500);
+    } finally {
+      await server.app.close();
+    }
+  });
+
+  // What is left for free is an extra. The price must not wait for it.
+  it('gives the price without the free offer when that lookup hangs', async () => {
+    const server = await start({ own: never, availableMicros: 5_000_000 });
+    try {
+      const mcp = await timed(generate(server));
+      expect(mcp.value.structuredContent.error).toMatchObject({
+        code: 'budget_exceeded',
+        recommendedMaxCostMicros: 31_500,
       });
-      while (!answer && Date.now() - startedAt < 60_000) {
-        vi.advanceTimersByTime(250);
-        for (let turn = 0; turn < 6; turn += 1) await new Promise((done) => setImmediate(done));
-      }
-      expect(answer?.structuredContent.error.code).toBe('budget_exceeded');
-      expect(Date.now() - startedAt).toBeLessThan(43_500);
+      expect(mcp.value.structuredContent.error).not.toHaveProperty('freeOffer');
+      expect(mcp.took).toBeLessThan(3_000);
+      const rest = await timed(server.post());
+      expect(rest.value.statusCode).toBe(402);
+      expect(rest.value.json().error.message).toContain('It costs $0.0315');
+      expect(rest.took).toBeLessThan(3_000);
     } finally {
       await server.app.close();
     }

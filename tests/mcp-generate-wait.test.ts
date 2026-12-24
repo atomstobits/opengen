@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountStore } from '@media-router/engine';
 import { buildApp, type EngineLike } from '../apps/server/src/app';
+import type { ServerExtension, ServerTelemetryEvent } from '../apps/server/src/extensions';
 
 // The stream to a chat app closes 45 seconds after it opens. An answer that comes later is lost, and
 // the assistant is left with a request that may have made a job it cannot name.
@@ -30,6 +31,7 @@ const queued = {
   settledMicros: null,
   attemptCount: 0,
 };
+const caller = { workspaceId: 'owner', scopes: ['read', 'generate'] };
 const finished = { ...queued, status: 'succeeded', deliveryStatus: 'available' };
 
 const after = <T>(ms: number, value: T) =>
@@ -37,12 +39,17 @@ const after = <T>(ms: number, value: T) =>
 const never = () => new Promise<never>(() => {});
 
 /** A gateway whose engine takes this long to accept a job, and answers this when asked about it. */
-async function start(engine: { submit: () => Promise<unknown>; getJob?: () => Promise<unknown> }) {
+async function start(engine: {
+  submit: () => Promise<unknown>;
+  getJob?: () => Promise<unknown>;
+  authenticate?: () => Promise<unknown>;
+  extensions?: ServerExtension[];
+}) {
   const submit = vi.fn(engine.submit);
   const app = await buildApp({
     engine: {
       accounts: {
-        authenticate: async () => ({ workspaceId: 'owner', scopes: ['read', 'generate'] }),
+        authenticate: engine.authenticate ?? (async () => caller),
       } as unknown as AccountStore,
       getExecutableRouteIds: () => [routeId],
       submit,
@@ -54,6 +61,7 @@ async function start(engine: { submit: () => Promise<unknown>; getJob?: () => Pr
     } as unknown as EngineLike,
     publicUrl: 'https://opengen.example',
     env: { NODE_ENV: 'test' },
+    extensions: engine.extensions ?? [],
   });
   return { app, submit };
 }
@@ -207,6 +215,35 @@ describe('how long generate holds a request open', () => {
       expect(result.structuredContent).toMatchObject({ id });
       expect(String(result.structuredContent.pollGuidance)).toContain('job_get');
       expect(at).toBeLessThanOrEqual(ANSWER_BY);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('does not wait for the lookup that only counts the call', async () => {
+    const events: ServerTelemetryEvent[] = [];
+    let counting: ((value: unknown) => void) | undefined;
+    let submitted = false;
+    const { app } = await start({
+      submit: () => {
+        submitted = true;
+        return never();
+      },
+      // Once the request is sent, only the count still asks who called.
+      authenticate: () =>
+        submitted ? new Promise((resolve) => (counting = resolve)) : Promise.resolve(caller),
+      extensions: [{ id: 'counts', onTelemetryEvent: (event) => void events.push(event) }],
+    });
+    try {
+      const { at, result } = await generate(app, { waitMs: 40_000 });
+      expect(result.structuredContent).toMatchObject({ submissionPending: true });
+      expect(at).toBeLessThanOrEqual(ANSWER_BY);
+      const counted = () => events.filter(({ name }) => name === 'mcp_tool_called');
+      expect(counted()).toEqual([]);
+      // The call is still counted when the lookup ends.
+      counting!(caller);
+      await pass(250);
+      expect(counted()).toMatchObject([{ distinctId: 'owner', properties: { is_error: false } }]);
     } finally {
       await app.close();
     }
