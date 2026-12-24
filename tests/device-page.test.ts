@@ -13,6 +13,7 @@ import { returnAddress } from '../apps/web/app/oauth/consent/return-address';
 import { openRequest } from '../apps/web/app/oauth/device/open-request';
 import nextConfig from '../apps/web/next.config';
 import { proxy } from '../apps/web/proxy';
+import { renderedText } from './helpers/rendered-text';
 
 const ossRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const requireFromTest = createRequire(import.meta.url);
@@ -218,11 +219,10 @@ describe('the approval page for a terminal on another device', () => {
     expect(html).toContain('Check that your terminal shows this code.');
     expect(html).toContain('WDJB-MJHT');
     const [warning] = /<p[^>]*>Continue only if.*?<\/p>/.exec(html)!;
-    const text = (markup: string) => markup.replace(/<[^>]+>/g, '');
-    expect(text(warning)).toBe(
+    expect(renderedText(warning)).toBe(
       'Continue only if you just ran opengen login yourself. If someone sent you this link or code, close this page. Approving it lets them spend your credit.',
     );
-    expect(text(await render({}))).toContain(text(warning));
+    expect(renderedText(await render({}))).toContain(renderedText(warning));
   });
 });
 

@@ -12,18 +12,11 @@ import {
   type CommandClient,
 } from '../apps/web/app/docs/clients/connect-actions';
 import { readPress } from '../apps/web/app/docs/clients/connect-event';
+import { renderedText } from './helpers/rendered-text';
 
 const ORIGIN = 'https://opengen.dev';
 const load = createRequire(import.meta.url);
-const text = (html: string) =>
-  html
-    .replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '')
-    .replace(/<[^>]+>/g, ' ')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#x27;', "'")
-    .replaceAll('&amp;', '&')
-    .replaceAll('&gt;', '>')
-    .replace(/\s+/g, ' ');
+const text = (html: string) => renderedText(html, ' ').replace(/\s+/g, ' ');
 
 type Bundle = {
   Guide: (props: { params: Promise<{ client: string }> }) => Promise<ReactElement>;

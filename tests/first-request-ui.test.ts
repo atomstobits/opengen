@@ -7,6 +7,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { firstImage } from '../apps/web/app/agent-setup-prompt';
 import type { FirstRequest } from '../apps/web/app/dashboard/first-request';
+import { renderedText } from './helpers/rendered-text';
 
 // Same approach as operations-ui.test.ts: compile the real client components, then render them.
 const requireFromTest = createRequire(import.meta.url);
@@ -83,7 +84,7 @@ const view = (state: ViewState, hosted = true, props: Partial<ViewProps> = {}) =
 const ready = (first: FirstRequest | null, hosted = true, props: Partial<ViewProps> = {}) =>
   view({ status: 'ready', first }, hosted, props);
 const buttons = (html: string) =>
-  [...html.matchAll(/<button[\s\S]*?<\/button>/g)].map(([tag]) => tag.replace(/<[^>]+>/g, ''));
+  [...html.matchAll(/<button[\s\S]*?<\/button>/g)].map(([tag]) => renderedText(tag));
 
 describe('the request beside a new key', () => {
   it('offers the free image, its command and what the command does', () => {
