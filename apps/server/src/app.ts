@@ -200,6 +200,14 @@ function readQuery<S extends Parameters<typeof readCatalogQuery>[0]>(schema: S, 
   throw Object.assign(new Error(read.problem), { statusCode: 400, code: 'invalid_input' });
 }
 
+/** What a REST refusal for credit says beside its code and message. */
+interface CreditRefusalFields {
+  requiredMicros: number;
+  availableMicros: number;
+  billingUrl?: string;
+  providersUrl: string;
+}
+
 export async function buildApp(options: AppOptions = {}) {
   const publicUrl = new URL(
     options.publicUrl ??
@@ -272,6 +280,7 @@ export async function buildApp(options: AppOptions = {}) {
       retryAfterSeconds?: number;
       quota?: unknown;
       freeOffer?: unknown;
+      creditRefusal?: CreditRefusalFields;
       details?: Record<string, unknown>;
     };
     if (
@@ -391,6 +400,7 @@ export async function buildApp(options: AppOptions = {}) {
           ? { quota: e.quota }
           : {}),
         ...(refused ? unauthorizedLinks(publicUrl, signInEnabled, '/docs/authentication') : {}),
+        ...(e.creditRefusal ?? {}),
       },
     });
   });
@@ -519,20 +529,49 @@ export async function buildApp(options: AppOptions = {}) {
     return options.engine;
   };
   await registerDoctor(app, { authenticate, requireEngine });
-  /** Lets an extension name a free offer before a refusal for credit asks for money. */
-  const nameFreeOffer = async (error: unknown, request: FastifyRequest, principal: Principal) => {
-    const refusal = error as { code?: string; message: string; freeOffer?: unknown };
+  /**
+   * Adds to a refusal for credit what the caller needs next: the amounts, where to add credit or a
+   * provider key, and first of all a free offer that an extension can name.
+   */
+  const explainCreditRefusal = async (
+    error: unknown,
+    request: FastifyRequest,
+    principal: Principal,
+  ) => {
+    const refusal = error as {
+      code?: string;
+      message: string;
+      requiredMicros?: number;
+      availableMicros?: number;
+      freeOffer?: unknown;
+      creditRefusal?: CreditRefusalFields;
+    };
     if (refusal.code !== 'insufficient_balance') return;
     // MCP calls these routes too, and adds the same extras to its own reply.
     if (request.headers['x-opengen-client'] === MCP_CLIENT) return;
-    const { messagePrefix, freeOffer } = await mergeExtensionInsufficientBalanceExtras(
+    const { requiredMicros, availableMicros } = refusal;
+    const { messagePrefix, freeOffer, billingUrl } = await mergeExtensionInsufficientBalanceExtras(
       options.extensions,
-      { surface: 'rest', publicUrl, workspaceId: principal.workspaceId, principal },
+      {
+        surface: 'rest',
+        publicUrl,
+        workspaceId: principal.workspaceId,
+        principal,
+        requiredMicros,
+        availableMicros,
+      },
     );
     if (typeof messagePrefix === 'string') refusal.message = `${messagePrefix} ${refusal.message}`;
     refusal.freeOffer = freeOffer;
+    if (requiredMicros === undefined || availableMicros === undefined) return;
+    refusal.creditRefusal = {
+      requiredMicros,
+      availableMicros,
+      ...(typeof billingUrl === 'string' ? { billingUrl } : {}),
+      providersUrl: new URL('/app/providers', publicUrl).href,
+    };
   };
-  registerComparison(app, authenticate, options.engine, nameFreeOffer);
+  registerComparison(app, authenticate, options.engine, explainCreditRefusal);
   const parseInput = (input: unknown): GenerateInput => parseGenerationRequest(input);
   app.get('/openapi.json', async () =>
     openApiDocument({ billing: billingAvailable, extensions: options.extensions, publicUrl }),
@@ -805,7 +844,7 @@ export async function buildApp(options: AppOptions = {}) {
         freeOffer?: { remainingFreeUnits?: unknown };
       };
       if (cause.code === 'insufficient_balance') {
-        await nameFreeOffer(error, request, principal);
+        await explainCreditRefusal(error, request, principal);
         const freeOffer = cause.freeOffer;
         emitTelemetry({
           name: 'generation_blocked_insufficient_credit',

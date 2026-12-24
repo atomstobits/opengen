@@ -135,10 +135,12 @@ export interface ServerBalanceExtrasContext {
 
 export interface ServerCreditRefusalContext extends ServerBalanceExtrasContext {
   /**
-   * Who reads the refusal. A REST reply uses only `messagePrefix` and `freeOffer`: advice that names
-   * MCP tools means nothing there.
+   * Who reads the refusal. A REST reply uses only `messagePrefix`, `freeOffer` and `billingUrl`:
+   * advice that names MCP tools means nothing there.
    */
   readonly surface: 'mcp' | 'rest';
+  /** What the refused request needs in all. REST only. */
+  readonly requiredMicros?: number;
 }
 
 /** A request this workspace may still make for free. The caller checks its estimate first. */
@@ -208,7 +210,7 @@ export interface ServerExtension {
   getBalanceExtras?(ctx: ServerBalanceExtrasContext): ServerExtras | Promise<ServerExtras>;
   /**
    * Optional extra fields for a 402 insufficient_balance error. MCP merges them all (e.g.
-   * create_topup_link guidance). REST takes only `messagePrefix` and `freeOffer`.
+   * create_topup_link guidance). REST takes only `messagePrefix`, `freeOffer` and `billingUrl`.
    */
   getInsufficientBalanceExtras?(
     ctx: ServerCreditRefusalContext,

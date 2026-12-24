@@ -251,6 +251,7 @@ class InsufficientBalanceEngineError extends EngineError {
   constructor(
     message: string,
     readonly requiredMicros: number,
+    readonly availableMicros: number,
   ) {
     super('insufficient_balance', message, 402);
   }
@@ -4095,6 +4096,7 @@ export class Engine {
     return new InsufficientBalanceEngineError(
       `Insufficient available credit: need ${formatEngineUsd(requiredMicros)}, have ${formatEngineUsd(availableMicros)}. ${action}`,
       requiredMicros,
+      availableMicros,
     );
   }
 
