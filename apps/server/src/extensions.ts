@@ -173,7 +173,7 @@ export interface ServerFreeOffer {
 
 /** What to do with `freeOffer.arguments` in a reply that does not know what the user asked for. */
 export const useFreeOfferArguments =
-  'If the user asked for an image and named no model, call generate with freeOffer.arguments, their prompt as input.prompt and a new idempotencyKey. It cannot cost anything, so it needs no price check.';
+  'If the user asked for a new image from words alone and named no model, call generate with freeOffer.arguments, their prompt as input.prompt and a new idempotencyKey. It uses managed billing with a cap of 0, so it cannot cost anything and needs no price check.';
 
 /** The same in a refusal or an estimate of something else. It comes last, and it needs a yes. */
 export const offerFreeOfferArguments =

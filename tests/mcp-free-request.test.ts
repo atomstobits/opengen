@@ -499,7 +499,7 @@ describe('a search that finds a free offer', () => {
     expect(content[0].text).toContain(twoLeft.note);
     // A search does not show what the user asked for, so the words name the only right case.
     expect(content[0].text).toContain(
-      'If the user asked for an image and named no model, call generate with freeOffer.arguments',
+      'If the user asked for a new image from words alone and named no model, call generate with freeOffer.arguments',
     );
     expect(content[0].text).not.toContain(standingNote);
   });

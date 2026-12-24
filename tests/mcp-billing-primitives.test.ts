@@ -210,7 +210,6 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       const instructions = String(init.result?.instructions ?? '');
       expect(instructions).toContain('call the tool named in topUpTool');
       expect(instructions).toContain('Use billingUrl only without a topUpTool');
-      expect(instructions).toContain('/billing asks for sign-in inside app browsers');
 
       const toolsRes = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
       const tools = toolsRes.result?.tools as Array<{ name: string; description: string }>;
@@ -218,6 +217,8 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       expect(balanceTool?.description).toContain('topUpTool');
       expect(balanceTool?.description).toContain('/billing');
       expect(balanceTool?.description).toContain('billingUrl only when no topUpTool');
+      // Why: the instructions have no room for the reason, so it is only here.
+      expect(balanceTool?.description).toContain('hits a sign-in wall inside embedded');
       const uploadTool = tools.find((t) => t.name === 'upload_asset');
       expect(uploadTool?.description).toContain('ONLY for local/shell agents');
       expect(uploadTool?.description).toContain('NOT hosted Claude Desktop/Mobile');

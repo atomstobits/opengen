@@ -66,7 +66,7 @@ export function clientExample(client: AgentClient, origin: string) {
 ${JSON.stringify(firstImage, null, 2)}
 EOF
 
-# maxCostMicros 0 is your approval at $0 only. Anything that costs money is refused.
+# With managed billing, maxCostMicros 0 is your approval at $0 only. Anything that costs money is refused.
 # One saved key, so running this again never makes a second image.
 test -s first-image.key || uuidgen > first-image.key
 opengen generate --input request.json --wait 25 --idempotency-key "$(cat first-image.key)"

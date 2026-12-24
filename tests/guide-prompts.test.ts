@@ -73,7 +73,7 @@ describe('examples to try', () => {
           // Free means free or nothing. Everything else waits for a yes.
           expect(text, client.name).toContain(
             hosted && index === 0
-              ? 'Only make it if it costs $0, with maxCostMicros 0. If it costs anything, tell me the price and stop.'
+              ? 'Only make it if it costs $0, with managed billing and maxCostMicros 0. If it costs anything, tell me the price and stop.'
               : 'Tell me the price first and wait for my yes.',
           );
           expect(text, client.name).toMatch(

@@ -24,7 +24,13 @@ import { clientExample, firstPrompt } from '../apps/web/app/docs/clients/first-i
 import { GET as llms } from '../apps/web/app/llms.txt/route';
 import { GET as setupGuide } from '../apps/web/app/setup.md/route';
 import sitemap from '../apps/web/app/sitemap';
-import { balanceBeforePrice, submitsWithoutAsking } from './helpers/price-first';
+import {
+  balanceBeforePrice,
+  forbidsTheSameKey,
+  makesAnyImageFromWords,
+  submitsWithoutAsking,
+  trustsAnyZeroCap,
+} from './helpers/price-first';
 
 const ORIGIN = 'https://opengen.dev';
 const load = createRequire(import.meta.url);
@@ -72,7 +78,13 @@ const problems = (sources: Sources, find: (text: string) => unknown[]) =>
     find(text).map((found) => `${name}: ${String(found)}`),
   );
 const keepsTheRules = (sources: Sources) => {
-  expect(problems(sources, balanceBeforePrice)).toEqual([]);
+  for (const rule of [
+    balanceBeforePrice,
+    trustsAnyZeroCap,
+    makesAnyImageFromWords,
+    forbidsTheSameKey,
+  ])
+    expect(problems(sources, rule), rule.name).toEqual([]);
   expect(problems(sources, (text) => (submitsWithoutAsking(text) ? ['never asks'] : []))).toEqual(
     [],
   );
@@ -160,19 +172,60 @@ describe('the price-first check', () => {
   });
 
   it('accepts a yes ahead of time only for a request that cannot cost anything', () => {
-    const free = 'Then call generate once with maxCostMicros 0. You have my approval at $0 only.';
+    const free =
+      'Then call generate once with managed billing and maxCostMicros 0. You have my approval at $0 only.';
     expect(submitsWithoutAsking(free)).toBe(false);
     for (const text of [
       'You have my approval, so call generate once.',
-      'Now call generate once with maxCostMicros 50000. You have my approval at $0 only.',
-      'Now call generate once with maxCostMicros 0. You have my approval for the rest too.',
-      'Now call generate once. You have my approval at $0 only.',
+      'Now call generate once with managed maxCostMicros 50000. You have my approval at $0 only.',
+      'Now call generate once with managed maxCostMicros 0. You have my approval for the rest too.',
+      'Now call generate once, managed. You have my approval at $0 only.',
+      // The cap does not limit what the person's own provider charges.
+      'Now call generate once with maxCostMicros 0. You have my approval at $0 only.',
     ])
       expect(submitsWithoutAsking(text), text).toBe(true);
+  });
+
+  it('trusts a cap of 0 only with managed billing', () => {
+    for (const text of [
+      'Unless maxCostMicros is 0, confirm the price.',
+      'A cap of 0 cannot spend credit.',
+      'If it is $0, submit it with maxCostMicros 0.',
+      'Send {"modelId": "a/b", "input": {"prompt": "x"}, "maxCostMicros": 0} first.',
+      'Send {"billing": "byok", "input": {"prompt": "x"}, "maxCostMicros": 0} first.',
+    ])
+      expect(trustsAnyZeroCap(text), text).not.toEqual([]);
+    for (const text of [
+      'Unless billing is managed and maxCostMicros is 0, confirm the price.',
+      'Send {"billing": "managed", "input": {"prompt": "x"}, "maxCostMicros": 0} first.',
+      'Run estimate_cost with maxCostMicros 0.',
+    ])
+      expect(trustsAnyZeroCap(text), text).toEqual([]);
+  });
+
+  it('keeps the free image for new images, and the same key for a lost request', () => {
+    expect(
+      makesAnyImageFromWords('If the user asked for an image and named no model, go.'),
+    ).toEqual([expect.any(String)]);
+    for (const text of [
+      'Never submit again to resume or recover a job.',
+      'Persist a key, and never call generate a second time to recover it.',
+      'Use job_get. Never call generate twice.',
+    ])
+      expect(forbidsTheSameKey(text), text).toHaveLength(1);
+    expect(forbidsTheSameKey('Never send it again with a new key.')).toEqual([]);
   });
 });
 
 describe('what OpenGen tells assistants', () => {
+  it('keeps the same rules on every docs page', () => {
+    const pages = Object.fromEntries(
+      DOC_PAGES.map(({ frontmatter, bodyMarkdown }) => [frontmatter.path, bodyMarkdown]),
+    );
+    for (const rule of [trustsAnyZeroCap, makesAnyImageFromWords, forbidsTheSameKey])
+      expect(problems(pages, rule), rule.name).toEqual([]);
+  });
+
   it('puts the price before the balance in every page prompt', async () => {
     const prompts = await pagePrompts();
     for (const { frontmatter } of DOC_PAGES) expect(prompts).toHaveProperty([frontmatter.path]);
@@ -228,6 +281,12 @@ describe('what OpenGen tells assistants', () => {
     expect(first).toContain('`budget_exceeded`');
     // Anything that is not free still needs a price and a yes.
     expect(first).toMatch(/tell the user the price and wait for a yes/);
+    // A question about a price starts nothing, and an edit is another request.
+    expect(first).toMatch(/if the user asked to generate it, submit it once/);
+    expect(first).toMatch(/An edit, or anything that starts from the user.s own image, needs/);
+    // Nothing is made until the job has succeeded.
+    expect(first).toMatch(/Once the job has succeeded, say which model and route made the image/);
+    expect(first).toMatch(/If it is still running or has failed, say that instead/);
     expect(before).toMatch(/readiness check only when/);
     expect(agentEntry(ORIGIN)).not.toMatch(/\$5(?!\d)/);
   });
@@ -276,7 +335,13 @@ describe('what OpenGen tells assistants', () => {
           // The balance tool starts by saying what it reads. That names the tool, not a step.
           tool.name === 'balance' ? tool.description.replace(/^[^.]*\./, '') : tool.description,
         ]);
-        expect(problems(Object.fromEntries(descriptions), balanceBeforePrice)).toEqual([]);
+        for (const rule of [
+          balanceBeforePrice,
+          trustsAnyZeroCap,
+          makesAnyImageFromWords,
+          forbidsTheSameKey,
+        ])
+          expect(problems(Object.fromEntries(descriptions), rule), rule.name).toEqual([]);
       },
     );
 

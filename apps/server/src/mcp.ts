@@ -673,10 +673,10 @@ const loadUpfront = { 'anthropic/alwaysLoad': true };
 // Some clients cut this text at 2,048 characters, and an operator's own lines come before it. Keep
 // what an assistant must know before it calls anything, and put the rest in each tool's description.
 const fullInstructions = [
-  'Find an exact model with find_models, read its inputs, routes and prices with get_model, and price the request with estimate_cost.',
-  'Unless maxCostMicros is 0, confirm the route, price and maxCostMicros with the user before generate. Use recommendedMaxCostMicros as the cap: the hold can exceed estimatedCostMicros.',
-  'If the user asked to generate and estimate_cost returns a selectedRouteId with recommendedMaxCostMicros 0, submit with maxCostMicros 0: no credit needed. Otherwise, when balance reports availableMicros === 0 or generate returns 402 insufficient_balance, and the user has no provider key (BYOK), call the tool named in topUpTool. Use billingUrl only without a topUpTool: /billing asks for sign-in inside app browsers.',
-  'Save one idempotencyKey for each generate call. To wait for a job, call job_get with id. If the reply was lost, call it with the idempotencyKey. Never submit again to resume or recover a job. If a job fails with structuredError.alternativeRoute, you may offer that route: confirm its cap and use a new key.',
+  'Find an exact model with find_models, read its inputs and routes with get_model, and price the request with estimate_cost.',
+  'Unless billing is managed and maxCostMicros is 0, confirm the route, price and maxCostMicros with the user before generate. Use recommendedMaxCostMicros as the cap, not estimatedCostMicros.',
+  'If the user asked to generate and estimate_cost returns a selectedRouteId with recommendedMaxCostMicros 0, submit with managed billing and maxCostMicros 0: no credit needed. Otherwise, when balance reports availableMicros === 0 or generate returns insufficient_balance, and the user has no provider key (BYOK), call the tool named in topUpTool. Use billingUrl only without a topUpTool.',
+  'Save one idempotencyKey per generate call. To wait for a job, call job_get with id. If the reply was lost, call it with idempotencyKey. If it finds no job, repeat the same generate call with the same key. Never recover with a new key. If a job fails with structuredError.alternativeRoute, you may offer that route: confirm its cap and use a new key.',
   'Give the user every output link in your reply, even beside a preview card. To add input files, see upload_asset.',
 ].join('\n');
 
@@ -3125,7 +3125,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Check Workspace Balance'),
             description:
-              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request. When freeOffer.arguments is returned, an image request that names no model can go straight to generate with them. A request that estimate_cost prices at $0 can be submitted with maxCostMicros 0. For paid requests, when availableMicros === 0 and a topUpTool is returned, call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
+              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request. When freeOffer.arguments is returned and the user asked for a new image from words alone and named no model, call generate with them. A request the user asked to generate that estimate_cost prices at $0 can be submitted with managed billing and maxCostMicros 0. For paid requests, when availableMicros === 0 and a topUpTool is returned, call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
             inputSchema: {},
           },
           async () => {
@@ -3648,7 +3648,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               openWorldHint: true,
             }),
             description:
-              'Submit one image, video, or audio generation with a new idempotencyKey. Unless maxCostMicros is 0, first check get_model and estimate_cost, then confirm the route, price and maxCostMicros with the user. Use recommendedMaxCostMicros as the cap, not estimatedCostMicros. With maxCostMicros 0 and managed billing nothing can be charged: a request that is not free is refused with budget_exceeded and makes no job, so an image the user asked for needs no price check or second question. After a free result, say which model and route made it and that it was free. Attaches one live-updating inline MCP App preview card (which auto-refreshes in place while running in compatible hosts). Pass optional waitMs (0–40000, e.g. 40000 for images; omit or keep short for 1–4 min video models and follow with headless job_get) to wait in the same call and return signed download URLs immediately when complete. Always give the user a clickable Open or Download link for each output (with expiresAt and job ID) in your reply, because a host can hide the card. Never submit a second key to resume or recover an existing job: if the reply was lost, call job_get with the same idempotencyKey. If a job fails before the provider accepts it and returns structuredError.alternativeRoute, you may offer that routeId: confirm its cap with the user and use a fresh idempotencyKey.',
+              'Submit one image, video, or audio generation with a new idempotencyKey. Unless billing is managed and maxCostMicros is 0, first check get_model and estimate_cost, then confirm the route, price and maxCostMicros with the user. With billing byok the user’s provider charges them and maxCostMicros does not limit it, so always confirm. Use recommendedMaxCostMicros as the cap, not estimatedCostMicros. An image the user asked for needs no price check or second question with managed billing and maxCostMicros 0: a request that is not free is refused with budget_exceeded, makes no job and charges nothing. After a free result, say which model and route made it and that it was free. Attaches one live-updating inline MCP App preview card (which auto-refreshes in place while running in compatible hosts). Pass optional waitMs (0–40000, e.g. 40000 for images; omit or keep short for 1–4 min video models and follow with headless job_get) to wait in the same call and return signed download URLs immediately when complete. Always give the user a clickable Open or Download link for each output (with expiresAt and job ID) in your reply, because a host can hide the card. If the reply was lost, call job_get with the same idempotencyKey. If it finds no job, repeat the same generate call with the same key. Never recover with a new key. If a job fails before the provider accepts it and returns structuredError.alternativeRoute, you may offer that routeId: confirm its cap with the user and use a fresh idempotencyKey.',
             inputSchema: {
               modelId: z.string().min(1).max(160).describe('Exact model ID.'),
               reverseVideo: generationSchema.shape.reverseVideo.describe(
@@ -3672,7 +3672,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               billing: z
                 .enum(['managed', 'byok'])
                 .optional()
-                .describe('Billing mode ("managed" or "byok").'),
+                .describe(
+                  'Who is charged. "managed", the default, uses OpenGen credit. "byok" uses the user’s own provider key: that provider charges them, and maxCostMicros does not limit it.',
+                ),
               routeId: z
                 .string()
                 .min(1)

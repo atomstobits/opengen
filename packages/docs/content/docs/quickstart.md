@@ -111,7 +111,7 @@ Check before you generate. Sign in, or send your API key, and estimate this requ
 }
 ```
 
-If `recommendedMaxCostMicros` is `0`, the image is free for this workspace. Submit the same request once, with `maxCostMicros` still `0` so it cannot spend credit. Each new request makes another image and uses another free one. If it is `null` or more than `0`, the image is not free. An estimate without sign-in never shows the free price.
+If `recommendedMaxCostMicros` is `0`, the image is free for this workspace. Submit the same request once, still with managed billing and `maxCostMicros: 0`, so it cannot spend credit. Each new request makes another image and uses another free one. If it is `null` or more than `0`, the image is not free. An estimate without sign-in never shows the free price.
 
 ## 1. Check gateway liveness and discover models
 

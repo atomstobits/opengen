@@ -136,7 +136,7 @@ Over REST, on current gateways, a `402 insufficient_balance` also carries what t
 - `error.billingUrl`: the billing page with a top-up that covers what is missing. Only on a gateway with billing.
 - `error.providersUrl`: where to connect a provider key of your own instead.
 
-On a gateway that runs a free offer, such as hosted [opengen.dev](https://opengen.dev), a `402 insufficient_balance` also names the free generations that this workspace may still have. It adds `error.freeOffer`: `modelId`, `operation`, `routeId` and `remainingFreeUnits`, which is `null` when the server could not count them. With your API key, send the first three to `POST /v1/pricing/estimate` along with your `input` and `maxCostMicros: 0`, and check that the estimate is $0 before you submit.
+On a gateway that runs a free offer, such as hosted [opengen.dev](https://opengen.dev), a `402 insufficient_balance` also names the free generations that this workspace may still have. It adds `error.freeOffer`: `modelId`, `operation`, `routeId` and `remainingFreeUnits`, which is `null` when the server could not count them. With your API key, send the first three to `POST /v1/pricing/estimate` along with your `input`, `billing: "managed"` and `maxCostMicros: 0`, and check that the estimate is $0 before you submit.
 
 On current gateways, a managed request with `maxCostMicros: 0` that is not free gets a `402 budget_exceeded` whose message says what the request costs in US dollars and how to pay for it. On a gateway that runs a free offer, it also says what this workspace has left for free. No job is made and nothing is charged.
 

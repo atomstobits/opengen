@@ -115,7 +115,7 @@ export function examplePrompt(example: GuideExample, client: AgentClient, origin
     `Use OpenGen to make this ${kind === 'video' ? 'video' : 'picture'} with ${model}: “${prompt}”`,
     `Settings: ${settings}.`,
     canBeFree(example, client)
-      ? 'Only make it if it costs $0, with maxCostMicros 0. If it costs anything, tell me the price and stop.'
+      ? 'Only make it if it costs $0, with managed billing and maxCostMicros 0. If it costs anything, tell me the price and stop.'
       : 'Tell me the price first and wait for my yes.',
     `If OpenGen isn’t connected, ask me to connect it first: ${connectAddress(client, origin)}`,
   ].join(' ');
