@@ -850,6 +850,30 @@ describe('which assistant connects', () => {
     expect(JSON.stringify(events)).not.toMatch(/alice/i);
   });
 
+  it('counts a sign-in that a terminal starts for another device, without its codes', async () => {
+    const { app, events } = await connection({
+      beginDevice: async () => ({ device_code: 'og_dev_secret', user_code: 'WDJB-MJHT' }),
+    });
+    const start = () =>
+      app.inject({
+        method: 'POST',
+        url: '/oauth/device_authorization',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        payload: 'client_id=og_client_2f0c',
+      });
+    expect((await start()).statusCode).toBe(200);
+    expect((await start()).statusCode).toBe(200);
+    expect(events.map(({ name, properties }) => ({ name, properties }))).toEqual(
+      Array.from({ length: 2 }, () => ({
+        name: 'mcp_oauth_started',
+        properties: { assistant: 'opengen_cli', client_kind: 'device' },
+      })),
+    );
+    expect(events[0]!.anonymousId).toMatch(/^mcp_start_[0-9a-f]{24}$/);
+    expect(events[1]!.anonymousId).not.toBe(events[0]!.anonymousId);
+    expect(JSON.stringify(events)).not.toMatch(/og_dev_|WDJB|og_client_/);
+  });
+
   it('counts each request for access once, without the address of the person', async () => {
     let started = 0;
     const { app, events } = await connection({

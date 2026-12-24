@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
@@ -501,10 +501,19 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
           client_secret: z.literal('').optional(),
         })
         .parse(request.body);
-      return store().beginDevice(
+      const started = await store().beginDevice(
         { clientId: input.client_id, scope: input.scope, resource: input.resource },
         callerAddress(request),
       );
+      // Counted with the other requests for access. Only our own tool can start one like this, and
+      // nothing in the event comes from its codes.
+      emit({
+        name: 'mcp_oauth_started',
+        anonymousId: `mcp_start_${randomBytes(12).toString('hex')}`,
+        processPersonProfile: false,
+        properties: { assistant: 'opengen_cli', client_kind: 'device' },
+      });
+      return started;
     }),
   );
   // The page where a person types the code. It needs no sign-in: it only finds the request, and the

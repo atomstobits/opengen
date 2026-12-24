@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, describe, expect, it } from 'vitest';
 import { readUserCode } from '@media-router/contracts';
 import { GET as shortAddress } from '../apps/web/app/device/route';
+import { returnAddress } from '../apps/web/app/oauth/consent/return-address';
 import { openRequest } from '../apps/web/app/oauth/device/open-request';
 import nextConfig from '../apps/web/next.config';
 import { proxy } from '../apps/web/proxy';
@@ -203,5 +204,38 @@ describe('sending the code', () => {
       expect(await openRequest('WDJB-MJHT', reply)).toEqual({
         problem: 'Sign-in is not available right now. Wait a minute, then press Continue again.',
       });
+  });
+});
+
+describe('leaving the approval page', () => {
+  const page = 'https://gateway.example';
+  const refused = 'The client redirect changed. Start again from your agent.';
+
+  it('follows an ordinary sign-in only to the origin that the page showed', () => {
+    const shown = { redirectOrigin: 'http://127.0.0.1:4100' };
+    expect(returnAddress('http://127.0.0.1:4100/callback?code=1', shown, page).href).toBe(
+      'http://127.0.0.1:4100/callback?code=1',
+    );
+    for (const other of [
+      'http://127.0.0.1:4101/callback',
+      'https://attacker.example/callback',
+      `${page}/oauth/device?result=approved`,
+    ])
+      expect(() => returnAddress(other, shown, page), other).toThrow(refused);
+  });
+
+  it('keeps a sign-in from another device on our own result page', () => {
+    const shown = { redirectOrigin: 'http://127.0.0.1', otherDevice: true };
+    for (const result of ['approved', 'denied'])
+      expect(returnAddress(`${page}/oauth/device?result=${result}`, shown, page).href).toBe(
+        `${page}/oauth/device?result=${result}`,
+      );
+    for (const other of [
+      'http://127.0.0.1/callback?code=1',
+      'https://attacker.example/oauth/device?result=approved',
+      `${page}/billing`,
+      `${page}/oauth/device/../../billing`,
+    ])
+      expect(() => returnAddress(other, shown, page), other).toThrow(refused);
   });
 });

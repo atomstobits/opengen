@@ -101,6 +101,8 @@ export OPENGEN_API_KEY="og_sk_..."
 opengen status
 ```
 
+On a machine without a browser, run `opengen login --device` and approve on your phone or another computer. It needs version 0.1.6 or later of the command-line tool. For scripts and CI, set `OPENGEN_API_KEY`.
+
 Each workspace API key can optionally bind:
 
 - **Expiration (`expiresAt`)**: expired keys immediately fail with `401 unauthorized`. A workspace administrator can move the expiry of an active key in `/app/keys` without changing its secret; an expired or revoked key can't be brought back.
@@ -138,6 +140,7 @@ OpenGen implements OAuth 2.1 with Dynamic Client Registration (RFC 7591), S256 P
 - `GET /.well-known/mcp/server-card.json`, `GET /.well-known/mcp.json`, `GET /.well-known/api-catalog` (RFC 9727 `application/linkset+json`), and `GET /.well-known/glama.json` — zero-auth discovery manifests linking directly to OpenGen's MCP remotes, OAuth metadata, `/openapi.json`, and `/docs/mcp`.
 - `POST /oauth/register` — public client registration (`1–10` redirect URIs; supports public HTTPS callbacks, RFC 8252 literal HTTP loopback `http://127.0.0.1` / `http://[::1]` with ephemeral positive ports, and exact `http://localhost:<port>/` callbacks). A registration that nobody approves can be removed after `14` days, when another app registers. If yours is gone, register again to connect.
 - `GET /oauth/authorize` — browser authorization endpoint requiring `response_type=code` and `code_challenge_method=S256`. When the metadata has `authorization_response_iss_parameter_supported: true`, every answer to your redirect address carries `iss` (RFC 9207).
+- `POST /oauth/device_authorization` — starts a sign-in that the person approves on another device (RFC 8628). Only the OpenGen command-line tool can use it.
 - `POST /oauth/token` — exchanges `authorization_code` or rotates `refresh_token` (`1` hour access token TTL). Each successful refresh renews the grant for `30` days, up to `180` days from approval; after that, or after `30` days without a refresh, the user authorizes the client again.
 - `POST /oauth/revoke` — revokes an access or refresh token (grants can also be revoked individually in `/app/apps`).
 

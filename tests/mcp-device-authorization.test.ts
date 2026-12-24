@@ -112,6 +112,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('sign-in from another device', (
       expect((await f.store.consentView(requestId, f.person)).client).toMatchObject({
         name: 'OpenGen CLI',
         redirectOrigin: 'http://127.0.0.1',
+        otherDevice: true,
       });
       const approved = await f.store.approve(requestId, f.person, f.person.workspaceId, ['read']);
       expect(approved.redirectTo).toBe(`${issuer}/oauth/device?result=approved`);

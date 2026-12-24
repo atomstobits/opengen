@@ -8,10 +8,18 @@ import { useLegalPresentation } from '../../legal/presentation';
 import { usePublicOrigin } from '../../public-origin';
 import { CopyButton, Icon } from '../../ui';
 import styles from './consent.module.css';
+import { returnAddress } from './return-address';
 
 interface View {
   /** `host` serves the app's details. It is null when the app registered instead. */
-  client: { id: string; name: string; host?: string | null; redirectOrigin: string };
+  client: {
+    id: string;
+    name: string;
+    host?: string | null;
+    redirectOrigin: string;
+    /** The program that asks runs elsewhere and waits there. The person approves here. */
+    otherDevice?: boolean;
+  };
   requestedScopes: ('read' | 'generate')[];
   availableScopes: ('read' | 'generate')[];
   workspaces: { id: string; name: string; role: string | null; availableMicros?: number }[];
@@ -112,11 +120,8 @@ export function McpConsent({
       const result = await response.json();
       if (!response.ok)
         throw new Error(result.error_description ?? 'Authorization could not be completed.');
-      const target = new URL(result.redirectTo);
-      // The server validated the full registered URI; the UI additionally binds the displayed origin.
-      if (target.origin !== view.client.redirectOrigin)
-        throw new Error('The client redirect changed. Start again from your agent.');
-      if (approve) {
+      const target = returnAddress(result.redirectTo, view.client, window.location.origin);
+      if (approve && !view.client.otherDevice) {
         setApprovedRedirect(target.href);
       }
       window.location.assign(target.href);
@@ -251,7 +256,9 @@ export function McpConsent({
               )}
               {isLocal && (
                 <p className={styles.note}>
-                  It returns to a program on this computer. Continue only if you just started it.
+                  {view.client.otherDevice
+                    ? 'It signs in the terminal that shows your code. Continue only if you just started it there.'
+                    : 'It returns to a program on this computer. Continue only if you just started it.'}
                 </p>
               )}
               <label className={styles.workspace}>

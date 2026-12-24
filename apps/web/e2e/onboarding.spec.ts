@@ -295,6 +295,38 @@ test('consent can be denied without approving billable permissions', async ({ pa
   await expect(page).toHaveURL(/error=access_denied/);
 });
 
+test('approving a terminal on another device ends on our own page', async ({ page, baseURL }) => {
+  const here = new URL(baseURL!).origin;
+  await page.route('**/api/oauth/consent**', (route) =>
+    route.fulfill({
+      json:
+        route.request().method() === 'POST'
+          ? { redirectTo: `${here}/oauth/device?result=approved` }
+          : {
+              client: {
+                id: 'og_client_fixture',
+                name: 'OpenGen CLI',
+                host: null,
+                redirectOrigin: 'http://127.0.0.1',
+                otherDevice: true,
+              },
+              requestedScopes: ['read'],
+              availableScopes: ['read'],
+              workspaces: [{ id: 'studio-a', name: 'Studio A', role: 'admin' }],
+              resource: 'https://opengen.example/mcp',
+            },
+    }),
+  );
+  await page.goto(`/oauth/consent?request=og_req_${'r'.repeat(43)}`);
+  const card = page.getByRole('region', { name: 'Agent authorization' });
+  await expect(card).toContainText('It signs in the terminal that shows your code.');
+  await expect(card).not.toContainText('It returns to a program on this computer.');
+  await page.getByRole('checkbox').last().check();
+  await page.getByRole('button', { name: 'Authorize client', exact: true }).click();
+  await expect(page).toHaveURL(/\/oauth\/device\?result=approved$/);
+  await expect(page.getByRole('heading', { name: 'Connected.', exact: true })).toBeVisible();
+});
+
 test('consent names an app by the address that vouches for it, not by the name it chose', async ({
   page,
 }, testInfo) => {

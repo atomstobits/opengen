@@ -141,7 +141,7 @@ describe('signing in to the packaged command-line tool from another device', () 
     expect(cli.output.stdout).toBe('');
 
     const { view, redirectTo } = await answer(await typeCode(code!.toLowerCase()));
-    expect(view.client.redirectOrigin).toBe('http://127.0.0.1');
+    expect(view.client).toMatchObject({ redirectOrigin: 'http://127.0.0.1', otherDevice: true });
     expect(redirectTo.href).toBe(`${origin}/oauth/device?result=approved`);
 
     expect(await cli.ended).toBe(0);
