@@ -235,7 +235,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
             )}
             <FreeLine />
             {terminal && (
-              <p className={styles.hint}>Paste this into {app}. You only approve the sign-in.</p>
+              <p className={styles.hint}>Paste this into {app}, then approve the sign-in.</p>
             )}
             {!terminal && main.href !== undefined && own?.copy && (
               <PressCopy
@@ -245,7 +245,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
                 className={`button button-outline ${styles.secondButton}`}
               />
             )}
-            {(client.kind !== 'Hosted assistant' || cli) && (
+            {(client.kind !== 'Hosted assistant' || cli || assistant === 'chatgpt') && (
               <p className={styles.onPhone} data-testid="guide-on-phone">
                 <a href="/docs/clients/claude">On your phone? Add OpenGen to Claude instead.</a>
               </p>
@@ -258,7 +258,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
             {terminal && (
               <p className={styles.setupLine}>
                 <span>The button copies this line</span>
-                <code>{setupLine(origin)}</code>
+                <code>{setupLine(origin, startsFree(client))}</code>
               </p>
             )}
             {printed.map((action) => (

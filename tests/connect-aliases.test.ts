@@ -65,6 +65,8 @@ describe('links to the connect pages that used to fail', () => {
     '/mcp%E2%80%9D',
     '/mcp/readonly**',
     '/mcp**/',
+    '/mcp%',
+    '/mcp/readonly%',
   ])('forgives the characters copied after the address: %s', (path) => {
     const response = open(path);
     expect(response.status).toBe(307);

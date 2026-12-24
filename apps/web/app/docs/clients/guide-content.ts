@@ -2,6 +2,7 @@ import { setupLine } from '../../agent-setup-prompt';
 import type { AgentClient } from './clients';
 import { connectActions, type ConnectAction } from './connect-actions';
 import type { ConnectAssistant, ConnectPress } from './connect-event';
+import { startsFree } from './first-image';
 
 export type GuideStep = { title: string; help: string };
 export type GuideAnswer = { question: string; answer: string };
@@ -21,24 +22,27 @@ const approve: GuideStep = {
   title: 'Approve the sign-in',
   help: 'Your browser opens. Choose the workspace that pays. You can remove access at any time.',
 };
-const ask = (app: string): GuideStep => ({
+// An assistant makes a free picture without asking first. Only the hosted site has free pictures.
+const ask = (app: string, free: boolean): GuideStep => ({
   title: 'Ask for a picture',
-  help: `In your own words. ${app} tells you the price and waits for your yes.`,
+  help: free
+    ? `In your own words. A free picture is made at once. If it costs money, ${app} tells you the price and waits for your yes.`
+    : `In your own words. ${app} tells you the price and waits for your yes.`,
 });
 
-const steps: Record<string, GuideContent['steps']> = {
+const steps = (free: boolean): Record<string, GuideContent['steps']> => ({
   claude: [
     {
       title: 'Press Add to Claude',
       help: 'Claude opens with OpenGen filled in. Select Add, then Connect.',
     },
     approve,
-    ask('Claude'),
+    ask('Claude', free),
   ],
   chatgpt: [
     {
       title: 'Add a custom MCP server',
-      help: 'On the plugins page, select the plus button, then Add custom MCP server.',
+      help: 'In ChatGPT on the web, open your plugins, select the plus button, then Add custom MCP server.',
     },
     {
       title: 'Paste the address and create it',
@@ -55,7 +59,7 @@ const steps: Record<string, GuideContent['steps']> = {
       help: 'Cursor opens and asks you to confirm. Your other servers stay as they are.',
     },
     approve,
-    ask('Cursor'),
+    ask('Cursor', free),
   ],
   'grok-bot': [
     {
@@ -63,7 +67,7 @@ const steps: Record<string, GuideContent['steps']> = {
       help: 'In the Grok Bot app, open Connect apps. Choose Remote HTTPS and paste the address.',
     },
     { ...approve, help: 'Select Add plugin, then Authenticate. Choose the workspace that pays.' },
-    ask('Grok Bot'),
+    ask('Grok Bot', free),
   ],
   instinct: [
     {
@@ -90,7 +94,7 @@ const steps: Record<string, GuideContent['steps']> = {
       help: 'Use the example further down. It is refused if it costs more than you allow.',
     },
   ],
-};
+});
 
 const extras: Record<string, GuideAnswer> = {
   claude: {
@@ -125,7 +129,8 @@ export function guideContent(client: AgentClient): GuideContent {
   const app =
     client.slug === 'muse' ? 'Muse Code' : client.slug === 'cli' ? 'the CLI' : client.name;
   const extra = extras[client.slug];
-  const own = steps[client.slug] ?? [
+  const free = startsFree(client);
+  const own = steps(free)[client.slug] ?? [
     {
       title: `Paste the line into ${app}`,
       help: `${app} adds OpenGen and opens the sign-in page.`,
@@ -133,7 +138,11 @@ export function guideContent(client: AgentClient): GuideContent {
     approve,
     {
       title: 'Ask for a picture',
-      help: 'The setup makes the first one. If your session needs a restart, paste the line again.',
+      help: `${
+        free
+          ? 'The setup makes the first one if it’s free for you. Anything that costs money waits for your yes.'
+          : 'The setup shows you the price of a first one and waits for your yes.'
+      } If your session needs a restart, paste the line again.`,
     },
   ];
   const text = client.publicDiscoveryOnly
@@ -162,15 +171,22 @@ export type MainAction = {
   label: string;
   /** A second line inside the button, when pressing it does more than the label says. */
   note?: string;
+  /** What a phone shows instead of the note. */
+  phoneNote?: string;
 } & ({ href: string; copies?: string; text?: undefined } | { text: string; href?: undefined });
 
-/** ChatGPT has no link that fills OpenGen in, so its button copies the address on the way. */
+/**
+ * ChatGPT has no link that fills OpenGen in, so its button copies the address on the way. It only
+ * takes custom servers on the web, not in its phone app:
+ * https://help.openai.com/en/articles/12584461
+ */
 export function connectChatgpt(action: ConnectAction): MainAction {
   return {
     assistant: 'chatgpt',
     action: 'open',
     label: 'Connect ChatGPT',
     note: 'Copies our address, opens your plugins',
+    phoneNote: 'Needs a computer',
     href: action.link!.href,
     copies: action.copy!.text,
   };
@@ -184,7 +200,7 @@ export function mainAction(client: AgentClient, origin: string): MainAction {
       assistant,
       action: 'copy_setup_prompt',
       label: 'Copy setup prompt',
-      text: setupLine(origin),
+      text: setupLine(origin, startsFree(client)),
     };
   if (own.link?.adds)
     return { assistant, action: 'add', label: own.link.label, href: own.link.href };

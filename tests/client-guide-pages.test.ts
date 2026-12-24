@@ -130,7 +130,7 @@ describe('the first screen of a setup guide', () => {
     expect(picture).toMatch(/alt="[^"]{20,}"/);
     expect(picture).not.toContain('loading="lazy"');
     expect(words).toContain('Example');
-    expect(words).toContain('Kling Image 4.0 · free for new accounts');
+    expect(words).toContain('Kling Image 4.0 · free for new Google or GitHub accounts');
 
     // Moved down the page or folded away.
     for (const late of [
@@ -160,6 +160,24 @@ describe('the first screen of a setup guide', () => {
     expect(html).toMatch(/<details[^>]*id="support-matrix"/);
     expect(html).not.toMatch(/<details[^>]*id="support-matrix"[^>]*open/);
     expect(html.indexOf('id="support-matrix"')).toBeGreaterThan(html.indexOf('More apps'));
+  });
+
+  // OpenAI: custom MCP servers cannot be connected on a phone.
+  it('says that ChatGPT needs a computer, and puts Claude first', async () => {
+    for (const hosted of [true, false]) {
+      const hub = firstScreen(await page(null, hosted));
+      expect(hub.indexOf('Add to Claude')).toBeLessThan(hub.indexOf('Connect ChatGPT'));
+      const button = /<a[^>]*href="https:\/\/chatgpt\.com\/plugins"[\s\S]*?<\/a>/;
+      expect(text(button.exec(hub)![0])).toContain('Needs a computer');
+      expect(text(hub)).toContain('ChatGPT needs a computer and a few more clicks.');
+
+      const html = await page('chatgpt', hosted);
+      expect(text(button.exec(firstScreen(html))![0])).toContain('Needs a computer');
+      expect(firstScreen(html)).toContain('data-testid="guide-on-phone"');
+      expect(text(html)).toContain('In ChatGPT on the web, open your plugins');
+      // Claude works on a phone, so its guide sends nobody away.
+      expect(await page('claude', hosted)).not.toContain('data-testid="guide-on-phone"');
+    }
   });
 
   it('shows no offer on a self-hosted copy', async () => {
@@ -194,8 +212,8 @@ describe('the main button', () => {
       const words = text(first);
       const name = slug === 'muse' ? 'Muse Code' : agentClients.find((c) => c.slug === slug)!.name;
       expect(words).toContain('Copy setup prompt');
-      expect(words).toContain(setupLine(ORIGIN));
-      expect(words).toContain(`Paste this into ${name}. You only approve the sign-in.`);
+      expect(words).toContain(setupLine(ORIGIN, true));
+      expect(words).toContain(`Paste this into ${name}, then approve the sign-in.`);
       expect(words).toContain('Or run it yourself');
       for (const line of connectCommand(slug as CommandClient, ORIGIN).split('\n'))
         expect(words).toContain(line);
@@ -259,6 +277,26 @@ describe('the page around it', () => {
       expect(titles[2]).toBe(slug === 'cli' ? 'Make a picture' : 'Ask for a picture');
     for (const title of titles) expect(title.length, title).toBeLessThanOrEqual(48);
   });
+
+  const lastStep = (html: string) =>
+    text(html.split('data-testid="guide-steps"')[1]!.split('</ol>')[0]!.split('<li>').at(-1)!);
+
+  it.each(['claude', 'cursor', 'grok-bot', 'claude-code', 'codex', 'hermes'])(
+    'says in the last step when it asks first: %s',
+    async (slug) => {
+      const terminal = !['claude', 'cursor', 'grok-bot'].includes(slug);
+      const hosted = lastStep(await page(slug, true));
+      // The free picture comes without a question, so the step may not promise one.
+      expect(hosted).toMatch(/A free picture is made at once|makes the first one if it’s free/);
+      expect(hosted).toMatch(/costs money.* waits for your yes/);
+      // No offer runs here, so everything waits, and the pasted line does not ask for more.
+      const own = await page(slug, false);
+      expect(lastStep(own)).not.toMatch(/free/i);
+      expect(lastStep(own)).toMatch(/price.* waits for your yes/);
+      if (terminal) expect(text(own)).toContain(setupLine(ORIGIN, false));
+      expect(text(own)).not.toContain('make my first image');
+    },
+  );
 
   it('keeps every fact of the old page, folded or further down', async () => {
     for (const client of makers) {
@@ -330,6 +368,18 @@ describe('the page around it', () => {
         } else expect(link).not.toContain('target=');
       }
     }
+  });
+
+  it('shows a command on a card unless the button above does the same', async () => {
+    const html = await page(null, true);
+    const card = (id: string) =>
+      text(new RegExp(`<(article|details)[^>]* id="${id}"[\\s\\S]*?</\\1>`).exec(html)![0]);
+    // The Hermes button is for its desktop app. The command is for the terminal.
+    expect(card('hermes')).toContain('Add to Hermes Desktop');
+    expect(card('hermes')).toContain(connectCommand('hermes', ORIGIN));
+    expect(card('codex')).toContain(connectCommand('codex', ORIGIN));
+    expect(card('vscode')).toContain('Copy address');
+    expect(card('vscode')).not.toContain(`${ORIGIN}/mcp`);
   });
 
   it('counts every button with fixed words only', async () => {

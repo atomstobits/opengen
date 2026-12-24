@@ -8,7 +8,12 @@ import styles from './guide.module.css';
 
 /** Opens the closed card or block that the address points at. */
 function openLinkedDetails() {
-  const id = decodeURIComponent(window.location.hash.slice(1));
+  let id = '';
+  try {
+    id = decodeURIComponent(window.location.hash.slice(1));
+  } catch {
+    // A link that was cut off after a percent sign points at nothing.
+  }
   const target = id ? document.getElementById(id) : null;
   if (!(target instanceof HTMLDetailsElement) || target.open) return;
   target.open = true;
@@ -40,6 +45,7 @@ export function CopyAndOpen({
   text,
   label,
   note,
+  phoneNote,
   className,
   ...press
 }: {
@@ -47,36 +53,58 @@ export function CopyAndOpen({
   text: string;
   label: string;
   note?: string;
+  phoneNote?: string;
   className: string;
   'data-press': string;
   'data-main-action'?: boolean;
 }) {
-  const [copied, setCopied] = useState(false);
+  /** Null until someone presses it. */
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const onPhone = copied === null ? phoneNote : undefined;
+  const message =
+    copied === null ? note : copied ? 'Address copied. Paste it there.' : 'Copy the address below';
   return (
-    <a
-      {...press}
-      className={className}
-      href={href}
-      target="_blank"
-      rel="noopener"
-      onClick={() => {
-        // The address can still be copied with its own button when a browser says no.
-        void navigator.clipboard
-          ?.writeText(text)
-          .then(() => setCopied(true))
-          .catch(() => {});
-      }}
-    >
-      <span className={styles.twoLines}>
-        <span>
-          {label} <Icon name="external" size={17} />
+    <span className={styles.press}>
+      <a
+        {...press}
+        className={className}
+        href={href}
+        target="_blank"
+        rel="noopener"
+        onClick={() => {
+          // Some browsers inside apps have no clipboard at all.
+          const copying = navigator.clipboard?.writeText(text) ?? Promise.reject();
+          copying.then(
+            () => setCopied(true),
+            () => setCopied(false),
+          );
+        }}
+      >
+        <span className={styles.twoLines}>
+          <span>
+            {label} <Icon name="external" size={17} />
+          </span>
+          {note && (
+            <small aria-live="polite">
+              <span className={onPhone && styles.computerNote}>{message}</span>
+              {onPhone && <span className={styles.phoneNote}>{onPhone}</span>}
+            </small>
+          )}
         </span>
-        {note && (
-          <small aria-live="polite">{copied ? 'Address copied. Paste it there.' : note}</small>
-        )}
-      </span>
-      <span className="sr-only"> (opens in a new tab)</span>
-    </a>
+        <span className="sr-only"> (opens in a new tab)</span>
+      </a>
+      {copied === false && (
+        <input
+          type="text"
+          aria-label="Address to copy"
+          readOnly
+          autoFocus
+          value={text}
+          onFocus={(event) => event.currentTarget.select()}
+          onClick={(event) => event.currentTarget.select()}
+        />
+      )}
+    </span>
   );
 }
 

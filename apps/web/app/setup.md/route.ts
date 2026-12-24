@@ -1,12 +1,15 @@
 import { webEdition } from '@opengen/web-edition';
 import { firstImage, setupEstimate, setupLine } from '../agent-setup-prompt';
 import { connectActions, renderConnectActionsMarkdown } from '../docs/clients/connect-actions';
+import { pricedFirstImage } from '../docs/clients/first-image';
 import { siteOrigin } from '../origin';
 
 export function GET() {
   const origin = siteOrigin();
+  const hosted = webEdition.features.billing;
+  const line = setupLine(origin, hosted);
   // Only the hosted site has this offer. An emailed code is the sign-up that misses it.
-  const freeImages = webEdition.features.billing
+  const freeImages = hosted
     ? ' Before they sign in, tell them that 2 free Kling Image 4.0 generations go only to new accounts opened with Google or GitHub, on Kling’s official route, and an account opened with an emailed code gets none.'
     : '';
   // The same commands as on the guides. The CLI is the way in for assistants without MCP.
@@ -15,13 +18,21 @@ export function GET() {
   const own = actions.filter(
     ({ id, place }) => (place === 'terminal' && id !== 'cli') || id === 'cursor' || id === 'vscode',
   );
+  // With the offer, a $0 cap is safe to send at once. Without it, that request is always refused.
+  const firstImageRules = hosted
+    ? `- If the person asked for a first image, as the line above does, that is their approval at $0 only. Tell them the prompt, then call generate once with this object, waitMs 25000 and a saved idempotencyKey. The zero cap refuses it if it costs anything. A $0 balance is fine here. Do not add credit first.
+- If they did not ask for an image, show the prompt and wait for a clear yes.
+- If it is refused, call estimate_cost with the same object, tell them the price and stop. It is free only when recommendedMaxCostMicros is 0. Offer paid work or credit only if they ask for it.`
+    : `- Call estimate_cost with this object. Tell them the prompt, the route, the price and the spending limit, which is recommendedMaxCostMicros. If they pay with their own provider keys, set billing to "byok" first.
+- Wait for a clear yes. The line above asks for a price and does not approve spending. Then call generate once with the same object, the agreed limit as maxCostMicros, waitMs 25000 and a saved idempotencyKey.
+- If there is no key or credit to pay with, stop. Tell them to add their own provider key in ${origin}/app/providers, or to ask whoever runs this OpenGen for workspace credit.`;
   const guide = `# Set up OpenGen and make one image
 
 OpenGen makes images, video and audio from an assistant. These instructions use ${origin}.
 
 ## What the person asked for
 
-- “${setupLine(origin)}” is their request to add OpenGen to this assistant. Show the command you run. You do not need to ask a second time before you add OpenGen itself.
+- “${line}” is their request to add OpenGen to this assistant. Show the command you run. You do not need to ask a second time before you add OpenGen itself.
 - Ask before anything else: installing software, changing another setting or removing a server.
 - Never pay, add credit or upload a file. Never ask for passwords, keys or sign-in codes. They sign in themselves, in their own browser.
 - If they only asked about models or prices, do not set anything up. Go to “Check a price without an account”.
@@ -50,12 +61,10 @@ ${renderConnectActionsMarkdown(cli)}
 Do this only when connected to ${origin}/mcp.
 
 \`\`\`json
-${JSON.stringify(firstImage, null, 2)}
+${JSON.stringify(hosted ? firstImage : pricedFirstImage, null, 2)}
 \`\`\`
 
-- If the person asked for a first image, as the line above does, that is their approval at $0 only. Tell them the prompt, then call generate once with this object, waitMs 25000 and a saved idempotencyKey. The zero cap refuses it if it costs anything. A $0 balance is fine here. Do not add credit first.
-- If they did not ask for an image, show the prompt and wait for a clear yes.
-- If it is refused, call estimate_cost with the same object, tell them the price and stop. It is free only when recommendedMaxCostMicros is 0. Offer paid work or credit only if they ask for it.
+${firstImageRules}
 - Give them the image link, its expiry and the job ID. If the call times out, use job_get with the same idempotencyKey. Never call generate twice.
 - Then say what they can do next: ask for any picture or video in their own words. For everything that costs money, tell them the price first and wait for a yes.
 
@@ -77,7 +86,7 @@ Then offer to connect ${origin}/mcp to make images here. Do it only when the per
 
 ## Finish or recover
 
-- After a restart, the person pastes the same line again: “${setupLine(origin)}” If you are now connected to ${origin}/mcp, continue with Make one image. If not, repeat the public estimate, then offer to connect.
+- After a restart, the person pastes the same line again: “${line}” If you are now connected to ${origin}/mcp, continue with Make one image. If not, repeat the public estimate, then offer to connect.
 - Tools missing or “not returned by tools/list”: for a custom ChatGPT plugin open Plugins → OpenGen → Settings → Refresh tools. Otherwise reload the MCP connection. Start a fresh session and rediscover tools once. Use only advertised names. Never retry a paid call during setup.
 - HTTP 401 on /mcp: they have not signed in yet. Run your client’s sign-in command again, or use /mcp/readonly without credentials.
 - Report what really happened: connected, only the public prices worked, or setup is pending. A copied prompt or saved configuration is not proof of access. Say how to undo it: remove only the opengen entry, and revoke access in ${origin}/app/apps.
