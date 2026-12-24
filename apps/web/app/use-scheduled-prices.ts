@@ -8,21 +8,16 @@ const LONGEST_WAIT_MS = 60_000;
 export function watchScheduledPrices(onChange: () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let started = startedScheduledPrices();
-  const wait = () => {
+  const look = () => {
+    // Read the next moment first. If it passes before the next line, that line sees the change.
     const next = nextScheduledPriceAt();
-    if (next === null) return;
-    timer = setTimeout(
-      () => {
-        if (startedScheduledPrices() !== started) {
-          started = startedScheduledPrices();
-          onChange();
-        }
-        wait();
-      },
-      Math.min(next - Date.now(), LONGEST_WAIT_MS),
-    );
+    if (startedScheduledPrices() !== started) {
+      started = startedScheduledPrices();
+      onChange();
+    }
+    if (next !== null) timer = setTimeout(look, Math.min(next - Date.now(), LONGEST_WAIT_MS));
   };
-  wait();
+  look();
   return () => clearTimeout(timer);
 }
 

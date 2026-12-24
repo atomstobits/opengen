@@ -298,6 +298,29 @@ describe('a supplier price that ends on a date', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each([1, 2, 3, 4, 5, 6])(
+    'tells an open page once when the price changes at read %i of a timer',
+    (read) => {
+      vi.useRealTimers();
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      // The page looks at the clock at least once a minute, here in the last moment of the offer.
+      at(new Date(LAST_OFFER_MOMENT.getTime() - 60_000));
+      const onChange = vi.fn();
+      const stop = watchScheduledPrices(onChange);
+      let reads = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => {
+        reads += 1;
+        return (reads < read ? LAST_OFFER_MOMENT : FIRST_LIST_MOMENT).getTime();
+      });
+      vi.advanceTimersByTime(60_000);
+      clock.mockRestore();
+      vi.advanceTimersByTime(10_000);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      stop();
+    },
+  );
+
   it('shows the new price in a dashboard search that was open before the change', () => {
     const label = () => modelPriceLabel(catalog.models.find(({ id }) => id === 'minimax/h3-lite')!);
     at(LAST_OFFER_MOMENT);
