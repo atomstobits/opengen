@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { catalog } from '@media-router/catalog';
 import { keyScopes as permissionScopes, type RoutingPolicy } from '@media-router/contracts';
+import { webEditionClient } from '@opengen/web-edition/client';
 import { AppLink, Icon } from '../ui';
 import { notifyBrowserSessionChanged } from '../gateway-access';
+import { usePublicOrigin } from '../public-origin';
 import { formatDisclosedRegion, formatRegionList, isDisclosedRegion } from '../route-identity';
 import { ApiResponseError, readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 import {
@@ -16,7 +18,10 @@ import {
 import { KeyGovernanceEditor, type GovernanceKey } from '../governance/key-editor';
 import { PolicyGovernanceEditor, type GovernancePolicy } from '../governance/policy-editor';
 import { CreatedKeyDialog } from './created-key-dialog';
+import { copyFirstCommand, firstKeyRequest } from './first-key';
+import { FirstKeyStart } from './first-key-start';
 import type { KeyProfile } from './first-request';
+import { useFirstRequest } from './first-request-panel';
 import { connectionExpiry } from './connection-expiry';
 import { isTimestampExpired, useDialogFocus } from './dialog-focus';
 import consoleStyles from './console.module.css';
@@ -236,6 +241,7 @@ function ApiKeysInner({
     canManageKeys || !canManagePolicies ? 'keys' : 'policies',
   );
   const [keys, setKeys] = useState<ApiKey[]>([]);
+  const [keysLoaded, setKeysLoaded] = useState(false);
   const [govKeys, setGovKeys] = useState<Record<string, GovernanceKey>>({});
   const [govKeysState, setGovKeysState] = useState<'loading' | 'loaded' | 'error'>(() =>
     canManageKeys ? 'loading' : 'loaded',
@@ -271,7 +277,21 @@ function ApiKeysInner({
   const [firstRequestKey, setFirstRequestKey] = useState<{
     id: string;
     profile?: KeyProfile;
+    /** Made with one press, so the page already asked what this key can run. */
+    onePress?: boolean;
   } | null>(null);
+  const [commandCopied, setCommandCopied] = useState(false);
+
+  // The first key takes one press. The page asks what it could run before that, with the session.
+  const publicOrigin = usePublicOrigin();
+  const offerFirstKey =
+    canManageKeys &&
+    canRead &&
+    permissions.includes('generate') &&
+    section === 'keys' &&
+    keysLoaded &&
+    keys.length === 0;
+  const firstRequest = useFirstRequest(offerFirstKey, authority);
 
   // Manage existing key modal (Governance editor)
   const [managingKeyId, setManagingKeyId] = useState<string | null>(null);
@@ -316,7 +336,9 @@ function ApiKeysInner({
       setGovKeysError('');
       tasks.push(
         request<ApiKey[]>('/api/keys', 'GET', undefined, controller.signal).then((list) => {
-          if (!cancelled) setKeys(Array.isArray(list) ? list : []);
+          if (cancelled) return;
+          setKeys(Array.isArray(list) ? list : []);
+          setKeysLoaded(true);
         }),
       );
       tasks.push(
@@ -441,6 +463,27 @@ function ApiKeysInner({
       mutation.current = null;
       if (active.current) setBusy(false);
     }
+  }
+
+  /** Only a press may call this: it makes a key, and the browser copies only inside a press. */
+  function createFirstKey() {
+    void act(async () => {
+      const { state, latest } = firstRequest;
+      const key = request<ApiKey & { token: string }>('/api/keys', 'POST', firstKeyRequest());
+      const copied = copyFirstCommand({
+        key,
+        answer: latest(),
+        shown: state.status === 'ready' ? state.first : null,
+        origin: publicOrigin,
+      });
+      const { id, name, token } = await key;
+      setCommandCopied(false);
+      setFirstRequestKey({ id, onePress: true });
+      setCreatedKeyId(id);
+      setCreatedKeyName(name);
+      setCreatedKey(token);
+      void copied.then((done) => active.current && setCommandCopied(done));
+    });
   }
 
   function applyScopePreset(preset: ScopePreset) {
@@ -615,7 +658,7 @@ function ApiKeysInner({
               <button
                 ref={addKeyButtonRef}
                 type="button"
-                className="button button-dark button-sm"
+                className={`button ${offerFirstKey ? 'button-outline' : 'button-dark'} button-sm`}
                 disabled={busy || Boolean(createdKey)}
                 onClick={() => {
                   setError('');
@@ -828,6 +871,17 @@ function ApiKeysInner({
                       </tbody>
                     </table>
                   </div>
+                ) : offerFirstKey ? (
+                  <FirstKeyStart
+                    state={firstRequest.state}
+                    hosted={webEditionClient.features.billing}
+                    busy={busy || Boolean(createdKey)}
+                    onCreate={createFirstKey}
+                    onOtherSettings={() => {
+                      setModalError('');
+                      setCreateKeyOpen(true);
+                    }}
+                  />
                 ) : (
                   <div className={styles.emptyState}>
                     <h3>No API keys yet</h3>
@@ -1367,6 +1421,7 @@ function ApiKeysInner({
               keyId: firstRequestKey.id,
               profile: firstRequestKey.profile,
               authority: { workspaceId, recoveryScope },
+              ...(firstRequestKey.onePress && { answer: firstRequest, commandCopied }),
             }
           }
           onConfirmSaved={() => {
