@@ -1,6 +1,9 @@
+import { isBrowserHtmlNavigation } from '@media-router/contracts';
 import { webEdition } from '@opengen/web-edition';
 import type { WebLegacyPrefixRedirect } from './app/edition-contract';
 import { markdownResponse } from './app/markdown-response';
+import { isMistypedMcpAddress, resolveGuideAlias } from './app/docs/clients/connect-aliases';
+import { connectPageRedirect } from './app/mcp/handlers';
 import { signInEntryPath } from './app/share-links';
 import { galleryPaths } from './app/skills/publication';
 import { playgroundDestination } from './app/playground/targets';
@@ -203,6 +206,15 @@ export function proxy(request: NextRequest): NextResponse {
     return disallowRobotsResponse(request.method);
   }
 
+  // The address copied with a mark after it. Only a person's browser is sent on: an assistant must
+  // see that the address is wrong.
+  if (isMistypedMcpAddress(pathname) && isBrowserHtmlNavigation(request.headers)) {
+    // The same answer as /mcp itself, with the full address that Next needs here.
+    const { status, headers } = connectPageRedirect();
+    headers.set('Location', new URL(headers.get('Location')!, request.url).href);
+    return finalize(new NextResponse(null, { status, headers }));
+  }
+
   if (isBypassedPath(pathname)) {
     return finalize(NextResponse.next());
   }
@@ -224,6 +236,14 @@ export function proxy(request: NextRequest): NextResponse {
       destination.pathname = target;
       return finalize(NextResponse.rewrite(destination));
     }
+  }
+
+  const guideAlias = resolveGuideAlias(pathname);
+  if (guideAlias) {
+    const targetUrl = new URL(guideAlias, request.url);
+    targetUrl.search = request.nextUrl.search;
+    // Temporary, so a guide can still be written at this address.
+    return finalize(NextResponse.redirect(targetUrl, 307));
   }
 
   const legacyRedirect = resolveLegacyRedirect(pathname) ?? resolveEditionRedirect(pathname);
