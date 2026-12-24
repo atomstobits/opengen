@@ -57,6 +57,8 @@ describe('MCP server instructions', () => {
     for (const text of [instructions, generate]) {
       // The user agrees to the route, the price and the most it can cost.
       expect(text).toMatch(/confirm the route, price and maxCostMicros with the user/i);
+      // Only a cap of 0 may go without that question. A call with no cap at all may not.
+      expect(text).toMatch(/\bunless maxCostMicros is 0, /i);
       expect(text).toContain('recommendedMaxCostMicros');
       expect(text).toContain('idempotencyKey');
       expect(text).toMatch(/never submit (?:again|a second key) to resume or recover/i);

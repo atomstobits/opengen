@@ -126,17 +126,20 @@ export async function waitForGenerationReady(options: {
   reply: FastifyReply;
   job: Job;
   waitMs: number;
+  /** The longest wait this caller may ask for. REST `Prefer: wait` stops at 25 seconds. */
+  maxWaitMs?: number;
   statusStore?: Pick<JobStatusStore, 'wait'>;
   getJob: () => Promise<Job | null>;
   reauthorize: () => Promise<Principal>;
   onStatus?: (snapshot: ExecutionStatusView) => Promise<void> | void;
 }): Promise<{ job: Job; ready: boolean }> {
   const { request, reply, statusStore, getJob, reauthorize, onStatus } = options;
+  const maxWaitMs = options.maxWaitMs ?? MAX_PREFER_WAIT_SECONDS * 1000;
   let current = options.job;
   if (isJobReadyForSyncReturn(current) || options.waitMs <= 0) {
     return { job: current, ready: isJobReadyForSyncReturn(current) };
   }
-  const deadline = Date.now() + Math.min(options.waitMs, MAX_PREFER_WAIT_SECONDS * 1000);
+  const deadline = Date.now() + Math.min(options.waitMs, maxWaitMs);
   if (statusStore) {
     let afterRevision: string | undefined;
     let lastSnapshot: ExecutionStatusView | undefined;
@@ -151,7 +154,7 @@ export async function waitForGenerationReady(options: {
         {
           id: current.id,
           ...(afterRevision ? { afterRevision } : {}),
-          waitMs: Math.max(1, Math.min(remaining, MAX_PREFER_WAIT_SECONDS * 1000)),
+          waitMs: Math.max(1, Math.min(remaining, maxWaitMs)),
         },
         lastSnapshot ? { baseline: lastSnapshot } : undefined,
       );
