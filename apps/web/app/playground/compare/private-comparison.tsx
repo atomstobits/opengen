@@ -35,8 +35,11 @@ import { moneyMicros, sumMicros } from '../../dashboard/activity-view';
 import { formatUsdPrice } from '../../format-usd';
 import { formatDisclosedRegion } from '../../route-identity';
 import {
+  buildFreeOfferDraft,
   formatFreeOfferActionLabel,
+  formatFreeOfferSwitchNotice,
   parsePlaygroundFreeOffer,
+  writeFreeOfferHandoff,
   type ResolvedPlaygroundFreeOffer,
 } from '../../playground-free-offer';
 import {
@@ -1318,18 +1321,46 @@ export function ComparisonWorkspace({
                   })
                 }
               />
-              {errorFreeOffer && (
-                <>
-                  {' '}
-                  <a
-                    className="text-link"
-                    href={errorFreeOffer.href}
-                    data-testid="comparison-error-free-offer-cta"
-                  >
-                    {formatFreeOfferActionLabel(errorFreeOffer)} →
-                  </a>
-                </>
-              )}
+              {errorFreeOffer && (() => {
+                const handoffFreeOffer = () => {
+                  const { draft: freeDraft, preservedPrompt } = buildFreeOfferDraft(
+                    errorFreeOffer,
+                    {
+                      modelId: errorFreeOffer.model.id,
+                      operation: 'text-to-image',
+                      input: { prompt },
+                    },
+                    catalog,
+                  );
+                  writeFreeOfferHandoff(
+                    {
+                      workspaceId: context.workspaceId,
+                      recoveryScope: context.recoveryScope,
+                      scopes: context.scopes,
+                      modelId: errorFreeOffer.model.id,
+                      operation: errorFreeOffer.operation,
+                    },
+                    {
+                      draft: freeDraft,
+                      notice: formatFreeOfferSwitchNotice(errorFreeOffer, preservedPrompt),
+                    },
+                  );
+                };
+                return (
+                  <>
+                    {' '}
+                    <a
+                      className="text-link"
+                      href={errorFreeOffer.href}
+                      data-testid="comparison-error-free-offer-cta"
+                      onClick={handoffFreeOffer}
+                      onAuxClick={handoffFreeOffer}
+                    >
+                      {formatFreeOfferActionLabel(errorFreeOffer)} →
+                    </a>
+                  </>
+                );
+              })()}
             </div>
           )}
         </section>

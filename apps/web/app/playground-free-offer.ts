@@ -11,7 +11,128 @@ import { generationOperations, getGenerationDefinition } from '@media-router/con
 import { canonicalModelId } from '@media-router/contracts/route-helpers';
 import { playgroundHref } from './links';
 import { playgroundExamples } from './playground-example-data';
+import { recoveryKey, type RecoveryContext } from './playground-recovery';
 import { initialPlaygroundRequest, validatePlaygroundRequest } from './playground-request';
+
+const FREE_OFFER_HANDOFF_TTL_MS = 5 * 60_000;
+type HandoffStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+export interface FreeOfferDraftHandoff {
+  readonly draft: GenerateInput;
+  readonly notice: string;
+}
+
+function defaultSessionStorage(): HandoffStorage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Storage key bound strictly to workspace, identity (`recoveryScope`), scopes, model, and operation. */
+export function freeOfferHandoffKey(context: RecoveryContext): string {
+  return `${recoveryKey(context, 'draft')}:free-offer-handoff`;
+}
+
+/**
+ * Stores a short-lived, workspace- and identity-scoped managed free-offer draft in tab sessionStorage
+ * so navigating from `/playground/compare` opens Playground with a clean managed request instead of
+ * restoring a previously saved BYOK or conflicting draft.
+ */
+export function writeFreeOfferHandoff(
+  context: RecoveryContext,
+  handoff: FreeOfferDraftHandoff,
+  storage: HandoffStorage | null = defaultSessionStorage(),
+  nowMs = Date.now(),
+): void {
+  if (!storage) return;
+  try {
+    const key = freeOfferHandoffKey(context);
+    storage.setItem(
+      key,
+      JSON.stringify({
+        version: 1,
+        namespace: key,
+        savedAt: nowMs,
+        draft: handoff.draft,
+        notice: handoff.notice,
+      }),
+    );
+  } catch {
+    // Storage is optional; query params still direct Playground to the free model and route.
+  }
+}
+
+/**
+ * Consumes a matching workspace- and identity-scoped free-offer handoff at most once.
+ * Requires an explicit matching `expectedRouteId` so unrelated Playground visits are unaffected.
+ */
+export function consumeFreeOfferHandoff(
+  context: RecoveryContext,
+  validateDraft: (value: unknown) => value is GenerateInput,
+  expectedRouteId?: string,
+  storage: HandoffStorage | null = defaultSessionStorage(),
+  nowMs = Date.now(),
+): FreeOfferDraftHandoff | null {
+  if (!storage) return null;
+  let key: string;
+  try {
+    key = freeOfferHandoffKey(context);
+  } catch {
+    return null;
+  }
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      Array.isArray(parsed) ||
+      (parsed as { version?: unknown }).version !== 1 ||
+      (parsed as { namespace?: unknown }).namespace !== key ||
+      typeof (parsed as { savedAt?: unknown }).savedAt !== 'number' ||
+      typeof (parsed as { notice?: unknown }).notice !== 'string'
+    ) {
+      storage.removeItem(key);
+      return null;
+    }
+    const age = nowMs - (parsed as { savedAt: number }).savedAt;
+    if (age < 0 || age > FREE_OFFER_HANDOFF_TTL_MS) {
+      storage.removeItem(key);
+      return null;
+    }
+    const candidate = (parsed as { draft?: unknown }).draft;
+    if (
+      !validateDraft(candidate) ||
+      candidate.modelId !== context.modelId ||
+      candidate.operation !== context.operation ||
+      candidate.billing !== 'managed' ||
+      candidate.routing?.fallback !== false ||
+      !candidate.routeId
+    ) {
+      storage.removeItem(key);
+      return null;
+    }
+    if (!expectedRouteId || candidate.routeId !== expectedRouteId) {
+      return null;
+    }
+    storage.removeItem(key);
+    return {
+      draft: candidate,
+      notice: (parsed as { notice: string }).notice,
+    };
+  } catch {
+    try {
+      storage.removeItem(key);
+    } catch {
+      // Ignore storage cleanup failures.
+    }
+    return null;
+  }
+}
 
 /** Wire shape of `error.freeOffer` returned on HTTP 402 `insufficient_balance`. */
 export interface PlaygroundFreeOffer {

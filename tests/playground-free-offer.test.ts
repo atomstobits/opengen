@@ -5,10 +5,14 @@ import { catalog } from '@media-router/catalog';
 import type { GenerateInput } from '@media-router/contracts';
 import {
   buildFreeOfferDraft,
+  consumeFreeOfferHandoff,
   formatFreeOfferActionLabel,
   formatFreeOfferSwitchNotice,
   parsePlaygroundFreeOffer,
+  writeFreeOfferHandoff,
 } from '../apps/web/app/playground-free-offer.js';
+import type { RecoveryContext } from '../apps/web/app/playground-recovery.js';
+import { isPlaygroundDraft } from '../apps/web/app/playground-request.js';
 
 const KLING_IMAGE_4_MODEL_ID = 'kling/kling-image-4.0';
 const KLING_OFFICIAL_ROUTE_ID = 'kling-ap-southeast-1/kling-kling-image-4.0';
@@ -216,7 +220,143 @@ describe('Playground 402 insufficient_balance free-offer action', () => {
     expect(pricingTsx).toContain('data-testid="playground-mobile-error-free-offer-cta"');
     expect(pricingTsx).toContain('data-testid="playground-credit-free-offer-cta"');
     expect(playgroundTsx).toContain('parsePlaygroundFreeOffer(body.error?.freeOffer, catalog)');
+    expect(playgroundTsx).toContain('consumeFreeOfferHandoff(');
     expect(playgroundTsx).toContain('playground_free_offer_clicked');
     expect(compareTsx).toContain('data-testid="comparison-error-free-offer-cta"');
+    expect(compareTsx).toContain('writeFreeOfferHandoff(');
+  });
+
+  it('scopes free-offer draft handoff to workspace, identity, scopes, and route and consumes it once', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    };
+    const offer = parsePlaygroundFreeOffer(
+      {
+        modelId: KLING_IMAGE_4_MODEL_ID,
+        operation: 'text-to-image',
+        routeId: KLING_OFFICIAL_ROUTE_ID,
+        remainingFreeUnits: 2,
+      },
+      catalog,
+    )!;
+    const { draft, preservedPrompt } = buildFreeOfferDraft(
+      offer,
+      {
+        modelId: KLING_IMAGE_4_MODEL_ID,
+        operation: 'text-to-image',
+        input: { prompt: 'Studio ceramic vase.' },
+      },
+      catalog,
+    );
+    const notice = formatFreeOfferSwitchNotice(offer, preservedPrompt);
+    const targetContext: RecoveryContext = {
+      workspaceId: 'ws-a',
+      recoveryScope: 'id-a',
+      scopes: ['read', 'generate'],
+      modelId: KLING_IMAGE_4_MODEL_ID,
+      operation: 'text-to-image',
+    };
+
+    writeFreeOfferHandoff(targetContext, { draft, notice }, storage, 1_000);
+
+    // Different workspace, identity, or scopes never read the handoff.
+    expect(
+      consumeFreeOfferHandoff(
+        { ...targetContext, workspaceId: 'ws-b' },
+        isPlaygroundDraft,
+        KLING_OFFICIAL_ROUTE_ID,
+        storage,
+        2_000,
+      ),
+    ).toBeNull();
+    expect(
+      consumeFreeOfferHandoff(
+        { ...targetContext, recoveryScope: 'id-b' },
+        isPlaygroundDraft,
+        KLING_OFFICIAL_ROUTE_ID,
+        storage,
+        2_000,
+      ),
+    ).toBeNull();
+    expect(
+      consumeFreeOfferHandoff(
+        { ...targetContext, scopes: ['read'] },
+        isPlaygroundDraft,
+        KLING_OFFICIAL_ROUTE_ID,
+        storage,
+        2_000,
+      ),
+    ).toBeNull();
+
+    // Unrelated route or missing route leaves the handoff untouched for the real target.
+    expect(
+      consumeFreeOfferHandoff(
+        targetContext,
+        isPlaygroundDraft,
+        'fal-undisclosed/kling-kling-image-4.0',
+        storage,
+        2_000,
+      ),
+    ).toBeNull();
+    expect(
+      consumeFreeOfferHandoff(targetContext, isPlaygroundDraft, undefined, storage, 2_000),
+    ).toBeNull();
+
+    // Exact match consumes once and returns the clean managed draft.
+    const consumed = consumeFreeOfferHandoff(
+      targetContext,
+      isPlaygroundDraft,
+      KLING_OFFICIAL_ROUTE_ID,
+      storage,
+      2_000,
+    );
+    expect(consumed?.draft).toEqual(draft);
+    expect(consumed?.draft.billing).toBe('managed');
+    expect(consumed?.draft.routing?.fallback).toBe(false);
+    expect(consumed?.notice).toBe(notice);
+    expect(
+      consumeFreeOfferHandoff(
+        targetContext,
+        isPlaygroundDraft,
+        KLING_OFFICIAL_ROUTE_ID,
+        storage,
+        2_000,
+      ),
+    ).toBeNull();
+
+    // Rejects expired entries and non-managed drafts.
+    writeFreeOfferHandoff(targetContext, { draft, notice }, storage, 1_000);
+    expect(
+      consumeFreeOfferHandoff(
+        targetContext,
+        isPlaygroundDraft,
+        KLING_OFFICIAL_ROUTE_ID,
+        storage,
+        1_000 + 6 * 60_000,
+      ),
+    ).toBeNull();
+
+    writeFreeOfferHandoff(
+      targetContext,
+      { draft: { ...draft, billing: 'byok' }, notice },
+      storage,
+      1_000,
+    );
+    expect(
+      consumeFreeOfferHandoff(
+        targetContext,
+        isPlaygroundDraft,
+        KLING_OFFICIAL_ROUTE_ID,
+        storage,
+        2_000,
+      ),
+    ).toBeNull();
   });
 });

@@ -58,6 +58,7 @@ import { getPlaygroundExample, playgroundExamples, PlaygroundExample } from './p
 import { PlaygroundPricing, routeIdentity, usd } from './playground-pricing';
 import {
   buildFreeOfferDraft,
+  consumeFreeOfferHandoff,
   formatFreeOfferActionLabel,
   formatFreeOfferSwitchNotice,
   parsePlaygroundFreeOffer,
@@ -1022,109 +1023,121 @@ export function Playground({
     let restoredNotice = '';
     if (context && !explicit) {
       try {
-        const sample = takeSample(activeDraft);
-        const handoff = sample
-          ? null
-          : consumeSignInHandoff(model.id, activeDraft.operation, draftOwner(session));
-        const prefill =
-          sample ??
-          (!handoff
-            ? consumePlaygroundPrefill(
-                model.id,
-                activeDraft.operation,
-                undefined,
-                activeDraft.routeId,
-              )
-            : null);
-        // A gallery link edits only the prompt. Restore the scoped draft before
-        // applying it, then resolve any explicit route or region below. Complete
-        // presets still start from defaults, as do unrelated or missing drafts.
-        let backupDraft: GenerateInput | null = null;
-        if (!handoff && !prefill?.settings) {
-          try {
-            backupDraft = readDraftBackup(localStorage, context, isPlaygroundDraft);
-          } catch {
-            // Optional backup; never blocks recovery when localStorage is restricted.
-          }
-        }
-        const recovered =
-          !handoff && !prefill?.settings
-            ? (readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft) ?? backupDraft)
-            : null;
-        const matching =
-          recovered?.modelId === model.id && recovered.operation === activeDraft.operation
-            ? recovered
-            : null;
-        const base = matching ?? activeDraft;
-        const rawSaved =
-          handoff ??
-          (prefill ? { ...base, input: { ...base.input, ...prefillInput(prefill) } } : matching);
-        if (
-          rawSaved &&
-          rawSaved.modelId === model.id &&
-          rawSaved.operation === activeDraft.operation
-        ) {
-          let saved = rawSaved;
-          if (rawSaved.routeId) {
-            const resolvedSaved = resolveCatalogRoute(catalog, rawSaved.routeId);
-            if (resolvedSaved?.alias) {
-              if (
-                resolvedSaved.alias.operation &&
-                resolvedSaved.alias.operation !== rawSaved.operation
-              ) {
-                const { routeId: _invalidAliasRoute, ...withoutRoute } = rawSaved;
-                saved = withoutRoute;
-              } else {
-                saved = { ...rawSaved, routeId: resolvedSaved.route.id };
-              }
+        const freeOfferHandoff = consumeFreeOfferHandoff(
+          context,
+          isPlaygroundDraft,
+          initialRouteId,
+          sessionStorage,
+        );
+        if (freeOfferHandoff) {
+          next = freeOfferHandoff.draft;
+          restoredNotice = freeOfferHandoff.notice;
+          writeRecovery(sessionStorage, context, 'lineage', []);
+        } else {
+          const sample = takeSample(activeDraft);
+          const handoff = sample
+            ? null
+            : consumeSignInHandoff(model.id, activeDraft.operation, draftOwner(session));
+          const prefill =
+            sample ??
+            (!handoff
+              ? consumePlaygroundPrefill(
+                  model.id,
+                  activeDraft.operation,
+                  undefined,
+                  activeDraft.routeId,
+                )
+              : null);
+          // A gallery link edits only the prompt. Restore the scoped draft before
+          // applying it, then resolve any explicit route or region below. Complete
+          // presets still start from defaults, as do unrelated or missing drafts.
+          let backupDraft: GenerateInput | null = null;
+          if (!handoff && !prefill?.settings) {
+            try {
+              backupDraft = readDraftBackup(localStorage, context, isPlaygroundDraft);
+            } catch {
+              // Optional backup; never blocks recovery when localStorage is restricted.
             }
           }
-          next = saved;
-          const selectedRoutes = routes.filter(
-            (route) =>
-              route.operations.includes(saved.operation) &&
-              (!initialRouteId || route.id === initialRouteId) &&
-              (!initialRegion || regionOf(route) === initialRegion),
-          );
-          const savedFiltersConflict = !selectedRoutes.some((route) => {
-            const deployment = catalog.deployments.find((item) => item.id === route.deploymentId);
-            return (
-              deployment &&
-              (!saved.routing?.providerIds ||
-                saved.routing.providerIds.includes(deployment.providerId)) &&
-              (!saved.routing?.deploymentIds ||
-                saved.routing.deploymentIds.includes(deployment.id)) &&
-              (!saved.routing?.endpointRegions ||
-                saved.routing.endpointRegions.includes(deployment.endpointRegion))
+          const recovered =
+            !handoff && !prefill?.settings
+              ? (readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft) ?? backupDraft)
+              : null;
+          const matching =
+            recovered?.modelId === model.id && recovered.operation === activeDraft.operation
+              ? recovered
+              : null;
+          const base = matching ?? activeDraft;
+          const rawSaved =
+            handoff ??
+            (prefill ? { ...base, input: { ...base.input, ...prefillInput(prefill) } } : matching);
+          if (
+            rawSaved &&
+            rawSaved.modelId === model.id &&
+            rawSaved.operation === activeDraft.operation
+          ) {
+            let saved = rawSaved;
+            if (rawSaved.routeId) {
+              const resolvedSaved = resolveCatalogRoute(catalog, rawSaved.routeId);
+              if (resolvedSaved?.alias) {
+                if (
+                  resolvedSaved.alias.operation &&
+                  resolvedSaved.alias.operation !== rawSaved.operation
+                ) {
+                  const { routeId: _invalidAliasRoute, ...withoutRoute } = rawSaved;
+                  saved = withoutRoute;
+                } else {
+                  saved = { ...rawSaved, routeId: resolvedSaved.route.id };
+                }
+              }
+            }
+            next = saved;
+            const selectedRoutes = routes.filter(
+              (route) =>
+                route.operations.includes(saved.operation) &&
+                (!initialRouteId || route.id === initialRouteId) &&
+                (!initialRegion || regionOf(route) === initialRegion),
             );
-          });
-          const selectionChanged = initialRouteId
-            ? saved.routeId !== initialRouteId || savedFiltersConflict
-            : initialRegion &&
-              (saved.routeId || singleRegion(saved) !== initialRegion || savedFiltersConflict);
-          if (!selectionEdited.current && selectionChanged) {
-            const { routeId: _savedRouteId, ...rest } = saved;
-            const {
-              endpointRegions: _savedRegions,
-              providerIds: _savedProviders,
-              deploymentIds: _savedDeployments,
-              ...routing
-            } = saved.routing ?? {};
-            next = {
-              ...rest,
-              ...(initialRouteId ? { routeId: initialRouteId } : {}),
-              routing: {
-                ...routing,
-                fallback: false,
-                ...(initialRegion ? { endpointRegions: [initialRegion] } : {}),
-              },
-            };
+            const savedFiltersConflict = !selectedRoutes.some((route) => {
+              const deployment = catalog.deployments.find((item) => item.id === route.deploymentId);
+              return (
+                deployment &&
+                (!saved.routing?.providerIds ||
+                  saved.routing.providerIds.includes(deployment.providerId)) &&
+                (!saved.routing?.deploymentIds ||
+                  saved.routing.deploymentIds.includes(deployment.id)) &&
+                (!saved.routing?.endpointRegions ||
+                  saved.routing.endpointRegions.includes(deployment.endpointRegion))
+              );
+            });
+            const selectionChanged = initialRouteId
+              ? saved.routeId !== initialRouteId || savedFiltersConflict
+              : initialRegion &&
+                (saved.routeId || singleRegion(saved) !== initialRegion || savedFiltersConflict);
+            if (!selectionEdited.current && selectionChanged) {
+              const { routeId: _savedRouteId, ...rest } = saved;
+              const {
+                endpointRegions: _savedRegions,
+                providerIds: _savedProviders,
+                deploymentIds: _savedDeployments,
+                ...routing
+              } = saved.routing ?? {};
+              next = {
+                ...rest,
+                ...(initialRouteId ? { routeId: initialRouteId } : {}),
+                routing: {
+                  ...routing,
+                  fallback: false,
+                  ...(initialRegion ? { endpointRegions: [initialRegion] } : {}),
+                },
+              };
+            }
+            restoredNotice = handoff
+              ? 'Your Playground draft was restored after sign-in. Review settings before generating.'
+              : prefill
+                ? 'Your prompt was loaded into the draft. Review settings before generating.'
+                : 'Your private draft was restored for this identity, workspace and operation. Nothing has been submitted.';
           }
-          restoredNotice = handoff
-            ? 'Your Playground draft was restored after sign-in. Review settings before generating.'
-            : prefill
-              ? 'Your prompt was loaded into the draft. Review settings before generating.'
-              : 'Your private draft was restored for this identity, workspace and operation. Nothing has been submitted.';
         }
       } catch {
         setStorageReady(false);

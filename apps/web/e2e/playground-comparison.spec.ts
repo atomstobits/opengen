@@ -571,3 +571,138 @@ test('preserves an unresolved submission key when a retry receives 401 or 403', 
   ).toBeNull();
   expect(keys).toHaveLength(2);
 });
+
+test('comparison 402 free-offer CTA transfers a clean managed draft and overrides a previously saved BYOK draft', async ({
+  page,
+}) => {
+  const freeModelId = 'kling/kling-image-4.0';
+  const freeRouteId = 'kling-ap-southeast-1/kling-kling-image-4.0';
+  const session = {
+    authenticated: true,
+    workspaceId: 'private-test',
+    recoveryScope: 'fixture-authority',
+    scopes: ['read', 'generate'],
+  };
+  const klingContext = recoveryContext(session, freeModelId, 'text-to-image')!;
+  const klingDraftKey = recoveryKey(klingContext, 'draft');
+  const staleByokDraft = {
+    modelId: freeModelId,
+    operation: 'text-to-image',
+    routeId: freeRouteId,
+    billing: 'byok',
+    routing: { preference: 'cost', fallback: true },
+    input: { prompt: 'Stale BYOK draft prompt that must not survive.', count: 1 },
+  };
+
+  await page.route('**/api/session', (route) => route.fulfill({ json: session }));
+  await page.route('**/api/connections', (route) => route.fulfill({ json: { data: [] } }));
+  await page.route('**/api/balance', (route) =>
+    route.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+  );
+  await page.route('**/api/promotions', (route) =>
+    route.fulfill({
+      json: { data: { enabled: false, authenticated: true, promotions: [], banner: null } },
+    }),
+  );
+  await page.route('**/v1/comparisons', (route) => {
+    if (route.request().method() === 'POST') {
+      return route.fulfill({
+        status: 402,
+        json: {
+          error: {
+            code: 'insufficient_balance',
+            message:
+              'This request needs credit. This workspace has 2 free Kling Image 4.0 generations left, only on the official Kling AI route.',
+            freeOffer: {
+              modelId: freeModelId,
+              operation: 'text-to-image',
+              routeId: freeRouteId,
+              remainingFreeUnits: 2,
+            },
+          },
+        },
+      });
+    }
+    return route.fulfill({ json: { data: [] } });
+  });
+
+  const submittedPayloads: Array<Record<string, unknown>> = [];
+  await page.route('**/api/generations', (route) => {
+    submittedPayloads.push(route.request().postDataJSON() as Record<string, unknown>);
+    return route.fulfill({
+      status: 202,
+      json: {
+        id: '8c12a1d0-6f35-46ec-880f-5b3f827c5e71',
+        workspaceId: session.workspaceId,
+        status: 'queued',
+        routeId: freeRouteId,
+        deploymentId: 'kling-ap-southeast-1',
+        upstreamId: null,
+        deliveryStatus: 'pending',
+        outputs: [],
+        reservedMicros: 0,
+        settledMicros: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        error: null,
+        attemptCount: 1,
+        input: route.request().postDataJSON(),
+      },
+    });
+  });
+
+  await page.goto('/playground/compare');
+  const prompt = workspacePrompt(page);
+  await expect(prompt).toBeVisible();
+
+  // Seed stale BYOK drafts in both sessionStorage and localStorage for Kling text-to-image.
+  await page.evaluate(
+    ({ key, value }) => {
+      sessionStorage.setItem(key, JSON.stringify({ version: 1, namespace: key, value }));
+      const backupKey = `${key}:backup`;
+      localStorage.setItem(
+        backupKey,
+        JSON.stringify({
+          version: 1,
+          namespace: backupKey,
+          expiresAt: Date.now() + 10 * 60_000,
+          value,
+        }),
+      );
+    },
+    { key: klingDraftKey, value: staleByokDraft },
+  );
+
+  await prompt.fill('Handcrafted ceramic pitcher in soft window light.');
+  await page.getByRole('button', { name: 'Run comparison', exact: true }).click();
+
+  const cta = page.getByTestId('comparison-error-free-offer-cta');
+  await expect(cta).toBeVisible();
+  await expect(cta).toContainText('Switch to free Kling Image 4.0 (2 left)');
+  await cta.click();
+
+  await expect(page).toHaveURL(
+    `/playground?model=${encodeURIComponent(freeModelId)}&operation=text-to-image&route=${encodeURIComponent(freeRouteId)}`,
+  );
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveValue(
+    'Handcrafted ceramic pitcher in soft window light.',
+  );
+  await expect(page.getByText(/Switched to Kling Image 4\.0/i)).toBeVisible();
+
+  // Generate must be enabled (not blocked by missing BYOK key) and submit as managed with fallback: false.
+  const generateBtn = page.getByRole('button', { name: 'Generate', exact: true });
+  await expect(generateBtn).toBeEnabled();
+  await generateBtn.click();
+  await expect.poll(() => submittedPayloads.length).toBe(1);
+  expect(submittedPayloads[0]).toMatchObject({
+    modelId: freeModelId,
+    operation: 'text-to-image',
+    routeId: freeRouteId,
+    billing: 'managed',
+    routing: expect.objectContaining({ fallback: false }),
+    input: expect.objectContaining({
+      prompt: 'Handcrafted ceramic pitcher in soft window light.',
+    }),
+  });
+});
