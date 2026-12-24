@@ -810,6 +810,22 @@
   word-break: break-all;
 }
 
+/* While the command below can make an image, its button is the main one and this one is quieter. */
+.modalBody:has(.firstRequest[data-loading='true'], .firstRequestCommand :global(.button-dark))
+  .createdKey
+  button {
+  border: 1px solid var(--control-line);
+  background: transparent;
+  color: var(--ink);
+}
+
+.modalBody:has(.firstRequest[data-loading='true'], .firstRequestCommand :global(.button-dark))
+  .createdKey
+  button:hover {
+  border-color: var(--control-line-hover);
+  background: var(--raised);
+}
+
 .firstRequest {
   display: grid;
   gap: 10px;

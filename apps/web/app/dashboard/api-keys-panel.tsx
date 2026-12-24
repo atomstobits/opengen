@@ -18,7 +18,7 @@ import {
 import { KeyGovernanceEditor, type GovernanceKey } from '../governance/key-editor';
 import { PolicyGovernanceEditor, type GovernancePolicy } from '../governance/policy-editor';
 import { CreatedKeyDialog } from './created-key-dialog';
-import { copyFirstCommand, firstKeyRequest } from './first-key';
+import { copyFirstCommand, firstKeyRequest, type FirstCopy } from './first-key';
 import { FirstKeyStart } from './first-key-start';
 import type { KeyProfile } from './first-request';
 import { useFirstRequest } from './first-request-panel';
@@ -277,10 +277,9 @@ function ApiKeysInner({
   const [firstRequestKey, setFirstRequestKey] = useState<{
     id: string;
     profile?: KeyProfile;
-    /** Made with one press, so the page already asked what this key can run. */
-    onePress?: boolean;
+    /** Made with one press, so the page already asked what this key can run, and copies that. */
+    copying?: FirstCopy;
   } | null>(null);
-  const [commandCopied, setCommandCopied] = useState(false);
 
   // The first key takes one press. The page asks what it could run before that, with the session.
   const publicOrigin = usePublicOrigin();
@@ -470,19 +469,19 @@ function ApiKeysInner({
     void act(async () => {
       const { state, latest } = firstRequest;
       const key = request<ApiKey & { token: string }>('/api/keys', 'POST', firstKeyRequest());
-      const copied = copyFirstCommand({
+      const copying = new AbortController();
+      const done = copyFirstCommand({
         key,
         answer: latest(),
         shown: state.status === 'ready' ? state.first : null,
         origin: publicOrigin,
+        signal: copying.signal,
       });
       const { id, name, token } = await key;
-      setCommandCopied(false);
-      setFirstRequestKey({ id, onePress: true });
+      setFirstRequestKey({ id, copying: { done, stop: () => copying.abort() } });
       setCreatedKeyId(id);
       setCreatedKeyName(name);
       setCreatedKey(token);
-      void copied.then((done) => active.current && setCommandCopied(done));
     });
   }
 
@@ -1421,10 +1420,12 @@ function ApiKeysInner({
               keyId: firstRequestKey.id,
               profile: firstRequestKey.profile,
               authority: { workspaceId, recoveryScope },
-              ...(firstRequestKey.onePress && { answer: firstRequest, commandCopied }),
+              ...(firstRequestKey.copying && { answer: firstRequest }),
             }
           }
+          copying={firstRequestKey?.copying}
           onConfirmSaved={() => {
+            firstRequestKey?.copying?.stop();
             setFirstRequestKey(null);
             setCreatedKey('');
             setCreatedKeyId('');

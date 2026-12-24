@@ -570,6 +570,26 @@ describe('the quickstart', () => {
     expect(second).toContain('export OPENGEN_API_KEY=');
     // A sample that needs credit is never the first thing a person can run.
     expect(`${first}${second}`).not.toContain('gpt-image-2');
+    // Only the section that says its sample costs money has code that starts a generation.
+    for (const section of sections) {
+      const code = [...section.matchAll(/```\w+[^\n]*\n([\s\S]+?)\n```/g)].map(([, text]) => text);
+      if (/^3\. Submit once/.test(section)) {
+        expect(section).toContain('This sample costs money.');
+        expect(code.join('\n')).toContain('/v1/generations');
+      } else expect(code.join('\n')).not.toMatch(/\/v1\/generations['"`\s]|"tool": "generate"/);
+    }
+  });
+
+  it('says what budget_exceeded means and where the command with a price is', async () => {
+    const page = await readFile(
+      join(import.meta.dirname, '../packages/docs/content/docs/quickstart.md'),
+      'utf8',
+    );
+    const first = page.split(/^## /m)[1]!;
+    const answer = first.split('\n').find((line) => line.includes('budget_exceeded'));
+    expect(answer).toContain('no free image left');
+    expect(answer).toContain('[`/app/keys`](/app/keys)');
+    expect(answer).toContain('price');
   });
 });
 
@@ -588,6 +608,7 @@ describe('the first key', () => {
     request: { ...firstImage, modelId: 'bfl/flux-3-klein', maxCostMicros: 9_000 },
   };
   const origin = 'https://opengen.dev';
+  const { signal } = new AbortController();
   afterEach(() => vi.unstubAllGlobals());
 
   /** A browser that copies only inside the press, as Safari does, or only plain text later. */
@@ -631,6 +652,7 @@ describe('the first key', () => {
       answer: Promise.resolve(freeFirst),
       shown: null,
       origin,
+      signal,
     });
     release();
     created(key);
@@ -642,7 +664,7 @@ describe('the first key', () => {
 
   it('tries once more in a browser that has no copy inside the press', async () => {
     const { copied } = clipboard({ inPress: false });
-    const asked = { key: Promise.resolve(key), answer: Promise.resolve(freeFirst), origin };
+    const asked = { key: Promise.resolve(key), answer: Promise.resolve(freeFirst), origin, signal };
     expect(await copyFirstCommand({ ...asked, shown: freeFirst })).toBe(true);
     vi.stubGlobal('ClipboardItem', undefined);
     expect(await copyFirstCommand({ ...asked, shown: freeFirst })).toBe(true);
@@ -652,9 +674,29 @@ describe('the first key', () => {
     expect(await copyFirstCommand({ ...asked, shown: freeFirst })).toBe(false);
   });
 
+  it.each([
+    ['inside the press', { later: false }],
+    ['after it', { inPress: false }],
+  ])('copies nothing any more once the person copied something (%s)', async (_, browser) => {
+    const { copied } = clipboard(browser);
+    const person = new AbortController();
+    let price!: (value: FirstRequest) => void;
+    const result = copyFirstCommand({
+      key: Promise.resolve(key),
+      answer: new Promise((resolve) => (price = resolve)),
+      shown: null,
+      origin,
+      signal: person.signal,
+    });
+    person.abort();
+    price(freeFirst);
+    expect(await result).toBe(false);
+    expect(copied).toEqual([]);
+  });
+
   it('copies a command that costs money only when its price was on the page', async () => {
     const { copied } = clipboard();
-    const asked = { key: Promise.resolve(key), answer: Promise.resolve(paidFirst), origin };
+    const asked = { key: Promise.resolve(key), answer: Promise.resolve(paidFirst), origin, signal };
     expect(await copyFirstCommand({ ...asked, shown: null })).toBe(false);
     expect(copied).toEqual([]);
     expect(await copyFirstCommand({ ...asked, shown: paidFirst })).toBe(true);
@@ -670,34 +712,16 @@ describe('the first key', () => {
         answer: Promise.resolve(freeFirst),
         shown: freeFirst,
         origin,
+        signal,
       }),
     ).toBe(false);
     expect(
       await copyFirstCommand({
         key: Promise.resolve(key),
         answer: Promise.resolve(null),
-    // Only the section that says its sample costs money has code that starts a generation.
-    for (const section of sections) {
-      const code = [...section.matchAll(/```\w+[^\n]*\n([\s\S]+?)\n```/g)].map(([, text]) => text);
-      if (/^3\. Submit once/.test(section)) {
-        expect(section).toContain('This sample costs money.');
-        expect(code.join('\n')).toContain('/v1/generations');
-      } else expect(code.join('\n')).not.toMatch(/\/v1\/generations['"`\s]|"tool": "generate"/);
-    }
-  });
-
-  it('says what budget_exceeded means and where the command with a price is', async () => {
-    const page = await readFile(
-      join(import.meta.dirname, '../packages/docs/content/docs/quickstart.md'),
-      'utf8',
-    );
-    const first = page.split(/^## /m)[1]!;
-    const answer = first.split('\n').find((line) => line.includes('budget_exceeded'));
-    expect(answer).toContain('no free image left');
-    expect(answer).toContain('[`/app/keys`](/app/keys)');
-    expect(answer).toContain('price');
         shown: null,
         origin,
+        signal,
       }),
     ).toBe(false);
     expect(copied).toEqual([]);
@@ -714,6 +738,7 @@ describe('the first key', () => {
         answer: Promise.resolve(freeFirst),
         shown: freeFirst,
         origin,
+        signal,
       }),
     ).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 20));
