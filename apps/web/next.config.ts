@@ -29,6 +29,7 @@ const EXCLUDED_CATALOG_PREFIXES = [
   'mpc',
   'sse',
   'oauth',
+  'device',
   'auth',
   'media',
   'webhooks',
@@ -137,6 +138,22 @@ function buildPublicWebCsp(): string {
   return directives.join('; ');
 }
 
+/** The page that takes a sign-in code loads nothing from another site and sends nothing to one. */
+function buildDeviceCodeCsp(): string {
+  const isDevelopment = process.env.NODE_ENV === 'development';
+  return [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+    `script-src 'self' 'unsafe-inline'${isDevelopment ? " 'unsafe-eval'" : ''}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self' data:",
+  ].join('; ');
+}
+
 const nextConfig: NextConfig = {
   transpilePackages: isEe
     ? [
@@ -214,6 +231,18 @@ const nextConfig: NextConfig = {
           { key: 'Cache-Control', value: 'no-store' },
           { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
           { key: 'Referrer-Policy', value: 'no-referrer' },
+        ],
+      },
+      {
+        source: '/oauth/device',
+        headers: [
+          { key: 'Content-Security-Policy', value: buildDeviceCodeCsp() },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Cache-Control', value: 'no-store' },
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
         ],
       },
       {
