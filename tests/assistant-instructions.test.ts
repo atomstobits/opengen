@@ -158,6 +158,18 @@ describe('the price-first check', () => {
     ])
       expect(submitsWithoutAsking(text), text).toBe(true);
   });
+
+  it('accepts a yes ahead of time only for a request that cannot cost anything', () => {
+    const free = 'Then call generate once with maxCostMicros 0. You have my approval at $0 only.';
+    expect(submitsWithoutAsking(free)).toBe(false);
+    for (const text of [
+      'You have my approval, so call generate once.',
+      'Now call generate once with maxCostMicros 50000. You have my approval at $0 only.',
+      'Now call generate once with maxCostMicros 0. You have my approval for the rest too.',
+      'Now call generate once. You have my approval at $0 only.',
+    ])
+      expect(submitsWithoutAsking(text), text).toBe(true);
+  });
 });
 
 describe('what OpenGen tells assistants', () => {

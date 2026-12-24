@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { firstImage, publicSetupPrompt, setupEstimate } from '../apps/web/app/agent-setup-prompt';
+import {
+  firstImage,
+  publicSetupPrompt,
+  setupEstimate,
+  setupLine,
+} from '../apps/web/app/agent-setup-prompt';
 import { estimateGenerationPricing } from '../packages/catalog/src/index';
 import { agentSkill } from '../packages/contracts/src/index';
 import {
@@ -9,10 +14,17 @@ import {
   clientGuide,
 } from '../apps/web/app/agent-setup-content';
 import { agentClients } from '../apps/web/app/docs/clients/clients';
-import { addServerCommand, connectCommand } from '../apps/web/app/docs/clients/connect-actions';
+import {
+  addServerCommand,
+  connectActions,
+  connectCommand,
+} from '../apps/web/app/docs/clients/connect-actions';
 import { GET } from '../apps/web/app/setup.md/route';
 
 const origin = 'https://gateway.example:8443';
+/** The first request to copy under a heading of the setup document. */
+const jsonAfter = (guide: string, heading: string) =>
+  JSON.parse(guide.split(`\n${heading}\n`)[1]!.split('```json\n')[1]!.split('\n```')[0]!);
 describe('agent setup', () => {
   afterEach(() => vi.unstubAllEnvs());
   it('uses the validated gateway for every link and includes a parseable public estimate', async () => {
@@ -24,7 +36,8 @@ describe('agent setup', () => {
     expect(guide).toContain(origin + '/v1/pricing/estimate');
     expect(guide).not.toContain('opengen.dev');
     expect(guide).toContain('Refresh tools');
-    expect(JSON.parse(guide.split('```json\n')[1]!.split('\n```')[0]!)).toEqual(setupEstimate);
+    expect(jsonAfter(guide, '## Check a price without an account')).toEqual(setupEstimate);
+    expect(jsonAfter(guide, '## Make one image')).toEqual(firstImage);
     expect(guide).toContain('Never retry a paid call');
   });
 
@@ -81,6 +94,46 @@ describe('agent setup', () => {
     expect(resume).toContain(`connected to ${origin}/mcp`);
     expect(resume).toContain('Make one image');
     expect(resume).toContain('repeat the public estimate');
+    // Pasting the same line again is all a person has to remember.
+    expect(resume).toContain(setupLine(origin));
+  });
+
+  it.each(['https://opengen.dev', origin])(
+    'gives an assistant on %s the exact command for its own client',
+    async (address) => {
+      vi.stubEnv('OPENGEN_PUBLIC_URL', address);
+      const guide = await GET().text();
+      const own = connectActions(address).filter(
+        ({ place, id }) => place === 'terminal' || id === 'cursor' || id === 'vscode',
+      );
+      expect(own.length).toBeGreaterThan(10);
+      for (const { name, copy } of own) {
+        const [, section] = guide.split(`\n### ${name}\n`);
+        expect(section, name).toBeDefined();
+        expect(section!.split('\n### ')[0], name).toContain(`\`\`\`text\n${copy!.text}\n\`\`\``);
+      }
+    },
+  );
+
+  it('takes the pasted line as the request to add OpenGen, and nothing more', async () => {
+    vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
+    const guide = await GET().text();
+    const rules = guide.split('\n## ')[1]!;
+    expect(rules).toContain(setupLine(origin));
+    expect(rules).toMatch(/Show the command you run\. You do not need to ask a second time/);
+    expect(rules).toMatch(/Ask before (?:anything else|you install)/);
+    expect(rules).toMatch(/Never pay, add credit or upload/);
+    expect(rules).toMatch(/Never ask for passwords, keys or sign-in codes/);
+    // The person has one thing to do, and it is said in words they can be given.
+    expect(guide).toContain('“Approve access in the browser page that just opened.”');
+    // The image needs no second yes only because it cannot cost anything.
+    const image = guide.split('\n## Make one image\n')[1]!.split('\n## ')[0]!;
+    expect(image).toMatch(/approval at \$0 only/);
+    expect(image).toMatch(/refuses? .*costs? anything/);
+    expect(image).toMatch(/call generate once/);
+    expect(image).toContain('waitMs 25000');
+    expect(image).toMatch(/If it is refused,[^.]*tell them the price and stop/);
+    expect(image).toMatch(/Never call generate twice/);
   });
 
   it('names a first image the catalog can really price', () => {
@@ -125,7 +178,7 @@ describe('agent setup', () => {
       const guide = await hosted.GET().text();
       expect(guide).toMatch(who);
       // It has to come before the sign-in it is about, and the estimate still decides.
-      expect(guide.indexOf('emailed code')).toBeLessThan(guide.indexOf('## If setup is needed'));
+      expect(guide.indexOf('emailed code')).toBeLessThan(guide.indexOf('### Claude Code'));
       expect(guide).toContain('recommendedMaxCostMicros is 0');
     } finally {
       vi.doUnmock('@opengen/web-edition');
