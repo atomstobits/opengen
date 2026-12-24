@@ -28,6 +28,6 @@ export function isMistypedMcpAddress(pathname: string): boolean {
   try {
     return /^\/mcp(?:\/readonly)?[^\p{L}\p{N}/_-]+\/?$/u.test(decodeURIComponent(pathname));
   } catch {
-    return false;
+    return /^\/mcp(?:\/readonly)?%+\/?$/.test(pathname);
   }
 }
