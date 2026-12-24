@@ -369,7 +369,7 @@ export function WorkspaceSidebar({
 
   return (
     <aside className="account-sidebar">
-      <div className="account-context-wrap" ref={switcherRef}>
+      <div className="account-context-wrap og-private-content ph-no-capture" ref={switcherRef}>
         <div className="account-context">
           {canSwitch ? (
             <button

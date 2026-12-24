@@ -357,7 +357,11 @@ export function PlaygroundHistory({
                       {item.status.replaceAll('-', ' ')}
                     </span>
                   </div>
-                  {promptText && <p className={styles.historyPrompt}>{promptText}</p>}
+                  {promptText && (
+                    <p className={`${styles.historyPrompt} og-private-content ph-no-capture`}>
+                      {promptText}
+                    </p>
+                  )}
                   <div className={styles.historySub}>
                     <span>{new Date(item.createdAt).toLocaleString()}</span>
                     <code>{item.id}</code>
