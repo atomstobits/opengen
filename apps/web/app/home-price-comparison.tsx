@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { McpIcon, ProviderIcon } from './brand-icons';
 import { CopyButton, Icon } from './ui';
 import { usePublicOrigin } from './public-origin';
@@ -25,16 +25,40 @@ function shortListPrice(rate: HomeRate) {
   return rate.list === null ? '—' : formatUsdPrice(rate.list, rate.approximate);
 }
 
-export function HomePriceComparison({ directory }: { directory: SearchResult[] }) {
-  const models = directory.filter((entry) => 'presets' in entry);
+export const HomePriceComparison = memo(function HomePriceComparison({
+  directory,
+}: {
+  directory: SearchResult[];
+}) {
+  const models = useMemo(() => directory.filter((entry) => 'presets' in entry), [directory]);
+  const modelsByOperation = useMemo(() => {
+    const grouped = new Map<ComparisonModel['operation'], ComparisonModel[]>();
+    for (const entry of models) {
+      const list = grouped.get(entry.operation);
+      if (list) list.push(entry);
+      else grouped.set(entry.operation, [entry]);
+    }
+    return grouped;
+  }, [models]);
   const [model, setModel] = useState(models[0]);
   const [index, setIndex] = useState(0);
   const [pin, setPin] = useState<string>();
   const [panel, setPanel] = useState<'MCP prompt' | 'API request' | 'Price sources'>(
     'Price sources',
   );
+  const [dialogOpen, setDialogOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const origin = usePublicOrigin();
+  const show = useCallback((next: 'MCP prompt' | 'API request' | 'Price sources') => {
+    setPanel(next);
+    setDialogOpen(true);
+    dialog.current?.showModal();
+  }, []);
+  const change = useCallback((next: ComparisonModel, option = 0) => {
+    setModel(next);
+    setIndex(option);
+    setPin(undefined);
+  }, []);
   const preset = model?.presets[index];
   if (!model || !preset) return null;
   const input = homePriceInput(model.sample, preset);
@@ -65,28 +89,26 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
   const highest = estimates.at(-1);
   const difference = highest != null && rate.estimate !== null ? highest - rate.estimate : 0;
   const savings = rate.unconfirmed ? 0 : percentOff(rate.estimate, highest);
-  const request = JSON.stringify(
-    { modelId, operation, routeId: rate.id, billing: 'managed', input },
-    null,
-    2,
-  );
   const method = panel === 'MCP prompt' ? panel : 'API request';
-  const snippet = listOnly
-    ? modelLookup(origin, modelId, operation, method)
-    : priceRequest(origin, request, method);
-  function show(next: typeof panel) {
-    setPanel(next);
-    dialog.current?.showModal();
-  }
-  function change(next: ComparisonModel, option = 0) {
-    setModel(next);
-    setIndex(option);
-    setPin(undefined);
-  }
+  const snippet =
+    dialogOpen && panel !== 'Price sources'
+      ? listOnly
+        ? modelLookup(origin, modelId, operation, method)
+        : priceRequest(
+            origin,
+            JSON.stringify(
+              { modelId, operation, routeId: rate.id, billing: 'managed', input },
+              null,
+              2,
+            ),
+            method,
+          )
+      : '';
   const sizes = [...new Set(model.presets.flatMap((p) => (p.resolution ? [p.resolution] : [])))];
   const lengths = model.presets
     .filter((p) => p.resolution === input.resolution)
     .map((p) => String(p.duration));
+  const operationModels = modelsByOperation.get(operation) ?? [];
 
   return (
     <section id="compare" aria-labelledby="compare-title" className={styles.panel}>
@@ -112,7 +134,7 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
         <ComparisonSearchBox directory={directory} selectedId={model.id} onSelect={change} />
         <div className={styles.tabs} role="group" aria-label="Model type">
           {(['text-to-video', 'text-to-image', 'text-to-speech'] as const).map((op) => {
-            const first = models.find((m) => m.operation === op);
+            const first = modelsByOperation.get(op)?.[0];
             return (
               first && (
                 <button
@@ -164,11 +186,7 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
           data-video={video}
         >
           <div className={styles.fields} data-audio={audio}>
-            <ModelSelect
-              model={model}
-              options={models.filter((m) => m.operation === operation)}
-              onChange={change}
-            />
+            <ModelSelect model={model} options={operationModels} onChange={change} />
             {audio ? (
               perSecond ? (
                 <span className={styles.field}>Per output second</span>
@@ -392,6 +410,7 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
         className={styles.dialog}
         ref={dialog}
         aria-labelledby="comparison-dialog-title"
+        onClose={() => setDialogOpen(false)}
         onClick={(e) => {
           if (e.target === e.currentTarget) e.currentTarget.close();
         }}
@@ -476,4 +495,4 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
       </dialog>
     </section>
   );
-}
+});

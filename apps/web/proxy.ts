@@ -1,4 +1,5 @@
 import { webEdition } from '@opengen/web-edition';
+import type { WebLegacyPrefixRedirect } from './app/edition-contract';
 import { markdownResponse } from './app/markdown-response';
 import { signInEntryPath } from './app/share-links';
 import { galleryPaths } from './app/skills/publication';
@@ -19,21 +20,54 @@ import { canonicalUrl, siteOrigin } from './app/origin';
 
 const INDEXNOW_KEY_RE = /^[A-Za-z0-9-]{8,128}$/;
 
+const UNSAFE_REDIRECT_SEGMENT_RE = /^(?:\.{1,2})$|(?:%2e|%2f|%5c|\\)/i;
+
+function normalizeRedirectPrefix(prefix: string): string {
+  const trimmed = prefix.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '';
+  return trimmed.endsWith('/') && trimmed.length > 1 ? trimmed.slice(0, -1) : trimmed;
+}
+
 export function resolveEditionRedirect(
   pathname: string,
   redirects: ReadonlyMap<string, string> | undefined = webEdition.extraLegacyRedirects,
+  prefixRedirects: readonly WebLegacyPrefixRedirect[] | undefined = redirects ===
+  webEdition.extraLegacyRedirects
+    ? webEdition.extraLegacyPrefixRedirects
+    : undefined,
 ): string | null {
-  if (
-    !redirects?.size ||
-    !pathname.startsWith('/') ||
-    pathname.startsWith('//') ||
-    pathname.endsWith('.md/')
-  ) {
+  if (!pathname.startsWith('/') || pathname.startsWith('//') || pathname.endsWith('.md/')) {
     return null;
   }
   const normalized =
     pathname.endsWith('/') && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
-  return redirects.get(normalized) ?? null;
+  if (redirects?.size) {
+    const exact = redirects.get(normalized);
+    if (exact) return exact;
+  }
+  if (!prefixRedirects?.length) return null;
+  for (const rule of prefixRedirects) {
+    const from = normalizeRedirectPrefix(rule.from);
+    const to = normalizeRedirectPrefix(rule.to);
+    if (!from || !to) continue;
+    if (!normalized.startsWith(`${from}/`)) continue;
+    const remainder = normalized.slice(from.length + 1);
+    if (!remainder) continue;
+    const segments = remainder.split('/');
+    if (
+      segments.some(
+        (segment) =>
+          segment.length === 0 ||
+          UNSAFE_REDIRECT_SEGMENT_RE.test(segment) ||
+          /[\u0000-\u001f\u007f]/.test(segment),
+      )
+    ) {
+      return null;
+    }
+    const suffix = rule.trailingSlash ? '/' : '';
+    return `${to}/${segments.join('/')}${suffix}`;
+  }
+  return null;
 }
 
 function isPlaygroundPath(pathname: string): boolean {

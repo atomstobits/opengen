@@ -344,6 +344,15 @@ export interface WebEditionPages {
   readonly renderRefundsPage: () => never;
 }
 
+export interface WebLegacyPrefixRedirect {
+  /** Normalized source path prefix without trailing slash (e.g. `'/blog'`). */
+  readonly from: string;
+  /** Normalized destination path prefix without trailing slash (e.g. `'/resources/blog'`). */
+  readonly to: string;
+  /** Whether redirected child paths should end with a trailing slash (e.g. `'/resources/blog/slug/'`). */
+  readonly trailingSlash?: boolean;
+}
+
 export interface WebEdition {
   /** Supply stable, globally unique IDs. Core reserves the modelId:operation IDs of starter results. */
   readonly getPublicSignup?: () => Promise<PublicSignup>;
@@ -370,6 +379,8 @@ export interface WebEdition {
   readonly extraSitemapPaths?: readonly string[];
   /** Exact normalized legacy/alias path redirects owned by this edition (e.g. `'/blog' -> '/resources/blog/'`), served by `proxy()` as HTTP 308 preserving query parameters. */
   readonly extraLegacyRedirects?: ReadonlyMap<string, string>;
+  /** Prefix-based legacy/alias path redirects owned by this edition (e.g. `'/blog/<slug>' -> '/resources/blog/<slug>/'`), served by `proxy()` as HTTP 308 preserving query parameters. */
+  readonly extraLegacyPrefixRedirects?: readonly WebLegacyPrefixRedirect[];
   readonly extraSitemapEntries?: () => readonly WebEditionSitemapEntry[];
   /** Tools this edition's server adds to `/mcp`, so pages and the server card count them too. */
   readonly extraMcpTools?: readonly McpToolSummary[];

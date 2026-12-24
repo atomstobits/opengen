@@ -65,7 +65,7 @@ export function PageOutline({
       container.scrollTop = bottom - container.clientHeight;
   }, [current]);
 
-  const label = entries.find(([id]) => id === current)?.[1];
+  const label = entries.find(([id]) => id === current)?.[1] ?? entries[0]?.[1];
   const links = (
     <nav aria-label="On this page" className={styles.sections}>
       {entries.map(([id, title, level]) => (
@@ -91,7 +91,7 @@ export function PageOutline({
               <>
                 <span className={styles.sectionLabel}>
                   On this page
-                  {label && <span>{label}</span>}
+                  <span>{label ?? '\u00A0'}</span>
                 </span>
                 <Icon name="chevron" size={14} />
               </>
