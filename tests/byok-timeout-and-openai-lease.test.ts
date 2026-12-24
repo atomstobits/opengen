@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Catalog, GenerateInput, GenerationPlan } from '@media-router/contracts';
 import {
   createEngine,
+  jobError,
   openAIImageMaxBytes,
   openAIImageTimeoutMs,
   SubmissionLeaseLost,
@@ -734,5 +735,151 @@ describe('Bounded BYOK unconfirmed submission handling and live lease heartbeat 
     );
     await engine.workOnce();
     expect((await engine.getJob(byokWs, byokCaptured.id))?.status).not.toBe('failed');
+  });
+
+  it('preserves durably captured BYOK outputs when post-submit persistence fails or byokUnconfirmedTimeout races with receipts', async () => {
+    const { pg, pool } = await createPGlitePool();
+    cleanups.push(() => pg.close());
+    const storage = privateStorageFixture();
+    const { catalog, planGeneration, routeId } = makeFixture();
+
+    const okOpenAiFetch: typeof fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          data: [{ b64_json: PNG_1X1.toString('base64') }],
+          usage: {
+            input_tokens: 100,
+            output_tokens: 1000,
+            total_tokens: 1100,
+            input_tokens_details: { text_tokens: 100, image_tokens: 0 },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+
+    const engine = createEngine({
+      databaseUrl: 'postgresql://fixture',
+      pool,
+      vaultKey: 'ab'.repeat(32),
+      storage,
+      providerFetch: okOpenAiFetch,
+      catalog,
+      planGeneration,
+      pollIntervalMs: 0,
+    });
+    await engine.initialize();
+
+    const ws = `ws-byok-preserve-${randomUUID().slice(0, 8)}`;
+    await engine.ensureWorkspace(ws, 0);
+    await engine.accounts.putConnection(ws, 'openai-undisclosed', {
+      apiKey: 'sk-byok-preserve-secret',
+    });
+
+    // Case 1: Transient DB error in applyProviderResult right after adapter.submit() durably staged receipts.
+    const job1 = await engine.submit({
+      workspaceId: ws,
+      idempotencyKey: `byok-post-submit-blip-${randomUUID()}`,
+      input: {
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        billing: 'byok',
+        routeId,
+        input: { prompt: 'Must not lose captured image on transient DB blip', resolution: '1K' },
+      },
+    });
+
+    const originalApply = engine.applyProviderResult.bind(engine);
+    let failedOnce = false;
+    const applySpy = vi.spyOn(engine, 'applyProviderResult').mockImplementation(async (...args) => {
+      if (!failedOnce && args[1] === job1.id && args[2].status === 'succeeded') {
+        failedOnce = true;
+        throw new Error('transient connection reset during persistence');
+      }
+      return originalApply(...args);
+    });
+
+    expect(await engine.workOnce()).toBe(true);
+    applySpy.mockRestore();
+
+    // Must remain submission-unknown (NOT failed!) so reconcileCapturedCompletion recovers the paid render.
+    const mid = await engine.getJob(ws, job1.id);
+    expect(mid?.status).toBe('submission-unknown');
+    expect(mid?.settledMicros).toBeNull();
+
+    // Next worker steps recover the captured receipt and deliver the image cleanly.
+    const recovered1 = await workUntilJob(
+      engine,
+      ws,
+      job1.id,
+      (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+    );
+    expect(recovered1.status).toBe('succeeded');
+    expect(recovered1.settledMicros).toBe(0);
+    expect(recovered1.outputs).toHaveLength(1);
+
+    // Case 2: Transactional guard inside applyProviderResult refuses to fail a BYOK job that already has captured receipts.
+    const job2 = await engine.submit({
+      workspaceId: ws,
+      idempotencyKey: `byok-tx-receipt-guard-${randomUUID()}`,
+      input: {
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        billing: 'byok',
+        routeId,
+        input: { prompt: 'Transactional guard preserves captured receipt', resolution: '1K' },
+      },
+    });
+    let guardedResult: Awaited<ReturnType<typeof originalApply>> | null = null;
+    const guardSpy = vi.spyOn(engine, 'applyProviderResult').mockImplementation(async (...args) => {
+      if (!guardedResult && args[1] === job2.id && args[2].status === 'succeeded') {
+        guardedResult = await originalApply(
+          ws,
+          job2.id,
+          {
+            status: 'failed',
+            failureCategory: 'unknown',
+            structuredError: jobError('byok_submission_unknown'),
+            error: jobError('byok_submission_unknown').message,
+            billedCostMicros: null,
+            supplierCostMicros: null,
+          },
+          undefined,
+          {
+            attemptCount: 1,
+            routeId,
+            deploymentId: 'openai-undisclosed',
+            upstreamId: null,
+            byokUnconfirmedTimeout: true,
+          },
+        );
+        return guardedResult;
+      }
+      return originalApply(...args);
+    });
+    expect(await engine.workOnce()).toBe(true);
+    guardSpy.mockRestore();
+
+    expect(guardedResult).not.toBeNull();
+    expect(guardedResult!.status).toBe('submission-unknown');
+    expect(guardedResult!.settledMicros).toBeNull();
+    expect(guardedResult!.structuredError?.code).toBe('submission_unknown');
+    expect(
+      (
+        await pool.query<{ state: string }>(
+          'SELECT state FROM mr_dispatch_slots WHERE job_id=$1 AND attempt_number=1',
+          [job2.id],
+        )
+      ).rows[0]!.state,
+    ).toBe('unknown');
+
+    const recovered2 = await workUntilJob(
+      engine,
+      ws,
+      job2.id,
+      (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+    );
+    expect(recovered2.status).toBe('succeeded');
+    expect(recovered2.settledMicros).toBe(0);
+    expect(recovered2.outputs).toHaveLength(1);
   });
 });

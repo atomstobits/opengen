@@ -127,6 +127,7 @@ import {
   isPublicHttpsAssetUrl,
   SubmissionLeaseLost,
   SubmissionRejected,
+  SubmissionUnknown,
   type AdapterContext,
   type AdapterCostEvidence,
   type AdapterCostScope,
@@ -7012,11 +7013,13 @@ export class Engine {
       }
       if (!['running', 'submitting', 'submission-unknown'].includes(row.status))
         throw new EngineError('invalid_transition', 'The provider has not received this job.', 409);
-      const status = result.status === 'unknown' ? 'submission-unknown' : result.status;
-      const isByokUnconfirmedTimeout = Boolean(
+      const requestedStatus: JobStatus =
+        result.status === 'unknown' ? 'submission-unknown' : result.status;
+      let status: JobStatus = requestedStatus;
+      let isByokUnconfirmedTimeout = Boolean(
         expectedAttempt?.byokUnconfirmedTimeout &&
         !reconciliation &&
-        status === 'failed' &&
+        requestedStatus === 'failed' &&
         isZeroHoldByokUnconfirmedSubmission(row),
       );
       if (expectedAttempt?.byokUnconfirmedTimeout && !isByokUnconfirmedTimeout) {
@@ -7025,6 +7028,21 @@ export class Engine {
           'BYOK unconfirmed timeout release requires an unsettled $0-hold BYOK attempt without upstream acceptance.',
           409,
         );
+      }
+      if (isByokUnconfirmedTimeout) {
+        const hasCapturedReceipts = Boolean(
+          (
+            await client.query(
+              'SELECT 1 FROM mr_output_receipts WHERE job_id=$1 AND attempt=$2 LIMIT 1',
+              [row.id, row.attempt_count],
+            )
+          ).rowCount,
+        );
+        if (hasCapturedReceipts) {
+          // Preserve durably captured outputs for reconcileCapturedCompletion(); never fail a completed render.
+          status = 'submission-unknown';
+          isByokUnconfirmedTimeout = false;
+        }
       }
       const dispatch = await this.currentDispatch(client, row, row.attempt_count);
       if (dispatch && status === 'submission-unknown')
@@ -7040,7 +7058,7 @@ export class Engine {
               : 'confirmed_terminal',
         );
       const deliveryHasPending =
-        result.status === 'succeeded' &&
+        status === 'succeeded' &&
         Boolean(
           (
             await client.query(
@@ -7050,24 +7068,24 @@ export class Engine {
           ).rowCount,
         );
       const observationError =
-        normalizeJobError(result.structuredError) ??
-        (status === 'submission-unknown'
+        status === 'submission-unknown'
           ? jobError('submission_unknown')
-          : status === 'failed'
-            ? providerFailureError(result.failureCategory)
-            : status === 'succeeded' && delivery?.deliveryStatus !== 'available'
-              ? jobError(
-                  deliveryHasPending
-                    ? 'delivery_unavailable'
-                    : delivery?.deliveryStatus === 'expired'
-                      ? 'delivery_expired'
-                      : 'delivery_failed',
-                )
-              : status === 'cancelled' && result.error
-                ? jobError('provider_outcome_unknown')
-                : result.error
-                  ? jobError('status_unavailable')
-                  : null);
+          : (normalizeJobError(result.structuredError) ??
+            (status === 'failed'
+              ? providerFailureError(result.failureCategory)
+              : status === 'succeeded' && delivery?.deliveryStatus !== 'available'
+                ? jobError(
+                    deliveryHasPending
+                      ? 'delivery_unavailable'
+                      : delivery?.deliveryStatus === 'expired'
+                        ? 'delivery_expired'
+                        : 'delivery_failed',
+                  )
+                : status === 'cancelled' && result.error
+                  ? jobError('provider_outcome_unknown')
+                  : result.error
+                    ? jobError('status_unavailable')
+                    : null));
       const observationProgress =
         normalizeJobProgress(result.progress) ??
         normalizeJobProgress({
@@ -7253,7 +7271,7 @@ export class Engine {
           observationError?.message ?? null,
           isTerminal,
           nextPollDelayMs,
-          result.status === 'failed' ? (result.failureCategory ?? 'unknown') : null,
+          status === 'failed' ? (result.failureCategory ?? 'unknown') : null,
           delivery?.deliveryStatus ?? (isTerminal ? 'failed' : null),
           delivery ? JSON.stringify(delivery.deliveryErrors) : null,
           needsDeferredBillingPoll,
@@ -7279,7 +7297,7 @@ export class Engine {
           status,
           isTerminal,
           row.attempt_count,
-          result.status === 'failed' ? (result.failureCategory ?? 'unknown') : null,
+          status === 'failed' ? (result.failureCategory ?? 'unknown') : null,
         ],
       );
       if (status === 'running' && row.status !== 'running') {
@@ -8680,6 +8698,7 @@ export class Engine {
       deployment: row.deployment_snapshot,
     };
     if (claimed.isSubmit) {
+      let adapterSubmitReturned = false;
       try {
         // Use exactly the ephemeral package prepared before intent. No storage,
         // continuation lookup or signing is repeated after the paid boundary.
@@ -8841,6 +8860,7 @@ export class Engine {
         };
         this.assertProviderExecutionEnabled();
         const submitted = await adapter.submit(prepared);
+        adapterSubmitReturned = true;
         if (submitted.immediateResult) {
           const submittedAssets = normalizeProviderAssetIds(submitted.providerAssetIds);
           const immediate = submitted.immediateResult;
@@ -9064,7 +9084,9 @@ export class Engine {
                 })
             : null;
         const isZeroHoldByokUnknown =
-          !(error instanceof SubmissionRejected) && isZeroHoldByokUnconfirmedSubmission(row);
+          !adapterSubmitReturned &&
+          error instanceof SubmissionUnknown &&
+          isZeroHoldByokUnconfirmedSubmission(row);
         const byokUnknownError = isZeroHoldByokUnknown ? jobError('byok_submission_unknown') : null;
         await this.applyProviderResult(
           row.workspace_id,
