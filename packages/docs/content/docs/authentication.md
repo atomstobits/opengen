@@ -28,7 +28,7 @@ keywords:
   - rfc 9728
   - byok
 schemaType: TechArticle
-reviewedAt: 2026-12-20
+reviewedAt: 2026-12-24
 mcpTopic: quickstart
 ---
 
@@ -47,7 +47,16 @@ OpenGen supports three authentication transports, all strictly scoped to a singl
 
 ## Scoped workspace API keys
 
-Create dedicated least-privilege keys in `/app/keys`. Send the key strictly in the `Authorization` header — never in query strings, request bodies, committed files, or CLI positional arguments.
+Create dedicated least-privilege keys in [`/app/keys`](/app/keys). Before your first key, one button there makes a key that can read and generate and ends in 30 days, and copies a command that makes your first image. **Other settings** and **Add key** open the full form.
+
+A key is shown once. Set it for your terminal window, and every example in these docs uses it:
+
+```bash
+export OPENGEN_API_URL="{{ORIGIN}}"
+export OPENGEN_API_KEY="og_sk_..."
+```
+
+Send the key strictly in the `Authorization` header — never in query strings, request bodies, committed files, or CLI positional arguments.
 
 ```bash tab="cURL"
 # Verify authentication and inspect available/reserved workspace credit

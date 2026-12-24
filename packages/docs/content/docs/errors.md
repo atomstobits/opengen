@@ -28,7 +28,7 @@ keywords:
   - charged twice
   - retry safely
 schemaType: TechArticle
-reviewedAt: 2026-12-22
+reviewedAt: 2026-12-24
 mcpTopic: recovery
 ---
 
@@ -128,6 +128,13 @@ REST responses under `/v1/*` emit standard IETF draft **`RateLimit`** and **`Rat
 - `Retry-After`: included on `429` responses with an integer delay in seconds (for example `Retry-After: 3600` on OAuth `slow_down`, or bounded seconds on API rate limits).
 
 When you receive `429`, wait at least `Retry-After` seconds (adding small jitter) before retrying read/poll calls. Never loop tightly against `GET /v1/generations/{id}` — prefer `GET /v1/generations/{id}/events` (SSE), `GET /v1/generations/{id}/status?waitMs=25000`, or [webhooks](/docs/webhooks).
+
+Over REST, a `402 insufficient_balance` also carries what the next step needs as fields beside `code` and `message`:
+
+- `error.requiredMicros`: the credit the request needs in all, in millionths of a US dollar.
+- `error.availableMicros`: the credit the workspace has now.
+- `error.billingUrl`: the billing page with a top-up that covers what is missing. Only on a gateway with billing.
+- `error.providersUrl`: where to connect a provider key of your own instead.
 
 On a gateway that runs a free offer, such as hosted [opengen.dev](https://opengen.dev), a `402 insufficient_balance` names the free generations before it asks for credit, unless this workspace has none. It adds `error.freeOffer`: `modelId`, `operation`, `routeId` and `remainingFreeUnits`, which is `null` when the server could not count them. With your API key, send the first three to `POST /v1/pricing/estimate` along with your `input` and `maxCostMicros: 0`, and check that the estimate is $0 before you submit.
 
