@@ -182,7 +182,7 @@ export function MediaAssetSlot({
   return (
     <div className={styles.assetBox}>
       {hasValue && (
-        <div className={styles.mediaPreviewCard}>
+        <div className={`${styles.mediaPreviewCard} og-private-content ph-no-capture`}>
           {previewSrc && previewKind === 'image' ? (
             <img className={styles.mediaPreviewThumb} src={previewSrc} alt={identity ?? label} />
           ) : previewSrc && previewKind === 'video' ? (

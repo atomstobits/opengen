@@ -683,6 +683,15 @@ test('guide links and model actions preserve the requested operation', async ({ 
     );
   }
 });
+test('docs search marks the words it repeats as private', async ({ page }) => {
+  await page.goto('/docs');
+  const input = await openDocsSearch(page);
+  await input.fill('Ada Lovelace zzqx');
+  const empty = page.getByTestId('docs-search-modal').getByRole('status');
+  await expect(empty).toHaveText(/^No matches for “Ada Lovelace zzqx”\. Try a model ID/);
+  await expect(empty.locator('.og-private-text')).toHaveText('Ada Lovelace zzqx');
+});
+
 test('docs search puts exact model names first and links to fields, tools and error answers', async ({
   page,
 }) => {

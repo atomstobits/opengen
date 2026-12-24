@@ -292,7 +292,8 @@ function DocsSearchModal({
           </div>
         ) : results.length === 0 ? (
           <div className={styles.empty} role="status">
-            No matches for “{query}”. Try a model ID, an operation or a status code.
+            No matches for “<span className="og-private-text">{query}</span>”. Try a model ID, an
+            operation or a status code.
           </div>
         ) : (
           <ul
