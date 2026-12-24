@@ -892,7 +892,7 @@ test('switching browser tabs, /app hash tabs, and routes never flashes signed-ou
           saveCardOnCheckout: true,
           workspaceId: 'studio-a',
           currency: 'USD',
-          minAmountCents: 500,
+          minAmountCents: 1000,
           maxAmountCents: 999900,
           billingHold: false,
           orders: [],
