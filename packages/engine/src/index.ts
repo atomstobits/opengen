@@ -88,6 +88,7 @@ import {
   minimumBlockedHold,
   catalog as defaultCatalog,
   planGeneration as defaultPlanGeneration,
+  startedScheduledPrices,
   type InputMediaHints,
 } from '@media-router/catalog';
 import {
@@ -4315,13 +4316,29 @@ export class Engine {
       input.billing === 'byok'
         ? new Set<string>()
         : await this.activeDeprioritizedManagedRouteIds(client, workspaceId);
-    const { plan: basePlan, snapshot } = this.generationPlan(prepared, {
-      executableRouteIds: admissionExecutableRouteIds,
-      ...(deprioritizedRouteIds.size ? { deprioritizedRouteIds } : {}),
-      metrics,
-      scopeInput: storedInput,
-      ...(inputMedia ? { inputMedia } : {}),
-    });
+    const planWithRoutes = () => {
+      const pricesBefore = startedScheduledPrices();
+      const planned = this.generationPlan(prepared, {
+        executableRouteIds: admissionExecutableRouteIds,
+        ...(deprioritizedRouteIds.size ? { deprioritizedRouteIds } : {}),
+        metrics,
+        scopeInput: storedInput,
+        ...(inputMedia ? { inputMedia } : {}),
+      });
+      const routes = new Map(
+        this.catalog.routes
+          .filter(({ id }) => planned.plan.candidates.some(({ routeId }) => routeId === id))
+          .map((route) => [route.id, { ...route }]),
+      );
+      return { ...planned, routes, onePrice: startedScheduledPrices() === pricesBefore };
+    };
+    // A job is settled from its stored route, so the plan and the route must have one price. Plan
+    // again if a scheduled price started in between, and keep these routes until the job is stored.
+    let planned = planWithRoutes();
+    while (!planned.onePrice) planned = planWithRoutes();
+    const { plan: basePlan, snapshot } = planned;
+    const plannedRoute = (id: string): Route | undefined =>
+      planned.routes.get(id) ?? this.catalog.routes.find((route) => route.id === id);
     const promotionAdmission =
       this.commercialHooks?.promotions && input.billing !== 'byok' && !snapshot
         ? await this.commercialHooks.promotions.prepareAdmissionInTransaction(client, {
@@ -4544,7 +4561,7 @@ export class Engine {
     if (availableMicros < amount) {
       throw this.insufficientBalanceError(amount, availableMicros);
     }
-    const route = this.catalog.routes.find((value) => value.id === candidate.routeId);
+    const route = plannedRoute(candidate.routeId);
     const deployment = this.catalog.deployments.find((value) => value.id === route?.deploymentId);
     if (!route || !deployment)
       throw new EngineError(
@@ -4553,7 +4570,7 @@ export class Engine {
         500,
       );
     const fallbackRoutes = selectedCandidates.map((candidate) => {
-      const route = this.catalog.routes.find((value) => value.id === candidate.routeId)!;
+      const route = plannedRoute(candidate.routeId)!;
       return {
         route,
         deployment: this.catalog.deployments.find((value) => value.id === route.deploymentId)!,

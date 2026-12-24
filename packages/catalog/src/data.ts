@@ -10,7 +10,7 @@ import type {
   Route,
   Source,
 } from '@media-router/contracts';
-import { publishedPricingFor } from './published-pricing';
+import { applyScheduledPrices, publishedPricingFor } from './published-pricing';
 import { atlasCloudDeployments, atlasCloudRoutes } from './atlascloud-routes';
 import { groupRoutesByProvider } from './route-order';
 import { unifyRoutes } from './unify-routes';
@@ -6105,6 +6105,7 @@ const orderedRoutes: Route[] = [
   ),
   ...unifiedRoutes.filter((item) => !catalogModelIds.has(item.modelId)),
 ];
+applyScheduledPrices(orderedRoutes);
 
 export const catalog: Catalog = {
   providers,

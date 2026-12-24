@@ -12,6 +12,9 @@ import { DocsConversionStrip } from './docs-conversion-bridge';
 import { DocsShell } from './docs-shell';
 import styles from './page.module.css';
 
+// The price tables follow scheduled supplier prices.
+export const revalidate = 3600;
+
 export const metadata = pageMetadata({
   title: 'OpenGen API, MCP & Self-Hosting Documentation',
   description:

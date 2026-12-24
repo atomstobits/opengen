@@ -2503,6 +2503,7 @@ const published: Record<string, PublishedPricing> = {
     'https://replicate.com/minimax/h3-highspeed',
     [
       'Replicate serves MiniMax H3 Highspeed at 768P; reference video input bills at the same per-second rate.',
+      'Half of the list price through December 31, 2026 (UTC). Then $0.06 / second at 768p.',
     ],
     recheckedAt,
     outputRates('output-second', [['768p', 30_000]]),
@@ -2512,6 +2513,7 @@ const published: Record<string, PublishedPricing> = {
     'https://replicate.com/minimax/h3-lite',
     [
       'Reference video inputs are billed per second at the same rate as the selected output resolution.',
+      'Half of the list price through December 31, 2026 (UTC). Then $0.025 / second at 480p; $0.04 at 768p.',
     ],
     recheckedAt,
     outputRates('output-second', [
@@ -3915,6 +3917,88 @@ const publishedByOperation: Record<string, PublishedPricing> = {
     ]),
   ),
 };
+
+/**
+ * Prices that replace a `published` entry at a set moment, when a supplier has announced the end
+ * of an offer. The catalog reads the clock each time a price is read, so a server that is already
+ * running changes with it. A supplier that names no time zone gets the end of the day in UTC,
+ * so OpenGen does not sell below cost. Once the moment has passed, move the price to `published`.
+ */
+export const scheduledPrices: ReadonlyArray<{
+  deploymentId: string;
+  modelId: string;
+  from: string;
+  pricing: PublishedPricing;
+}> = [
+  {
+    deploymentId: 'replicate-undisclosed',
+    modelId: 'minimax/h3-highspeed',
+    from: '2027-01-01T00:00:00Z',
+    pricing: tariff(
+      'Output video: $0.06 / second at 768p (+reference video at output rate).',
+      'https://replicate.com/minimax/h3-highspeed',
+      [
+        'Replicate serves MiniMax H3 Highspeed at 768P; reference video input bills at the same per-second rate.',
+      ],
+      recheckedAt,
+      outputRates('output-second', [['768p', 60_000]]),
+    ),
+  },
+  {
+    deploymentId: 'replicate-undisclosed',
+    modelId: 'minimax/h3-lite',
+    from: '2027-01-01T00:00:00Z',
+    pricing: tariff(
+      'Output video: $0.025 / second at 480p; $0.04 at 768p (+reference video at output rate).',
+      'https://replicate.com/minimax/h3-lite',
+      [
+        'Reference video inputs are billed per second at the same rate as the selected output resolution.',
+      ],
+      recheckedAt,
+      outputRates('output-second', [
+        ['480p', 25_000],
+        ['768p', 40_000],
+      ]),
+    ),
+  },
+];
+
+/**
+ * Makes `publishedPricing` on the matching routes answer with the price of the moment it is read.
+ * A copy of the route keeps the price of the moment it was copied: that is what fixes the price
+ * of a submitted job, and why nothing that outlives a request may hold such a copy.
+ */
+export function applyScheduledPrices(routes: readonly Route[]): void {
+  for (const { deploymentId, modelId, from, pricing } of scheduledPrices) {
+    const startsAt = Date.parse(from);
+    const matching = routes.filter(
+      (route) => route.deploymentId === deploymentId && route.modelId === modelId,
+    );
+    if (matching.length !== 1 || !matching[0]!.publishedPricing || !Number.isFinite(startsAt))
+      throw new Error(
+        `Scheduled price for ${modelId} at ${deploymentId} must match one priced route.`,
+      );
+    const current = matching[0]!.publishedPricing;
+    Object.defineProperty(matching[0]!, 'publishedPricing', {
+      configurable: true,
+      enumerable: true,
+      get: () => (Date.now() >= startsAt ? pricing : current),
+    });
+  }
+}
+
+/** How many scheduled prices apply by now. Use it as part of the key of anything that keeps a price. */
+export function startedScheduledPrices(): number {
+  const now = Date.now();
+  return scheduledPrices.filter(({ from }) => Date.parse(from) <= now).length;
+}
+
+/** When the next scheduled price starts, in milliseconds since 1970, or null if none is left. */
+export function nextScheduledPriceAt(): number | null {
+  const now = Date.now();
+  const ahead = scheduledPrices.map(({ from }) => Date.parse(from)).filter((from) => from > now);
+  return ahead.length ? Math.min(...ahead) : null;
+}
 
 export function scopePublishedPricing(
   entry: PublishedPricing | undefined,

@@ -10,10 +10,9 @@ import {
 } from '@media-router/catalog';
 import type { Model } from '@media-router/contracts';
 import { CopyForAgentButton } from '../agent-copy-button';
-import { withExpectedCosts } from '@media-router/catalog/expected-costs';
-import { formatRouteUnitPrice, summarizeVariantCardPricing } from '../route-pricing-comparison';
 import { ProviderIcon } from '../brand-icons';
 import { AppLink, Icon } from '../ui';
+import { modelPriceLabel } from './model-price-label';
 import styles from './console.module.css';
 
 type ModalityFilter = 'all' | 'video' | 'image' | 'audio';
@@ -30,12 +29,9 @@ interface SearchEntry {
   haystack: string;
 }
 
-type BaseSearchEntry = Omit<SearchEntry, 'priceLabel'> & {
-  routes: ReturnType<typeof getModelRoutes>;
-};
+type BaseSearchEntry = Omit<SearchEntry, 'priceLabel'>;
 
 let cachedBaseEntries: BaseSearchEntry[] | null = null;
-const cachedPriceLabels = new Map<string, string | null>();
 
 function getBaseEntries(): BaseSearchEntry[] {
   if (cachedBaseEntries) return cachedBaseEntries;
@@ -60,7 +56,6 @@ function getBaseEntries(): BaseSearchEntry[] {
       .toLowerCase();
     return {
       model,
-      routes,
       providerId: series?.providerId ?? model.id.split('/')[0] ?? '',
       providerName: provider?.name ?? model.creator,
       seriesName: series?.name,
@@ -71,26 +66,6 @@ function getBaseEntries(): BaseSearchEntry[] {
     };
   });
   return cachedBaseEntries;
-}
-
-function getPriceLabel(entry: BaseSearchEntry): string | null {
-  if (cachedPriceLabels.has(entry.model.id)) {
-    return cachedPriceLabels.get(entry.model.id) ?? null;
-  }
-  const pricing = summarizeVariantCardPricing(
-    entry.model,
-    withExpectedCosts(entry.routes),
-    catalog,
-  );
-  const label = pricing.lowest
-    ? formatRouteUnitPrice(
-        pricing.lowest.usdMicros,
-        pricing.lowest.unit,
-        pricing.lowest.approximate,
-      )
-    : null;
-  cachedPriceLabels.set(entry.model.id, label);
-  return label;
 }
 
 const MODALITY_TABS: { id: ModalityFilter; label: string }[] = [
@@ -131,7 +106,7 @@ export function DashboardModelSearch() {
         seriesName: entry.seriesName,
         seriesPath: entry.seriesPath,
         playgroundHref: entry.playgroundHref,
-        priceLabel: getPriceLabel(entry),
+        priceLabel: modelPriceLabel(entry.model),
         routeCount: entry.routeCount,
         haystack: entry.haystack,
       }));

@@ -264,6 +264,21 @@ test('a region setup link restores operation and narrows routing without a pinne
   expect(restored.routing.deploymentIds).toBeUndefined();
 });
 
+test('a Playground left open shows the new price when a supplier offer ends', async ({ page }) => {
+  const gateway = await stubGateway(page);
+  await page.clock.install({ time: new Date('2026-12-31T23:50:00Z') });
+  await page.goto(
+    playgroundHref('minimax/h3-lite', 'replicate-undisclosed/minimax-h3-lite', 'text-to-video'),
+  );
+  await expectPlaygroundOperation(page, 'text-to-video');
+  const pricing = page.getByRole('region', { name: 'MiniMax H3 Lite pricing' });
+  await expect(pricing).toContainText('$0.10');
+  await page.clock.fastForward('11:00');
+  await expect(pricing).toContainText('$0.20');
+  await expect(pricing).not.toContainText('$0.10');
+  expect(gateway.submissions).toEqual([]);
+});
+
 test('published pricing follows the current model provider exception in both directions', async ({
   page,
 }) => {

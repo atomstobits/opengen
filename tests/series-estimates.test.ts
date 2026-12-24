@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   estimateGenerationPricing,
   getSeries,
@@ -55,10 +55,21 @@ describe('series quick estimates', () => {
       high: { provider: 'minimax' },
     });
     expect(starts.get('fal/h3-max-turbo')?.rate.id).not.toBe(lowest?.rate.id);
-    expect(starts.get('minimax/h3-lite')).toMatchObject({
-      rate: { provider: 'replicate' },
-      cost: 50000,
-    });
+  });
+  it('moves H3 Lite from the offer price to the list price when the offer ends', () => {
+    const lite = () =>
+      seriesEstimates(seriesPriceModels(getSeries('minimax/h3')!.modelIds)).starts.get(
+        'minimax/h3-lite',
+      );
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-31T23:59:59Z'));
+      expect(lite()).toMatchObject({ rate: { provider: 'replicate' }, cost: 50000 });
+      vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));
+      expect(lite()).toMatchObject({ cost: 100000 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('produces matching authenticated generation requests without underfunding the selected route', () => {
     const sample = cheapest(seriesPriceModels(['bytedance/seedance-2.5-flash'])[0]!)!;

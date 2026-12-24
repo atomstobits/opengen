@@ -126,7 +126,8 @@ const cache = new WeakMap<Route, PricedRoute>();
 export function withExpectedCosts(routes: readonly Route[]): PricedRoute[] {
   return routes.map((route) => {
     const cached = cache.get(route);
-    if (cached) return cached;
+    // A scheduled price can change while this process runs.
+    if (cached && cached.publishedPricing === route.publishedPricing) return cached;
     const model = models.get(route.modelId);
     if (!model || model.modality === 'audio' || !route.adapter || !knownRoutes.has(route))
       return route;
