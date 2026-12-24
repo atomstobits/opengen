@@ -383,6 +383,7 @@ export const jobResultHtml = String.raw`<!doctype html>
         status: statusValue,
         providerPhase: typeof rawJob.progress?.providerPhase === 'string' ? rawJob.progress.providerPhase : undefined,
         percent: typeof rawJob.progress?.percent === 'number' ? rawJob.progress.percent : undefined,
+        outcomeUnknown: rawJob.structuredError?.code === 'byok_submission_unknown',
         media: [],
       };
     }
@@ -533,6 +534,14 @@ export const jobResultHtml = String.raw`<!doctype html>
 
       if (data.status === 'submission-unknown') {
         show('unknown', 'OpenGen can’t tell yet whether this started. Refresh before you try again.', { refresh: true });
+        return;
+      }
+      // The provider may have made it and charged for it, so a second try is not one press away.
+      if (data.status === 'failed' && data.outcomeUnknown === true) {
+        show(
+          'unknown',
+          'We don’t know whether your provider finished this ' + noun() + '. Check your provider’s dashboard before you try again. Trying again may cost you a second time.',
+        );
         return;
       }
       if (data.status === 'failed') {
