@@ -3,7 +3,7 @@
   "name": "dev.opengen/opengen",
   "title": "OpenGen (opengen.dev)",
   "description": "Generate images, video and audio through one MCP server, with published prices compared by provider.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "websiteUrl": "https://opengen.dev/docs/mcp",
   "repository": {
     "url": "https://github.com/atomstobits/opengen",
