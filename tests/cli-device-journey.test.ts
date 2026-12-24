@@ -141,7 +141,11 @@ describe('signing in to the packaged command-line tool from another device', () 
     expect(cli.output.stdout).toBe('');
 
     const { view, redirectTo } = await answer(await typeCode(code!.toLowerCase()));
-    expect(view.client).toMatchObject({ redirectOrigin: 'http://127.0.0.1', otherDevice: true });
+    expect(view.client).toMatchObject({
+      redirectOrigin: 'http://127.0.0.1',
+      otherDevice: true,
+      userCode: code,
+    });
     expect(redirectTo.href).toBe(`${origin}/oauth/device?result=approved`);
 
     expect(await cli.ended).toBe(0);
@@ -164,7 +168,8 @@ describe('signing in to the packaged command-line tool from another device', () 
     const home = await newHome();
     // No flag: over SSH and without a terminal, the tool picks this by itself.
     const first = run(home, ['login'], { SSH_CONNECTION: '10.0.0.1 1 10.0.0.2 22' });
-    expect(await first.ended).toBe(0);
+    // Nobody is signed in yet, so `opengen login && opengen generate` must stop here.
+    expect(await first.ended).toBe(1);
     const started = JSON.parse(first.output.stdout);
     expect(started).toMatchObject({
       status: 'approval_required',
@@ -173,7 +178,7 @@ describe('signing in to the packaged command-line tool from another device', () 
     const file = join(home, 'config', 'opengen', 'login-pending.json');
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     const waiting = run(home, ['login', '--resume', '--no-wait']);
-    expect(await waiting.ended).toBe(0);
+    expect(await waiting.ended).toBe(1);
     expect(JSON.parse(waiting.output.stdout)).toMatchObject({ status: 'waiting' });
 
     await answer(await typeCode(started.userCode));
@@ -187,7 +192,8 @@ describe('signing in to the packaged command-line tool from another device', () 
   it('tells the person who refused, and stops', async () => {
     const home = await newHome();
     const started = run(home, ['login', '--no-wait']);
-    await started.ended;
+    // Starting was all that this command was asked to do.
+    expect(await started.ended).toBe(0);
     const { redirectTo } = await answer(
       await typeCode(JSON.parse(started.output.stdout).userCode),
       false,

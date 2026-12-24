@@ -50,8 +50,10 @@ export const help = `OpenGen — discover → inspect → upload → submit → 
 
 Commands:
   login [--timeout-ms 300000]
-  login --device (approve on your phone or another computer; chosen by itself over SSH, in CI and without a display)
+  login --device (approve on your phone or another computer; chosen by itself over SSH and without a display)
   login --no-wait (print the link and code as JSON and exit), then login --resume (wait for the approval)
+      Over SSH or without a display, login does the same as login --no-wait if there is no terminal.
+      login and login --resume exit with 1 while nobody has approved.
   status | doctor (read-only, also the default command)
   logout
   bind preview --client <cursor|claude-code> --config <private.json> --url <gateway-origin>
@@ -177,6 +179,16 @@ async function login(
     onLoginUrl,
     timeoutMs,
   });
+}
+/**
+ * A script that runs `opengen login && …` must stop while nobody has approved. `login --no-wait` is
+ * asked only to start a sign-in, so it succeeds once the link and the code are there.
+ */
+export function resultExitCode(args: string[], result: unknown): 0 | 1 {
+  const { connected, status } = Object(result) as { connected?: unknown; status?: unknown };
+  if (connected !== false) return 0;
+  const unfinished = status === 'approval_required' && !args.includes('--no-wait');
+  return unfinished || status === 'waiting' ? 1 : 0;
 }
 async function jsonInput(
   path: string | undefined,
@@ -660,13 +672,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       new Error('Client interrupted. Existing provider work was not cancelled or replaced.'),
     );
   process.once('SIGINT', stop);
+  const args = process.argv.slice(2);
   try {
-    const result = await runCommand(process.argv.slice(2), {
+    const result = await runCommand(args, {
       onLoginUrl: (url) => console.error(`Complete OpenGen sign-in in your browser: ${url}`),
       onNotice: (text) => console.error(text),
       signal: controller.signal,
     });
     console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
+    process.exitCode = resultExitCode(args, result);
   } catch (error) {
     console.error(
       JSON.stringify(

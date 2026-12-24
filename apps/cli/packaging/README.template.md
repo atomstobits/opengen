@@ -40,9 +40,9 @@ Your browser can be on another device. The tool then prints a link and a code. O
 opengen login --device
 ```
 
-Over SSH, in CI and on Linux without a display, `login` does this by itself. The code works for 15 minutes and for one sign-in. Only continue on the page if you ran the command yourself.
+Over SSH and on Linux without a display, `login` does this by itself. The code works for 15 minutes and for one sign-in. Only continue on the page if you ran the command yourself.
 
-An agent that cannot keep a command running uses two:
+If there is also no terminal, for example because an agent runs the command, `login` does not wait. It prints the link and the code and ends. Finish with `login --resume`. An agent can also ask for this:
 
 ```sh
 opengen login --no-wait
@@ -50,6 +50,8 @@ opengen login --resume
 ```
 
 The first prints the link and the code as JSON and ends. The second waits for the approval. Without a terminal it returns `"status": "waiting"` after about two minutes; run it again until the code ends. Between the two, the unfinished sign-in is in `login-pending.json` next to the login profile, readable only by you.
+
+While nobody has approved, `login` and `login --resume` end with exit code 1, so a script does not go on without a login. `login --no-wait` ends with 0 once it has printed the link and the code.
 
 For scripts and CI, create an API key at [/app/keys](https://opengen.dev/app/keys) and set `OPENGEN_API_KEY`. Then no sign-in is needed.
 
