@@ -7,6 +7,7 @@ import { GatewayAccess } from '../../gateway-access';
 import { useLegalPresentation } from '../../legal/presentation';
 import { usePublicOrigin } from '../../public-origin';
 import { CopyButton, Icon } from '../../ui';
+import { DeviceCheck } from '../device/device-check';
 import styles from './consent.module.css';
 import { returnAddress } from './return-address';
 
@@ -19,6 +20,8 @@ interface View {
     redirectOrigin: string;
     /** The program that asks runs elsewhere and waits there. The person approves here. */
     otherDevice?: boolean;
+    /** Only with `otherDevice`: the code that the program shows, for the person to compare. */
+    userCode?: string;
   };
   requestedScopes: ('read' | 'generate')[];
   availableScopes: ('read' | 'generate')[];
@@ -234,6 +237,7 @@ export function McpConsent({
               data-og-private="true"
               aria-label="Agent authorization"
             >
+              {view.client.otherDevice && <DeviceCheck userCode={view.client.userCode} />}
               <div className={styles.client}>
                 <span className={styles.clientMark} aria-hidden="true">
                   {appName.trim().slice(0, 1).toUpperCase() || 'A'}
@@ -254,11 +258,9 @@ export function McpConsent({
                   This app chose its own name. OpenGen has not confirmed who runs it.
                 </p>
               )}
-              {isLocal && (
+              {isLocal && !view.client.otherDevice && (
                 <p className={styles.note}>
-                  {view.client.otherDevice
-                    ? 'It signs in the terminal that shows your code. Continue only if you just started it there.'
-                    : 'It returns to a program on this computer. Continue only if you just started it.'}
+                  It returns to a program on this computer. Continue only if you just started it.
                 </p>
               )}
               <label className={styles.workspace}>

@@ -152,7 +152,12 @@ async function start(options: DeviceLoginOptions): Promise<PendingLogin> {
 }
 
 type Answer =
-  { tokens: Record<string, unknown> } | 'waiting' | 'slow-down' | 'limited' | 'unreachable';
+  | { tokens: Record<string, unknown> }
+  | 'waiting'
+  | 'slow-down'
+  | 'limited'
+  | 'unreachable'
+  | 'used';
 async function ask(pending: PendingLogin, options: DeviceLoginOptions): Promise<Answer> {
   let response: Response;
   try {
@@ -179,6 +184,7 @@ async function ask(pending: PendingLogin, options: DeviceLoginOptions): Promise<
   const { error } = await boundedJson(response, { refusal: true });
   if (error === 'authorization_pending') return 'waiting';
   if (error === 'slow_down') return 'slow-down';
+  if (error === 'invalid_grant') return 'used';
   if (error === 'expired_token') throw timedOut(pending);
   if (error === 'access_denied')
     throw new Error(
@@ -215,6 +221,13 @@ async function finish(pending: PendingLogin, options: DeviceLoginOptions) {
           options.profilePath ?? defaultLoginProfile(),
           profileFromResponse(answer.tokens, pending.baseUrl, pending.clientId, pending),
         );
+      // The gateway gives a login once. If the last reply never came, that one carried the login.
+      if (answer === 'used')
+        throw failures
+          ? new Error(
+              'You approved this sign-in, but the reply with the login was lost on the way. The code works only once. Run opengen login again.',
+            )
+          : loginError();
       // The last look comes when the time is up, so an approval in the last second still counts.
       const left = until - now();
       if (left <= 0) {

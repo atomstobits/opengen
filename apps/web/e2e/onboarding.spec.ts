@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { freeImages } from '../app/agent-setup-prompt';
 
 const session = {
@@ -295,7 +295,10 @@ test('consent can be denied without approving billable permissions', async ({ pa
   await expect(page).toHaveURL(/error=access_denied/);
 });
 
-test('approving a terminal on another device ends on our own page', async ({ page, baseURL }) => {
+test('approving a terminal on another device shows its code and ends on our own page', async ({
+  page,
+  baseURL,
+}, testInfo) => {
   const here = new URL(baseURL!).origin;
   await page.route('**/api/oauth/consent**', (route) =>
     route.fulfill({
@@ -309,6 +312,7 @@ test('approving a terminal on another device ends on our own page', async ({ pag
                 host: null,
                 redirectOrigin: 'http://127.0.0.1',
                 otherDevice: true,
+                userCode: 'WDJB-MJHT',
               },
               requestedScopes: ['read'],
               availableScopes: ['read'],
@@ -317,10 +321,25 @@ test('approving a terminal on another device ends on our own page', async ({ pag
             },
     }),
   );
+  // A stranger can send this address alone, so the person may never have seen the code page.
   await page.goto(`/oauth/consent?request=og_req_${'r'.repeat(43)}`);
   const card = page.getByRole('region', { name: 'Agent authorization' });
-  await expect(card).toContainText('It signs in the terminal that shows your code.');
   await expect(card).not.toContainText('It returns to a program on this computer.');
+  await expect(card).toContainText('Check that your terminal shows this code.');
+  const code = card.getByText('WDJB-MJHT', { exact: true });
+  const warning = card.getByText(
+    'If someone sent you this link or code, close this page. Approving it lets them spend your credit.',
+  );
+  // Both stand above the choice of workspace, and nobody has to scroll to see them.
+  await expect(code).toBeInViewport({ ratio: 1 });
+  await expect(warning).toBeInViewport({ ratio: 1 });
+  const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+  expect(await top(code)).toBeLessThan(await top(warning));
+  expect(await top(warning)).toBeLessThan(await top(card.getByLabel('Paying workspace')));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: testInfo.outputPath('consent-device.png'), fullPage: true });
   await page.getByRole('checkbox').last().check();
   await page.getByRole('button', { name: 'Authorize client', exact: true }).click();
   await expect(page).toHaveURL(/\/oauth\/device\?result=approved$/);
@@ -360,6 +379,7 @@ test('consent names an app by the address that vouches for it, not by the name i
   await expect(card).toContainText('App name: Claude');
   await expect(card).not.toContainText(unconfirmed);
   await expect(card).not.toContainText(local);
+  await expect(card).not.toContainText('Check that your terminal shows this code.');
 
   // Anyone can publish a file on some hosts. This one says nothing about where the sign-in goes.
   await show({
@@ -392,6 +412,7 @@ test('consent names an app by the address that vouches for it, not by the name i
   await expect(card.getByRole('heading', { name: 'claude.ai', exact: true })).toBeVisible();
   await expect(card).toContainText('App name: Claude Code');
   await expect(card).toContainText(local);
+  await expect(card).not.toContainText('Check that your terminal shows this code.');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

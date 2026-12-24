@@ -32,3 +32,22 @@
   font-size: 0.93em;
   white-space: nowrap;
 }
+.check {
+  display: grid;
+  gap: 14px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.check > p:first-child {
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+}
+.shown {
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: clamp(1.75rem, 8vw, 2.25rem);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+}
