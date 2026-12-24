@@ -128,6 +128,19 @@ describe('safe execution errors', () => {
     expect(providerFailureError(undefined).code).toBe('provider_outcome_unknown');
     expect(providerFailureError('unknown').recovery).toBe('operator');
     expect(jobError('submission_unknown').retryable).toBe(false);
+    expect(jobError('byok_submission_unknown')).toMatchObject({
+      code: 'byok_submission_unknown',
+      category: 'unknown',
+      retryable: false,
+      recovery: 'none',
+    });
+    expect(
+      normalizeJobError({
+        code: 'byok_submission_unknown',
+        message: 'Bearer secret-token raw provider leak',
+        recovery: 'same_job',
+      }),
+    ).toEqual(jobError('byok_submission_unknown'));
     expect(jobError('submission_rejected').category).toBe('unknown');
     expect(jobError('status_unavailable').recovery).toBe('same_job');
     expect(jobError('delivery_unavailable').recovery).toBe('same_job');

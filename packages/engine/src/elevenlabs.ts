@@ -348,6 +348,8 @@ export function createElevenLabsAdapter(
           {
             timeoutMs: spec.maxPrompt === 100_000 ? 300_000 : 90_000,
             maxBytes: spec.maxPrompt === 100_000 ? 200_000_000 : 48_000_000,
+            renewSubmissionLease: context.renewSubmissionLease,
+            leaseMs: context.submissionLeaseMs,
           },
         );
       const first = requestWith(firstElevenLabsVoiceId);

@@ -164,7 +164,12 @@ import { loadWebhookKeyRingFromEnv, type WebhookKeyRing } from './webhook-jwks.j
 import { McpOAuthStore } from './mcp-oauth.js';
 
 import { ProviderPollHttpError } from './provider-http.js';
-export { ProviderPollHttpError } from './provider-http.js';
+export {
+  ProviderPollHttpError,
+  withSubmissionLeaseHeartbeat,
+  type SubmissionLeaseHeartbeatOptions,
+  type SubmissionLeaseRenewer,
+} from './provider-http.js';
 export * from './adapters.js';
 export * from './dispatch-capacity.js';
 export * from './execution-telemetry.js';
@@ -615,6 +620,8 @@ export interface EngineOptions {
   deprioritizedDeploymentIds?: readonly string[];
   pollIntervalMs?: number;
   leaseMs?: number;
+  /** Grace window before an abandoned $0-hold BYOK `submission-unknown` job is terminally failed and its BYOK slot released. Defaults to 15 minutes. */
+  byokUnknownSubmissionTimeoutMs?: number;
   /** Grace window before a succeeded, delivered job waiting on deferred billing settles at listed price. Defaults to 10 minutes. */
   deferredBillingFallbackMs?: number;
   poolSize?: number;
@@ -1140,6 +1147,18 @@ export async function withPoolClient<T>(
   }
 }
 
+function isZeroHoldByokUnconfirmedSubmission(row: JobRow): boolean {
+  return (
+    row.input.billing === 'byok' &&
+    Number(row.reserved_micros) === 0 &&
+    !row.fee_admission &&
+    !row.upstream_id &&
+    row.settled_micros === null
+  );
+}
+
+const DEFAULT_BYOK_UNKNOWN_SUBMISSION_TIMEOUT_MS = 15 * 60_000;
+
 export class Engine {
   readonly pool: Pool;
   private readonly statusPool: Pool;
@@ -1183,6 +1202,7 @@ export class Engine {
   private readonly staticDeprioritizedDeploymentIds: ReadonlySet<string>;
   private readonly pollIntervalMs: number | null;
   private readonly leaseMs: number;
+  private readonly byokUnknownSubmissionTimeoutMs: number;
   private readonly deferredBillingFallbackMs: number;
   private readonly publicOrigin: string | null;
   private readonly hostedBillingEnabled: boolean;
@@ -1382,6 +1402,28 @@ export class Engine {
       );
     this.pollIntervalMs = configuredPollIntervalMs ?? null;
     this.leaseMs = options.leaseMs ?? 120_000;
+    const configuredByokUnknownTimeoutMs =
+      options.byokUnknownSubmissionTimeoutMs ??
+      parseOptionalIntEnv(
+        this.providerEnv,
+        'MR_BYOK_UNKNOWN_SUBMISSION_TIMEOUT_MS',
+        0,
+        86_400_000,
+        'invalid_execution_options',
+        'MR_BYOK_UNKNOWN_SUBMISSION_TIMEOUT_MS must be an integer between 0 and 86400000.',
+      );
+    this.byokUnknownSubmissionTimeoutMs =
+      configuredByokUnknownTimeoutMs ?? DEFAULT_BYOK_UNKNOWN_SUBMISSION_TIMEOUT_MS;
+    if (
+      !Number.isSafeInteger(this.byokUnknownSubmissionTimeoutMs) ||
+      this.byokUnknownSubmissionTimeoutMs < 0 ||
+      this.byokUnknownSubmissionTimeoutMs > 86_400_000
+    )
+      throw new EngineError(
+        'invalid_execution_options',
+        'BYOK unknown-submission timeout must be an integer between 0 and 86400000 milliseconds.',
+        503,
+      );
     this.deferredBillingFallbackMs = options.deferredBillingFallbackMs ?? 10 * 60_000;
     if (!Number.isSafeInteger(this.deferredBillingFallbackMs) || this.deferredBillingFallbackMs < 0)
       throw new EngineError(
@@ -6540,6 +6582,8 @@ export class Engine {
       verifiedZeroBillFailure?: boolean;
       /** Internal worker provenance: require upstream_id IS NULL (pre-acceptance rejection). */
       requireNoUpstreamIdForZeroBill?: boolean;
+      /** Internal worker provenance: bounded terminal timeout for an unsettled $0-hold BYOK unconfirmed submission. */
+      byokUnconfirmedTimeout?: boolean;
     },
     authority?: { operatorId: string },
   ): Promise<Job> {
@@ -6969,6 +7013,19 @@ export class Engine {
       if (!['running', 'submitting', 'submission-unknown'].includes(row.status))
         throw new EngineError('invalid_transition', 'The provider has not received this job.', 409);
       const status = result.status === 'unknown' ? 'submission-unknown' : result.status;
+      const isByokUnconfirmedTimeout = Boolean(
+        expectedAttempt?.byokUnconfirmedTimeout &&
+        !reconciliation &&
+        status === 'failed' &&
+        isZeroHoldByokUnconfirmedSubmission(row),
+      );
+      if (expectedAttempt?.byokUnconfirmedTimeout && !isByokUnconfirmedTimeout) {
+        throw new EngineError(
+          'invalid_transition',
+          'BYOK unconfirmed timeout release requires an unsettled $0-hold BYOK attempt without upstream acceptance.',
+          409,
+        );
+      }
       const dispatch = await this.currentDispatch(client, row, row.attempt_count);
       if (dispatch && status === 'submission-unknown')
         await markDispatchUnknownInTransaction(client, dispatch);
@@ -6976,7 +7033,11 @@ export class Engine {
         await releaseDispatchInTransaction(
           client,
           dispatch,
-          reconciliation ? 'operator_reconciled' : 'confirmed_terminal',
+          reconciliation
+            ? 'operator_reconciled'
+            : isByokUnconfirmedTimeout
+              ? 'byok_unconfirmed_timeout'
+              : 'confirmed_terminal',
         );
       const deliveryHasPending =
         result.status === 'succeeded' &&
@@ -7097,7 +7158,7 @@ export class Engine {
           supplierCost,
           undefined,
           undefined,
-          undefined,
+          isByokUnconfirmedTimeout ? { reason: 'byok_unconfirmed_timeout' } : undefined,
           status as 'succeeded' | 'failed' | 'cancelled',
         );
       } else if (
@@ -7907,6 +7968,141 @@ export class Engine {
     });
   }
 
+  /**
+   * Bounded terminalization for abandoned $0-hold BYOK submissions whose worker
+   * crashed or lost lease before receiving an upstream acceptance or rejection.
+   * Managed jobs (even $0-hold promo jobs) and any job with reserved_micros > 0,
+   * fee_admission, upstream_id, or captured output receipts are never touched.
+   */
+  private async reapExpiredByokUnknownSubmission(): Promise<boolean> {
+    const hasFeeColumns = await this.supportsFeeColumns(this.pool);
+    const candidates = await this.pool.query<{ id: string; workspace_id: string }>(
+      `SELECT j.id, j.workspace_id
+         FROM mr_jobs j
+        WHERE j.status = 'submission-unknown'
+          AND j.settled_micros IS NULL
+          AND j.reserved_micros = 0
+          AND j.upstream_id IS NULL
+          AND COALESCE(j.input->>'billing', 'managed') = 'byok'
+          ${hasFeeColumns ? 'AND j.fee_admission IS NULL' : ''}
+          AND j.updated_at <= clock_timestamp() - ($1 * interval '1 millisecond')
+          AND NOT EXISTS (
+            SELECT 1
+              FROM mr_output_receipts r
+             WHERE r.job_id = j.id
+               AND r.attempt = j.attempt_count
+          )
+        ORDER BY j.updated_at, j.id
+        LIMIT 1`,
+      [this.byokUnknownSubmissionTimeoutMs],
+    );
+    const candidate = candidates.rows[0];
+    if (!candidate) return false;
+    const reapedState: {
+      observation: TerminalFailureObservation | null;
+      job: { workspaceId: string; id: string } | null;
+    } = { observation: null, job: null };
+    const reaped = await this.transaction(async (client) => {
+      await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
+        candidate.workspace_id,
+      ]);
+      const row = (
+        await client.query<JobRow>(
+          `SELECT j.*
+             FROM mr_jobs j
+            WHERE j.id = $1
+              AND j.workspace_id = $2
+              AND j.status = 'submission-unknown'
+              AND j.settled_micros IS NULL
+              AND j.reserved_micros = 0
+              AND j.upstream_id IS NULL
+              AND COALESCE(j.input->>'billing', 'managed') = 'byok'
+              ${hasFeeColumns ? 'AND j.fee_admission IS NULL' : ''}
+              AND j.updated_at <= clock_timestamp() - ($3 * interval '1 millisecond')
+              AND NOT EXISTS (
+                SELECT 1
+                  FROM mr_output_receipts r
+                 WHERE r.job_id = j.id
+                   AND r.attempt = j.attempt_count
+              )
+            FOR UPDATE SKIP LOCKED`,
+          [candidate.id, candidate.workspace_id, this.byokUnknownSubmissionTimeoutMs],
+        )
+      ).rows[0];
+      if (!row || !isZeroHoldByokUnconfirmedSubmission(row)) return false;
+      const dispatch = await this.currentDispatch(client, row, row.attempt_count);
+      if (dispatch) {
+        await releaseDispatchInTransaction(client, dispatch, 'byok_unconfirmed_timeout');
+      }
+      await this.settle(
+        client,
+        row,
+        0,
+        null,
+        undefined,
+        undefined,
+        { reason: 'byok_unconfirmed_timeout' },
+        'failed',
+      );
+      const error = jobError('byok_submission_unknown');
+      const nextCancellationState: CancellationState =
+        row.cancellation_state === 'requested' ? 'rejected' : (row.cancellation_state ?? 'none');
+      const updated = await client.query<JobRow>(
+        `UPDATE mr_jobs
+            SET status = 'failed',
+                failure_category = 'unknown',
+                delivery_status = 'failed',
+                error = $2,
+                execution_error = $3,
+                execution_progress = $4,
+                cancellation_state = $5,
+                billing_poll_pending = false,
+                lease_until = NULL,
+                completed_at = now(),
+                updated_at = now()
+          WHERE id = $1
+          RETURNING *`,
+        [
+          row.id,
+          error.message,
+          JSON.stringify(error),
+          JSON.stringify({
+            phase: 'complete',
+            percent: null,
+            source: 'gateway',
+            observedAt: new Date().toISOString(),
+          }),
+          nextCancellationState,
+        ],
+      );
+      await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
+      await client.query(
+        `UPDATE mr_attempts
+            SET state = 'failed',
+                completed_at = now(),
+                failure_category = 'unknown'
+          WHERE job_id = $1
+            AND number = $2`,
+        [row.id, row.attempt_count],
+      );
+      await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+      reapedState.observation = this.buildTerminalFailureObservation(
+        updated.rows[0]!,
+        'failed',
+        false,
+      );
+      if (updated.rows[0]!.provider_asset_ids?.length) {
+        reapedState.job = { workspaceId: row.workspace_id, id: row.id };
+      }
+      return true;
+    });
+    this.emitTerminalFailure(reapedState.observation);
+    if (reapedState.job) {
+      await this.cleanupReconciledProviderAssets(reapedState.job.workspaceId, reapedState.job.id);
+    }
+    return reaped;
+  }
+
   /** Deadline closure is independent of input signing and never creates a
    * provider attempt. A permanently unavailable input cannot defeat expiry. */
   private async expireBeforePreparation(candidate: JobRow): Promise<boolean> {
@@ -8110,6 +8306,7 @@ export class Engine {
     const maintenanceTurn = this.workerTurn === 0;
     this.workerTurn = (this.workerTurn + 1) % 4;
     const abandoned = await this.recoverAbandonedSubmission();
+    const reapedByok = await this.reapExpiredByokUnknownSubmission();
     // Bounded expiry checks each queued row's original scope before settlement.
     // No global backlog scan may delay accepted maintenance or provider polling.
     const expired = await this.expireDueQueuedOnce();
@@ -8126,7 +8323,7 @@ export class Engine {
     );
     if (accepted) return { row: accepted, isSubmit: false };
     if (!maintenanceTurn && (await this.acceptedMaintenanceOnce())) return { expired: true };
-    if (abandoned || expired) return { expired: true };
+    if (abandoned || reapedByok || expired) return { expired: true };
     if (!this.storage) return null;
     await this.assertExecutionScopeTransition();
     // Bounded scan skips full supply instead of letting its head job block all
@@ -8618,6 +8815,7 @@ export class Engine {
             : {}),
           ...(costEvidenceScope ? { costEvidenceScope } : {}),
           renewSubmissionLease,
+          submissionLeaseMs: this.leaseMs,
           recordProviderAssetIds: async (assetIds: readonly string[]) => {
             const normalized = normalizeProviderAssetIds(assetIds);
             if (!normalized) return;
@@ -8865,6 +9063,9 @@ export class Engine {
                   alternativeRoute,
                 })
             : null;
+        const isZeroHoldByokUnknown =
+          !(error instanceof SubmissionRejected) && isZeroHoldByokUnconfirmedSubmission(row);
+        const byokUnknownError = isZeroHoldByokUnknown ? jobError('byok_submission_unknown') : null;
         await this.applyProviderResult(
           row.workspace_id,
           row.id,
@@ -8876,11 +9077,20 @@ export class Engine {
                 error: rejectedStructuredError!.message,
                 billedCostMicros: 0,
               }
-            : {
-                status: 'unknown',
-                error:
-                  'Provider submission acceptance is unknown. No automatic retry was sent; credit remains reserved.',
-              },
+            : isZeroHoldByokUnknown
+              ? {
+                  status: 'failed',
+                  failureCategory: 'unknown',
+                  structuredError: byokUnknownError,
+                  error: byokUnknownError!.message,
+                  billedCostMicros: null,
+                  supplierCostMicros: null,
+                }
+              : {
+                  status: 'unknown',
+                  error:
+                    'Provider submission acceptance is unknown. No automatic retry was sent; credit remains reserved.',
+                },
           undefined,
           {
             ...this.resultAttempt(row),
@@ -8889,8 +9099,12 @@ export class Engine {
             verifiedZeroBillFailure:
               error instanceof SubmissionRejected && error.verifiedZeroBill === true,
             requireNoUpstreamIdForZeroBill: true,
+            ...(isZeroHoldByokUnknown ? { byokUnconfirmedTimeout: true } : {}),
           },
         );
+        if (isZeroHoldByokUnknown) {
+          await this.cleanupReconciledProviderAssets(row.workspace_id, row.id);
+        }
       }
     } else {
       let providerReadSucceeded = false;

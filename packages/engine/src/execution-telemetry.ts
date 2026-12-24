@@ -44,6 +44,13 @@ const errorDefinitions = {
     retryable: false,
     recovery: 'operator',
   },
+  byok_submission_unknown: {
+    category: 'unknown',
+    message:
+      'Provider acceptance could not be confirmed before timeout for this BYOK request. No automatic retry was sent and OpenGen charged $0; check your provider account before submitting a new request.',
+    retryable: false,
+    recovery: 'none',
+  },
   status_unavailable: {
     category: 'technical',
     message: 'Provider status is temporarily unavailable. Resume reading the same job.',

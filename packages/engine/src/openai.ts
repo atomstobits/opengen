@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { GenerationArguments, OutputAsset } from '@media-router/contracts';
+import type { GenerateInput, GenerationArguments, OutputAsset } from '@media-router/contracts';
 import {
   adapterInputIssue,
   referenceUrls,
@@ -245,6 +245,50 @@ export function openAIArgumentSize(args: GenerationArguments): string | null {
     : null;
 }
 
+const OPENAI_IMAGE_BASE_TIMEOUT_MS = 180_000;
+const OPENAI_IMAGE_HEAVY_BASE_TIMEOUT_MS = 240_000;
+const OPENAI_IMAGE_PER_EXTRA_OUTPUT_MS = 45_000;
+const OPENAI_IMAGE_MAX_TIMEOUT_MS = 600_000;
+const OPENAI_IMAGE_MIN_MAX_BYTES = 32_000_000;
+const OPENAI_IMAGE_MAX_BYTES_CAP = 128_000_000;
+
+/**
+ * Scales synchronous OpenAI Images request timeout for edit, high-quality, high-resolution,
+ * and multi-image batches while capping at 10 minutes.
+ */
+export function openAIImageTimeoutMs(input: GenerateInput): number {
+  const args = input.input;
+  const count = Math.max(1, Math.min(10, Math.trunc(args.count ?? 1)));
+  const resolution = (args.resolution ?? '').toUpperCase();
+  const isHighRes =
+    resolution === '2K' ||
+    resolution === '4K' ||
+    (args.size !== undefined && args.size.width * args.size.height > 1_048_576);
+  const isHighQuality =
+    args.quality === 'high' || args.quality === 'xhigh' || args.quality === 'max';
+  const isHeavy = input.operation === 'image-edit' || isHighQuality || isHighRes;
+  const base = isHeavy ? OPENAI_IMAGE_HEAVY_BASE_TIMEOUT_MS : OPENAI_IMAGE_BASE_TIMEOUT_MS;
+  return Math.min(
+    OPENAI_IMAGE_MAX_TIMEOUT_MS,
+    base + (count - 1) * OPENAI_IMAGE_PER_EXTRA_OUTPUT_MS,
+  );
+}
+
+/** Scales bounded JSON response ceiling for multi-image and 4K base64 PNG responses. */
+export function openAIImageMaxBytes(input: GenerateInput): number {
+  const args = input.input;
+  const count = Math.max(1, Math.min(10, Math.trunc(args.count ?? 1)));
+  const resolution = (args.resolution ?? '').toUpperCase();
+  const is4K =
+    resolution === '4K' ||
+    (args.size !== undefined && args.size.width * args.size.height > 4_194_304);
+  const perImageBytes = is4K ? 48_000_000 : 20_000_000;
+  return Math.min(
+    OPENAI_IMAGE_MAX_BYTES_CAP,
+    Math.max(OPENAI_IMAGE_MIN_MAX_BYTES, count * perImageBytes),
+  );
+}
+
 /** GPT Image returns bytes. An operator-configured output store is required before admission. */
 export function createOpenAIAdapter(
   options: {
@@ -374,7 +418,12 @@ export function createOpenAIAdapter(
             ...(args.speed !== undefined ? { speed: args.speed } : {}),
             ...(args.systemPrompt !== undefined ? { instructions: args.systemPrompt } : {}),
           },
-          { timeoutMs: 90_000, maxBytes: 64_000_000 },
+          {
+            timeoutMs: 90_000,
+            maxBytes: 64_000_000,
+            renewSubmissionLease: context.renewSubmissionLease,
+            leaseMs: context.submissionLeaseMs,
+          },
         );
         const { bytes, billedCostMicros } = parseOpenAiTtsSse(sseBytes, 48_000_000);
         if (bytes.byteLength === 0 || detectedMediaType(bytes) !== expectedMediaType)
@@ -422,7 +471,12 @@ export function createOpenAIAdapter(
             .update(`opengen:${context.workspaceId ?? context.jobId}`)
             .digest('hex'),
         },
-        { timeoutMs: 90_000, maxBytes: 32_000_000 },
+        {
+          timeoutMs: openAIImageTimeoutMs(context.input),
+          maxBytes: openAIImageMaxBytes(context.input),
+          renewSubmissionLease: context.renewSubmissionLease,
+          leaseMs: context.submissionLeaseMs,
+        },
       );
       const topError = providerObject(body.error);
       if (typeof topError.code === 'string' || typeof topError.message === 'string') {

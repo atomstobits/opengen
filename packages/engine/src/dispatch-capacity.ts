@@ -3,7 +3,8 @@ import type { PoolClient, QueryResultRow } from 'pg';
 
 type Transaction = Pick<PoolClient, 'query'>;
 export type DispatchState = 'queued' | 'occupied' | 'unknown' | 'released' | 'expired';
-export type ReleaseEvidence = 'confirmed_terminal' | 'explicit_rejection' | 'operator_reconciled';
+export type ReleaseEvidence =
+  'confirmed_terminal' | 'explicit_rejection' | 'operator_reconciled' | 'byok_unconfirmed_timeout';
 export interface DispatchIdentity {
   jobId: string;
   attemptNumber: number;
@@ -274,13 +275,24 @@ export async function markDispatchUnknownInTransaction(
     [value.jobId, value.attemptNumber],
   );
 }
-/** Trusted upstream/operator evidence only. Cancellation requested, polling failure, delivery, settlement and worker lease expiry are NOT evidence. */
+/** Trusted upstream/operator evidence only — or explicit bounded timeout of a $0-hold BYOK submission.
+ * Managed slots never accept 'byok_unconfirmed_timeout'. Cancellation requested, polling failure,
+ * delivery, settlement and worker lease expiry are NOT evidence. */
 export async function releaseDispatchInTransaction(
   client: Transaction,
   value: DispatchIdentity,
   evidence: ReleaseEvidence,
 ): Promise<boolean> {
-  if (!['confirmed_terminal', 'explicit_rejection', 'operator_reconciled'].includes(evidence))
+  if (
+    ![
+      'confirmed_terminal',
+      'explicit_rejection',
+      'operator_reconciled',
+      'byok_unconfirmed_timeout',
+    ].includes(evidence)
+  )
+    throw new DispatchCapacityError('dispatch_identity_conflict');
+  if (evidence === 'byok_unconfirmed_timeout' && !value.providerPoolId.startsWith('byok:'))
     throw new DispatchCapacityError('dispatch_identity_conflict');
   await lockPools(client, value);
   if (!(await slot(client, value))) throw new DispatchCapacityError('dispatch_not_found', 404);

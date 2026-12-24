@@ -85,6 +85,8 @@ export interface AdapterContext {
    * transitioned by another worker/operator.
    */
   renewSubmissionLease?(options?: { timeoutMs?: number }): Promise<void>;
+  /** Engine-configured lease duration in milliseconds for active submission heartbeats. */
+  submissionLeaseMs?: number;
   input: GenerateInput;
   route: Route;
   deployment: Deployment;

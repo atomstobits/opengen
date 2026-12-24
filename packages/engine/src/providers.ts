@@ -82,7 +82,13 @@ export {
   createMetaAdapter,
   isMetaVideoModel,
 };
-export { openAIImageSize, type StoreProviderImage, type StoreProviderOutput } from './openai.js';
+export {
+  openAIImageMaxBytes,
+  openAIImageSize,
+  openAIImageTimeoutMs,
+  type StoreProviderImage,
+  type StoreProviderOutput,
+} from './openai.js';
 
 /** One public Alibaba adapter ID, with explicit Wan-video, HappyWan-video, HappyHorse-video, Qwen-image, and TTS protocol branches. */
 export function createAlibabaMediaAdapter(

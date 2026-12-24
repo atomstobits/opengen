@@ -1,4 +1,4 @@
-import { SubmissionRejected, SubmissionUnknown } from './adapters.js';
+import { SubmissionLeaseLost, SubmissionRejected, SubmissionUnknown } from './adapters.js';
 import {
   classifyHttpRejection,
   readBoundedErrorBody,
@@ -75,46 +75,116 @@ export async function providerJson(
   return providerObject(JSON.parse(Buffer.concat(chunks).toString('utf8')));
 }
 
+export type SubmissionLeaseRenewer = (options?: { timeoutMs?: number }) => Promise<void>;
+
+export interface SubmissionLeaseHeartbeatOptions {
+  /** Heartbeat cadence in milliseconds; defaults to `leaseMs / 4` (clamped 25ms..30_000ms) or 30_000ms. */
+  intervalMs?: number;
+  /** Engine-configured lease duration in milliseconds used to size default heartbeat cadence. */
+  leaseMs?: number;
+  /** Per-renewal DB timeout in milliseconds; defaults to 10_000ms. */
+  renewTimeoutMs?: number;
+}
+
+/**
+ * Periodically renews the active `submitting` lease while a long synchronous
+ * provider submission is in flight so `recoverAbandonedSubmission()` does not
+ * prematurely mark live work `submission-unknown`. Never aborts an already-sent
+ * upstream request on transient DB failure or lease loss.
+ */
+export async function withSubmissionLeaseHeartbeat<T>(
+  renewSubmissionLease: SubmissionLeaseRenewer | undefined,
+  fn: () => Promise<T>,
+  options: SubmissionLeaseHeartbeatOptions = {},
+): Promise<T> {
+  if (!renewSubmissionLease) return fn();
+  const defaultIntervalMs =
+    options.leaseMs !== undefined && Number.isFinite(options.leaseMs) && options.leaseMs > 0
+      ? Math.max(25, Math.min(30_000, Math.floor(options.leaseMs / 4)))
+      : 30_000;
+  const intervalMs = Math.max(10, Math.floor(options.intervalMs ?? defaultIntervalMs));
+  const renewTimeoutMs = Math.max(
+    1,
+    Math.min(Math.floor(options.renewTimeoutMs ?? 10_000), 30_000),
+  );
+  let stopped = false;
+  let inFlight: Promise<void> | null = null;
+  const timer = setInterval(() => {
+    if (stopped || inFlight) return;
+    inFlight = renewSubmissionLease({ timeoutMs: renewTimeoutMs })
+      .catch((error: unknown) => {
+        if (error instanceof SubmissionLeaseLost) {
+          stopped = true;
+          clearInterval(timer);
+        }
+      })
+      .finally(() => {
+        inFlight = null;
+      });
+  }, intervalMs);
+  timer.unref?.();
+  try {
+    return await fn();
+  } finally {
+    stopped = true;
+    clearInterval(timer);
+    if (inFlight) await inFlight;
+  }
+}
+
 export async function submitProviderJson(
   request: typeof fetch,
   provider: string,
   url: string,
   headers: Record<string, string>,
   body: Record<string, unknown>,
-  options: { timeoutMs?: number; maxBytes?: number; providerKind?: ProviderClassifierKind } = {},
+  options: {
+    timeoutMs?: number;
+    maxBytes?: number;
+    providerKind?: ProviderClassifierKind;
+    renewSubmissionLease?: SubmissionLeaseRenewer;
+    leaseMs?: number;
+    leaseHeartbeatMs?: number;
+  } = {},
 ): Promise<ProviderJson> {
-  let response: Response;
-  try {
-    response = await request(url, {
-      method: 'POST',
-      redirect: 'error',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
-    });
-  } catch (error) {
-    if (error instanceof PublicTargetRejectedError)
-      throw new SubmissionRejected(error.message, {
-        failureCategory: 'invalid',
-        verifiedZeroBill: true,
-      });
-    throw new SubmissionUnknown();
-  }
-  if (response.status >= 400 && response.status < 500 && response.status !== 408) {
-    const errorBody = await readBoundedErrorBody(response);
-    throw classifyHttpRejection(provider, response.status, errorBody, {
-      providerKind: options.providerKind,
-    });
-  }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new SubmissionUnknown(`${provider} submission acceptance could not be confirmed.`);
-  }
-  try {
-    return await providerJson(response, options.maxBytes);
-  } catch {
-    throw new SubmissionUnknown(`${provider} returned an unreadable submission response.`);
-  }
+  return withSubmissionLeaseHeartbeat(
+    options.renewSubmissionLease,
+    async () => {
+      let response: Response;
+      try {
+        response = await request(url, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
+        });
+      } catch (error) {
+        if (error instanceof PublicTargetRejectedError)
+          throw new SubmissionRejected(error.message, {
+            failureCategory: 'invalid',
+            verifiedZeroBill: true,
+          });
+        throw new SubmissionUnknown();
+      }
+      if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+        const errorBody = await readBoundedErrorBody(response);
+        throw classifyHttpRejection(provider, response.status, errorBody, {
+          providerKind: options.providerKind,
+        });
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new SubmissionUnknown(`${provider} submission acceptance could not be confirmed.`);
+      }
+      try {
+        return await providerJson(response, options.maxBytes);
+      } catch {
+        throw new SubmissionUnknown(`${provider} returned an unreadable submission response.`);
+      }
+    },
+    { leaseMs: options.leaseMs, intervalMs: options.leaseHeartbeatMs },
+  );
 }
 
 /** Bounded raw-byte POST for synchronous binary/stream providers (e.g. audio synthesis). */
@@ -124,57 +194,70 @@ export async function submitProviderBytes(
   url: string,
   headers: Record<string, string>,
   body: Record<string, unknown>,
-  options: { timeoutMs?: number; maxBytes?: number; providerKind?: ProviderClassifierKind } = {},
+  options: {
+    timeoutMs?: number;
+    maxBytes?: number;
+    providerKind?: ProviderClassifierKind;
+    renewSubmissionLease?: SubmissionLeaseRenewer;
+    leaseMs?: number;
+    leaseHeartbeatMs?: number;
+  } = {},
 ): Promise<Buffer> {
   const maxBytes = options.maxBytes ?? 32_000_000;
-  let response: Response;
-  try {
-    response = await request(url, {
-      method: 'POST',
-      redirect: 'error',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(options.timeoutMs ?? 90_000),
-    });
-  } catch (error) {
-    if (error instanceof PublicTargetRejectedError)
-      throw new SubmissionRejected(error.message, {
-        failureCategory: 'invalid',
-        verifiedZeroBill: true,
-      });
-    throw new SubmissionUnknown();
-  }
-  if (response.status >= 400 && response.status < 500 && response.status !== 408) {
-    const errorBody = await readBoundedErrorBody(response);
-    throw classifyHttpRejection(provider, response.status, errorBody, {
-      providerKind: options.providerKind,
-    });
-  }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new SubmissionUnknown(`${provider} submission acceptance could not be confirmed.`);
-  }
-  if (!response.body) throw new SubmissionUnknown(`${provider} returned an empty response.`);
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      length += value.byteLength;
-      if (length > maxBytes)
-        throw new SubmissionUnknown(`${provider} response exceeded the supported limit.`);
-      chunks.push(value);
-    }
-  } catch (error) {
-    if (error instanceof SubmissionUnknown) throw error;
-    throw new SubmissionUnknown(`${provider} response stream was interrupted.`);
-  } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks, length);
+  return withSubmissionLeaseHeartbeat(
+    options.renewSubmissionLease,
+    async () => {
+      let response: Response;
+      try {
+        response = await request(url, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(options.timeoutMs ?? 90_000),
+        });
+      } catch (error) {
+        if (error instanceof PublicTargetRejectedError)
+          throw new SubmissionRejected(error.message, {
+            failureCategory: 'invalid',
+            verifiedZeroBill: true,
+          });
+        throw new SubmissionUnknown();
+      }
+      if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+        const errorBody = await readBoundedErrorBody(response);
+        throw classifyHttpRejection(provider, response.status, errorBody, {
+          providerKind: options.providerKind,
+        });
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new SubmissionUnknown(`${provider} submission acceptance could not be confirmed.`);
+      }
+      if (!response.body) throw new SubmissionUnknown(`${provider} returned an empty response.`);
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let length = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          length += value.byteLength;
+          if (length > maxBytes)
+            throw new SubmissionUnknown(`${provider} response exceeded the supported limit.`);
+          chunks.push(value);
+        }
+      } catch (error) {
+        if (error instanceof SubmissionUnknown) throw error;
+        throw new SubmissionUnknown(`${provider} response stream was interrupted.`);
+      } finally {
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
+      return Buffer.concat(chunks, length);
+    },
+    { leaseMs: options.leaseMs, intervalMs: options.leaseHeartbeatMs },
+  );
 }
 
 export type ProviderPollResponse =
