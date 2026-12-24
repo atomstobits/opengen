@@ -157,10 +157,12 @@ export function registeredBackendPath(path: string, method: string): boolean {
         '/oauth/consent',
       ].includes(url.pathname)) ||
     (['POST', 'OPTIONS'].includes(method) &&
-      ['/oauth/token', '/oauth/register', '/oauth/revoke'].includes(url.pathname)) ||
+      ['/oauth/token', '/oauth/register', '/oauth/revoke', '/oauth/device_authorization'].includes(
+        url.pathname,
+      )) ||
     (method === 'POST' &&
       (url.pathname === '/auth/login' || url.pathname === '/auth/billing-handoff')) ||
-    (method === 'POST' && url.pathname === '/oauth/consent') ||
+    (method === 'POST' && ['/oauth/consent', '/oauth/device'].includes(url.pathname)) ||
     (['POST', 'OPTIONS'].includes(method) &&
       (url.pathname === '/mcp' || url.pathname === '/mcp/readonly' || url.pathname === '/mpc'))
   );

@@ -163,18 +163,12 @@ test('home onboarding uses the configured public origin and the setup dialog kee
   await page.goto('/docs/clients');
   const setupOrigin = new URL((await page.locator('link[rel=canonical]').getAttribute('href'))!)
     .origin;
-  if (
-    !(await page
-      .getByRole('button', { name: 'Connect agent', exact: true })
-      .filter({ visible: true })
-      .count())
-  )
-    await page.locator('.mobile-nav summary').click();
-  await page
-    .getByRole('button', { name: 'Connect agent', exact: true })
-    .filter({ visible: true })
-    .first()
-    .click();
+  // Pages with the docs search have a shorter name on this button.
+  const connect = page
+    .getByRole('button', { name: /^Connect (an )?agent$/ })
+    .filter({ visible: true });
+  if (!(await connect.count())) await page.locator('.mobile-nav summary').click();
+  await connect.first().click();
   const setup = page.getByRole('dialog');
   const text = setup.getByRole('textbox');
   await expect(text).toHaveValue(setupPrompt);

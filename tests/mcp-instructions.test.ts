@@ -57,15 +57,22 @@ describe('MCP server instructions', () => {
     for (const text of [instructions, generate]) {
       // The user agrees to the route, the price and the most it can cost.
       expect(text).toMatch(/confirm the route, price and maxCostMicros with the user/i);
+      // Only managed billing with a cap of 0 may go without that question. With no cap, or with
+      // the user's own provider key, a call may not.
+      expect(text).toMatch(/\bunless billing is managed and maxCostMicros is 0, /i);
       expect(text).toContain('recommendedMaxCostMicros');
       expect(text).toContain('idempotencyKey');
-      expect(text).toMatch(/never submit (?:again|a second key) to resume or recover/i);
+      // Look first. The same key never makes a second job, and a new one could.
+      expect(text).toMatch(/job_get with (?:id\.|the same idempotencyKey)/);
+      expect(text).toMatch(/if it finds no job, repeat the same generate call with the same key/i);
+      expect(text).toMatch(/never recover with a new key/i);
       expect(text).toContain('alternativeRoute');
     }
     expect(tools.get('job_get')).toMatch(/idempotencyKey .*without resubmitting/);
     // The long instructions used to hold these. Now only the tools do.
     expect(tools.get('balance')).toMatch(/maxCostMicros 0/);
     expect(generate).toMatch(/Open or Download link/);
+    expect(generate).toMatch(/with billing byok the user.s provider charges them/i);
     expect(tools.get('upload_asset')).toContain('ONLY for local/shell agents');
   });
 

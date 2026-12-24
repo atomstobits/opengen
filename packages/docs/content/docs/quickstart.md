@@ -12,8 +12,8 @@ agentPrompt: |
   1. Check gateway health at GET {{ORIGIN}}/health and discover models via GET {{ORIGIN}}/v1/models (or MCP find_models on {{ORIGIN}}/mcp/readonly with zero auth).
   2. Inspect an exact variant such as openai/gpt-image-2 via GET {{ORIGIN}}/v1/models/openai/gpt-image-2?operation=text-to-image (or MCP get_model with detail="full" for the full JSON Schema, or omit detail for a compact summary).
   3. Estimate cost without spending via POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost). Only if the price is above $0, check balance via GET {{ORIGIN}}/v1/balance (or MCP balance). With no credit on opengen.dev, estimate kling/kling-image-4.0 while signed in first. It is $0 for some new accounts. Say it is free only when that estimate is $0.
-  4. Ask the user to confirm the exact model, route, and maxCostMicros spend cap before submitting.
-  5. Persist a unique Idempotency-Key before calling POST {{ORIGIN}}/v1/generations with Prefer: wait=20 (or MCP generate with waitMs=20000). Never blind-retry on timeout; recover with GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or job_get({ idempotencyKey }).
+  4. If the price is above $0 or billing is byok, ask the user to confirm the exact model, route, price, and maxCostMicros spend cap before submitting.
+  5. Persist a unique Idempotency-Key before calling POST {{ORIGIN}}/v1/generations with Prefer: wait=20 (or MCP generate with waitMs=20000). After a timeout, look the job up with GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or job_get({ idempotencyKey }). If it finds none, send the same request again with the same key, never a new one.
 keywords:
   - quickstart
   - raw http
@@ -36,9 +36,40 @@ keywords:
   - node
   - try it
 schemaType: HowTo
-reviewedAt: 2026-12-22
+reviewedAt: 2026-12-24
 mcpTopic: quickstart
 ---
+
+## Make your first image
+
+One key, one command, one image.
+
+1. **Get a key.** Sign in and open [`/app/keys`](/app/keys). Press **Create key and copy the command**.
+2. **Run the command.** Paste it into a terminal and press Enter. It needs only `curl`. On Windows, use WSL or Git Bash.
+3. **Open the image.** The command waits until the image is ready, saves it in the folder you are in, and prints where. Running it again gives you the same image, not a second one.
+
+The page shows the price before you run anything. On hosted [opengen.dev](https://opengen.dev), it is $0 while your account has a free image left, and **Make it here** shows the same image on the page without a terminal. See [who gets free images](#free-images-for-new-accounts). A self-hosted gateway has no free images, so its page shows a price.
+
+The button is there until you have a key. After that, use **Add key**, which gives you the same kind of command.
+
+If a free image fails, the command says so and prints a line for one new try. A failed try uses no free image.
+
+If the free command prints `budget_exceeded`, your account has no free image left. Nothing was made and nothing was charged. For a command with a price, use **Add key** on [`/app/keys`](/app/keys). It shows the price before you run it.
+
+## Set your key once
+
+The copied command sets your key for that terminal window. In a new window, set it again. Every example on this page then uses it:
+
+```bash
+export OPENGEN_API_URL="{{ORIGIN}}"
+export OPENGEN_API_KEY="og_sk_..."
+```
+
+Check that the key works. This shows your credit. It makes nothing and costs nothing:
+
+```bash
+curl --fail-with-body "$OPENGEN_API_URL/v1/balance" -H "Authorization: Bearer $OPENGEN_API_KEY"
+```
 
 ## When to use OpenGen
 
@@ -61,7 +92,7 @@ Choose the fastest path to get connected:
 3. **Try zero-auth discovery first (no login, `$0` spend):** Browse `GET /v1/models`, `GET /v1/models/{provider}/{model}`, `GET /v1/pricing`, `POST /v1/pricing/estimate`, [`/playground`](/playground), or [`/mcp/readonly`]({{ORIGIN}}/mcp/readonly) (`find_models`, `get_model`, `estimate_cost`, `search_docs`), then switch to [`/mcp`]({{ORIGIN}}/mcp) or add an API key when ready to generate.
 
 > [!NOTE]
-> **Workspace funding & BYOK:** New personal workspaces start with `$0` managed credit. On hosted [opengen.dev](https://opengen.dev) (and billing-enabled EE deployments), add prepaid USD credit in [`/billing`](/billing) (minimum `$5` USD top-up) or connect your own encrypted provider key per deployment in [`/app/providers`](/app/providers) and pass `"billing": "byok"` (0% OpenGen markup). On self-hosted OSS gateways without OIDC, configure OIDC or use the operator bootstrap described in [Self-Hosting](/docs/guides/self-hosting): `MR_INITIAL_BALANCE_MICROS` seeds only the bootstrap workspace when it is first created, and operators fund any workspace via `POST /v1/workspaces/{id}/credits` authenticated with the `MR_API_TOKEN` Bearer token.
+> **Workspace funding & BYOK:** New personal workspaces start with `$0` managed credit. On hosted [opengen.dev](https://opengen.dev) (and billing-enabled EE deployments), add prepaid USD credit in [`/billing`](/billing) (minimum `$10` USD top-up) or connect your own encrypted provider key per deployment in [`/app/providers`](/app/providers) and pass `"billing": "byok"` (0% OpenGen markup). On self-hosted OSS gateways without OIDC, configure OIDC or use the operator bootstrap described in [Self-Hosting](/docs/guides/self-hosting): `MR_INITIAL_BALANCE_MICROS` seeds only the bootstrap workspace when it is first created, and operators fund any workspace via `POST /v1/workspaces/{id}/credits` authenticated with the `MR_API_TOKEN` Bearer token.
 
 ## Free images for new accounts
 
@@ -80,7 +111,7 @@ Check before you generate. Sign in, or send your API key, and estimate this requ
 }
 ```
 
-If `recommendedMaxCostMicros` is `0`, the image is free for this workspace. Submit the same request once, with `maxCostMicros` still `0` so it cannot spend credit. If it is `null` or more than `0`, the image is not free. An estimate without sign-in never shows the free price.
+If `recommendedMaxCostMicros` is `0`, the image is free for this workspace. Submit the same request once, still with managed billing and `maxCostMicros: 0`, so it cannot spend credit. Each new request makes another image and uses another free one. If it is `null` or more than `0`, the image is not free. An estimate without sign-in never shows the free price.
 
 ## 1. Check gateway liveness and discover models
 
@@ -278,6 +309,8 @@ curl --fail-with-body "$OPENGEN_API_URL/v1/balance" -H "Authorization: Bearer $O
 ```
 
 ## 3. Submit once with an Idempotency-Key
+
+This sample costs money. It needs credit in [`/billing`](/billing), or a provider key of your own with `"billing": "byok"`. For a first run at $0, start with [your first image](#make-your-first-image).
 
 Every `POST /v1/generations` call requires a caller-generated `Idempotency-Key` header (1–200 characters). Persist both the key and the exact request payload into a private per-submission file before sending, and refuse to overwrite an existing unresolved submission record so retries never create a second paid job.
 

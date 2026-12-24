@@ -86,7 +86,8 @@ it('keeps job_get headless while attaching the private MCP result card only to g
       'ui/resourceUri': uri,
     };
     // Headless polling tool MUST NOT declare UI metadata (prevents inline card spam on polls).
-    expect(lookup?._meta).toBeUndefined();
+    expect(lookup?._meta).not.toHaveProperty('ui');
+    expect(lookup?._meta).not.toHaveProperty('ui/resourceUri');
     // Explicit preview and generate tools DO attach the interactive preview UI.
     expect(preview?._meta).toMatchObject(uiMetadata);
     expect(generate?._meta).toMatchObject(uiMetadata);

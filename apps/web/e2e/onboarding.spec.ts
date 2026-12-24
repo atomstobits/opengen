@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { freeImages } from '../app/agent-setup-prompt';
 
 const session = {
@@ -295,6 +295,57 @@ test('consent can be denied without approving billable permissions', async ({ pa
   await expect(page).toHaveURL(/error=access_denied/);
 });
 
+test('approving a terminal on another device shows its code and ends on our own page', async ({
+  page,
+  baseURL,
+}, testInfo) => {
+  const here = new URL(baseURL!).origin;
+  await page.route('**/api/oauth/consent**', (route) =>
+    route.fulfill({
+      json:
+        route.request().method() === 'POST'
+          ? { redirectTo: `${here}/oauth/device?result=approved` }
+          : {
+              client: {
+                id: 'og_client_fixture',
+                name: 'OpenGen CLI',
+                host: null,
+                redirectOrigin: 'http://127.0.0.1',
+                otherDevice: true,
+                userCode: 'WDJB-MJHT',
+              },
+              requestedScopes: ['read'],
+              availableScopes: ['read'],
+              workspaces: [{ id: 'studio-a', name: 'Studio A', role: 'admin' }],
+              resource: 'https://opengen.example/mcp',
+            },
+    }),
+  );
+  // A stranger can send this address alone, so the person may never have seen the code page.
+  await page.goto(`/oauth/consent?request=og_req_${'r'.repeat(43)}`);
+  const card = page.getByRole('region', { name: 'Agent authorization' });
+  await expect(card).not.toContainText('It returns to a program on this computer.');
+  await expect(card).toContainText('Check that your terminal shows this code.');
+  const code = card.getByText('WDJB-MJHT', { exact: true });
+  const warning = card.getByText(
+    'If someone sent you this link or code, close this page. Approving it lets them spend your credit.',
+  );
+  // Both stand above the choice of workspace, and nobody has to scroll to see them.
+  await expect(code).toBeInViewport({ ratio: 1 });
+  await expect(warning).toBeInViewport({ ratio: 1 });
+  const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+  expect(await top(code)).toBeLessThan(await top(warning));
+  expect(await top(warning)).toBeLessThan(await top(card.getByLabel('Paying workspace')));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: testInfo.outputPath('consent-device.png'), fullPage: true });
+  await page.getByRole('checkbox').last().check();
+  await page.getByRole('button', { name: 'Authorize client', exact: true }).click();
+  await expect(page).toHaveURL(/\/oauth\/device\?result=approved$/);
+  await expect(page.getByRole('heading', { name: 'Connected.', exact: true })).toBeVisible();
+});
+
 test('consent names an app by the address that vouches for it, not by the name it chose', async ({
   page,
 }, testInfo) => {
@@ -328,6 +379,7 @@ test('consent names an app by the address that vouches for it, not by the name i
   await expect(card).toContainText('App name: Claude');
   await expect(card).not.toContainText(unconfirmed);
   await expect(card).not.toContainText(local);
+  await expect(card).not.toContainText('Check that your terminal shows this code.');
 
   // Anyone can publish a file on some hosts. This one says nothing about where the sign-in goes.
   await show({
@@ -360,6 +412,7 @@ test('consent names an app by the address that vouches for it, not by the name i
   await expect(card.getByRole('heading', { name: 'claude.ai', exact: true })).toBeVisible();
   await expect(card).toContainText('App name: Claude Code');
   await expect(card).toContainText(local);
+  await expect(card).not.toContainText('Check that your terminal shows this code.');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
@@ -370,55 +423,73 @@ test('dedicated agent setup and evidence remain usable on this viewport', async 
   page,
 }, testInfo) => {
   await page.goto('/docs/clients');
-  await expect(page.getByRole('heading', { name: 'Choose your client' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Pick another app' })).toBeVisible();
+  await page.locator('#support-matrix > summary').click();
   await expect(page.getByRole('table')).toContainText('None recorded');
   await page.goto('/docs/clients/cli');
-  const evidenceAside = page.getByRole('complementary', { name: 'Setup evidence and permissions' });
-  await expect(page.getByRole('heading', { name: 'Create with CLI & API.' })).toBeVisible();
-  await expect(evidenceAside).toContainText('LIVE GENERATION VERIFIED');
+  // Closed until someone wants the details.
+  const evidence = page.getByTestId('guide-evidence');
   await expect(
-    evidenceAside
-      .locator('dd')
-      .filter({ hasText: 'Long-lived CLI token refresh, upload/edit flows' }),
+    page.getByRole('heading', { name: 'Make images and video from your terminal' }),
+  ).toBeVisible();
+  await evidence.locator('summary').click();
+  await expect(evidence).toContainText('LIVE GENERATION VERIFIED');
+  await expect(
+    evidence.locator('dd').filter({ hasText: 'Long-lived CLI token refresh, upload/edit flows' }),
   ).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
   await page.screenshot({ path: testInfo.outputPath('agent-setup.png'), fullPage: true });
   await page.goto('/docs/clients/chatgpt');
-  await expect(page.getByRole('heading', { name: 'Create with ChatGPT.' })).toBeVisible();
-  await expect(evidenceAside).toContainText('LIVE GENERATION VERIFIED');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Make images and video in ChatGPT',
+  );
+  await expect(evidence).toContainText('LIVE GENERATION VERIFIED');
   await page.goto('/docs/clients/claude');
-  await expect(page.getByRole('heading', { name: 'Create with Claude.' })).toBeVisible();
-  await expect(evidenceAside).toContainText('LIVE GENERATION VERIFIED');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Make images and video in Claude',
+  );
+  await expect(evidence).toContainText('LIVE GENERATION VERIFIED');
   await page.goto('/docs/clients/codex');
-  await expect(page.getByRole('heading', { name: 'Create with Codex.' })).toBeVisible();
-  await expect(evidenceAside).toContainText('LIVE GENERATION VERIFIED');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Make images and video in Codex',
+  );
+  await expect(evidence).toContainText('LIVE GENERATION VERIFIED');
   await page.goto('/docs/clients/hermes');
-  await expect(page.getByRole('heading', { name: 'Create with Hermes Agent.' })).toBeVisible();
-  await expect(evidenceAside).toContainText('LIVE OAUTH + TOOLS VERIFIED');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Make images and video in Hermes Agent',
+  );
+  await expect(evidence).toContainText('LIVE OAUTH + TOOLS VERIFIED');
   await page.goto('/docs/clients/muse');
-  await expect(page.getByRole('heading', { name: 'Create with Muse.' })).toBeVisible();
-  await expect(evidenceAside).toContainText('LIVE OAUTH LOGIN VERIFIED');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Make images and video in Muse Code',
+  );
+  await expect(evidence).toContainText('LIVE OAUTH LOGIN VERIFIED');
   await expect(page.locator('pre code').filter({ hasText: 'muse mcp add opengen' })).toBeVisible();
   await page.goto('/docs/clients/grok-bot');
-  await expect(page.getByRole('heading', { name: 'Create with Grok Bot.' })).toBeVisible();
-  await expect(evidenceAside).toContainText('LIVE GENERATION VERIFIED');
-  const grokBot = page.locator('[data-connect="Grok Bot"]');
-  // The guide lists the steps once, under the card.
-  await expect(grokBot).toContainText('Then follow the steps below.');
-  const grokBotSteps = page.getByRole('region', { name: 'A few steps to get connected.' });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Make images and video in Grok Bot',
+  );
+  await expect(evidence).toContainText('LIVE GENERATION VERIFIED');
+  const grokBotSteps = page.getByRole('region', { name: 'How it works' });
   await expect(grokBotSteps).toContainText('Add a custom connector');
   await expect(grokBotSteps).toContainText('Add plugin');
   await expect(
     page.getByRole('button', { name: 'Copy address for Grok Bot', exact: true }),
   ).toBeVisible();
   await page.goto('/docs/clients/cursor');
-  await page.getByText('Preview a project configuration change', { exact: true }).click();
+  await page.getByText('Set it up by hand', { exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Preview a project configuration change' }),
+  ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Copy preview command', exact: true }),
   ).toBeVisible();
-  const previewCommand = await page.locator('details pre').textContent();
+  const previewCommand = await page
+    .locator('details pre')
+    .filter({ hasText: 'opengen bind preview' })
+    .textContent();
   expect(previewCommand).toContain('opengen bind preview --client cursor');
   expect(previewCommand).not.toContain(String.fromCharCode(92) + 'n');
 });

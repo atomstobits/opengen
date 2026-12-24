@@ -17,6 +17,7 @@ import {
   type AgentClient,
 } from './clients';
 import { clientExample, firstPrompt, freeImageMarkdown } from './first-image';
+import { guideContent } from './guide-content';
 import { relatedArticlesMarkdown } from '../related-articles';
 
 export function buildClientsHubAgentPrompt(): string {
@@ -29,7 +30,7 @@ export function buildClientAgentPrompt(client: AgentClient): string {
   const connect =
     client.slug === 'cli'
       ? 'Read {{ORIGIN}}/docs/clients/cli.md. Ask before installing anything, and let me sign in with `opengen login` in my own terminal.'
-      : `Read {{ORIGIN}}/docs/clients/${client.slug}.md and connect to OpenGen MCP at {{ORIGIN}}/mcp. Reuse an existing connection. Ask before changing settings, and wait while I approve access in my browser.`;
+      : `Read {{ORIGIN}}/docs/clients/${client.slug}.md and connect to OpenGen MCP at {{ORIGIN}}/mcp. Reuse an existing connection. Show the command you run and ask before changing anything else. Wait while I approve access in my browser.`;
   return `${connect} Never ask for passwords or keys.\n${firstPrompt(client, '{{ORIGIN}}')}`;
 }
 
@@ -81,7 +82,7 @@ export function renderClientPageMarkdown(client: AgentClient, origin: string): s
   const actions = actionsForGuide(client.slug, cleanOrigin);
 
   const lines = [
-    `# Create with ${client.name}`,
+    `# ${guideContent(client).heading}`,
     '',
     `> ${client.summary}`,
     '',

@@ -1,35 +1,45 @@
 import { AgentIcon, agentIconSrc } from '../../brand-icons';
-import { CopyButton } from '../../ui';
 import type { ConnectAction } from './connect-actions';
+import { PressCopy, PressLink, copyPress } from './guide-parts';
 import styles from './connect-cards.module.css';
 
-function CopyLine({ action, quiet }: { action: ConnectAction; quiet?: boolean }) {
+function CopyLine({ action }: { action: ConnectAction }) {
   if (!action.copy) return null;
+  const { label, text } = action.copy;
+  const button = (
+    <PressCopy
+      press={copyPress(action, 'hub')}
+      text={text}
+      label={label}
+      ariaLabel={`${label} for ${action.name}`}
+      className={styles.copy}
+    />
+  );
+  // An app's button already fills this in, so the text is only there to fall back on. A terminal
+  // app's button is for its desktop version, and people read a command before they run it.
+  if (action.link?.adds && action.place === 'app') return button;
   return (
     <div className={styles.copyLine}>
-      <pre className={quiet ? styles.quiet : undefined}>
-        <code>{action.copy.text}</code>
+      <pre>
+        <code>{text}</code>
       </pre>
-      <CopyButton
-        text={action.copy.text}
-        label={action.copy.label}
-        ariaLabel={`${action.copy.label} for ${action.name}`}
-      />
+      {button}
     </div>
   );
 }
 
-/** The button, the thing to copy and what happens next. The caller supplies the name. */
-export function ConnectBody({ action }: { action: ConnectAction }) {
+/** The button, the thing to copy and what happens next. */
+function ConnectBody({ action }: { action: ConnectAction }) {
   return (
     <>
       {action.link && (
-        <a
-          className={`button ${action.link.adds ? 'button-dark' : 'button-outline'} ${styles.button}`}
+        <PressLink
+          press={{ assistant: action.id, action: action.link.adds ? 'add' : 'open', place: 'hub' }}
+          className={`button button-outline ${styles.button}`}
           href={action.link.href}
         >
-          {action.link.label} ↗
-        </a>
+          {action.link.label}
+        </PressLink>
       )}
       {action.steps && (
         <ol className={styles.steps}>
@@ -38,7 +48,7 @@ export function ConnectBody({ action }: { action: ConnectAction }) {
           ))}
         </ol>
       )}
-      <CopyLine action={action} quiet={action.link?.adds} />
+      <CopyLine action={action} />
       <p className={styles.then}>{action.then}</p>
     </>
   );
@@ -65,33 +75,26 @@ function GuideLink({ action }: { action: ConnectAction }) {
   if (action.guide)
     return (
       <a className={styles.guide} href={`/docs/clients/${action.guide}`}>
-        {action.name} setup guide →
+        {action.name} setup guide
       </a>
     );
   if (action.docs)
     return (
-      <a className={styles.guide} href={action.docs}>
+      <a className={styles.guide} href={action.docs} target="_blank" rel="noopener">
         {action.name} documentation ↗
       </a>
     );
   return null;
 }
 
-export function ConnectCard({
-  action,
-  onGuide = false,
-}: {
-  action: ConnectAction;
-  onGuide?: boolean;
-}) {
-  const Heading = onGuide ? 'h2' : 'h3';
+export function ConnectCard({ action }: { action: ConnectAction }) {
   return (
-    <article className={styles.card} data-connect={action.name}>
-      <Heading className={styles.name}>
+    <article className={styles.card} data-connect={action.name} id={action.id}>
+      <h3 className={styles.name}>
         <Name action={action} />
-      </Heading>
+      </h3>
       <ConnectBody action={action} />
-      {!onGuide && <GuideLink action={action} />}
+      <GuideLink action={action} />
     </article>
   );
 }
@@ -99,7 +102,7 @@ export function ConnectCard({
 /** The same card, closed until someone picks their app. */
 export function ConnectDetails({ action }: { action: ConnectAction }) {
   return (
-    <details className={styles.card} data-connect={action.name}>
+    <details className={styles.card} data-connect={action.name} id={action.id}>
       <summary className={styles.name}>
         <Name action={action} />
       </summary>

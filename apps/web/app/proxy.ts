@@ -1,5 +1,4 @@
 import { createHmac } from 'node:crypto';
-import { isIP } from 'node:net';
 import { normalizeMcpAcceptHeader } from '@media-router/contracts';
 import { webEdition } from '@opengen/web-edition';
 import {
@@ -9,6 +8,7 @@ import {
   publicCorsHeaders,
   registeredBackendPath,
 } from './registered-http';
+import { normalizeProxyClientIp, visitorAddress } from './visitor-address';
 export { normalizeMcpAcceptHeader } from '@media-router/contracts';
 export {
   PUBLIC_CDN_CACHE_CONTROL,
@@ -45,6 +45,7 @@ const OAUTH_AND_WELL_KNOWN_CORS_PATHS = new Set([
   '/oauth/token',
   '/oauth/register',
   '/oauth/revoke',
+  '/oauth/device_authorization',
 ]);
 
 function allowsPublicCorsPassthrough(pathname: string): boolean {
@@ -157,6 +158,8 @@ const CLIENT_IP_PROOF_HEADER = 'x-opengen-client-ip-proof';
 /** The OAuth requests the API limits by address. Without a proof, all callers share one limit. */
 const OAUTH_ADDRESS_LIMITED_PATHS = new Set([
   '/oauth/authorize',
+  '/oauth/device',
+  '/oauth/device_authorization',
   '/oauth/register',
   '/oauth/revoke',
   '/oauth/token',
@@ -167,32 +170,6 @@ const TRUSTED_SINGLE_IP_HEADERS = new Set([
   'fly-client-ip',
   'x-real-ip',
 ]);
-
-function normalizeProxyClientIp(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 64 || /[\u0000-\u001f\u007f\s%]/.test(trimmed)) return null;
-  if (isIP(trimmed) === 4) return trimmed;
-  if (isIP(trimmed) !== 6) return null;
-  let canonical: string;
-  try {
-    const parsed = new URL(`http://[${trimmed.toLowerCase()}]/`).hostname;
-    if (!parsed.startsWith('[') || !parsed.endsWith(']')) return null;
-    canonical = parsed.slice(1, -1).toLowerCase();
-  } catch {
-    return null;
-  }
-  const mappedDotted = canonical.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mappedDotted && isIP(mappedDotted[1]!) === 4) return mappedDotted[1]!;
-  const mappedHex = canonical.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (mappedHex) {
-    const hi = Number.parseInt(mappedHex[1]!, 16);
-    const lo = Number.parseInt(mappedHex[2]!, 16);
-    const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-    if (isIP(ipv4) === 4) return ipv4;
-  }
-  return isIP(canonical) === 6 ? canonical : null;
-}
 
 function extractPlatformTrustedClientIp(
   request: Request,
@@ -227,7 +204,8 @@ function extractPlatformTrustedClientIp(
       .split(',')
       .map((part) => part.trim())
       .filter(Boolean);
-    return parts.length > 0 ? normalizeProxyClientIp(parts.at(-1)) : null;
+    const caller = normalizeProxyClientIp(parts.at(-1));
+    return caller && visitorAddress(caller, request.headers.get('cf-connecting-ip'));
   }
   return null;
 }
@@ -263,6 +241,29 @@ const unavailable = () =>
         'The gateway is not reachable. Start the API service and configure this installation before submitting a generation.',
     },
     { status: 503, headers: { 'Cache-Control': 'no-store' } },
+  );
+
+/** No connection was made, so the server cannot have seen the request. Any other error leaves that open. */
+const neverConnected = new Set([
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+const mayHaveArrived = (error: unknown) =>
+  !neverConnected.has(String((error as { cause?: { code?: unknown } } | null)?.cause?.code));
+
+/** The answer is lost, and the server may have accepted the work. An assistant or a script reads this. */
+const answerLost = (mcp: boolean) =>
+  Response.json(
+    {
+      error: mcp
+        ? 'No answer in time. The request may have been accepted. If it was a generation, call job_get with the same idempotencyKey to find the job. If job_get finds none, send the same request again with the same idempotencyKey. Never send it with a new key.'
+        : 'No answer in time. The request may have been accepted. Look for the job with GET /v1/generations/lookup and the same Idempotency-Key as idempotencyKey. If it finds none, send the same request again with the same Idempotency-Key. Never use a new key.',
+    },
+    { status: 504, headers: { 'Cache-Control': 'no-store' } },
   );
 
 async function requestBody(
@@ -313,7 +314,7 @@ async function requestBody(
   if (!size && !loginForm) return undefined;
   const form =
     loginForm ||
-    (['/oauth/token', '/oauth/revoke'].includes(pathname) &&
+    (['/oauth/token', '/oauth/revoke', '/oauth/device_authorization'].includes(pathname) &&
       /^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(inputType));
   if (!multipart && !form && !/^application\/json(?:\s*;|$)/i.test(inputType))
     throw Object.assign(
@@ -354,6 +355,7 @@ const MEDIA_TASK_SUBMIT_PATHS = new Set([
   '/v1/media/render',
   '/v1/media/diff',
 ]);
+const MCP_PATHS = new Set(['/mcp', '/mcp/readonly', '/mpc']);
 
 export function proxyUpstreamTimeoutMs(
   request: Pick<Request, 'method' | 'headers'>,
@@ -361,15 +363,15 @@ export function proxyUpstreamTimeoutMs(
 ): number {
   const normalizedPath = pathname.split('?')[0]!;
   if (STATUS_EVENTS_PATH_RE.test(normalizedPath)) return 55_000;
+  // The function that serves these paths ends after 60 seconds. generate answers within 43 seconds
+  // of reaching the server, so the rest is for a server that still has to start.
+  if (MCP_PATHS.has(normalizedPath)) return 57_000;
   const isGenerationPost = normalizedPath === '/v1/generations' && request.method === 'POST';
   const isMediaSubmitPost =
     MEDIA_TASK_SUBMIT_PATHS.has(normalizedPath) && request.method === 'POST';
   if (
     COMPACT_STATUS_PATH_RE.test(normalizedPath) ||
     MEDIA_TASK_STATUS_PATH_RE.test(normalizedPath) ||
-    normalizedPath === '/mcp' ||
-    normalizedPath === '/mcp/readonly' ||
-    normalizedPath === '/mpc' ||
     (isGenerationPost && request.headers.has('prefer')) ||
     (isMediaSubmitPost && request.headers.has('prefer')) ||
     (normalizedPath === '/v1/assets' && request.method === 'POST') ||
@@ -431,6 +433,12 @@ export function createForwarder(
     }
     const preflight = hooks?.preflightRequest?.({ request, path, pathname, env, unavailable });
     if (preflight) return preflight;
+    const mcpPost = request.method === 'POST' && MCP_PATHS.has(pathname);
+    const startTimeout = () => AbortSignal.timeout(proxyUpstreamTimeoutMs(request, pathname));
+    // Its limit is close to that of the function, so what happens before the request counts too.
+    const mcpTimeout = mcpPost ? startTimeout() : undefined;
+    const submits = mcpPost || (request.method === 'POST' && pathname === '/v1/generations');
+    let sent = false;
     try {
       const backend = new URL(env.MEDIA_ROUTER_API_URL ?? 'http://127.0.0.1:4310');
       if (
@@ -474,10 +482,7 @@ export function createForwarder(
         if (value) headers.set(name, value);
       }
       if (body !== undefined) headers.set('content-type', body.contentType);
-      if (
-        request.method === 'POST' &&
-        (pathname === '/mcp' || pathname === '/mcp/readonly' || pathname === '/mpc')
-      ) {
+      if (mcpPost) {
         headers.set('accept', normalizeMcpAcceptHeader(headers.get('accept')));
       }
       const proxyClientSecret = env.OPENGEN_PROXY_CLIENT_SECRET?.trim() ?? '';
@@ -520,10 +525,11 @@ export function createForwarder(
       if (hooks?.requiresTransportIdentity?.(pathname) && !identity) return unavailable();
       if (identity) headers.set('X-Serverless-Authorization', `Bearer ${identity}`);
       const backendPath = mediaCapability ? pathname : path;
-      const timeoutSignal = AbortSignal.timeout(proxyUpstreamTimeoutMs(request, pathname));
+      const timeoutSignal = mcpTimeout ?? startTimeout();
       const upstreamSignal = request.signal
         ? AbortSignal.any([request.signal, timeoutSignal])
         : timeoutSignal;
+      sent = true;
       const response = await requestBackend(`${backend.origin}${backendPath}`, {
         method: request.method,
         headers,
@@ -687,6 +693,8 @@ export function createForwarder(
           },
           { status: Number(error.status), headers: { 'Cache-Control': 'no-store' } },
         );
+      if (mcpTimeout?.aborted || (submits && sent && mayHaveArrived(error)))
+        return answerLost(mcpPost);
       return unavailable();
     }
   };

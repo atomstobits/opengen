@@ -192,6 +192,7 @@ export * from './routing-governance.js';
 export * from './key-budgets.js';
 export * from './account-governance.js';
 export * from './mcp-oauth.js';
+export * from './mcp-assistant.js';
 export * from './storage.js';
 export * from './events.js';
 export * from './activity.js';
@@ -251,6 +252,7 @@ class InsufficientBalanceEngineError extends EngineError {
   constructor(
     message: string,
     readonly requiredMicros: number,
+    readonly availableMicros: number,
   ) {
     super('insufficient_balance', message, 402);
   }
@@ -867,6 +869,8 @@ interface Submission {
   idempotencyKey: string;
   input: GenerateInput;
   principal?: Principal;
+  /** Called when the key already has a job, so this call returns that one and makes none. */
+  onReplay?: () => void;
 }
 
 function normalizeProviderAssetIds(ids: unknown): string[] | null {
@@ -3906,6 +3910,7 @@ export class Engine {
           'This key belongs to another request. Recover the original job with job_get or the submission lookup. Never change a request during recovery.',
           409,
         );
+      options.onReplay?.();
       return this.withFreshAssets(job(accepted));
     }
     this.assertProviderExecutionEnabled();
@@ -4095,6 +4100,7 @@ export class Engine {
     return new InsufficientBalanceEngineError(
       `Insufficient available credit: need ${formatEngineUsd(requiredMicros)}, have ${formatEngineUsd(availableMicros)}. ${action}`,
       requiredMicros,
+      availableMicros,
     );
   }
 
@@ -4130,6 +4136,7 @@ export class Engine {
           'This idempotency key already belongs to a different request.',
           409,
         );
+      options.onReplay?.();
       return job(previous.rows[0]);
     }
     // Preparation can involve storage I/O. Recheck live source/member/grant,

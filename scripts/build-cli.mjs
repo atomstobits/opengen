@@ -102,7 +102,7 @@ export async function buildCli({ sourceRoot = toolingRoot, outputDirectory } = {
     '@media-router/sdk': 'packages/sdk/src/index.ts',
   };
   const entry = `import 'opengen:jitless';
-import { runCommand, help, serializeCommandError } from 'opengen:cli';
+import { runCommand, help, resultExitCode, serializeCommandError } from 'opengen:cli';
 const args = process.argv.slice(2);
 const controller = new AbortController();
 const stop = () => controller.abort(new Error('Client interrupted. Existing provider work was not cancelled or replaced.'));
@@ -110,10 +110,11 @@ process.once('SIGINT', stop);
 try {
   if (args.length === 1 && args[0] === '--version') console.log(${JSON.stringify(`${template.name} ${template.version}`)});
   else {
-    const result = await runCommand(args, { signal: controller.signal, onLoginUrl: (url) => console.error('Complete OpenGen sign-in in your browser: ' + url) });
+    const result = await runCommand(args, { signal: controller.signal, onLoginUrl: (url) => console.error('Complete OpenGen sign-in in your browser: ' + url), onNotice: (text) => console.error(text) });
     let output = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
     if (result === help) output = output.replaceAll('npm run cli --', 'opengen') + '\\nPortable package (@opengen-dev/cli): opengen bind --help; opengen --version.\\n';
     console.log(output);
+    process.exitCode = resultExitCode(args, result);
   }
 } catch (error) {
   console.error(JSON.stringify(serializeCommandError(error, { baseUrl: process.env.OPENGEN_API_URL?.trim() || process.env.MEDIA_ROUTER_URL?.trim() || 'https://opengen.dev' }), null, 2));

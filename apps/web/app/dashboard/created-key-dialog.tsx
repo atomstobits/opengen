@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { CopyButton } from '../ui';
 import { useDialogFocus } from './dialog-focus';
+import type { FirstCopy } from './first-key';
 import { FirstRequestPanel, type FirstRequestPanelProps } from './first-request-panel';
 import styles from './settings-console.module.css';
 
@@ -13,7 +14,9 @@ export interface CreatedKeyDialogProps {
   onConfirmSaved: () => void;
   fallbackFocusRef?: RefObject<HTMLElement | null>;
   /** Set for a new key that can generate. A rotated key belongs to something already running. */
-  firstRequest?: Omit<FirstRequestPanelProps, 'token'> | null;
+  firstRequest?: Pick<FirstRequestPanelProps, 'keyId' | 'authority' | 'profile' | 'answer'> | null;
+  /** The press that made the key may still be copying the command. */
+  copying?: FirstCopy;
 }
 
 /**
@@ -27,18 +30,40 @@ export function CreatedKeyDialog({
   onConfirmSaved,
   fallbackFocusRef,
   firstRequest,
+  copying,
 }: CreatedKeyDialogProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const confirmCheckboxRef = useRef<HTMLInputElement | null>(null);
-  const [copied, setCopied] = useState(false);
+  /** What the clipboard holds, as far as this page knows. */
+  const [copied, setCopied] = useState<'key' | 'command' | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [dismissAttempted, setDismissAttempted] = useState(false);
 
   useEffect(() => {
-    setCopied(false);
+    setCopied(null);
     setConfirmed(false);
     setDismissAttempted(false);
   }, [token]);
+
+  useEffect(() => {
+    let open = true;
+    void copying?.done.then((done) => {
+      if (open && done) setCopied('command');
+    });
+    const stop = () => copying?.stop();
+    const copiedByHand = () => {
+      stop();
+      setCopied(null);
+    };
+    document.addEventListener('copy', copiedByHand);
+    // In another window the person may copy something else.
+    window.addEventListener('blur', stop);
+    return () => {
+      open = false;
+      document.removeEventListener('copy', copiedByHand);
+      window.removeEventListener('blur', stop);
+    };
+  }, [copying]);
 
   const handleBlockedDismiss = useCallback(() => {
     setDismissAttempted(true);
@@ -98,18 +123,36 @@ export function CreatedKeyDialog({
             </div>
           </dl>
 
-          <div className="command-box">
-            <code className={styles.secretCode}>{token}</code>
-            <CopyButton text={token} label="Copy key" onCopied={() => setCopied(true)} />
+          <div className={`command-box ${styles.createdKey}`}>
+            <code
+              className={`${styles.secretCode} og-private-content ph-no-capture`}
+              data-og-private="true"
+            >
+              {token}
+            </code>
+            <CopyButton
+              text={token}
+              label="Copy key"
+              onCopyStart={copying?.stop}
+              onCopied={() => setCopied('key')}
+            />
           </div>
 
-          {copied && (
+          {copied === 'key' && (
             <p className={styles.copiedHint} role="status">
               Copied to clipboard. Store it in your secret manager before confirming below.
             </p>
           )}
 
-          {firstRequest && <FirstRequestPanel token={token} {...firstRequest} />}
+          {firstRequest && (
+            <FirstRequestPanel
+              token={token}
+              {...firstRequest}
+              commandCopied={copied === 'command'}
+              onCopyStart={copying?.stop}
+              onCopied={() => setCopied('command')}
+            />
+          )}
 
           <label
             className={styles.confirmCheck}

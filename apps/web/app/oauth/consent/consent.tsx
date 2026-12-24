@@ -7,11 +7,22 @@ import { GatewayAccess } from '../../gateway-access';
 import { useLegalPresentation } from '../../legal/presentation';
 import { usePublicOrigin } from '../../public-origin';
 import { CopyButton, Icon } from '../../ui';
+import { DeviceCheck } from '../device/device-check';
 import styles from './consent.module.css';
+import { returnAddress } from './return-address';
 
 interface View {
   /** `host` serves the app's details. It is null when the app registered instead. */
-  client: { id: string; name: string; host?: string | null; redirectOrigin: string };
+  client: {
+    id: string;
+    name: string;
+    host?: string | null;
+    redirectOrigin: string;
+    /** The program that asks runs elsewhere and waits there. The person approves here. */
+    otherDevice?: boolean;
+    /** Only with `otherDevice`: the code that the program shows, for the person to compare. */
+    userCode?: string;
+  };
   requestedScopes: ('read' | 'generate')[];
   availableScopes: ('read' | 'generate')[];
   workspaces: { id: string; name: string; role: string | null; availableMicros?: number }[];
@@ -112,11 +123,8 @@ export function McpConsent({
       const result = await response.json();
       if (!response.ok)
         throw new Error(result.error_description ?? 'Authorization could not be completed.');
-      const target = new URL(result.redirectTo);
-      // The server validated the full registered URI; the UI additionally binds the displayed origin.
-      if (target.origin !== view.client.redirectOrigin)
-        throw new Error('The client redirect changed. Start again from your agent.');
-      if (approve) {
+      const target = returnAddress(result.redirectTo, view.client, window.location.origin);
+      if (approve && !view.client.otherDevice) {
         setApprovedRedirect(target.href);
       }
       window.location.assign(target.href);
@@ -141,8 +149,8 @@ export function McpConsent({
       : null;
   const needsFunding = selectedBalanceMicros === 0 && selected.includes('generate');
   const billingHref = workspace
-    ? `/billing?workspace=${encodeURIComponent(workspace)}&source=mcp&topup=1&amount=5`
-    : '/billing?source=mcp&topup=1&amount=5';
+    ? `/billing?workspace=${encodeURIComponent(workspace)}&source=mcp&topup=1&amount=10`
+    : '/billing?source=mcp&topup=1&amount=10';
   const showBilling = webEditionClient.features.billing;
   return (
     <main className={styles.page} aria-labelledby="consent-title">
@@ -229,6 +237,7 @@ export function McpConsent({
               data-og-private="true"
               aria-label="Agent authorization"
             >
+              {view.client.otherDevice && <DeviceCheck userCode={view.client.userCode} />}
               <div className={styles.client}>
                 <span className={styles.clientMark} aria-hidden="true">
                   {appName.trim().slice(0, 1).toUpperCase() || 'A'}
@@ -249,7 +258,7 @@ export function McpConsent({
                   This app chose its own name. OpenGen has not confirmed who runs it.
                 </p>
               )}
-              {isLocal && (
+              {isLocal && !view.client.otherDevice && (
                 <p className={styles.note}>
                   It returns to a program on this computer. Continue only if you just started it.
                 </p>
@@ -283,7 +292,7 @@ export function McpConsent({
                   <p>
                     <strong>Workspace credit is $0.00.</strong>{' '}
                     {showBilling
-                      ? 'You can authorize now and add $5 prepaid credit (or configure BYOK) before your first paid generation — or try a free model in Playground.'
+                      ? 'You can authorize now and add $10 prepaid credit (or configure BYOK) before your first paid generation — or try a free model in Playground.'
                       : 'You can authorize now and connect BYOK provider keys (or request operator credit) before your first generation.'}
                   </p>
                   <div className={styles.fundingLinks}>
@@ -294,7 +303,7 @@ export function McpConsent({
                         rel="noopener noreferrer"
                         className="button button-outline"
                       >
-                        Add $5 credit
+                        Add $10 credit
                       </a>
                     ) : (
                       <a
@@ -326,7 +335,7 @@ export function McpConsent({
                   <p>
                     <strong>Authorized {appName}.</strong> Returning to your agent…{' '}
                     {showBilling
-                      ? 'Need credit to start generating? Add $5 credit or try a free model in Playground.'
+                      ? 'Need credit to start generating? Add $10 credit or try a free model in Playground.'
                       : 'Ready to test? Open Playground or configure BYOK provider keys.'}
                   </p>
                   <div className={styles.fundingLinks}>
@@ -340,7 +349,7 @@ export function McpConsent({
                         rel="noopener noreferrer"
                         className="button button-outline"
                       >
-                        Add $5 credit
+                        Add $10 credit
                       </a>
                     )}
                     <a

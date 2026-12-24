@@ -3,10 +3,14 @@
  * to copy, or the address and where to paste it. Screens, guides and Markdown all read from here.
  */
 
+import type { ConnectAssistant } from './connect-event';
+
 /** When the makers' own instructions were last read. Reading them is not a connection test. */
 export const CONNECT_REVIEW_DATE = '2026-12-22';
 
 export type ConnectAction = {
+  /** A fixed name: the card's address on the connect page, and what presses are counted under. */
+  id: ConnectAssistant;
   name: string;
   /** Slug of our guide in clients.ts. */
   guide?: string;
@@ -80,6 +84,7 @@ export function connectActions(origin: string): ConnectAction[] {
 
   return [
     {
+      id: 'claude',
       name: 'Claude',
       guide: 'claude',
       place: 'app',
@@ -92,19 +97,21 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Select Add, then Connect, and approve access in your browser. A free Claude plan holds one custom connector. On Team and Enterprise, an owner adds it first.',
     },
     {
+      id: 'chatgpt',
       name: 'ChatGPT',
       guide: 'chatgpt',
       place: 'app',
       link: { label: 'Open ChatGPT plugins', href: 'https://chatgpt.com/plugins', adds: false },
       copy: address,
       steps: [
-        'Select the plus button, then Add custom MCP server. If it’s missing, your plan or workspace doesn’t allow it yet.',
+        'In ChatGPT on the web, select the plus button, then Add custom MCP server. If it’s missing, your plan or workspace doesn’t allow it yet.',
         'Name it OpenGen, paste the address and choose OAuth.',
         'Accept the notice, select Create as a plugin, then install it from your plugins.',
       ],
       then: 'Approve access in your browser, then type @OpenGen in a new chat.',
     },
     {
+      id: 'cursor',
       name: 'Cursor',
       guide: 'cursor',
       place: 'app',
@@ -117,6 +124,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Confirm in Cursor, then approve access in your browser. The button also works in Grok Build, Cursor’s new name. If nothing opens, add the opengen entry to ~/.cursor/mcp.json and keep your other servers.',
     },
     {
+      id: 'vscode',
       name: 'VS Code',
       docs: 'https://code.visualstudio.com/docs/agent-customization/mcp-servers',
       place: 'app',
@@ -129,6 +137,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Select Install, then approve access when the sign-in page opens. Needs GitHub Copilot and VS Code 1.101 or later. If nothing opens, run MCP: Add Server from the Command Palette, choose HTTP and paste the address.',
     },
     {
+      id: 'grok',
       name: 'Grok',
       docs: 'https://docs.grok.com/grok/connectors',
       place: 'app',
@@ -138,6 +147,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Approve access in your browser. On Business and Enterprise, an admin adds it first.',
     },
     {
+      id: 'grok-bot',
       name: 'Grok Bot',
       guide: 'grok-bot',
       place: 'app',
@@ -150,6 +160,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Approve access in your browser.',
     },
     {
+      id: 'lm-studio',
       name: 'LM Studio',
       docs: 'https://lmstudio.ai/docs/app/mcp',
       place: 'app',
@@ -162,6 +173,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Confirm in LM Studio, then approve access in your browser. Needs LM Studio 0.4.10 or later. If nothing opens, choose Install, then Edit mcp.json in the Program tab. Add the opengen entry and keep your other servers.',
     },
     {
+      id: 'goose',
       name: 'Goose',
       docs: 'https://github.com/aaif-goose/goose/blob/main/documentation/docs/getting-started/using-extensions.md',
       place: 'app',
@@ -174,6 +186,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Confirm in Goose Desktop, then start a new chat. Approve access when your browser opens.',
     },
     {
+      id: 'zed',
       name: 'Zed',
       docs: 'https://zed.dev/docs/ai/mcp',
       place: 'app',
@@ -186,6 +199,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Approve access in your browser. The dot beside opengen turns green.',
     },
     {
+      id: 'jetbrains',
       name: 'JetBrains IDEs',
       docs: 'https://www.jetbrains.com/help/air/air-in-ides-extend-agent-capabilities.html',
       place: 'app',
@@ -198,6 +212,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Approve access in your browser, then start a new session. Air comes with 2026.3 IDEs. On 2026.2, install it from the JetBrains Marketplace. Android Studio doesn’t have it. The older AI Assistant plugin can’t sign in to OpenGen.',
     },
     {
+      id: 'devin-desktop',
       name: 'Devin Desktop (formerly Windsurf)',
       docs: 'https://docs.devin.ai/desktop/devin-local/customizations',
       place: 'app',
@@ -210,6 +225,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Approve access in your browser.',
     },
     {
+      id: 'instinct',
       name: 'Instinct',
       guide: 'instinct',
       place: 'app',
@@ -221,6 +237,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Instinct doesn’t document this yet, so it may not work.',
     },
     {
+      id: 'claude-code',
       name: 'Claude Code',
       guide: 'claude-code',
       place: 'terminal',
@@ -228,6 +245,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Approve access in your browser. If you already added OpenGen to Claude and use the same account, Claude Code has it too.',
     },
     {
+      id: 'codex',
       name: 'Codex',
       guide: 'codex',
       place: 'terminal',
@@ -235,6 +253,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Codex opens the sign-in page itself. If it doesn’t, run codex mcp login opengen. The ChatGPT desktop app and the Codex IDE extension share this setup.',
     },
     {
+      id: 'muse',
       name: 'Muse Code',
       guide: 'muse',
       place: 'terminal',
@@ -242,6 +261,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Approve access in your browser. Over SSH, add --headless to the second command.',
     },
     {
+      id: 'hermes',
       name: 'Hermes Agent',
       guide: 'hermes',
       place: 'terminal',
@@ -254,6 +274,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'In Hermes Desktop, confirm, then select Authorize. The command opens the sign-in page itself. Approve access in your browser, then start a new session.',
     },
     {
+      id: 'opencode',
       name: 'OpenCode',
       guide: 'opencode',
       place: 'terminal',
@@ -261,6 +282,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Approve access in your browser. OpenCode 2 adds it to the current project. Add --global to the first command to use it everywhere.',
     },
     {
+      id: 'openclaw',
       name: 'OpenClaw',
       guide: 'openclaw',
       place: 'terminal',
@@ -268,6 +290,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Approve access in your browser, then run openclaw mcp doctor opengen to check it.',
     },
     {
+      id: 'pi',
       name: 'pi',
       guide: 'pi',
       place: 'terminal',
@@ -275,6 +298,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Approve access in your browser, then run /reload in any open session. Needs pi 0.99 or later.',
     },
     {
+      id: 'grok-build',
       name: 'Grok Build CLI',
       guide: 'grok-bot',
       place: 'terminal',
@@ -282,6 +306,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Start grok. The sign-in page opens the first time it uses OpenGen.',
     },
     {
+      id: 'antigravity',
       name: 'Google Antigravity',
       docs: 'https://antigravity.google/docs/mcp',
       place: 'terminal',
@@ -289,6 +314,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Start agy, type /mcp, select opengen and choose Authenticate. Approve access in your browser, copy the code it shows and paste it into the terminal. The Antigravity app and IDE share this setup.',
     },
     {
+      id: 'gemini',
       name: 'Gemini CLI',
       docs: 'https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md',
       place: 'terminal',
@@ -296,6 +322,7 @@ export function connectActions(origin: string): ConnectAction[] {
       then: 'Start gemini and run /mcp auth opengen. Personal Google plans now use Antigravity instead.',
     },
     {
+      id: 'cli',
       name: 'OpenGen CLI',
       guide: 'cli',
       place: 'terminal',
@@ -315,6 +342,7 @@ export function connectActions(origin: string): ConnectAction[] {
 
 export function otherAppAction(origin: string): ConnectAction {
   return {
+    id: 'other',
     name: 'Any other app',
     place: 'app',
     copy: { label: 'Copy address', text: mcpAddress(origin) },

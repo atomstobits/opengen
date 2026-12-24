@@ -32,6 +32,31 @@ opengen pricing --model openai/gpt-image-2
 opengen logout
 ```
 
+## Without a browser on this machine
+
+Your browser can be on another device. The tool then prints a link and a code. Open the link on your phone or another computer, check that the page shows the same code, and approve:
+
+```sh
+opengen login --device
+```
+
+Over SSH and on Linux without a display, `login` does this by itself. The code works for 15 minutes and for one sign-in. Only continue on the page if you ran the command yourself.
+
+If there is also no terminal, for example because an agent runs the command, `login` does not wait. It prints the link and the code and ends. Finish with `login --resume`. An agent can also ask for this:
+
+```sh
+opengen login --no-wait
+opengen login --resume
+```
+
+The first prints the link and the code as JSON and ends. The second waits for the approval. Without a terminal it returns `"status": "waiting"` after about two minutes; run it again until the code ends. Between the two, the unfinished sign-in is in `login-pending.json` next to the login profile, readable only by you.
+
+While nobody has approved, `login` and `login --resume` end with exit code 1, so a script does not go on without a login. `login --no-wait` ends with 0 once it has printed the link and the code.
+
+For scripts and CI, create an API key at [/app/keys](https://opengen.dev/app/keys) and set `OPENGEN_API_KEY`. Then no sign-in is needed.
+
+## Where the login is kept
+
 Use the installed executable's full path if it is not on your PATH. Login tokens stay in the existing private OpenGen profile (`$XDG_CONFIG_HOME/opengen/auth.json`, or `~/.config/opengen/auth.json`). Never put credentials in command arguments, URLs, Git or agent settings. Environment credentials are an explicit transport override and are never printed by status. No provider credentials belong in ordinary sign-in.
 
 Client configuration is an explicit, separate action. `bind preview` is read-only; it does not install a client or select a global destination:

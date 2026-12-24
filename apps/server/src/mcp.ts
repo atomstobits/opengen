@@ -97,12 +97,16 @@ import {
   collectExtensionRouteOffers,
   emitTelemetryEvent,
   enabledExtensionOperations,
+  findWorkspaceFreeOffer,
   mergeExtensionBalanceExtras,
   mergeExtensionInsufficientBalanceExtras,
   mergeExtensionUploadExtras,
+  offerFreeOfferArguments,
+  useFreeOfferArguments,
   type ServerExtension,
   type ServerRouteOffer,
 } from './extensions.js';
+import { withinTime } from './within-time.js';
 import { acceptedJobMessage, generationSchema } from './validation.js';
 import {
   mediaDiffSchema,
@@ -193,6 +197,24 @@ const mcpUsdFormatter = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 6,
 });
+
+/** What the refusal of a $0 request says first, over MCP and REST: nothing was charged, and the price. */
+export function priceOfRefusedFreeRequest(estimate: PricingEstimateResponse | undefined) {
+  const routeId = estimate?.selectedRouteId;
+  const cap = routeId ? estimate.recommendedMaxCostMicros : null;
+  const refused = 'This request is not free, so OpenGen made no job and charged nothing.';
+  if (!routeId || cap === null) return { message: refused };
+  const cost =
+    estimate.candidates.find((item) => item.routeId === routeId)?.estimatedCostMicros ?? cap;
+  const price =
+    cost < cap
+      ? `about ${formatMcpMicros(cost)}, and at most ${formatMcpMicros(cap)},`
+      : formatMcpMicros(cap);
+  return {
+    message: `${refused} It costs ${price} on route ${routeId}.`,
+    price: { routeId, estimatedCostMicros: cost, recommendedMaxCostMicros: cap },
+  };
+}
 
 function formatMcpMicros(microsValue: number): string {
   return `$${mcpUsdFormatter.format(microsValue / 1_000_000)}`;
@@ -644,14 +666,17 @@ const previewToolMeta = {
   // Match the MCP Apps SDK's compatibility metadata for older hosts.
   'ui/resourceUri': previewUri,
 };
+// Claude Code hides most tools behind a search. This loads the two that a first image needs at once.
+// https://code.claude.com/docs/en/mcp#for-mcp-server-authors
+const loadUpfront = { 'anthropic/alwaysLoad': true };
 
 // Some clients cut this text at 2,048 characters, and an operator's own lines come before it. Keep
 // what an assistant must know before it calls anything, and put the rest in each tool's description.
 const fullInstructions = [
-  'Find an exact model with find_models, read its inputs, routes and prices with get_model, and price the request with estimate_cost. search_docs answers workflow questions.',
-  'Before generate, confirm the route, price and maxCostMicros with the user. Use recommendedMaxCostMicros as the cap: the hold can exceed estimatedCostMicros.',
-  'A request whose estimate_cost returns a selectedRouteId with recommendedMaxCostMicros 0 needs no credit, so offer it first and submit it with maxCostMicros 0. Otherwise, when balance reports availableMicros === 0 or generate returns 402 insufficient_balance, and the user has no provider key of their own (BYOK), call the tool named in topUpTool. A raw /billing page asks for sign-in inside app browsers, so use billingUrl only when no topUpTool is given.',
-  'Save one idempotencyKey for each generate call. To wait for a job, call job_get with id. If the reply was lost, call it with the idempotencyKey. Never submit again to resume or recover a job. If a job fails with structuredError.alternativeRoute, you may offer that route: confirm its cap and use a new key.',
+  'Find an exact model with find_models, read its inputs and routes with get_model, and price the request with estimate_cost.',
+  'Unless billing is managed and maxCostMicros is 0, confirm the route, price and maxCostMicros with the user before generate. Use recommendedMaxCostMicros as the cap, not estimatedCostMicros.',
+  'If the user asked to generate and estimate_cost returns a selectedRouteId with recommendedMaxCostMicros 0, submit with managed billing and maxCostMicros 0: no credit needed. Otherwise, when balance reports availableMicros === 0 or generate returns insufficient_balance, and the user has no provider key (BYOK), call the tool named in topUpTool. Use billingUrl only without a topUpTool.',
+  'Save one idempotencyKey per generate call. To wait for a job, call job_get with id. If the reply was lost, call it with idempotencyKey. If it finds no job, repeat the same generate call with the same key. Never recover with a new key. If a job fails with structuredError.alternativeRoute, you may offer that route: confirm its cap and use a new key.',
   'Give the user every output link in your reply, even beside a preview card. To add input files, see upload_asset.',
 ].join('\n');
 
@@ -959,6 +984,36 @@ function withActiveJobPollGuidance(response: CallToolResult, engine?: EngineLike
   };
 }
 
+const unknownOutcomeAdvice =
+  'OpenGen does not know whether the provider finished this. The provider may have made it and charged the user for it. Tell the user to check the provider’s dashboard before trying again. Trying again may cost a second time, so do it only after a clear yes, with a new idempotencyKey.';
+
+/** The person's own provider may have made this and charged for it, but never confirmed it. */
+function hasUnknownOutcome(job: Partial<Job> | undefined): boolean {
+  return job?.structuredError?.code === 'byok_submission_unknown';
+}
+
+/** Finished, and OpenGen charged nothing. With their own provider key the provider sets the price. */
+function wasFree(job: Partial<Job>): boolean {
+  return (
+    job.status === 'succeeded' &&
+    (job.deliveryStatus === 'available' || job.deliveryStatus === 'partial') &&
+    job.input !== undefined &&
+    job.input.billing !== 'byok' &&
+    job.reservedMicros === 0 &&
+    !job.settledMicros
+  );
+}
+
+/** Which model and route made a job, in words: nobody was asked about them before a free one. */
+function madeBy(job: Partial<Job>): string {
+  const [route] = job.routeId ? listRoutePricing({ routeId: job.routeId }, catalog) : [];
+  const modelId = canonicalModelId(route?.modelId ?? job.input?.modelId ?? '');
+  const name = catalog.models.find((model) => model.id === modelId)?.name ?? 'the model';
+  return route
+    ? `${name} made it on the ${route.official ? 'official ' : ''}${route.providerName} route`
+    : `${name} made it`;
+}
+
 type PreviewJobLike = Partial<
   Pick<
     Job,
@@ -972,6 +1027,7 @@ type PreviewJobLike = Partial<
     | 'createdAt'
     | 'reservedMicros'
     | 'settledMicros'
+    | 'structuredError'
   >
 > & {
   modelId?: unknown;
@@ -1145,6 +1201,7 @@ function jobResult(
           ? { elapsedSeconds: Math.max(0, Math.floor((Date.now() - createdAtMs) / 1000)) }
           : {}),
         status,
+        ...(hasUnknownOutcome(job) ? { outcomeUnknown: true } : {}),
         ...(providerPhase ? { providerPhase } : {}),
         ...(percent !== undefined ? { percent } : {}),
         media: outputs,
@@ -1227,6 +1284,13 @@ function buildMcpWebRequest(
 }
 
 const MCP_SSE_MAX_DURATION_MS = 45_000;
+// An answer is lost once the stream has closed, so generate gives one two seconds earlier. Its wait
+// ends a second before that, to leave time for reading the finished job.
+const GENERATE_ANSWER_WITHIN_MS = MCP_SSE_MAX_DURATION_MS - 2_000;
+const GENERATE_WAIT_WITHIN_MS = GENERATE_ANSWER_WITHIN_MS - 1_000;
+const MAX_GENERATE_WAIT_MS = 40_000;
+/** How long a reply that is ready waits for a sentence about the free offer. */
+const FREE_OFFER_NOTE_WITHIN_MS = 1_500;
 
 async function sendMcpWebResponse(
   reply: FastifyReply,
@@ -1412,6 +1476,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
   const handleMcp =
     (mode: 'full' | 'readonly', options: { aliasPath?: '/mpc' } = {}) =>
     async (request: FastifyRequest, reply: FastifyReply) => {
+      const startedAt = Date.now();
       const mcpPath = mode === 'readonly' ? '/mcp/readonly' : '/mcp';
       const requestPath = options.aliasPath ?? mcpPath;
       const metadataPath =
@@ -1679,7 +1744,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               record?.structuredContent?.freeOffer ??
               record?.structuredContent?.error?.freeOffer ??
               null;
-            await emitToolEvent(isError, errorCode, freeOffer);
+            // Not awaited: it may look up who called, and an answer never waits for a count.
+            void emitToolEvent(isError, errorCode, freeOffer);
             return result;
           } catch (error) {
             const rawCode = (error as { code?: unknown })?.code;
@@ -1687,7 +1753,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               typeof rawCode === 'string' && rawCode.length > 0 && rawCode.length <= 80
                 ? rawCode
                 : 'unexpected_error';
-            await emitToolEvent(true, errorCode);
+            void emitToolEvent(true, errorCode);
             throw error;
           }
         };
@@ -1879,7 +1945,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   `Generate an image using OpenGen for prompt: ${JSON.stringify(prompt)}.\n` +
                   `1. ${modelId ? `Inspect exact model "${modelId}" (schema, routes, privacy disclosures, pricing) with get_model.` : 'Use find_models(modality="image") to choose an exact model, then call get_model.'}\n` +
                   `2. Run estimate_cost with the exact payload to verify route eligibility and recommendedMaxCostMicros before spending. If it returns a selectedRouteId with recommendedMaxCostMicros 0, the image needs no credit. Check balance only if the price is above $0.\n` +
-                  `3. Confirm the route and spend cap with me, then call generate with a stable idempotencyKey and waitMs=20000.\n` +
+                  `3. If the price is above $0 or billing is byok, confirm the route, price and spend cap with me first. Then call generate with a stable idempotencyKey and waitMs=${MAX_GENERATE_WAIT_MS}.\n` +
                   `4. Always include clickable Open/Download output URLs, expiresAt, and job ID in your reply.`,
               },
             },
@@ -2019,22 +2085,31 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           .map((op) => op.operationId),
       ]);
 
-      /** How this workspace can add credit: the edition's advice, or this gateway's billing page. */
-      const creditAdvice = async (): Promise<Record<string, unknown>> => {
-        let creditPrincipal: Principal | undefined = authenticatedPrincipal;
-        if (!creditPrincipal && request.headers.authorization) {
+      /** Who asks, for advice about their workspace. Without an answer the advice is general. */
+      const advisedWorkspace = async () => {
+        let principal: Principal | undefined = authenticatedPrincipal;
+        if (!principal && request.headers.authorization) {
           try {
-            creditPrincipal = await context.authenticate(request.headers.authorization, 'read');
+            principal = await context.authenticate(request.headers.authorization, 'read');
           } catch {
-            // Best-effort principal lookup for billing URL enrichment.
+            // The advice is best-effort. The call itself has its own check.
           }
         }
-        const workspaceId = creditPrincipal?.workspaceId;
+        return {
+          mode,
+          publicUrl: context.publicUrl,
+          workspaceId: principal?.workspaceId,
+          principal,
+        };
+      };
+
+      /** How this workspace can add credit: the edition's advice, or this gateway's billing page. */
+      const creditAdvice = async (): Promise<Record<string, unknown>> => {
+        const workspace = await advisedWorkspace();
+        const { workspaceId } = workspace;
         const extras = await mergeExtensionInsufficientBalanceExtras(context.extensions, {
           surface: 'mcp',
-          publicUrl: context.publicUrl,
-          workspaceId,
-          principal: creditPrincipal,
+          ...workspace,
         });
         if (!context.paymentsAvailable || Object.keys(extras).length > 0) return extras;
         const billingUrl = context.publicUrl ? new URL('/billing', context.publicUrl) : undefined;
@@ -2044,6 +2119,33 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           ...(billingUrl ? { billingUrl: billingUrl.href } : {}),
           ...(context.minTopUpUsd !== undefined ? { minTopUpUsd: context.minTopUpUsd } : {}),
         };
+      };
+
+      /** What this workspace can still make for free, or undefined when no offer runs. */
+      const workspaceFreeOffer = async () =>
+        findWorkspaceFreeOffer(context.extensions, await advisedWorkspace());
+
+      /** Adds what the assistant must tell the person about how a job ended. */
+      const withOutcomeAdvice = async (response: CallToolResult): Promise<CallToolResult> => {
+        const job = response.structuredContent as Partial<Job> | undefined;
+        if (response.isError || !job) return response;
+        if (hasUnknownOutcome(job)) return result({ ...job, nextAction: unknownOutcomeAdvice });
+        if (!wasFree(job)) return response;
+        const own = await withinTime(
+          workspaceFreeOffer(),
+          FREE_OFFER_NOTE_WITHIN_MS,
+          () => undefined,
+        );
+        const left =
+          own?.routeId === job.routeId && own?.freeOffer?.remainingFreeUnits !== null
+            ? own?.note
+            : undefined;
+        return result({
+          ...job,
+          nextAction: [`Tell the user that ${madeBy(job)}, and that it was free.`, left]
+            .filter(Boolean)
+            .join(' '),
+        });
       };
 
       const invoke = async (
@@ -2101,12 +2203,12 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               'insufficient_balance'
           ) {
             const errRecord = (body as { error: Record<string, unknown> }).error;
-            const { messagePrefix, messageSuffix, ...creditExtras } = await creditAdvice();
+            const { freeNote, messageSuffix, ...creditExtras } = await creditAdvice();
             const baseMessage =
               typeof errRecord.message === 'string'
                 ? errRecord.message
                 : 'Insufficient available credit.';
-            const enrichedMessage = [messagePrefix, baseMessage, messageSuffix]
+            const enrichedMessage = [baseMessage, messageSuffix, freeNote]
               .filter((part) => typeof part === 'string' && part.trim())
               .join(' ');
             value = {
@@ -2323,6 +2425,21 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           const offers = collectExtensionRouteOffers(context.extensions);
           const found = findModels(query ?? '', filters, offers, sort);
           const models = compactModelMatches(found.models, found.filters, offers);
+          // An offer says who gets it. For a workspace that is known, say what is left for it.
+          const own =
+            mode === 'full' && found.notes.length ? await workspaceFreeOffer() : undefined;
+          const standingNote =
+            own && own.freeOffer?.remainingFreeUnits !== null
+              ? offers.find((offer) => offer.freeNote && offer.routeIds.includes(own.routeId))
+                  ?.freeNote
+              : undefined;
+          const freeOffer = standingNote && own?.freeOffer?.arguments ? own.freeOffer : undefined;
+          const forWorkspace = (note: string) =>
+            standingNote
+              ? note.replace(standingNote, () =>
+                  freeOffer ? `${own!.note} ${useFreeOfferArguments}` : own!.note,
+                )
+              : note;
           const suggestion = found.suggestion && {
             kind: found.suggestion.kind,
             message: found.suggestion.message,
@@ -2347,7 +2464,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               models,
               ...(found.note ? { note: found.note } : {}),
               ...(suggestion ? { suggestion } : {}),
-              ...(found.offers.length ? { offers: found.offers } : {}),
+              ...(found.offers.length
+                ? {
+                    offers: found.offers.map((offer) => ({
+                      ...offer,
+                      note: forWorkspace(offer.note),
+                    })),
+                  }
+                : {}),
+              ...(freeOffer ? { freeOffer } : {}),
               ...(isUnfiltered
                 ? {
                     collections: listCollections(catalog).map(({ slug, name, modelCount }) => ({
@@ -2362,7 +2487,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             renderModelMatchesText(
               `${collection ? `${collection.name}: ` : ''}${models.length} ${models.length === 1 ? 'model' : 'models'}`,
               suggestion?.models ?? models,
-              [...(found.note ? [found.note] : []), ...found.notes],
+              [...(found.note ? [found.note] : []), ...found.notes.map(forWorkspace)],
               suggestion,
             ),
           );
@@ -2699,15 +2824,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         },
       );
 
-      /** Adds how to top up to an estimate that only missing credit stops. */
-      const withTopUpOffer = async (response: CallToolResult): Promise<CallToolResult> => {
-        const estimate = response.structuredContent as
-          PricingEstimateResponse | PricingEstimateBatchResponse | undefined;
-        const eligibility = estimate?.workspaceEligibility;
+      /** What is missing and how to add it, when an estimate shows that only credit stops it. */
+      const topUpAdvice = async (
+        estimate: PricingEstimateResponse | PricingEstimateBatchResponse,
+      ) => {
+        const eligibility = estimate.workspaceEligibility;
         if (
           mode !== 'full' ||
-          response.isError ||
-          !estimate ||
           eligibility?.sufficientBalance !== false ||
           eligibility.hasActiveBillingHold ||
           !('estimates' in estimate
@@ -2716,11 +2839,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             : estimate.workspaceEligibility?.policyAllowed &&
               estimate.workspaceEligibility.executableCandidateCount > 0)
         ) {
-          return response;
+          return undefined;
         }
-        const { messagePrefix, topUpTool, billingUrl, minTopUpUsd, freeOffer } =
-          await creditAdvice();
-        if (typeof topUpTool !== 'string' && typeof billingUrl !== 'string') return response;
+        const { freeNote, topUpTool, billingUrl, minTopUpUsd, freeOffer } = await creditAdvice();
+        if (typeof topUpTool !== 'string' && typeof billingUrl !== 'string') return undefined;
 
         const batch = 'estimates' in estimate;
         const neededMicros = batch
@@ -2741,31 +2863,111 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           typeof minTopUpUsd === 'number' ? minTopUpUsd : 1,
           Math.ceil((shortfallMicros ?? 0) / 1_000_000),
         );
-        const nextAction = [
-          messagePrefix,
-          shortfallMicros === undefined
-            ? `The workspace has too little credit for ${batch ? 'these requests' : 'this request'}.`
-            : `${batch ? 'These requests' : 'This request'} can hold up to ${formatMcpMicros(neededMicros!)} and the workspace has ${formatMcpMicros(availableMicros as number)} available, so ${batch ? 'they need' : 'it needs'} ${formatMcpMicros(shortfallMicros)} more.`,
-          typeof topUpTool === 'string'
-            ? `Call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
-            : `Add $${topUpUsd} or more at ${billingUrl}.`,
-        ]
+        return {
+          freeNote,
+          freeOffer,
+          steps: [
+            shortfallMicros === undefined
+              ? `The workspace has too little credit for ${batch ? 'these requests' : 'this request'}.`
+              : `${batch ? 'These requests' : 'This request'} can hold up to ${formatMcpMicros(neededMicros!)} and the workspace has ${formatMcpMicros(availableMicros as number)} available, so ${batch ? 'they need' : 'it needs'} ${formatMcpMicros(shortfallMicros)} more.`,
+            typeof topUpTool === 'string'
+              ? `Call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
+              : `Add $${topUpUsd} or more at ${billingUrl}.`,
+          ],
+          fields: {
+            fundingRequired: true,
+            ...(shortfallMicros !== undefined ? { shortfallMicros } : {}),
+            ...(minTopUpUsd !== undefined ? { minTopUpUsd } : {}),
+            // A billing page asks for sign-in inside app browsers, so the tool replaces it.
+            ...(typeof topUpTool === 'string' ? { topUpTool } : { billingUrl }),
+          },
+        };
+      };
+
+      /** Adds how to top up to an estimate that only missing credit stops. */
+      const withTopUpOffer = async (response: CallToolResult): Promise<CallToolResult> => {
+        const estimate = response.structuredContent as
+          PricingEstimateResponse | PricingEstimateBatchResponse | undefined;
+        const advice = !response.isError && estimate ? await topUpAdvice(estimate) : undefined;
+        if (!estimate || !advice) return response;
+        const nextAction = [...advice.steps, advice.freeNote]
           .filter((part) => typeof part === 'string' && part.trim())
           .join(' ');
         const funded = {
           ...estimate,
-          fundingRequired: true,
-          ...(shortfallMicros !== undefined ? { shortfallMicros } : {}),
-          ...(minTopUpUsd !== undefined ? { minTopUpUsd } : {}),
-          // A billing page asks for sign-in inside app browsers, so the tool replaces it.
-          ...(typeof topUpTool === 'string' ? { topUpTool } : { billingUrl }),
-          ...(freeOffer !== undefined ? { freeOffer } : {}),
+          ...advice.fields,
+          ...(advice.freeOffer !== undefined ? { freeOffer: advice.freeOffer } : {}),
           nextAction,
         };
-        const lines = batch
-          ? estimate.estimates.map((item, index) => `${index + 1}. ${estimateLine(item)}`)
-          : [estimateLine(estimate)];
+        const lines =
+          'estimates' in estimate
+            ? estimate.estimates.map((item, index) => `${index + 1}. ${estimateLine(item)}`)
+            : [estimateLine(estimate)];
         return compactResult(funded, [...lines, nextAction].join('\n'));
+      };
+
+      /**
+       * A $0 cap is how an assistant asks for a free image without a price check, so when it is
+       * refused nobody has seen a price. Say why it is not free, what it costs and what to do. The
+       * error code stays the same, and nothing is submitted here.
+       */
+      const explainFreeRefusal = async (
+        refused: CallToolResult,
+        payload: { maxCostMicros?: number; billing?: string },
+      ): Promise<CallToolResult> => {
+        const { error } = refused.structuredContent as { error?: { code?: unknown } };
+        if (
+          error?.code !== 'budget_exceeded' ||
+          payload.maxCostMicros !== 0 ||
+          payload.billing === 'byok'
+        )
+          return refused;
+        const { maxCostMicros: _refusedCap, ...uncapped } = payload;
+        const [own, priced] = await Promise.all([
+          workspaceFreeOffer(),
+          executeOperation('pricing.estimate', uncapped),
+        ]);
+        const estimate = priced.isError
+          ? undefined
+          : (priced.structuredContent as unknown as PricingEstimateResponse);
+        const { message, price } = priceOfRefusedFreeRequest(estimate);
+        // The price has changed since the refusal. The engine's own words are still true.
+        if (price?.recommendedMaxCostMicros === 0) return refused;
+
+        const steps: string[] = [];
+        const advice = price && estimate ? await topUpAdvice(estimate) : undefined;
+        const blockers = estimate?.workspaceEligibility?.blockers ?? [];
+        const again =
+          price &&
+          `call generate with routeId ${price.routeId}, maxCostMicros ${price.recommendedMaxCostMicros} and a new idempotencyKey`;
+        if (!price)
+          steps.push(
+            'Call estimate_cost without maxCostMicros to see the price and what stops this request. Submit paid work only after the user says yes to the price.',
+          );
+        else if (advice)
+          steps.push(
+            'Tell the user this price and wait for a yes.',
+            ...advice.steps,
+            `Once the credit is there, ${again}.`,
+          );
+        else if (blockers.length)
+          steps.push('Tell the user this price, and what stops the request now:', ...blockers);
+        else steps.push(`Tell the user this price. If they say yes, ${again}.`);
+        // What is left for another request comes last, and only as an offer.
+        const canOffer = Boolean(own?.freeOffer?.arguments);
+        if (own && canOffer) steps.push(own.note, offerFreeOfferArguments);
+        const explained = {
+          ...error,
+          message: own && !canOffer ? `${message} ${own.note}` : message,
+          ...price,
+          ...(own?.freeOffer ? { freeOffer: own.freeOffer } : {}),
+          ...advice?.fields,
+          nextAction: steps.join(' '),
+        };
+        return {
+          ...compactResult({ error: explained }, `${explained.message} ${explained.nextAction}`),
+          isError: true,
+        };
       };
 
       server.registerTool(
@@ -2923,7 +3125,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Check Workspace Balance'),
             description:
-              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a request that estimate_cost prices at $0: offer it first and submit it with maxCostMicros 0. For paid requests, when availableMicros === 0 and a topUpTool is returned, call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
+              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request. When freeOffer.arguments is returned and the user asked for a new image from words alone and named no model, call generate with them. A request the user asked to generate that estimate_cost prices at $0 can be submitted with managed billing and maxCostMicros 0. For paid requests, when availableMicros === 0 and a topUpTool is returned, call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
             inputSchema: {},
           },
           async () => {
@@ -2958,6 +3160,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ? rawReserved
                 : undefined;
             const balanceExtras = await mergeExtensionBalanceExtras(context.extensions, {
+              mode,
               publicUrl: context.publicUrl,
               workspaceId,
               principal: balancePrincipal,
@@ -3068,8 +3271,14 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   'Internal flag set by the OpenGen inline preview widget for background status refreshes; agents should omit this.',
                 ),
             },
+            _meta: loadUpfront,
           },
-          async ({ id, idempotencyKey, afterRevision, waitMs }, extra) => {
+          async ({ id, idempotencyKey, afterRevision, waitMs, uiPoll }, extra) => {
+            // The card asks every few seconds and shows its own words, so it needs no advice.
+            const withAdvice = async (response: CallToolResult) => {
+              const guided = withActiveJobPollGuidance(response, safeEngine());
+              return uiPoll ? guided : withOutcomeAdvice(guided);
+            };
             const safeEngine = () => {
               try {
                 return context.requireEngine();
@@ -3097,13 +3306,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               );
               const found = lookup.structuredContent as Partial<Job> | undefined;
               if (!lookup.isError && typeof found?.id === 'string') {
-                return jobResult(
-                  found.id,
-                  withActiveJobPollGuidance(lookup, safeEngine()),
-                  storageOrigins,
-                  firstParty,
-                  { attachUi: false },
-                );
+                return jobResult(found.id, await withAdvice(lookup), storageOrigins, firstParty, {
+                  attachUi: false,
+                });
               }
               return lookup;
             }
@@ -3111,7 +3316,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             if (!wantsWait) {
               return jobResult(
                 id!,
-                withActiveJobPollGuidance(await invoke('jobs.get', { id: id! }), safeEngine()),
+                await withAdvice(await invoke('jobs.get', { id: id! })),
                 storageOrigins,
                 firstParty,
                 { attachUi: false },
@@ -3235,28 +3440,26 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     (fullJob.deliveryStatus ?? null) ===
                       (finalSnapshot.job.deliveryStatus ?? null) &&
                     fullJob.updatedAt === finalSnapshot.job.updatedAt;
-                  const enriched = withActiveJobPollGuidance(
+                  const enriched = await withAdvice(
                     result({
                       ...fullResponse.structuredContent,
                       ...(revisionMatches ? { revision: finalSnapshot.job.revision } : {}),
                       changed: finalSnapshot.changed,
                       timedOut: finalSnapshot.timedOut,
                     }),
-                    safeEngine(),
                   );
                   return jobResult(id!, enriched, storageOrigins, firstParty, { attachUi: false });
                 }
               }
               return jobResult(
                 id!,
-                withActiveJobPollGuidance(
+                await withAdvice(
                   result({
                     ...finalSnapshot.job,
                     job: finalSnapshot.job,
                     changed: finalSnapshot.changed,
                     timedOut: finalSnapshot.timedOut,
                   }),
-                  safeEngine(),
                 ),
                 storageOrigins,
                 firstParty,
@@ -3280,9 +3483,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             _meta: previewToolMeta,
           },
           async ({ id }) =>
-            jobResult(id, await invoke('jobs.get', { id }), storageOrigins, firstParty, {
-              attachUi: true,
-            }),
+            jobResult(
+              id,
+              await withOutcomeAdvice(await invoke('jobs.get', { id })),
+              storageOrigins,
+              firstParty,
+              { attachUi: true },
+            ),
         );
 
         server.registerTool(
@@ -3441,7 +3648,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               openWorldHint: true,
             }),
             description:
-              'Submit one billable image, video, or audio generation with an explicit idempotencyKey after checking get_model and estimate_cost. First confirm the route, price and maxCostMicros with the user. Check recommendedMaxCostMicros, not just estimatedCostMicros. When it is 0 the request needs no credit: submit it with maxCostMicros 0. A definitive budget_exceeded rejection admits no job to poll. Review any changed cap with the user and use a fresh key for the corrected request. Attaches one live-updating inline MCP App preview card (which auto-refreshes in place while running in compatible hosts). Pass optional waitMs (0–25000, e.g. 20000 for fast images; omit or keep short for 1–4 min video models and follow with headless job_get) to wait in the same call and return signed download URLs immediately when complete. Always give the user a clickable Open or Download link for each output (with expiresAt and job ID) in your reply, because a host can hide the card. Never submit a second key to resume or recover an existing job: if the reply was lost, call job_get with the same idempotencyKey. If a job fails before the provider accepts it and returns structuredError.alternativeRoute, you may offer that routeId: confirm its cap with the user and use a fresh idempotencyKey.',
+              'Submit one image, video, or audio generation with a new idempotencyKey. Unless billing is managed and maxCostMicros is 0, first check get_model and estimate_cost, then confirm the route, price and maxCostMicros with the user. With billing byok the user’s provider charges them and maxCostMicros does not limit it, so always confirm. Use recommendedMaxCostMicros as the cap, not estimatedCostMicros. A new image from words alone, with no model named, needs no price check or second question with managed billing and maxCostMicros 0: a request that is not free is refused with budget_exceeded, makes no job and charges nothing. After a free result, say which model and route made it and that it was free. Attaches one live-updating inline MCP App preview card (which auto-refreshes in place while running in compatible hosts). Pass optional waitMs (0–40000, e.g. 40000 for images; omit or keep short for 1–4 min video models and follow with headless job_get) to wait in the same call and return signed download URLs immediately when complete. Always give the user a clickable Open or Download link for each output (with expiresAt and job ID) in your reply, because a host can hide the card. If the reply was lost, call job_get with the same idempotencyKey. If it finds no job, repeat the same generate call with the same key. Never recover with a new key. If a job fails before the provider accepts it and returns structuredError.alternativeRoute, you may offer that routeId: confirm its cap with the user and use a fresh idempotencyKey.',
             inputSchema: {
               modelId: z.string().min(1).max(160).describe('Exact model ID.'),
               reverseVideo: generationSchema.shape.reverseVideo.describe(
@@ -3465,7 +3672,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               billing: z
                 .enum(['managed', 'byok'])
                 .optional()
-                .describe('Billing mode ("managed" or "byok").'),
+                .describe(
+                  'Who is charged. "managed", the default, uses OpenGen credit. "byok" uses the user’s own provider key: that provider charges them, and maxCostMicros does not limit it.',
+                ),
               routeId: z
                 .string()
                 .min(1)
@@ -3484,7 +3693,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 .nonnegative()
                 .optional()
                 .describe(
-                  'Approved managed limit in micro-USD. Use the exact estimate_cost result’s recommendedMaxCostMicros. Never raise an authorized cap automatically.',
+                  'Approved managed limit in micro-USD. Use the exact estimate_cost result’s recommendedMaxCostMicros, or 0 for a free request. Never raise an authorized cap automatically.',
                 ),
               metadata: z
                 .looseObject({})
@@ -3510,13 +3719,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 .number()
                 .int()
                 .min(0)
-                .max(25000)
+                .max(MAX_GENERATE_WAIT_MS)
                 .optional()
                 .describe(
-                  'Optional synchronous wait window in ms (0–25000). Recommended 20000 for image models so fast results return in one call.',
+                  `Optional time in ms (0–${MAX_GENERATE_WAIT_MS}) to wait for the result in this call. Recommended ${MAX_GENERATE_WAIT_MS} for image models. The answer always comes within ${GENERATE_ANSWER_WITHIN_MS / 1_000} seconds of the request.`,
                 ),
             },
-            _meta: previewToolMeta,
+            _meta: { ...previewToolMeta, ...loadUpfront },
           },
           async ({ idempotencyKey, waitMs, ...payload }, extra) => {
             const safeEngine = () => {
@@ -3526,136 +3735,140 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 return undefined;
               }
             };
-            const submitted = await executeOperation('media.generate', payload, idempotencyKey);
-            if (submitted.isError) return submitted;
-            const created = submitted.structuredContent as Partial<Job> | undefined;
-            if (!created || typeof created.id !== 'string') return submitted;
-            if (isJobReadyForSyncReturn(created as Job)) {
-              return jobResult(created.id, submitted, storageOrigins, firstParty, {
-                attachUi: true,
-              });
-            }
-            if (!waitMs || waitMs <= 0) {
-              return jobResult(
-                created.id,
-                withActiveJobPollGuidance(submitted, safeEngine()),
-                storageOrigins,
-                firstParty,
-                {
-                  attachUi: true,
-                },
+            // What to answer when the time is up. It says more as the request gets further.
+            let known = (): CallToolResult => {
+              const nextAction =
+                'OpenGen is still taking this request, so there is no job ID yet. In a few seconds, call job_get with this idempotencyKey to get the job. If it finds none, call generate again with the same arguments and the same idempotencyKey: one key never makes two jobs. Never send this request with a new key.';
+              return compactResult(
+                { submissionPending: true, idempotencyKey, nextAction },
+                nextAction,
               );
-            }
-            const progressToken = useSseProgress
-              ? validProgressToken(extra.mcpReq._meta?.progressToken)
-              : undefined;
-            let progressStep = 0;
-            try {
-              const engine = context.requireEngine();
-              const initialPrincipal = await context.authenticate(
-                request.headers.authorization,
-                'generate',
-              );
-              const ownerWorkspaceId = created.workspaceId ?? initialPrincipal.workspaceId;
-              if (initialPrincipal.workspaceId !== ownerWorkspaceId) {
-                return jobResult(
-                  created.id,
-                  withActiveJobPollGuidance(submitted, engine),
+            };
+            const submitAndWait = async (): Promise<CallToolResult> => {
+              const submitted = await executeOperation('media.generate', payload, idempotencyKey);
+              if (submitted.isError) {
+                known = () => submitted;
+                return explainFreeRefusal(submitted, payload);
+              }
+              const created = submitted.structuredContent as Partial<Job> | undefined;
+              if (!created || typeof created.id !== 'string') return submitted;
+              const jobId = created.id;
+              const accepted = () =>
+                jobResult(
+                  jobId,
+                  withActiveJobPollGuidance(submitted, safeEngine()),
                   storageOrigins,
                   firstParty,
-                  {
-                    attachUi: true,
-                  },
+                  { attachUi: true },
                 );
-              }
-              const canUseStatusStore = Boolean(
-                engine.jobStatus && initialPrincipal.scopes.includes('read'),
+              const finished = async (response: CallToolResult) =>
+                jobResult(
+                  jobId,
+                  await withOutcomeAdvice(withActiveJobPollGuidance(response, safeEngine())),
+                  storageOrigins,
+                  firstParty,
+                  { attachUi: true },
+                );
+              known = accepted;
+              if (isJobReadyForSyncReturn(created as Job)) return finished(submitted);
+              const waitLeftMs = Math.min(
+                waitMs ?? 0,
+                startedAt + GENERATE_WAIT_WITHIN_MS - Date.now(),
               );
-              const reauthorize = async () => {
-                const current = await context.authenticate(
-                  request.headers.authorization,
-                  canUseStatusStore ? 'read' : 'generate',
-                );
-                if (current.workspaceId !== ownerWorkspaceId) {
-                  throw Object.assign(new Error('Workspace authorization changed during wait.'), {
-                    statusCode: 403,
-                    code: 'policy_denied',
-                  });
-                }
-                return current;
-              };
-              const getJob = async () => {
-                if (context.readSubmittedJob) {
-                  return context.readSubmittedJob(
-                    request.headers.authorization,
-                    ownerWorkspaceId,
-                    created.id!,
-                  );
-                }
-                const current = await context.authenticate(
+              if (waitLeftMs <= 0) return accepted();
+              const progressToken = useSseProgress
+                ? validProgressToken(extra.mcpReq._meta?.progressToken)
+                : undefined;
+              let progressStep = 0;
+              try {
+                const engine = context.requireEngine();
+                const initialPrincipal = await context.authenticate(
                   request.headers.authorization,
                   'generate',
                 );
-                if (current.workspaceId !== ownerWorkspaceId) {
-                  throw Object.assign(new Error('Workspace authorization changed during wait.'), {
-                    statusCode: 403,
-                    code: 'policy_denied',
-                  });
+                const ownerWorkspaceId = created.workspaceId ?? initialPrincipal.workspaceId;
+                if (initialPrincipal.workspaceId !== ownerWorkspaceId) {
+                  return accepted();
                 }
-                return (await engine.getJob(ownerWorkspaceId, created.id!)) as Job | null;
-              };
-              const outcome = await waitForGenerationReady({
-                request,
-                reply,
-                job: created as Job,
-                waitMs,
-                statusStore: canUseStatusStore ? engine.jobStatus : undefined,
-                getJob,
-                reauthorize,
-                ...(progressToken !== undefined
-                  ? {
-                      onStatus: async (snapshot) => {
-                        progressStep += 1;
-                        await extra.mcpReq
-                          .notify({
-                            method: 'notifications/progress',
-                            params: {
-                              progressToken,
-                              progress: progressStep,
-                              message: formatProgressMessage(snapshot),
-                            },
-                          })
-                          .catch(() => {});
-                      },
-                    }
-                  : {}),
-              });
-              return jobResult(
-                outcome.job.id,
-                withActiveJobPollGuidance(result(outcome.job), engine),
-                storageOrigins,
-                firstParty,
-                {
-                  attachUi: true,
-                },
-              );
-            } catch (error) {
-              if ((error as { code?: string }).code === 'status_wait_aborted') throw error;
-              const statusCode = (error as { statusCode?: number }).statusCode;
-              if (statusCode === 401 || statusCode === 403) {
-                return formatStatusError(error);
+                const canUseStatusStore = Boolean(
+                  engine.jobStatus && initialPrincipal.scopes.includes('read'),
+                );
+                const reauthorize = async () => {
+                  const current = await context.authenticate(
+                    request.headers.authorization,
+                    canUseStatusStore ? 'read' : 'generate',
+                  );
+                  if (current.workspaceId !== ownerWorkspaceId) {
+                    throw Object.assign(new Error('Workspace authorization changed during wait.'), {
+                      statusCode: 403,
+                      code: 'policy_denied',
+                    });
+                  }
+                  return current;
+                };
+                const getJob = async () => {
+                  if (context.readSubmittedJob) {
+                    return context.readSubmittedJob(
+                      request.headers.authorization,
+                      ownerWorkspaceId,
+                      jobId,
+                    );
+                  }
+                  const current = await context.authenticate(
+                    request.headers.authorization,
+                    'generate',
+                  );
+                  if (current.workspaceId !== ownerWorkspaceId) {
+                    throw Object.assign(new Error('Workspace authorization changed during wait.'), {
+                      statusCode: 403,
+                      code: 'policy_denied',
+                    });
+                  }
+                  return (await engine.getJob(ownerWorkspaceId, jobId)) as Job | null;
+                };
+                const outcome = await waitForGenerationReady({
+                  request,
+                  reply,
+                  job: created as Job,
+                  waitMs: waitLeftMs,
+                  maxWaitMs: MAX_GENERATE_WAIT_MS,
+                  statusStore: canUseStatusStore ? engine.jobStatus : undefined,
+                  getJob,
+                  reauthorize,
+                  ...(progressToken !== undefined
+                    ? {
+                        onStatus: async (snapshot) => {
+                          progressStep += 1;
+                          await extra.mcpReq
+                            .notify({
+                              method: 'notifications/progress',
+                              params: {
+                                progressToken,
+                                progress: progressStep,
+                                message: formatProgressMessage(snapshot),
+                              },
+                            })
+                            .catch(() => {});
+                        },
+                      }
+                    : {}),
+                });
+                return await finished(result(outcome.job));
+              } catch (error) {
+                if ((error as { code?: string }).code === 'status_wait_aborted') throw error;
+                const statusCode = (error as { statusCode?: number }).statusCode;
+                if (statusCode === 401 || statusCode === 403) {
+                  return formatStatusError(error);
+                }
+                // Never hide a committed generation behind a post-submit wait/backpressure error.
+                return accepted();
               }
-              // Never hide a committed generation behind a post-submit wait/backpressure error.
-              return jobResult(
-                created.id,
-                withActiveJobPollGuidance(submitted, safeEngine()),
-                storageOrigins,
-                firstParty,
-                {
-                  attachUi: true,
-                },
-              );
-            }
+            };
+            return withinTime(
+              submitAndWait(),
+              startedAt + GENERATE_ANSWER_WITHIN_MS - Date.now(),
+              () => known(),
+            );
           },
         );
 

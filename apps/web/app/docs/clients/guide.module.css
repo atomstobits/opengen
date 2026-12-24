@@ -1,0 +1,863 @@
+/* The assistants. The row scrolls sideways by itself on a phone. */
+.tabs {
+  border-bottom: 1px solid var(--line-subtle);
+}
+.tabs ul {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 6px 16px;
+  list-style: none;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.tabs ul::-webkit-scrollbar {
+  display: none;
+}
+.tabs li {
+  flex: 0 0 auto;
+}
+.tabs a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.tabs a:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+.tabs a[aria-current] {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.page {
+  padding-block: 44px 24px;
+}
+.page h1,
+.page h2,
+.page h3 {
+  font-family: var(--heading);
+  text-wrap: balance;
+}
+.page p {
+  text-wrap: pretty;
+}
+.page a:focus-visible,
+.page summary:focus-visible,
+.page button:focus-visible,
+.stickyBar a:focus-visible,
+.stickyBar button:focus-visible,
+.tabs a:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+.tabs a:focus-visible {
+  outline-offset: -3px;
+}
+.page p a,
+.page dd a,
+.page table a {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
+  text-underline-offset: 0.2em;
+}
+.page p a:hover,
+.page dd a:hover,
+.page table a:hover {
+  color: var(--link-hover);
+  text-decoration-color: currentColor;
+}
+
+/* First screen: words and button on the left, the result on the right. */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 640px);
+  grid-template-areas: 'pitch mock' 'commands mock';
+  grid-template-rows: auto 1fr;
+  gap: 24px clamp(32px, 5vw, 80px);
+  align-items: start;
+}
+.pitch {
+  grid-area: pitch;
+  max-width: 600px;
+}
+.hero h1 {
+  margin: 8px 0 18px;
+  font-size: clamp(1.875rem, 3.7vw, 3.25rem);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+.lead {
+  margin: 0;
+  max-width: 48ch;
+  font-size: 1.1875rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.actions {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin-top: 26px;
+  max-width: 460px;
+}
+.actions:has(.pair) {
+  max-width: 580px;
+}
+.press {
+  display: grid;
+}
+/* The text itself, when the browser refuses to copy it. */
+.press :is(input, textarea) {
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--control-line);
+  border-radius: 6px;
+  background: var(--surface-code);
+  color: var(--ink);
+  font: 400 16px/1.5 var(--mono);
+}
+.actions .press,
+.actions .mainButton,
+.actions .secondButton {
+  width: 100%;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+.pair:has(input) {
+  align-items: start;
+}
+.actions .mainButton,
+.stickyBar .mainButton {
+  min-height: 60px;
+  padding: 8px 18px;
+  font-size: 18px;
+  font-weight: 700;
+  gap: 10px;
+}
+.actions .secondButton,
+.commands .secondButton {
+  min-height: 48px;
+  font-size: 15px;
+}
+.twoLines {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+.twoLines > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.twoLines small {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: normal;
+  text-wrap: balance;
+}
+.phoneNote {
+  display: none;
+}
+.freeLine {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--panel-stat);
+}
+.freeLine span {
+  display: inline-block;
+}
+.hint {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.onPhone {
+  display: none;
+}
+
+/* The one thing to remember: an ask, and the real picture that came back. */
+.mock {
+  grid-area: mock;
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.mockTop {
+  display: contents;
+}
+.mockLabel {
+  justify-self: start;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--subtle);
+}
+.mock .mockAsk {
+  justify-self: end;
+  max-width: 40ch;
+  margin: 0;
+  padding: 11px 15px;
+  border-radius: 14px 14px 3px 14px;
+  background: var(--panel-light);
+  color: var(--on-light);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.mock .typed {
+  justify-self: stretch;
+  max-width: none;
+  border-radius: 8px;
+  background: var(--surface-code);
+  color: var(--ink);
+  font: 400 14px/1.5 var(--mono);
+}
+.mockPicture {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: 10px;
+}
+.mock figcaption {
+  font-size: 14px;
+  line-height: 1.4;
+  text-wrap: balance;
+  color: var(--muted);
+}
+
+.commands {
+  grid-area: commands;
+  display: grid;
+  gap: 14px;
+  max-width: 600px;
+  min-width: 0;
+}
+.setupLine {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--subtle);
+}
+.setupLine code {
+  font: 400 14px/1.55 var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.copyBlock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 16px;
+  min-width: 0;
+  padding: 14px 14px 14px 18px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+  background: var(--surface-code);
+}
+.copyBlock > span:first-child {
+  grid-column: 1 / -1;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--subtle);
+}
+.copyBlock pre:last-child {
+  grid-column: 1 / -1;
+}
+.copyBlock pre {
+  min-width: 0;
+  margin: 0;
+  font: 400 14px/1.55 var(--mono);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.copyBlock code {
+  font: inherit;
+}
+.page .copyBlock button,
+.page .quietCopy {
+  min-height: 44px;
+}
+
+.section {
+  margin-top: 72px;
+}
+.section > h2 {
+  margin: 0 0 24px;
+  font-size: clamp(1.5rem, 2.4vw, 2rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+.sectionLead {
+  max-width: 62ch;
+  margin: -12px 0 24px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.section > .copyBlock,
+.section > .fold,
+.section > section + .copyBlock {
+  max-width: 880px;
+  margin-top: 20px;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px;
+  margin: 0 0 32px;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.steps li {
+  counter-increment: step;
+}
+.steps li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 14px;
+  border-radius: 50%;
+  background: var(--panel-stat);
+  color: var(--on-light);
+  font: 700 16px/1 var(--sans);
+}
+.steps h3 {
+  margin: 0 0 6px;
+  font-size: 1.1875rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.steps p {
+  margin: 0;
+  max-width: 44ch;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.examples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.example {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.exampleMedia,
+.exampleMedia > div {
+  position: relative;
+  aspect-ratio: 3 / 2;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.exampleMedia img,
+.exampleMedia video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.exampleText {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding-top: 14px;
+}
+.exampleText h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.exampleModel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--subtle);
+}
+.exampleModel span {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.exampleModel .free {
+  color: var(--panel-stat);
+}
+.examplePrompt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin: 10px 0 14px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.exampleActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 6px 8px;
+  margin-top: auto;
+}
+.exampleActions :global(.button) {
+  min-height: 44px;
+  padding-inline: 16px;
+  gap: 8px;
+}
+
+.answers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px clamp(32px, 5vw, 80px);
+}
+.answers h3 {
+  margin: 0 0 6px;
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.answers p {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: break-word;
+}
+.page p code {
+  font: 400 0.9em/1.5 var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* Things to open. */
+.fold,
+.folds details {
+  border-block: 1px solid var(--line-subtle);
+}
+.folds {
+  max-width: 880px;
+}
+.folds details + details {
+  border-top: 0;
+}
+.fold > summary,
+.folds summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  padding-block: 12px;
+  font-family: var(--heading);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  list-style: none;
+}
+.fold > summary::-webkit-details-marker,
+.folds summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary::after,
+.folds summary::after {
+  content: '+';
+  font: 400 22px/1 var(--sans);
+  color: var(--subtle);
+}
+.fold[open] > summary::after,
+.folds details[open] > summary::after {
+  content: '−';
+}
+.fold[open],
+.folds details[open] {
+  padding-bottom: 20px;
+}
+.fold {
+  scroll-margin-top: 20px;
+}
+.fold p,
+.folds p,
+.longSteps {
+  max-width: 72ch;
+  margin: 0 0 14px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: break-word;
+}
+.folds p {
+  margin: 0;
+}
+.fold h3 {
+  margin: 24px 0 10px;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.fold .copyBlock {
+  margin-top: 14px;
+}
+.fold .longSteps {
+  margin-top: 18px;
+  padding-left: 22px;
+  list-style: decimal;
+}
+.longSteps li + li {
+  margin-top: 8px;
+}
+.fold .badge {
+  font-weight: 600;
+  color: var(--ink);
+}
+.evidence {
+  max-width: 72ch;
+  margin: 0 0 18px;
+}
+.evidence > div {
+  padding-block: 12px;
+  border-top: 1px solid var(--line-subtle);
+}
+.evidence dt {
+  font-size: 14px;
+  color: var(--subtle);
+}
+.evidence dd {
+  margin: 2px 0 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.links a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--link);
+  font-size: 16px;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
+  text-underline-offset: 0.2em;
+}
+.links a:hover {
+  color: var(--link-hover);
+  text-decoration-color: currentColor;
+}
+.articles {
+  margin-top: 28px;
+}
+.articles h2 {
+  margin: 0 0 6px;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+.articles ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.articles a {
+  display: inline-block;
+  padding-block: 10px;
+  color: var(--link);
+  font-size: 16px;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.page :global([data-testid='agent-prompt-box']) :is(button, a) {
+  min-height: 44px;
+}
+.page :global([data-testid='agent-prompt-box']) a {
+  display: inline-flex;
+  align-items: center;
+}
+
+.tableWrap {
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-color: var(--control-line) var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.matrix {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+}
+.matrix caption {
+  padding: 14px 16px;
+  text-align: left;
+  color: var(--subtle);
+}
+.matrix th,
+.matrix td {
+  min-width: 140px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line-subtle);
+  vertical-align: top;
+  line-height: 1.5;
+}
+.matrix td {
+  color: var(--muted);
+}
+.fold .finePrint {
+  margin: 14px 0 0;
+  font-size: 14px;
+  color: var(--subtle);
+}
+
+.stickyBar {
+  display: none;
+}
+
+@media (max-width: 1000px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'pitch' 'mock' 'commands';
+    grid-template-rows: none;
+  }
+  .mock {
+    max-width: 560px;
+  }
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .steps li {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr);
+    column-gap: 14px;
+  }
+  .steps li::before {
+    grid-row: 1 / 3;
+    margin: 0;
+  }
+  .steps p {
+    max-width: 62ch;
+  }
+  .examples {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .tabs ul {
+    justify-content: flex-start;
+    padding: 4px 12px;
+  }
+  .page {
+    padding-block: 14px 8px;
+  }
+  .hero {
+    gap: 16px;
+  }
+  .hero h1 {
+    margin: 0 0 8px;
+    font-size: 1.8125rem;
+    line-height: 1.12;
+  }
+  .lead {
+    font-size: 16px;
+    line-height: 1.45;
+  }
+  .actions {
+    gap: 10px;
+    margin-top: 14px;
+    max-width: none;
+  }
+  .actions .mainButton {
+    min-height: 56px;
+  }
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .freeLine,
+  .hint {
+    font-size: 14px;
+  }
+  .computerNote {
+    display: none;
+  }
+  .phoneNote {
+    display: inline;
+  }
+  .onPhone {
+    display: block;
+    margin: -8px 0;
+    font-size: 15px;
+  }
+  .onPhone a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .mock {
+    gap: 9px;
+    padding: 10px;
+    border-radius: 14px;
+    max-width: none;
+  }
+  .mock .mockAsk {
+    padding: 8px 12px;
+    font-size: 14px;
+    line-height: 1.35;
+  }
+  .mock .typed {
+    font-size: 13px;
+  }
+  .mockPicture {
+    aspect-ratio: 16 / 9;
+  }
+  .mock figcaption {
+    font-size: 13px;
+  }
+  .copyBlock {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px;
+  }
+  .copyBlock .press {
+    justify-self: start;
+    margin-left: -13px;
+  }
+  .section {
+    margin-top: 52px;
+  }
+  .section > h2 {
+    margin-bottom: 18px;
+  }
+  .sectionLead {
+    margin: -8px 0 18px;
+  }
+  /* A row to swipe. The next card shows, so nobody misses it. */
+  .examples {
+    /* Keeps the hidden words for screen readers inside the row that scrolls. */
+    position: relative;
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: min(80vw, 340px);
+    gap: 16px;
+    margin-inline: -18px;
+    padding-inline: 18px;
+    scroll-padding-inline: 18px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .examples::-webkit-scrollbar {
+    display: none;
+  }
+  .example {
+    scroll-snap-align: start;
+  }
+  .answers {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+  }
+  .stickyBar {
+    position: fixed;
+    z-index: 18;
+    inset-inline: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    display: grid;
+    padding: 6px;
+    border: 1px solid var(--control-line);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: 0 8px 30px #0007;
+  }
+  .stickyBar .mainButton {
+    width: 100%;
+    min-height: 50px;
+    font-size: 16px;
+    box-shadow: none;
+  }
+  .stickyBar small {
+    display: none;
+  }
+  /* The space is always there, so the bar neither moves the page nor covers its last line. */
+  :global(html):has(.page) {
+    scroll-padding-bottom: calc(90px + env(safe-area-inset-bottom));
+  }
+  :global(body):has(.page) :global(.site-footer) {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+  /* The analytics question and open menus come first. */
+  :global(body):has(:global([role='dialog']), :global(dialog[open])) .stickyBar {
+    display: none;
+  }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+  .stickyBar {
+    animation: rise 0.22s ease-out;
+  }
+  @keyframes rise {
+    from {
+      transform: translateY(100%);
+      opacity: 0;
+    }
+  }
+}

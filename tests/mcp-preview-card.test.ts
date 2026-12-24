@@ -338,6 +338,30 @@ describe('preview card design', () => {
     expect(card.elements.note.textContent).toBe('Ask in the chat to try again.');
   });
 
+  // The person's own provider may have made it and charged for it, so a second try can cost twice.
+  it('warns instead of offering Try again when nobody knows how the job ended', () => {
+    const unknown = { charge: undefined, outcomeUnknown: true };
+    const card = openRunningCard(preview('failed', [], unknown));
+    expect(card.state()).toBe('unknown');
+    expect(card.elements.status.textContent).toBe(
+      'We don’t know whether your provider finished this video. Check your provider’s dashboard before you try again. Trying again may cost you a second time.',
+    );
+    expect(card.elements.retry.hidden).toBe(true);
+    expect(card.elements.refresh.hidden).toBe(true);
+  });
+
+  it('gives the same warning from the job itself when a server sends no card data', () => {
+    const card = openRunningCard({
+      structuredContent: {
+        id: jobId,
+        status: 'failed',
+        structuredError: { code: 'byok_submission_unknown', recovery: 'none' },
+      },
+    });
+    expect(card.elements.status.textContent).toContain('We don’t know whether');
+    expect(card.elements.retry.hidden).toBe(true);
+  });
+
   it('leaves Try again out when the chat app cannot take a message', () => {
     const card = openRunningCard(preview('failed'), { capabilities: { serverTools: {} } });
     expect(card.elements.retry.hidden).toBe(true);

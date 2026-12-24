@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { AccountStore } from '@media-router/engine';
 import {
   catalog,
   generationProfiles,
@@ -7,7 +8,7 @@ import {
   searchCatalog,
   type CatalogSearchFilters,
 } from '../packages/catalog/src/index';
-import { buildApp } from '../apps/server/src/app';
+import { buildApp, type EngineLike } from '../apps/server/src/app';
 import { startingRates } from '../packages/catalog/src/starting-prices';
 
 // An assistant has to read every reply. These limits are bytes on the wire, including the text
@@ -367,5 +368,144 @@ describe('MCP reply size', () => {
       const line = text.split('\n').find((row) => row.includes('`' + model.id + '`'))!;
       expect(line).toMatch(model.operations.length ? /price unknown/ : /no route available/);
     }
+  });
+});
+
+// These two take the place of the job, so they are the only thing the assistant has to go on.
+describe('the size of a generate reply without a job', () => {
+  const PENDING_LIMIT = 1 * KB;
+  const REFUSAL_LIMIT = 3.5 * KB;
+  const modelId = 'kling/kling-image-4.0';
+  const routeId = 'kling-ap-southeast-1/kling-kling-image-4.0';
+  // The longest note and key that are allowed, and every field that a refusal can have.
+  const note = 'Terms. '.repeat(71);
+  const idempotencyKey = 'k'.repeat(200);
+
+  async function generate(submit: () => Promise<unknown>) {
+    const app = await buildApp({
+      engine: {
+        accounts: {
+          authenticate: async () => ({ workspaceId: 'owner', scopes: ['read', 'generate'] }),
+        } as unknown as AccountStore,
+        getExecutableRouteIds: () => [routeId],
+        submit,
+        estimateGeneration: async () => ({
+          modelId,
+          operation: 'text-to-image',
+          selectedRouteId: routeId,
+          candidates: [{ routeId, estimatedCostMicros: 31_500, executable: true, reason: null }],
+          notices: [],
+          recommendedMaxCostMicros: 31_500,
+          workspaceEligibility: {
+            billingMode: 'managed',
+            policyAllowed: true,
+            sufficientBalance: false,
+            hasActiveBillingHold: false,
+            executableCandidateCount: 1,
+            blockers: ['Workspace available balance is below the estimated reservation.'],
+          },
+        }),
+        getBalance: async () => ({ availableMicros: 0, reservedMicros: 0, currency: 'USD' }),
+      } as unknown as EngineLike,
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+      extensions: [
+        {
+          id: 'free-offer',
+          getWorkspaceFreeOffer: () => ({
+            note,
+            routeId,
+            freeOffer: {
+              modelId,
+              operation: 'text-to-image',
+              routeId,
+              remainingFreeUnits: 2,
+              arguments: {
+                modelId,
+                operation: 'text-to-image',
+                billing: 'managed',
+                maxCostMicros: 0,
+                waitMs: 40_000,
+              },
+            },
+          }),
+          getInsufficientBalanceExtras: () => ({ topUpTool: 'create_topup_link', minTopUpUsd: 10 }),
+        },
+      ],
+    });
+    try {
+      const response = await app.inject({
+        url: '/mcp',
+        method: 'POST',
+        headers: { accept: 'application/json', authorization: 'Bearer fixture' },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'generate',
+            arguments: {
+              modelId,
+              operation: 'text-to-image',
+              billing: 'managed',
+              maxCostMicros: 0,
+              input: { prompt: 'A quiet shore' },
+              idempotencyKey,
+            },
+          },
+        },
+      });
+      const { result } = response.json();
+      return {
+        bytes: Buffer.byteLength(response.body),
+        text: result.content[0].text as string,
+        body: result.structuredContent,
+        isError: result.isError as boolean | undefined,
+      };
+    } finally {
+      await app.close();
+    }
+  }
+  const plain = (text: string) => expect(text).not.toMatch(/[{}]|"\w+":/);
+
+  it('is short, and plain in the text, when the request is still being taken', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const submit = vi.fn(() => new Promise(() => {}));
+      const reply = generate(submit);
+      await vi.waitFor(() => expect(submit).toHaveBeenCalled());
+      vi.advanceTimersByTime(45_000);
+      const { bytes, text, body, isError } = await reply;
+      expect(isError).toBeUndefined();
+      expect(body).toMatchObject({ submissionPending: true, idempotencyKey });
+      expect(text).toBe(body.nextAction);
+      plain(text);
+      expect(bytes).toBeLessThan(PENDING_LIMIT);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is short, and plain in the text, when a request with a $0 cap is refused', async () => {
+    const { bytes, text, body, isError } = await generate(async () => {
+      throw Object.assign(new Error('Above the cap.'), {
+        statusCode: 402,
+        code: 'budget_exceeded',
+      });
+    });
+    expect(isError).toBe(true);
+    const { error } = body;
+    expect(error).toMatchObject({
+      code: 'budget_exceeded',
+      recommendedMaxCostMicros: 31_500,
+      topUpTool: 'create_topup_link',
+      freeOffer: { remainingFreeUnits: 2, arguments: { billing: 'managed' } },
+    });
+    expect(error.nextAction).toContain(note.trim());
+    // Some clients show only the text, so it has the price and what to do.
+    expect(text).toBe(`${error.message} ${error.nextAction}`);
+    expect(text).toContain('$0.0315');
+    plain(text);
+    expect(bytes).toBeLessThan(REFUSAL_LIMIT);
   });
 });

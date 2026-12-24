@@ -11,6 +11,12 @@ interface LoginAuthority {
   resource: string;
 }
 
+/** Sign-in on a machine without a browser: the person approves on another device (RFC 8628). */
+export const deviceGrantType = 'urn:ietf:params:oauth:grant-type:device_code';
+/** What to do instead of signing in, where nobody is there to approve. */
+export const keysForScripts = (origin: string) =>
+  `create an API key at ${origin}/app/keys and set OPENGEN_API_KEY`;
+
 export interface LoginProfile extends LoginAuthority {
   version: 1;
   baseUrl: string;
@@ -23,11 +29,19 @@ export interface LoginProfile extends LoginAuthority {
 }
 export const defaultLoginProfile = () =>
   join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'opengen', 'auth.json');
-const loginError = () =>
+export const loginError = () =>
   new Error(
     'OpenGen sign-in could not be completed. No tokens or private response details were printed.',
   );
-function baseOrigin(value: string) {
+/** The connection broke before the whole answer arrived. The answer itself may have been good. */
+export class ConnectionLostError extends Error {
+  constructor() {
+    super(loginError().message);
+  }
+}
+export const cancelledError = () =>
+  new Error('OpenGen login was cancelled. No generation was submitted.');
+export function baseOrigin(value: string) {
   const url = new URL(value);
   if (
     url.username ||
@@ -43,7 +57,7 @@ function baseOrigin(value: string) {
     );
   return url.origin;
 }
-function loginAuthority(
+export function loginAuthority(
   baseUrl: string,
   issuerValue: unknown,
   resourceValue: unknown,
@@ -64,7 +78,7 @@ function loginAuthority(
     throw loginError();
   return { issuer, resource: resourceValue };
 }
-async function privateProfileExists(path: string): Promise<boolean> {
+export async function privateProfileExists(path: string): Promise<boolean> {
   let info;
   try {
     info = await lstat(path);
@@ -81,14 +95,20 @@ async function privateProfileExists(path: string): Promise<boolean> {
     throw new Error('OpenGen login profile must be a private regular file (0600).');
   return true;
 }
-async function readProfile(path: string): Promise<LoginProfile | undefined> {
+export async function readPrivateJson(path: string): Promise<object | undefined> {
   if (!(await privateProfileExists(path))) return undefined;
-  let profile: LoginProfile;
+  let value: unknown;
   try {
-    profile = JSON.parse(await readFile(path, 'utf8'));
+    value = JSON.parse(await readFile(path, 'utf8'));
   } catch {
     throw loginError();
   }
+  if (!value || typeof value !== 'object') throw loginError();
+  return value;
+}
+async function readProfile(path: string): Promise<LoginProfile | undefined> {
+  const profile = (await readPrivateJson(path)) as LoginProfile | undefined;
+  if (!profile) return undefined;
   if (
     profile.version !== 1 ||
     typeof profile.baseUrl !== 'string' ||
@@ -107,19 +127,19 @@ async function readProfile(path: string): Promise<LoginProfile | undefined> {
   loginAuthority(profile.baseUrl, profile.issuer, profile.resource);
   return profile;
 }
-async function saveProfile(path: string, profile: LoginProfile) {
+export async function savePrivateJson(path: string, value: object) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   // Reject unsafe existing targets rather than replacing a link or a publicly readable credential file.
   await privateProfileExists(path);
   const temporary = `${path}.${randomBytes(8).toString('hex')}.tmp`;
   try {
-    await writeFile(temporary, JSON.stringify(profile) + '\n', { flag: 'wx', mode: 0o600 });
+    await writeFile(temporary, JSON.stringify(value) + '\n', { flag: 'wx', mode: 0o600 });
     await rename(temporary, path);
   } finally {
     await unlink(temporary).catch(() => {});
   }
 }
-function profileFromResponse(
+export function profileFromResponse(
   data: Record<string, unknown>,
   baseUrl: string,
   clientId: string,
@@ -155,9 +175,13 @@ function profileFromResponse(
     workspaceId: data.workspace_id,
   };
 }
-async function boundedJson(response: Response): Promise<Record<string, unknown>> {
+/** `refusal` also accepts a 400, where the protocol says in JSON why there is no token yet. */
+export async function boundedJson(
+  response: Response,
+  { refusal = false } = {},
+): Promise<Record<string, unknown>> {
   if (
-    !response.ok ||
+    !(response.ok || (refusal && response.status === 400)) ||
     !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') ||
     !response.body
   )
@@ -167,7 +191,9 @@ async function boundedJson(response: Response): Promise<Record<string, unknown>>
   let size = 0;
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(() => {
+        throw new ConnectionLostError();
+      });
       if (done) break;
       size += value.byteLength;
       if (size > 16384) {
@@ -185,17 +211,17 @@ async function boundedJson(response: Response): Promise<Record<string, unknown>>
     const value = JSON.parse(new TextDecoder().decode(bytes));
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw loginError();
     return value;
-  } catch {
-    throw loginError();
+  } catch (error) {
+    throw error instanceof ConnectionLostError ? error : loginError();
   } finally {
     reader.releaseLock();
   }
 }
-async function discoverAuthority(
+export async function discoverAuthority(
   request: typeof fetch,
   baseUrl: string,
   signal?: AbortSignal,
-): Promise<LoginAuthority> {
+): Promise<LoginAuthority & { deviceSignIn: boolean }> {
   const get = async (url: string) =>
     boundedJson(
       await request(url, {
@@ -234,9 +260,15 @@ async function discoverAuthority(
     !supports('scopes_supported', ['read', 'generate'])
   )
     throw loginError();
-  return authority;
+  return {
+    ...authority,
+    // An older gateway does not offer this. Signing in with a browser here must still work.
+    deviceSignIn:
+      metadata.device_authorization_endpoint === `${authority.issuer}/oauth/device_authorization` &&
+      supports('grant_types_supported', [deviceGrantType]),
+  };
 }
-async function post(
+export async function post(
   request: typeof fetch,
   url: string,
   body: unknown,
@@ -256,20 +288,81 @@ async function post(
   });
   return boundedJson(response);
 }
-function openBrowser(url: string) {
+export async function registerClient(
+  request: typeof fetch,
+  authority: LoginAuthority,
+  redirectUri: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const client = await post(
+    request,
+    `${authority.issuer}/oauth/register`,
+    {
+      client_name: 'OpenGen CLI',
+      redirect_uris: [redirectUri],
+      token_endpoint_auth_method: 'none',
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+    },
+    false,
+    signal,
+  );
+  if (typeof client.client_id !== 'string') throw loginError();
+  return client.client_id;
+}
+/** Saves a finished login and describes it without its tokens. */
+export async function storeLogin(path: string, profile: LoginProfile) {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  let lock;
+  try {
+    lock = await open(`${path}.lock`, 'wx', 0o600);
+  } catch {
+    throw new Error(
+      'Another OpenGen process is updating login. Retry after it finishes; no generation was submitted.',
+    );
+  }
+  try {
+    await savePrivateJson(path, profile);
+  } finally {
+    await lock.close();
+    await unlink(`${path}.lock`).catch(() => {});
+  }
+  return {
+    connected: true,
+    baseUrl: profile.baseUrl,
+    issuer: profile.issuer,
+    resource: profile.resource,
+    workspaceId: profile.workspaceId,
+    scope: profile.scope,
+    profilePath: path,
+  };
+}
+/** Resolves to false when no browser opened. A program that keeps running counts as a browser. */
+function openBrowser(url: string): Promise<boolean> {
   const command =
     process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'rundll32' : 'xdg-open';
   const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url];
-  const child = spawn(command, args, { stdio: 'ignore', detached: true, shell: false });
-  child.once('error', () => {});
-  child.unref();
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { stdio: 'ignore', detached: true, shell: false });
+    const timer = setTimeout(() => resolve(true), 3000);
+    const opened = (value: boolean) => {
+      clearTimeout(timer);
+      resolve(value);
+    };
+    child.once('error', () => opened(false));
+    // Windows gives no useful exit code here.
+    child.once('exit', (code) => opened(code === 0 || process.platform === 'win32'));
+    child.unref();
+  });
 }
 export async function browserLogin(options: {
   baseUrl: string;
   profilePath?: string;
   request?: typeof fetch;
-  openBrowser?: (url: string) => void | Promise<void>;
+  /** Returns false if no browser opened. */
+  openBrowser?: (url: string) => void | boolean | Promise<void | boolean>;
   onLoginUrl?: (url: string) => void;
+  onNotice?: (text: string) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
 }) {
@@ -325,27 +418,27 @@ export async function browserLogin(options: {
     throw loginError();
   }
   const redirectUri = `http://127.0.0.1:${address.port}/callback`;
-  const aborted = () =>
-    settle(new Error('OpenGen login was cancelled. No generation was submitted.'));
+  const aborted = () => settle(cancelledError());
   const timer = setTimeout(
     () =>
-      settle(new Error('OpenGen login timed out. Start login again; no generation was submitted.')),
+      settle(
+        new Error(
+          `Sign-in timed out. Run opengen login again. ${
+            authority.deviceSignIn
+              ? 'If your browser is on another device, run opengen login --device. '
+              : ''
+          }For scripts, ${keysForScripts(authority.issuer)}.`,
+        ),
+      ),
     timeout,
   );
   options.signal?.addEventListener('abort', aborted, { once: true });
   try {
     options.signal?.throwIfAborted();
-    const client = await post(request, `${authority.issuer}/oauth/register`, {
-      client_name: 'OpenGen CLI',
-      redirect_uris: [redirectUri],
-      token_endpoint_auth_method: 'none',
-      grant_types: ['authorization_code', 'refresh_token'],
-      response_types: ['code'],
-    });
-    if (typeof client.client_id !== 'string') throw loginError();
+    const clientId = await registerClient(request, authority, redirectUri);
     const authorize = new URL('/oauth/authorize', authority.issuer);
     authorize.search = new URLSearchParams({
-      client_id: client.client_id,
+      client_id: clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
       code_challenge: challenge,
@@ -355,14 +448,21 @@ export async function browserLogin(options: {
       resource: authority.resource,
     }).toString();
     options.onLoginUrl?.(authorize.href);
-    await (options.openBrowser ?? openBrowser)(authorize.href);
+    if ((await (options.openBrowser ?? openBrowser)(authorize.href)) === false)
+      options.onNotice?.(
+        `No browser could be opened here. Open the link on this computer${
+          authority.deviceSignIn
+            ? ', or press Ctrl-C and run opengen login --device to approve on another one'
+            : ''
+        }.`,
+      );
     const result = await callback;
     const tokens = await post(
       request,
       `${authority.issuer}/oauth/token`,
       {
         grant_type: 'authorization_code',
-        client_id: client.client_id,
+        client_id: clientId,
         code: result.code,
         redirect_uri: redirectUri,
         code_verifier: verifier,
@@ -371,31 +471,7 @@ export async function browserLogin(options: {
       true,
       options.signal,
     );
-    const profile = profileFromResponse(tokens, baseUrl, client.client_id, authority);
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    let lock;
-    try {
-      lock = await open(`${path}.lock`, 'wx', 0o600);
-    } catch {
-      throw new Error(
-        'Another OpenGen process is updating login. Retry after it finishes; no generation was submitted.',
-      );
-    }
-    try {
-      await saveProfile(path, profile);
-    } finally {
-      await lock.close();
-      await unlink(`${path}.lock`).catch(() => {});
-    }
-    return {
-      connected: true,
-      baseUrl,
-      issuer: authority.issuer,
-      resource: authority.resource,
-      workspaceId: profile.workspaceId,
-      scope: profile.scope,
-      profilePath: path,
-    };
+    return await storeLogin(path, profileFromResponse(tokens, baseUrl, clientId, authority));
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', aborted);
@@ -443,7 +519,7 @@ export async function savedLogin(options: {
       next.scope.split(' ').some((scope) => !profile!.scope.split(' ').includes(scope))
     )
       throw loginError();
-    await saveProfile(path, next);
+    await savePrivateJson(path, next);
     return next;
   } finally {
     await lock.close();

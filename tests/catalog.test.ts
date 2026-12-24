@@ -983,6 +983,29 @@ describe('regional quote selection', () => {
     expect(result.candidates[0]!.executable).toBe(false);
     expect(result.candidates[0]!.reason).toBe('Request price is not qualified; comparison only.');
     expect(result.selectedRouteId).toBeNull();
+    // Assistants may send a cap of 0 without asking about the price. A person's own provider key is
+    // no way around it, whether the price is known or not.
+    const free = { input: { prompt: 'A red kite' }, maxCostMicros: 0 } as const;
+    const unknown = quote(
+      {
+        ...free,
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        routeId: configuredUnpricedRoute.id,
+        billing: 'byok',
+      },
+      { executableRouteIds: [configuredUnpricedRoute.id], sourceCatalog: isolatedCatalog },
+    );
+    expect(unknown.selectedRouteId).toBeNull();
+    const kling = 'kling-ap-southeast-1/kling-kling-image-4.0';
+    for (const billing of ['managed', 'byok'] as const)
+      expect(
+        quote(
+          { ...free, modelId: 'kling/kling-image-4.0', operation: 'text-to-image', billing },
+          { executableRouteIds: [kling] },
+        ).selectedRouteId,
+        billing,
+      ).toBeNull();
   });
   it('quotes the Singapore Seedream 5.0 Pro tariff for both text-to-image and image-edit (+input-image surcharge)', () => {
     const image: GenerateInput = {

@@ -96,7 +96,7 @@ export const agentClients: AgentClient[] = [
     steps: [
       'Review the commands above before running them. The first adds OpenGen to Claude Code for all your projects. Leave out --scope user to add it to the current project only.',
       'Complete browser sign-in and workspace consent when claude mcp login opengen opens the page. You can also open /mcp inside Claude Code. Without a local browser, add --no-browser.',
-      'Check connection status with claude mcp get opengen and ask for catalog discovery before requesting a generation.',
+      'Check the connection with claude mcp get opengen, then ask for a picture.',
     ],
     caution:
       'OpenGen accepts registered localhost callbacks with explicit ports, as documented by Claude Code. The complete callback URI must match registration. Claude Code 2.1.301 completed live OAuth DCR + S256 PKCE browser login and a Connected MCP status check (claude mcp get, clean POST /mcp handshake) against https://opengen.dev/mcp (484d99f) on 2026-11-30 (logout also verified 2026-11-28); local LLM turns were blocked by Claude Code’s own Anthropic auth (not OpenGen). LLM tool turn execution, token refresh, and billable generation remain pending.',
@@ -125,7 +125,7 @@ export const agentClients: AgentClient[] = [
     steps: [
       'Select Add to Cursor above and confirm. To do it by hand, open Cursor’s Customize page, or review a change to your chosen mcp.json.',
       'By hand, add the URL-only entry above and keep your other servers. Let Cursor initiate OAuth rather than adding a bearer header.',
-      'Review the selected OpenGen workspace and permissions in your browser; then check that catalog tools are available.',
+      'Review the selected OpenGen workspace and permissions in your browser, then ask for a picture.',
     ],
     caution:
       'OpenGen accepts Cursor’s documented HTTPS callback and explicit-port localhost callback when registered exactly. No Cursor version has been tested with OpenGen.',
@@ -149,7 +149,7 @@ export const agentClients: AgentClient[] = [
     steps: [
       'Review the command above. It changes the MCP configuration shared by the Codex CLI, the IDE extension and the ChatGPT desktop app.',
       'Codex opens OpenGen’s sign-in page itself. Review the consent in your browser. If the page doesn’t open, run codex mcp login opengen.',
-      'Inspect MCP status and ask for catalog discovery. A saved server definition alone does not establish a successful connection.',
+      'Check that Codex lists the OpenGen tools, then ask for a picture. A saved server on its own does not mean that it connected.',
     ],
     caution:
       'codex-cli 0.155.1 completed live OAuth refresh-token rotation (POST /oauth/token 200 on its 2026-11-27 grant), fresh OAuth DCR + PKCE login, 6/6 MCP tool discovery, read-only balance/catalog_get/pricing.list calls, a bounded live openai/gpt-image-2 text-to-image generation (1K, low quality; $0.00598 settled), and first-party /media PNG delivery (?utm_source=test resilient) against https://opengen.dev/mcp (484d99f) on 2026-11-30. Other models/operations, upload/edit flows, and other Codex versions remain separately unverified.',
@@ -462,15 +462,15 @@ export function agentSetupPrompt(client: AgentClient, origin: string): string {
   }
   switch (client.slug) {
     case 'chatgpt':
-      return `Help me connect OpenGen to ChatGPT using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom OAuth MCP plugin, then confirm which workspace is connected.`;
+      return `Help me connect OpenGen to ChatGPT using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom OAuth MCP plugin.`;
     case 'claude':
-      return `Help me connect OpenGen to Claude using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom remote OAuth connector, then confirm which workspace is connected.`;
+      return `Help me connect OpenGen to Claude using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom remote OAuth connector.`;
     case 'claude-code':
-      return `Set up OpenGen in Claude Code following ${guideUrl}: add the HTTP MCP server at ${mcpUrl}, guide me through OAuth login, and confirm which workspace is connected.`;
+      return `Set up OpenGen in Claude Code following ${guideUrl}: add the HTTP MCP server at ${mcpUrl} and guide me through OAuth login.`;
     case 'cursor':
-      return `Set up OpenGen in Cursor following ${guideUrl}: add ${mcpUrl} to my MCP config without overwriting other servers, guide me through OAuth sign-in, and confirm which workspace is connected.`;
+      return `Set up OpenGen in Cursor following ${guideUrl}: add ${mcpUrl} to my MCP config without overwriting other servers and guide me through OAuth sign-in.`;
     case 'codex':
-      return `Set up OpenGen in Codex following ${guideUrl}: register the Streamable HTTP MCP server at ${mcpUrl} with OAuth DCR, guide me through login, and confirm which workspace is connected.`;
+      return `Set up OpenGen in Codex following ${guideUrl}: register the Streamable HTTP MCP server at ${mcpUrl} with OAuth DCR and guide me through login.`;
     case 'muse':
       return `Set up OpenGen in Muse Code following ${guideUrl}: add ${mcpUrl} as a streamable-http MCP server, run OAuth login, and verify the OpenGen tools load.`;
     case 'openclaw':
@@ -482,10 +482,10 @@ export function agentSetupPrompt(client: AgentClient, origin: string): string {
     case 'pi':
       return `Set up OpenGen in pi following ${guideUrl}: add the MCP server at ${mcpUrl}, guide me through browser sign-in, and check pi mcp list.`;
     case 'grok-bot':
-      return `Help me connect OpenGen to Grok Bot using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom Remote HTTPS MCP connector with OAuth, then confirm which workspace is connected.`;
+      return `Help me connect OpenGen to Grok Bot using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom Remote HTTPS MCP connector with OAuth.`;
     case 'cli':
       return `Set up the OpenGen CLI following ${guideUrl}: install @opengen-dev/cli, guide me through ${cliLogin}, and run opengen doctor.`;
     default:
-      return `Set up OpenGen in ${client.name} using ${guideUrl} (MCP server: ${mcpUrl}), complete OAuth login, and confirm which workspace is connected.`;
+      return `Set up OpenGen in ${client.name} using ${guideUrl} (MCP server: ${mcpUrl}) and complete OAuth login.`;
   }
 }

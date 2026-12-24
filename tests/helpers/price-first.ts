@@ -40,6 +40,58 @@ const ASKS =
 /** Confirming the workspace or the connection is not an approval to spend. */
 const CONFIRMS_SOMETHING_ELSE = /\bconfirm\b[^,.;:\n]*\b(?:workspace|connect\w*)\b/gi;
 
-/** Whether a text that submits a generation also tells the assistant to ask first. */
-export const submitsWithoutAsking = (text: string) =>
-  SUBMITS.test(text) && !ASKS.test(text.replace(CONFIRMS_SOMETHING_ELSE, ''));
+/** A yes given ahead of time. */
+const APPROVES_AHEAD = /\b(?:you have my|is their|is your) approval\b/i;
+/** The only one allowed: the cap in the same text makes the gateway refuse anything not free. */
+const ONLY_IF_FREE = /approval at \$0 only/i;
+const ZERO_CAP = /maxCostMicros"?:? ?0(?!\d)/;
+/** The cap limits only managed billing. With `byok` the person's own provider charges them. */
+const MANAGED = /\bmanaged\b/i;
+
+/**
+ * Whether a text that submits a generation leaves out the person's yes. It has to tell the
+ * assistant to ask first, or say yes ahead of time to a request that cannot cost anything.
+ */
+export const submitsWithoutAsking = (text: string) => {
+  if (!SUBMITS.test(text)) return false;
+  if (APPROVES_AHEAD.test(text))
+    return ![ONLY_IF_FREE, ZERO_CAP, MANAGED].every((part) => part.test(text));
+  return !ASKS.test(text.replace(CONFIRMS_SOMETHING_ELSE, ''));
+};
+
+/** Words that let a request go without a price or a yes, or call it safe, because its cap is 0. */
+const GOES_AT_ZERO =
+  /\bunless\b.*maxCostMicros|\bneeds no price check|\bcan(?:not| ?never) (?:spend|cost)|\b(?:submit\w*|send|make)\b.*maxCostMicros`?"?:? ?0(?!\d)/i;
+/** A request that is written out, with an input object inside it. */
+const REQUESTS = /\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g;
+
+/** The places that trust a cap of 0 and do not say that it needs managed billing. */
+export const trustsAnyZeroCap = (text: string) =>
+  [
+    ...sentences(
+      text.replace(REQUESTS, '{}').replaceAll('maxCostMicros: 0', 'maxCostMicros 0'),
+    ).filter((sentence) => GOES_AT_ZERO.test(sentence)),
+    ...(text.match(REQUESTS) ?? []).filter((request) => ZERO_CAP.test(request)),
+  ].filter((part) => !MANAGED.test(part));
+
+/**
+ * The free image is made from words. An edit, or anything that starts from the person's own image,
+ * needs its own operation and input, so a text that names the shortcut has to leave those out.
+ */
+export const makesAnyImageFromWords = (text: string) =>
+  sentences(text).filter(
+    (sentence) =>
+      /\bname[sd]? no model|\bno model named/i.test(sentence) &&
+      !/from words alone/i.test(sentence),
+  );
+
+/**
+ * One key never makes two jobs, so a request whose job cannot be found goes out again with the same
+ * key. These sentences forbid that too, and leave an assistant with nothing to do.
+ */
+export const forbidsTheSameKey = (text: string) =>
+  sentences(text).filter((sentence) =>
+    /\bnever (?:submit|send|call generate|generate)\b(?: \w+)* (?:again|twice|a second time)\b(?!.*\bnew key)/i.test(
+      sentence,
+    ),
+  );

@@ -1,11 +1,15 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  assistantFamily,
+  assistantRedirectHost,
   McpOAuthError,
   McpOAuthStore,
+  mcpDeviceGrantType,
   mcpOAuthHourlyLimits,
   mcpOAuthScopes,
+  type AssistantFamily,
   type Principal,
 } from '@media-router/engine';
 import { resolveTrustedClientIp } from './client-ip.js';
@@ -20,6 +24,29 @@ interface Context {
   authenticateBrowser(request: FastifyRequest): Promise<Principal>;
   authenticate(request: FastifyRequest): Promise<Principal>;
   onTelemetryEvent?: (event: ServerTelemetryEvent) => void | Promise<void>;
+}
+const assistantLookupMs = 500;
+/**
+ * The assistant whose request for access this is, for analytics. It never fails and never holds up a
+ * sign-in: no answer in time, or a store that cannot tell, is the same as not knowing.
+ */
+export async function authorizationAssistant(
+  store: McpOAuthStore | undefined,
+  requestId: string,
+): Promise<AssistantFamily | null> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      store?.authorizationAssistant?.(requestId) ?? null,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(resolve, assistantLookupMs, null);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 const scalar = z.string().max(4096);
 // RFC 6749 §4.1.1 / OAuth 2.1 requires ignoring unrecognized authorization parameters
@@ -58,7 +85,21 @@ const tokenSchema = z.discriminatedUnion('grant_type', [
     resource: scalar.optional(),
     client_secret: z.literal('').optional(),
   }),
+  z.object({
+    grant_type: z.literal(mcpDeviceGrantType),
+    client_id: scalar,
+    device_code: scalar,
+    resource: scalar.optional(),
+    client_secret: z.literal('').optional(),
+  }),
 ]);
+/** Addresses that a program calls. One that runs in a browser may be on any site. */
+const programPaths = [
+  '/oauth/token',
+  '/oauth/register',
+  '/oauth/revoke',
+  '/oauth/device_authorization',
+];
 function protocolError(error: unknown, reply: FastifyReply) {
   if (error instanceof McpOAuthError) {
     if (error.statusCode === 429) reply.header('Retry-After', '3600');
@@ -101,8 +142,9 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       token_endpoint: `${issuer}/oauth/token`,
       registration_endpoint: `${issuer}/oauth/register`,
       revocation_endpoint: `${issuer}/oauth/revoke`,
+      device_authorization_endpoint: `${issuer}/oauth/device_authorization`,
       response_types_supported: ['code'],
-      grant_types_supported: ['authorization_code', 'refresh_token'],
+      grant_types_supported: ['authorization_code', 'refresh_token', mcpDeviceGrantType],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       scopes_supported: [...mcpOAuthScopes],
@@ -115,6 +157,14 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         503,
       );
     return context.store;
+  };
+  /** Telemetry must never disrupt a sign-in, and its sinks must never leave a rejection unhandled. */
+  const emit = (event: ServerTelemetryEvent) => {
+    try {
+      void Promise.resolve(context.onTelemetryEvent?.(event)).catch(() => {});
+    } catch {
+      // A sink that throws at once is ignored in the same way.
+    }
   };
   /** The address the website signed, or the connection's own. Never one the caller only claims. */
   const callerAddress = (request: FastifyRequest) =>
@@ -198,7 +248,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         done(null, result);
       },
     );
-  for (const path of ['/oauth/token', '/oauth/register', '/oauth/revoke'])
+  for (const path of programPaths)
     app.options(path, async (_request, reply) =>
       reply
         .header('Access-Control-Allow-Origin', '*')
@@ -215,7 +265,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         .header('Cache-Control', 'no-store')
         .header('Pragma', 'no-cache')
         .header('Referrer-Policy', 'no-referrer');
-      if (['/oauth/token', '/oauth/register', '/oauth/revoke'].includes(request.url.split('?')[0]!))
+      if (programPaths.includes(request.url.split('?')[0]!))
         reply.header('Access-Control-Allow-Origin', '*');
       try {
         return await handler(request, reply);
@@ -231,7 +281,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       reply: FastifyReply,
     ) => {
       reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
-      if (['/oauth/token', '/oauth/register', '/oauth/revoke'].includes(request.url.split('?')[0]!))
+      if (programPaths.includes(request.url.split('?')[0]!))
         reply.header('Access-Control-Allow-Origin', '*');
       if ([400, 413, 415].includes(error.statusCode ?? 0) && !(error instanceof McpOAuthError))
         return reply.code(error.statusCode!).send({
@@ -284,12 +334,8 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         { clientName: input.client_name, redirectUris: input.redirect_uris },
         callerAddress(request),
       );
-      let redirectHost: string | null = null;
-      try {
-        redirectHost = new URL(input.redirect_uris[0] ?? '').hostname || null;
-      } catch {
-        redirectHost = null;
-      }
+      const redirectUri = input.redirect_uris[0];
+      // Kept as it was for charts made before `assistant`, which is the better answer.
       const normalizedClientName = input.client_name?.trim().toLowerCase();
       const clientFamily = !normalizedClientName
         ? null
@@ -309,26 +355,19 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
                     : normalizedClientName.includes('opengen')
                       ? 'opengen'
                       : 'other';
-      try {
-        void Promise.resolve(
-          context.onTelemetryEvent?.({
-            name: 'mcp_oauth_registered',
-            anonymousId: `dcr_${createHash('sha256')
-              .update(`mcp-dcr\0${callerAddress(request)}`)
-              .digest('hex')
-              .slice(0, 24)}`,
-            processPersonProfile: false,
-            properties: {
-              client_family: clientFamily,
-              redirect_host: redirectHost,
-            },
-          }),
-        ).catch(() => {
-          // Async telemetry sinks must never produce unhandled rejections.
-        });
-      } catch {
-        // Telemetry must never disrupt OAuth DCR.
-      }
+      emit({
+        name: 'mcp_oauth_registered',
+        anonymousId: `dcr_${createHash('sha256')
+          .update(`mcp-dcr\0${callerAddress(request)}`)
+          .digest('hex')
+          .slice(0, 24)}`,
+        processPersonProfile: false,
+        properties: {
+          client_family: clientFamily,
+          assistant: assistantFamily({ name: input.client_name, redirectUri }),
+          redirect_host: assistantRedirectHost(redirectUri),
+        },
+      });
       return registered;
     }),
   );
@@ -349,6 +388,20 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         },
         callerAddress(request),
       );
+      // Once for each request: loading the approval page again does not come back here. The ID is
+      // made from the random request and never from the person's address.
+      emit({
+        name: 'mcp_oauth_started',
+        anonymousId: `mcp_start_${createHash('sha256')
+          .update(`mcp-oauth-started\0${auth.requestId}`)
+          .digest('hex')
+          .slice(0, 24)}`,
+        processPersonProfile: false,
+        properties: {
+          assistant: auth.assistant,
+          client_kind: input.client_id.startsWith('https://') ? 'document' : 'registered',
+        },
+      });
       return reply.redirect(auth.consentUrl);
     }),
   );
@@ -424,32 +477,86 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         input.scopes,
         input.approve,
       );
-      try {
-        void Promise.resolve(
-          context.onTelemetryEvent?.({
-            name: input.approve ? 'mcp_oauth_consent_approved' : 'mcp_oauth_consent_denied',
-            distinctId: input.workspaceId,
-            properties: {
-              scopes: [...input.scopes].sort().join(','),
-            },
-          }),
-        ).catch(() => {
-          // Async telemetry sinks must never produce unhandled rejections.
-        });
-      } catch {
-        // Telemetry must never disrupt OAuth consent.
-      }
+      const assistant = await authorizationAssistant(context.store, input.requestId);
+      emit({
+        name: input.approve ? 'mcp_oauth_consent_approved' : 'mcp_oauth_consent_denied',
+        distinctId: input.workspaceId,
+        properties: {
+          scopes: [...input.scopes].sort().join(','),
+          ...(assistant ? { assistant } : {}),
+        },
+      });
       return decision;
+    }),
+  );
+  app.post(
+    '/oauth/device_authorization',
+    protocolBody,
+    oauth(async (request) => {
+      const input = z
+        .object({
+          client_id: scalar,
+          scope: z.string().max(200).optional(),
+          resource: scalar.optional(),
+          client_secret: z.literal('').optional(),
+        })
+        .parse(request.body);
+      const started = await store().beginDevice(
+        { clientId: input.client_id, scope: input.scope, resource: input.resource },
+        callerAddress(request),
+      );
+      // Counted with the other requests for access. Only our own tool can start one like this, and
+      // nothing in the event comes from its codes.
+      emit({
+        name: 'mcp_oauth_started',
+        anonymousId: `mcp_start_${randomBytes(12).toString('hex')}`,
+        processPersonProfile: false,
+        properties: { assistant: 'opengen_cli', client_kind: 'device' },
+      });
+      return started;
+    }),
+  );
+  // The page where a person types the code. It needs no sign-in: it only finds the request, and the
+  // approval page asks for the account.
+  app.post(
+    '/oauth/device',
+    protocolBody,
+    oauth(async (request) => {
+      if (request.headers.origin !== issuer)
+        throw new McpOAuthError(
+          'access_denied',
+          'A code must be entered on this OpenGen origin.',
+          403,
+        );
+      const { userCode } = z
+        .object({ userCode: z.string().max(100) })
+        .strict()
+        .parse(request.body);
+      return { requestId: await store().requestForUserCode(userCode, callerAddress(request)) };
     }),
   );
   app.post(
     '/oauth/token',
     protocolBody,
     oauth(async (request) => {
-      const { token } = mcpOAuthHourlyLimits;
-      await store().rateLimit('token', callerAddress(request), token.address);
-      await store().rateLimit('token-global', 'installation', token.installation);
+      const { token, devicePoll } = mcpOAuthHourlyLimits;
+      // A program waiting for an approval asks every few seconds. That must not use up what every
+      // connected app needs to renew its access.
+      const polls =
+        (request.body as { grant_type?: unknown } | null | undefined)?.grant_type ===
+        mcpDeviceGrantType;
+      if (polls) await store().rateLimit('device-poll', callerAddress(request), devicePoll.address);
+      else {
+        await store().rateLimit('token', callerAddress(request), token.address);
+        await store().rateLimit('token-global', 'installation', token.installation);
+      }
       const input = tokenSchema.parse(request.body);
+      if (input.grant_type === mcpDeviceGrantType)
+        return store().exchangeDevice({
+          clientId: input.client_id,
+          deviceCode: input.device_code,
+          resource: input.resource,
+        });
       return input.grant_type === 'authorization_code'
         ? store().exchangeCode({
             clientId: input.client_id,

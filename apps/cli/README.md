@@ -14,6 +14,29 @@ npm run cli -- logout
 
 `login` opens the gateway's browser consent flow to select a paying workspace. It saves the scoped session in a private local profile; `status`, `doctor` and bare `opengen` perform read-only gateway diagnosis without refreshing or changing credentials. They distinguish credentials present from authenticated access and generation scope, then report account, paying workspace, scopes, balance, configured routes, policy and the next blocker. A configured token alone never means connected. Other authenticated commands refresh the session when needed. `logout` revokes and removes the saved authorization. An independently configured `OPENGEN_API_KEY` (or legacy `OPENGEN_TOKEN` / `MEDIA_ROUTER_TOKEN`) remains active until you remove it from your environment.
 
+### Without a browser on this machine
+
+Your browser can be on another device. The tool then prints a link and a code. Open the link on your phone or another computer, check that the page shows the same code, and approve:
+
+```sh
+npm run cli -- login --device
+```
+
+Over SSH and on Linux without a display, `login` does this by itself. The code works for 15 minutes and for one sign-in. Only continue on the page if you ran the command yourself.
+
+If there is also no terminal, for example because an agent runs the command, `login` does not wait. It prints the link and the code and ends. Finish with `login --resume`. An agent can also ask for this:
+
+```sh
+npm run cli -- login --no-wait
+npm run cli -- login --resume
+```
+
+The first prints the link and the code as JSON and ends. The second waits for the approval. Without a terminal it returns `"status": "waiting"` after about two minutes; run it again until the code ends. Between the two, the unfinished sign-in is in `login-pending.json` next to the login profile, readable only by you.
+
+While nobody has approved, `login` and `login --resume` end with exit code 1, so a script does not go on without a login. `login --no-wait` ends with 0 once it has printed the link and the code.
+
+For scripts and CI, create an API key at [/app/keys](https://opengen.dev/app/keys) and set `OPENGEN_API_KEY`. Then no sign-in is needed.
+
 Login itself does not submit a generation or grant managed credit. Check `/docs/clients` for dated client and route verification boundaries.
 
 ## Discover models, routes and published pricing
@@ -64,7 +87,7 @@ npm run cli -- job resume RETURNED_JOB_ID --timeout-ms 900000
 npm run cli -- job purge-outputs RETURNED_JOB_ID
 ```
 
-Persist the **exact input and key before** generation. Persist the returned job ID before waiting. The CLI never retries paid submission automatically. After a disconnect, retain that input/key and use `opengen job recover --idempotency-key KEY`, which performs read-only lookup and returns the existing ID when visible. A missing job is not proof of rejection: repeat lookup later or ask the operator to reconcile. Never replace an uncertain submission with a new key or automatically repeat the paid POST. The receipt-based [generation example](../../examples/README.md) automates local persistence if desired.
+Persist the **exact input and key before** generation. Persist the returned job ID before waiting. The CLI never retries paid submission automatically. After a disconnect, retain that input/key and use `opengen job recover --idempotency-key KEY`, which performs read-only lookup and returns the existing ID when visible. If it finds no job, run the same generate command again with the same input and key: one key never makes two jobs. Never replace an uncertain submission with a new key. The receipt-based [generation example](../../examples/README.md) automates local persistence if desired.
 
 `job wait` and `job resume` default to 15 minutes and only read the existing ID. Results and structured JSON errors include the known job ID, independent acceptance/delivery/billing states and an exact origin-pinned safe resume command. Generic errors preserve server codes and canonical argument issues when available. Timeout or Ctrl-C stops the client wait; it does not cancel provider work. `submission-unknown` returns for reconciliation rather than starting another job. `job get` returns the full route, attempt, delivery, provenance and cost state. Media success, delivery availability and `settledMicros` are independent; a null settlement is not a refund. Refreshed output URLs can be obtained through a later authenticated job read.
 

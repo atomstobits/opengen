@@ -209,7 +209,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       });
       const instructions = String(init.result?.instructions ?? '');
       expect(instructions).toContain('call the tool named in topUpTool');
-      expect(instructions).toContain('raw /billing');
+      expect(instructions).toContain('Use billingUrl only without a topUpTool');
 
       const toolsRes = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
       const tools = toolsRes.result?.tools as Array<{ name: string; description: string }>;
@@ -217,6 +217,8 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       expect(balanceTool?.description).toContain('topUpTool');
       expect(balanceTool?.description).toContain('/billing');
       expect(balanceTool?.description).toContain('billingUrl only when no topUpTool');
+      // Why: the instructions have no room for the reason, so it is only here.
+      expect(balanceTool?.description).toContain('hits a sign-in wall inside embedded');
       const uploadTool = tools.find((t) => t.name === 'upload_asset');
       expect(uploadTool?.description).toContain('ONLY for local/shell agents');
       expect(uploadTool?.description).toContain('NOT hosted Claude Desktop/Mobile');
@@ -333,7 +335,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       return response.json().result.structuredContent.error;
     };
 
-    it('starts with the free offer over REST, without the tools that only MCP has', async () => {
+    it('ends with the free offer over REST, without the tools that only MCP has', async () => {
       const seen: Array<{ surface: string; workspaceId?: string }> = [];
       const app = await start([
         {
@@ -342,7 +344,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
             seen.push({ surface, workspaceId });
             expect(principal?.workspaceId).toBe('ws-refused');
             return {
-              messagePrefix: 'You have 2 free images.',
+              freeNote: 'You have 2 free images.',
               messageSuffix: 'Call create_topup_link.',
               hint: 'Call create_topup_link.',
               topUpTool: 'create_topup_link',
@@ -365,7 +367,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
           expect(response.json(), url).toEqual({
             error: {
               code: 'insufficient_balance',
-              message: `You have 2 free images. ${refusal}`,
+              message: `${refusal} You have 2 free images.`,
               freeOffer,
             },
           });
@@ -385,7 +387,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
         // MCP calls the same route inside the server, so it must not get the advice twice.
         seen.length = 0;
         expect(await refusedOverMcp(app)).toMatchObject({
-          message: `You have 2 free images. ${refusal} Call create_topup_link.`,
+          message: `${refusal} Call create_topup_link. You have 2 free images.`,
           topUpTool: 'create_topup_link',
         });
         expect(seen).toEqual([{ surface: 'mcp', workspaceId: 'ws-refused' }]);
@@ -404,12 +406,12 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
     it('stays a refusal for credit when one extension fails, with what the others add', async () => {
       const working: ServerExtension = {
         id: 'test-free-offer',
-        getInsufficientBalanceExtras: () => ({ messagePrefix: 'You have 2 free images.' }),
+        getInsufficientBalanceExtras: () => ({ freeNote: 'You have 2 free images.' }),
       };
       for (const [extensions, message] of [
         [[failing], refusal],
-        [[failing, working], `You have 2 free images. ${refusal}`],
-        [[working, failing], `You have 2 free images. ${refusal}`],
+        [[failing, working], `${refusal} You have 2 free images.`],
+        [[working, failing], `${refusal} You have 2 free images.`],
       ] as const) {
         const app = await start([...extensions]);
         try {
@@ -607,7 +609,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       }
     });
 
-    it('puts a free offer before the top-up', async () => {
+    it('puts a free offer after the price and the top-up', async () => {
       const freeOffer = {
         modelId: 'kling/kling-image-4.0',
         operation: 'text-to-image',
@@ -621,7 +623,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
           {
             id: 'test-free-offer',
             getInsufficientBalanceExtras: () => ({
-              messagePrefix: 'This request needs credit. You have 1 free image.',
+              freeNote: 'You have 1 free image.',
               freeOffer,
             }),
           },
@@ -629,7 +631,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       });
       expect(reply.freeOffer).toEqual(freeOffer);
       expect(reply.nextAction).toMatch(
-        /^This request needs credit\. You have 1 free image\. .*Call create_topup_link/,
+        /^This request can hold up to \$6\.00 .*Call create_topup_link .* You have 1 free image\.$/,
       );
     });
 

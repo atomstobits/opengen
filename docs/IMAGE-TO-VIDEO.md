@@ -122,7 +122,7 @@ If submission returned no job ID, retain the receipt and original key. Call MCP 
 opengen job recover --idempotency-key ORIGINAL_UNIQUE_KEY
 ```
 
-A not-yet-found response does not prove that a concurrent submission was rejected. Keep recovery read-only and inspect the original job/receipt rather than resubmitting. A changed request under the old key is an idempotency conflict.
+Look the job up first. A not-yet-found response does not prove that the submission was rejected. If no job is found, send the identical request again with the original key: one key never makes two jobs. Never use a new key to recover. A changed request under the old key is an idempotency conflict.
 
 For delivered outputs, retrieve the existing job immediately before downloading:
 

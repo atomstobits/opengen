@@ -1,0 +1,548 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AccountStore } from '@media-router/engine';
+import { buildApp, type EngineLike } from '../apps/server/src/app';
+import type { ServerExtension, ServerWorkspaceFreeOffer } from '../apps/server/src/extensions';
+
+const id = 'acb44a4c-3cc8-4c24-a44c-8c78829d585d';
+const modelId = 'kling/kling-image-4.0';
+const routeId = 'kling-ap-southeast-1/kling-kling-image-4.0';
+const standingNote = 'New accounts get 2 free Kling Image 4.0 generations.';
+const usedUp: ServerWorkspaceFreeOffer = {
+  note: 'This workspace has used its 2 free Kling Image 4.0 generations.',
+  routeId,
+};
+const freeArguments = {
+  modelId,
+  operation: 'text-to-image' as const,
+  billing: 'managed' as const,
+  maxCostMicros: 0 as const,
+  waitMs: 40_000,
+};
+const twoLeft: ServerWorkspaceFreeOffer = {
+  note: 'This workspace has 2 free Kling Image 4.0 generations left.',
+  routeId,
+  freeOffer: {
+    modelId,
+    operation: 'text-to-image',
+    routeId,
+    remainingFreeUnits: 2,
+    arguments: freeArguments,
+  },
+};
+const engineRefusal =
+  'This request needs a hold of 31500 micro-USD, above the effective maxCostMicros of 0. No job was admitted.';
+
+const result = {
+  id,
+  workspaceId: 'owner',
+  status: 'succeeded',
+  deliveryStatus: 'available',
+  routeId,
+  deploymentId: 'kling-ap-southeast-1',
+  input: {
+    modelId,
+    operation: 'text-to-image',
+    billing: 'managed',
+    input: { prompt: 'A quiet shore' },
+  } as Record<string, unknown>,
+  outputs: [],
+  error: null,
+  createdAt: '2026-12-24T10:00:00.000Z',
+  updatedAt: '2026-12-24T10:00:30.000Z',
+  reservedMicros: 0,
+  settledMicros: 0 as number | null,
+  attemptCount: 1,
+};
+
+interface Options {
+  /** What the free offer lookup says about this workspace. */
+  own?: ServerWorkspaceFreeOffer | (() => Promise<ServerWorkspaceFreeOffer>);
+  job?: Record<string, unknown>;
+  estimate?: () => Promise<unknown>;
+  availableMicros?: number;
+}
+
+const priced = (sufficientBalance: boolean) => ({
+  modelId,
+  operation: 'text-to-image',
+  estimateOnly: true,
+  currency: 'USD',
+  selectedRouteId: routeId,
+  candidates: [{ routeId, estimatedCostMicros: 31_500, executable: true, reason: null }],
+  notices: [],
+  lowestEstimatedCostMicros: 31_500,
+  recommendedMaxCostMicros: 31_500,
+  workspaceEligibility: {
+    billingMode: 'managed',
+    policyAllowed: true,
+    sufficientBalance,
+    hasActiveBillingHold: false,
+    executableCandidateCount: 1,
+    blockers: sufficientBalance
+      ? []
+      : ['Workspace available balance is below the estimated reservation.'],
+  },
+});
+
+async function start(options: Options = {}) {
+  const refuse = async () => {
+    throw Object.assign(new Error(engineRefusal), { statusCode: 402, code: 'budget_exceeded' });
+  };
+  const submit = vi.fn(options.job ? async () => options.job : refuse);
+  const estimateGeneration = vi.fn(options.estimate ?? (async () => priced(true)));
+  const hosted: ServerExtension = {
+    id: 'test-free-offer',
+    getRouteOffers: () => [{ routeIds: [routeId], freeNote: standingNote }],
+    getWorkspaceFreeOffer: () => (typeof options.own === 'function' ? options.own() : options.own),
+    getInsufficientBalanceExtras: ({ surface, requiredMicros, availableMicros }) =>
+      surface === 'rest'
+        ? { billingUrl: `https://opengen.example/billing?${requiredMicros}-${availableMicros}` }
+        : { topUpTool: 'create_topup_link', minTopUpUsd: 10 },
+  };
+  const app = await buildApp({
+    engine: {
+      accounts: {
+        authenticate: async () => ({ workspaceId: 'owner', scopes: ['read', 'generate'] }),
+      } as unknown as AccountStore,
+      getExecutableRouteIds: () => [routeId],
+      submit,
+      estimateGeneration,
+      getJob: async () => options.job ?? null,
+      lookupJob: async () => options.job ?? null,
+      listJobs: async () => [],
+      cancel: async () => null,
+      getBalance: async () => ({
+        availableMicros: options.availableMicros ?? 0,
+        reservedMicros: 0,
+        currency: 'USD',
+      }),
+      routeMetrics: async () => [],
+    } as unknown as EngineLike,
+    publicUrl: 'https://opengen.example',
+    extensions: options.own === undefined ? [] : [hosted],
+    env: { NODE_ENV: 'test' },
+  });
+  const rpc = async (method: string, params: object, url = '/mcp') =>
+    (
+      await app.inject({
+        method: 'POST',
+        url,
+        headers: { accept: 'application/json', authorization: 'Bearer fixture' },
+        payload: { jsonrpc: '2.0', id: 1, method, params },
+      })
+    ).json().result;
+  const post = async (more: object = {}) =>
+    app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: { authorization: 'Bearer fixture', 'idempotency-key': 'first-image' },
+      payload: {
+        modelId,
+        operation: 'text-to-image',
+        billing: 'managed',
+        input: { prompt: 'A quiet shore' },
+        maxCostMicros: 0,
+        ...more,
+      },
+    });
+  return {
+    app,
+    post,
+    submit,
+    estimateGeneration,
+    rpc,
+    call: (name: string, args: object = {}, url?: string) =>
+      rpc('tools/call', { name, arguments: args }, url),
+  };
+}
+type Server = Awaited<ReturnType<typeof start>>;
+const generate = (server: Server, more: object = {}) =>
+  server.call('generate', {
+    modelId,
+    operation: 'text-to-image',
+    billing: 'managed',
+    input: { prompt: 'A quiet shore' },
+    maxCostMicros: 0,
+    idempotencyKey: 'first-image',
+    ...more,
+  });
+
+describe('a request with a $0 cap that is not free', () => {
+  let server: Server | undefined;
+  afterEach(async () => {
+    await server?.app.close();
+    server = undefined;
+  });
+  const refused = async (options: Options, more?: object) => {
+    server = await start(options);
+    const answer = await generate(server, more);
+    expect(answer.isError).toBe(true);
+    return answer.structuredContent.error;
+  };
+
+  it('says why, what it costs, and to ask before paying', async () => {
+    const error = await refused({ own: usedUp, availableMicros: 5_000_000 });
+    expect(error.code).toBe('budget_exceeded');
+    expect(error.message).toContain('made no job');
+    expect(error.message).toContain(usedUp.note);
+    expect(error.message).toContain('$0.0315');
+    expect(error.message).toContain(routeId);
+    expect(error).toMatchObject({ routeId, recommendedMaxCostMicros: 31_500 });
+    expect(error.nextAction).toMatch(/tell the user this price/i);
+    expect(error.nextAction).toMatch(/say yes/i);
+    expect(error.nextAction).toContain('maxCostMicros 31500 and a new idempotencyKey');
+    expect(error).not.toHaveProperty('topUpTool');
+    expect(error).not.toHaveProperty('freeOffer');
+    // The price has to be the one without the cap that refused it.
+    const [asked] = server!.estimateGeneration.mock.calls[0] as unknown as [object];
+    expect(asked).not.toHaveProperty('maxCostMicros');
+    // It explains the refusal. It never sends the request again.
+    expect(server!.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the top-up when the credit is missing too', async () => {
+    const error = await refused({ own: usedUp, estimate: async () => priced(false) });
+    expect(error).toMatchObject({
+      code: 'budget_exceeded',
+      topUpTool: 'create_topup_link',
+      minTopUpUsd: 10,
+      shortfallMicros: 31_500,
+    });
+    const { nextAction } = error;
+    expect(nextAction).toContain('Call create_topup_link for $10 or more');
+    // The yes to the price comes before the payment.
+    expect(nextAction.search(/wait for a yes/i)).toBeGreaterThanOrEqual(0);
+    expect(nextAction.search(/wait for a yes/i)).toBeLessThan(
+      nextAction.indexOf('create_topup_link'),
+    );
+  });
+
+  it.each([
+    ['with credit', { availableMicros: 5_000_000 }],
+    ['without credit', { estimate: async () => priced(false) }],
+    ['without a price', { estimate: async () => Promise.reject(new Error('no price')) }],
+  ])(
+    'offers a free image for another model last, and only with a yes, %s',
+    async (_name, options) => {
+      const error = await refused({ own: twoLeft, ...options });
+      expect(error.freeOffer).toEqual(twoLeft.freeOffer);
+      // What the person asked for comes first: its price, and what to do about it.
+      expect(error.message).not.toContain('2 free Kling Image 4.0 generations left');
+      expect(error.nextAction).toMatch(/^(?:Tell the user this price|Call estimate_cost without)/);
+      const [request, offer] = error.nextAction.split(twoLeft.note);
+      expect(request).not.toContain('freeOffer');
+      expect(offer).toMatch(
+        /you may offer .*only if they say yes, call generate with freeOffer\.arguments/i,
+      );
+    },
+  );
+
+  it('promises nothing free on a gateway without an offer', async () => {
+    const error = await refused({});
+    expect(error.code).toBe('budget_exceeded');
+    expect(error.message).toContain('$0.0315');
+    expect(JSON.stringify(error)).not.toMatch(/free (?:image|generation|one)/i);
+  });
+
+  it('still explains itself when the price or the offer cannot be read', async () => {
+    const fail = async () => {
+      throw new Error('database unavailable');
+    };
+    const error = await refused({ own: fail, estimate: fail });
+    expect(error.code).toBe('budget_exceeded');
+    expect(error.message).toContain('made no job');
+    expect(error.nextAction).toContain('estimate_cost');
+    expect(error.nextAction).toMatch(/only after the user says yes/i);
+  });
+
+  it('leaves a refusal above a real cap as it is', async () => {
+    const error = await refused({ own: usedUp }, { maxCostMicros: 10_000 });
+    expect(error).toEqual({ code: 'budget_exceeded', message: engineRefusal });
+    expect(server!.estimateGeneration).not.toHaveBeenCalled();
+  });
+});
+
+describe('the same refusal over REST', () => {
+  let server: Server | undefined;
+  afterEach(async () => {
+    await server?.app.close();
+    server = undefined;
+  });
+  const refused = async (options: Options, more?: object) => {
+    server = await start(options);
+    const response = await server.post(more);
+    expect(response.statusCode).toBe(402);
+    const { error } = response.json();
+    expect(error.code).toBe('budget_exceeded');
+    return error.message as string;
+  };
+  const price =
+    'This request is not free, so OpenGen made no job and charged nothing. It costs $0.0315 on route kling-ap-southeast-1/kling-kling-image-4.0.';
+  const again = 'send it again with maxCostMicros 31500 and a new Idempotency-Key.';
+
+  it('gives the price, how to pay, and why no free image is left', async () => {
+    expect(await refused({ own: usedUp, availableMicros: 5_000_000 })).toBe(
+      `${price} If this price is approved, ${again} ${usedUp.note}`,
+    );
+    const [asked] = server!.estimateGeneration.mock.calls[0] as unknown as [object];
+    expect(asked).not.toHaveProperty('maxCostMicros');
+    expect(server!.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('says where to add credit when that is missing too', async () => {
+    expect(await refused({ own: usedUp, estimate: async () => priced(false) })).toBe(
+      `${price} If this price is approved, add credit at https://opengen.example/billing?31500-0, then ${again} ${usedUp.note}`,
+    );
+  });
+
+  it('names free images for another model last, without the tools that only MCP has', async () => {
+    const message = await refused({ own: twoLeft, availableMicros: 5_000_000 });
+    expect(message.startsWith(price)).toBe(true);
+    expect(message.endsWith(twoLeft.note)).toBe(true);
+    expect(message).not.toMatch(/freeOffer|call generate|create_topup_link/);
+  });
+
+  it('gives only the price on a gateway without an offer', async () => {
+    expect(await refused({ availableMicros: 5_000_000 })).toBe(
+      `${price} If this price is approved, ${again}`,
+    );
+    await server!.app.close();
+    // Nobody can buy credit here, so it names no page for that.
+    const poor = await refused({ estimate: async () => priced(false) });
+    expect(poor).toContain(price);
+    expect(poor).not.toMatch(/billing|free (?:image|generation)/i);
+  });
+
+  it('keeps the words of the engine when the price cannot be read', async () => {
+    const fail = async () => {
+      throw new Error('database unavailable');
+    };
+    expect(await refused({ own: usedUp, estimate: fail })).toBe(`${engineRefusal} ${usedUp.note}`);
+    await server!.app.close();
+    expect(await refused({ own: fail, estimate: fail })).toBe(engineRefusal);
+  });
+
+  it('leaves other refusals as they are', async () => {
+    expect(await refused({ own: usedUp }, { maxCostMicros: 10_000 })).toBe(engineRefusal);
+    await server!.app.close();
+    expect(await refused({ own: usedUp }, { billing: 'byok' })).toBe(engineRefusal);
+    expect(server!.estimateGeneration).not.toHaveBeenCalled();
+  });
+});
+
+describe('a refusal that takes long to explain', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** The answer, and how long it took. */
+  async function timed<T>(request: Promise<T>) {
+    const startedAt = Date.now();
+    let answer: { value: T } | undefined;
+    void request.then((value) => {
+      answer = { value };
+    });
+    while (!answer && Date.now() - startedAt < 60_000) {
+      vi.advanceTimersByTime(250);
+      for (let turn = 0; turn < 6; turn += 1) await new Promise((done) => setImmediate(done));
+    }
+    if (!answer) throw new Error('No answer within a minute.');
+    return { value: answer.value, took: Date.now() - startedAt };
+  }
+  const never = () => new Promise<never>(() => {});
+
+  it('still arrives before the stream closes', async () => {
+    const server = await start({ own: usedUp, estimate: never });
+    try {
+      const { value, took } = await timed(generate(server));
+      expect(value.structuredContent.error.code).toBe('budget_exceeded');
+      expect(took).toBeLessThan(43_500);
+    } finally {
+      await server.app.close();
+    }
+  });
+
+  // What is left for free is an extra. The price must not wait for it.
+  it('gives the price without the free offer when that lookup hangs', async () => {
+    const server = await start({ own: never, availableMicros: 5_000_000 });
+    try {
+      const mcp = await timed(generate(server));
+      expect(mcp.value.structuredContent.error).toMatchObject({
+        code: 'budget_exceeded',
+        recommendedMaxCostMicros: 31_500,
+      });
+      expect(mcp.value.structuredContent.error).not.toHaveProperty('freeOffer');
+      expect(mcp.took).toBeLessThan(3_000);
+      const rest = await timed(server.post());
+      expect(rest.value.statusCode).toBe(402);
+      expect(rest.value.json().error.message).toContain('It costs $0.0315');
+      expect(rest.took).toBeLessThan(3_000);
+    } finally {
+      await server.app.close();
+    }
+  });
+});
+
+describe('what an assistant says after a result', () => {
+  let server: Server | undefined;
+  afterEach(async () => {
+    await server?.app.close();
+    server = undefined;
+  });
+  const nextActions = async (options: Options) => {
+    server = await start(options);
+    const replies = [
+      await generate(server),
+      await server.call('job_get', { id }),
+      await server.call('job_preview', { id }),
+    ];
+    return replies.map((reply) => reply.structuredContent.nextAction as string | undefined);
+  };
+
+  it('names the model and the route of a free one, and how many are left', async () => {
+    const oneLeft = {
+      ...twoLeft,
+      note: 'This workspace has 1 free Kling Image 4.0 generation left.',
+      freeOffer: { ...twoLeft.freeOffer!, remainingFreeUnits: 1 },
+    };
+    for (const nextAction of await nextActions({ job: result, own: oneLeft })) {
+      expect(nextAction).toContain('Kling Image 4.0');
+      expect(nextAction).toContain('the official Kling AI route');
+      expect(nextAction).toMatch(/it was free/);
+      expect(nextAction).toContain(oneLeft.note);
+    }
+  });
+
+  it('leaves the number out when it is unknown', async () => {
+    const unknown = {
+      ...twoLeft,
+      note: 'OpenGen could not check.',
+      freeOffer: {
+        modelId,
+        operation: 'text-to-image' as const,
+        routeId,
+        remainingFreeUnits: null,
+      },
+    };
+    for (const nextAction of await nextActions({ job: result, own: unknown })) {
+      expect(nextAction).toMatch(/it was free/);
+      expect(nextAction).not.toContain('could not check');
+    }
+  });
+
+  it('still hands over a free result from a model or route that has left the catalog', async () => {
+    const gone = {
+      ...result,
+      routeId: 'retired-region/retired-route',
+      input: { ...result.input, modelId: 'retired/retired-model' },
+    };
+    for (const advice of await nextActions({ job: gone, own: usedUp }))
+      expect(advice).toBe('Tell the user that the model made it, and that it was free.');
+  });
+
+  it('does not call a paid result free, or one that a provider bills', async () => {
+    const paid = { ...result, reservedMicros: 31_500, settledMicros: 31_500 };
+    expect(await nextActions({ job: paid, own: usedUp })).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    await server!.app.close();
+    const byok = { ...result, input: { ...result.input, billing: 'byok' } };
+    expect(await nextActions({ job: byok, own: usedUp })).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('warns before a second try when nobody knows how the first one ended', async () => {
+    const unknown = {
+      ...result,
+      status: 'failed',
+      deliveryStatus: 'unverified',
+      input: { ...result.input, billing: 'byok' },
+      structuredError: {
+        code: 'byok_submission_unknown',
+        message: 'Provider acceptance could not be confirmed.',
+        recovery: 'none',
+      },
+    };
+    for (const nextAction of await nextActions({ job: unknown })) {
+      expect(nextAction).toMatch(/check .*provider’s dashboard/i);
+      expect(nextAction).toMatch(/second time/i);
+      expect(nextAction).toMatch(/clear yes/i);
+    }
+    // An ordinary failure gets no such warning.
+    await server!.app.close();
+    const failed = { ...unknown, structuredError: { code: 'provider_rejected', message: 'No.' } };
+    expect(await nextActions({ job: failed })).toEqual([undefined, undefined, undefined]);
+  });
+});
+
+describe('a search that finds a free offer', () => {
+  let server: Server | undefined;
+  afterEach(async () => {
+    await server?.app.close();
+    server = undefined;
+  });
+
+  it('carries the ready request while this workspace has some left', async () => {
+    server = await start({ own: twoLeft });
+    const { structuredContent, content } = await server.call('find_models', { query: 'free' });
+    expect(structuredContent.freeOffer).toEqual(twoLeft.freeOffer);
+    expect(content[0].text).toContain(twoLeft.note);
+    // A search does not show what the user asked for, so the words name the only right case.
+    expect(content[0].text).toContain(
+      'If the user asked for a new image from words alone and named no model, call generate with freeOffer.arguments',
+    );
+    expect(content[0].text).not.toContain(standingNote);
+  });
+
+  it('says so when this workspace has none', async () => {
+    server = await start({ own: usedUp });
+    const { structuredContent, content } = await server.call('find_models', { query: 'free' });
+    expect(structuredContent).not.toHaveProperty('freeOffer');
+    expect(content[0].text).toContain(usedUp.note);
+    expect(content[0].text).not.toContain(standingNote);
+  });
+
+  it('keeps the general words where there is no workspace to look up, or the lookup fails', async () => {
+    server = await start({ own: twoLeft });
+    const readonly = await server.call('find_models', { query: 'free' }, '/mcp/readonly');
+    expect(readonly.content[0].text).toContain(standingNote);
+    expect(readonly.structuredContent).not.toHaveProperty('freeOffer');
+    await server.app.close();
+    server = await start({
+      own: async () => {
+        throw new Error('database unavailable');
+      },
+    });
+    const { content } = await server.call('find_models', { query: 'free' });
+    expect(content[0].text).toContain(standingNote);
+  });
+
+  it('does not bring it up in a search about something else', async () => {
+    server = await start({ own: twoLeft });
+    const { structuredContent } = await server.call('find_models', { query: 'seedance' });
+    expect(structuredContent).not.toHaveProperty('freeOffer');
+  });
+});
+
+it('asks Claude Code to load the two tools a first image needs', async () => {
+  const server = await start();
+  try {
+    const { tools } = await server.rpc('tools/list', {});
+    const upfront = tools
+      .filter((tool: { _meta?: object }) => tool._meta && 'anthropic/alwaysLoad' in tool._meta)
+      .map((tool: { name: string }) => tool.name);
+    expect(upfront).toEqual(['job_get', 'generate']);
+  } finally {
+    await server.app.close();
+  }
+});

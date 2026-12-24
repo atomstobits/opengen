@@ -111,6 +111,7 @@ const BYPASS_PREFIXES = [
   '/mpc',
   '/sse',
   '/oauth',
+  '/device',
   '/auth',
   '/media',
   '/.well-known',

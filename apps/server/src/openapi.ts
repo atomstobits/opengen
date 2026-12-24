@@ -2294,6 +2294,28 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                 description:
                   'On 402 insufficient_balance, a request this workspace may still make for free. Estimate it with maxCostMicros 0 and check that the price is $0. remainingFreeUnits is null when the server could not count them.',
               },
+              requiredMicros: {
+                ...integer,
+                minimum: 0,
+                description:
+                  'On 402 insufficient_balance: the credit this request needs in all, in millionths of a US dollar.',
+              },
+              availableMicros: {
+                ...integer,
+                minimum: 0,
+                description:
+                  'On 402 insufficient_balance: the credit the workspace has now, in millionths of a US dollar.',
+              },
+              billingUrl: {
+                ...string,
+                description:
+                  'On 402 insufficient_balance: where a person can add enough credit. Absent on a gateway without billing.',
+              },
+              providersUrl: {
+                ...string,
+                description:
+                  'On 402 insufficient_balance: where to connect a provider key of your own instead.',
+              },
               jobStatus: string,
               elapsedSeconds: { ...integer, minimum: 0 },
               typicalDurationSeconds: object({

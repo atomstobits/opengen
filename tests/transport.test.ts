@@ -324,7 +324,7 @@ describe('frontend proxy authorization and media negotiation', () => {
         });
       },
     });
-    for (const path of ['/oauth/token', '/oauth/revoke']) {
+    for (const path of ['/oauth/token', '/oauth/revoke', '/oauth/device_authorization']) {
       const body = new URLSearchParams({
         client_id: 'public-client',
         token: 'opaque-token',
@@ -350,7 +350,12 @@ describe('frontend proxy authorization and media negotiation', () => {
       expect(response.headers.get('access-control-allow-origin')).toBe('*');
       expect(response.headers.has('access-control-allow-credentials')).toBe(false);
     }
-    for (const path of ['/oauth/token', '/oauth/revoke', '/oauth/register']) {
+    for (const path of [
+      '/oauth/token',
+      '/oauth/revoke',
+      '/oauth/register',
+      '/oauth/device_authorization',
+    ]) {
       const response = await forward(
         new Request(`https://opengen.example${path}`, { method: 'OPTIONS' }),
         path,
@@ -385,8 +390,13 @@ describe('frontend proxy authorization and media negotiation', () => {
     }
     expect(registeredBackendPath('/oauth/authorize?client_id=public-client', 'GET')).toBe(true);
     expect(nativeRoute('/v1/oauth/grants')?.methods).toContain('GET');
+    expect(registeredBackendPath('/oauth/device', 'POST')).toBe(true);
+    // Only the OpenGen page sends a code, so no other site may ask to.
+    for (const method of ['GET', 'OPTIONS'])
+      expect(registeredBackendPath('/oauth/device', method)).toBe(false);
     const count = calls.length;
-    for (const path of ['/oauth/register', '/oauth/consent', '/v1/generations'])
+    // A form on another site can post this type without asking first, so a code entry refuses it.
+    for (const path of ['/oauth/register', '/oauth/consent', '/oauth/device', '/v1/generations'])
       expect(
         (
           await forward(
@@ -470,6 +480,8 @@ describe('frontend proxy authorization and media negotiation', () => {
       ['GET', '/oauth/authorize?client_id=public-client'],
       ['POST', '/oauth/token'],
       ['POST', '/oauth/revoke'],
+      ['POST', '/oauth/device_authorization'],
+      ['POST', '/oauth/device'],
     ] as const) {
       const headers = await call(hosted, method, path);
       expect(

@@ -2,9 +2,10 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import type { z } from 'zod';
 import type { Operation } from '@media-router/contracts';
-import type { AccountStore, KeyScope, Principal } from '@media-router/engine';
+import type { AccountStore, AssistantFamily, KeyScope, Principal } from '@media-router/engine';
 import type { AccountsEngine } from './accounts.js';
 import type { AppOptions } from './app.js';
+import { withinTime } from './within-time.js';
 
 export interface AuthProvidersSummary {
   oidc: boolean;
@@ -36,6 +37,11 @@ export interface AuthExtensionContext {
   unauthorized: () => Error;
   requireAccountStore: () => AccountStore;
   pendingMcpAuthorization: (id: string) => Promise<unknown>;
+  /**
+   * Which assistant an authorization request belongs to, for analytics only: an app can call itself
+   * anything. Null when that is not known. It never rejects and answers within half a second.
+   */
+  mcpAssistant?: (id: string) => Promise<AssistantFamily | null>;
   buildOidcAuthorizationUrl: (params: {
     redirectUri: string;
     state: string;
@@ -126,6 +132,8 @@ export interface McpExtensionToolContext {
 }
 
 export interface ServerBalanceExtrasContext {
+  /** Which MCP server asks. The read-only one has no generate tool to name. */
+  readonly mode?: 'full' | 'readonly';
   readonly publicUrl?: string;
   readonly workspaceId?: string;
   readonly principal?: Principal;
@@ -135,10 +143,12 @@ export interface ServerBalanceExtrasContext {
 
 export interface ServerCreditRefusalContext extends ServerBalanceExtrasContext {
   /**
-   * Who reads the refusal. A REST reply uses only `messagePrefix` and `freeOffer`: advice that names
-   * MCP tools means nothing there.
+   * Who reads the refusal. A REST reply uses only `freeNote`, `freeOffer` and `billingUrl`:
+   * advice that names MCP tools means nothing there.
    */
   readonly surface: 'mcp' | 'rest';
+  /** What the refused request needs in all. REST only. */
+  readonly requiredMicros?: number;
 }
 
 /** A request this workspace may still make for free. The caller checks its estimate first. */
@@ -148,6 +158,35 @@ export interface ServerFreeOffer {
   readonly routeId: string;
   /** Null when the server could not find out how many are left. */
   readonly remainingFreeUnits: number | null;
+  /**
+   * The MCP generate call that makes one, still without the prompt and the idempotencyKey. Only for
+   * MCP replies, and only while some are known to be left. Its cap of 0 refuses anything with a price.
+   */
+  readonly arguments?: {
+    readonly modelId: string;
+    readonly operation: Operation;
+    readonly billing: 'managed';
+    readonly maxCostMicros: 0;
+    readonly waitMs: number;
+  };
+}
+
+/** What to do with `freeOffer.arguments` in a reply that does not know what the user asked for. */
+export const useFreeOfferArguments =
+  'If the user asked for a new image from words alone and named no model, call generate with freeOffer.arguments, their prompt as input.prompt and a new idempotencyKey. It uses managed billing with a cap of 0, so it cannot cost anything and needs no price check.';
+
+/** The same in a refusal or an estimate of something else. It comes last, and it needs a yes. */
+export const offerFreeOfferArguments =
+  'You may offer the user one instead. Only if they say yes, call generate with freeOffer.arguments, their prompt as input.prompt and a new idempotencyKey.';
+
+/** What one workspace can still make for free. */
+export interface ServerWorkspaceFreeOffer {
+  /** How many are left, or why there are none. Plain sentences, at most 500 bytes. */
+  readonly note: string;
+  /** The route of the standing offer that this is about. */
+  readonly routeId: string;
+  /** Present while some are left, or while the number is unknown. */
+  readonly freeOffer?: ServerFreeOffer;
 }
 
 /**
@@ -208,11 +247,20 @@ export interface ServerExtension {
   getBalanceExtras?(ctx: ServerBalanceExtrasContext): ServerExtras | Promise<ServerExtras>;
   /**
    * Optional extra fields for a 402 insufficient_balance error. MCP merges them all (e.g.
-   * create_topup_link guidance). REST takes only `messagePrefix` and `freeOffer`.
+   * create_topup_link guidance). REST takes only `freeNote`, `freeOffer` and `billingUrl`. `freeNote`
+   * says what is free instead. It ends the message, after the price and how to pay.
    */
   getInsufficientBalanceExtras?(
     ctx: ServerCreditRefusalContext,
   ): ServerExtras | Promise<ServerExtras>;
+  /**
+   * Optional: what this workspace can still make for free. MCP uses it in a search and after a free
+   * result, and both MCP and REST when they refuse a request with a $0 cap. Undefined when no free
+   * offer runs.
+   */
+  getWorkspaceFreeOffer?(
+    ctx: ServerBalanceExtrasContext,
+  ): ServerWorkspaceFreeOffer | undefined | Promise<ServerWorkspaceFreeOffer | undefined>;
   /** Optional standing offers, so MCP model search shows the price an estimate would. */
   getRouteOffers?(): readonly ServerRouteOffer[];
   /** Optional extra upload guidance merged into MCP upload_asset tool description and upload error hints (e.g. interactive browser upload link tool). */
@@ -293,6 +341,31 @@ export async function mergeExtensionInsufficientBalanceExtras(
     }
   }
   return merged;
+}
+
+/** How long a reply waits to hear what is left for free. */
+const FREE_OFFER_LOOKUP_WITHIN_MS = 2_000;
+
+/**
+ * What this workspace can still make for free. It is only advice, so it never fails, and a lookup
+ * that takes too long gives no offer.
+ */
+export async function findWorkspaceFreeOffer(
+  extensions: readonly ServerExtension[] | undefined,
+  ctx: ServerBalanceExtrasContext,
+): Promise<ServerWorkspaceFreeOffer | undefined> {
+  const lookup = async () => {
+    for (const ext of extensions ?? []) {
+      try {
+        const offer = await ext.getWorkspaceFreeOffer?.(ctx);
+        if (offer) return offer;
+      } catch {
+        // The reply it belongs to must still arrive.
+      }
+    }
+    return undefined;
+  };
+  return withinTime(lookup(), FREE_OFFER_LOOKUP_WITHIN_MS, () => undefined);
 }
 
 export function collectExtensionRouteOffers(

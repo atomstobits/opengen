@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { firstImage, publicSetupPrompt, setupEstimate } from '../apps/web/app/agent-setup-prompt';
+import {
+  firstImage,
+  publicSetupPrompt,
+  setupEstimate,
+  setupLine,
+} from '../apps/web/app/agent-setup-prompt';
 import { estimateGenerationPricing } from '../packages/catalog/src/index';
 import { agentSkill } from '../packages/contracts/src/index';
 import {
@@ -9,14 +14,37 @@ import {
   clientGuide,
 } from '../apps/web/app/agent-setup-content';
 import { agentClients } from '../apps/web/app/docs/clients/clients';
-import { addServerCommand, connectCommand } from '../apps/web/app/docs/clients/connect-actions';
+import {
+  addServerCommand,
+  connectActions,
+  connectCommand,
+} from '../apps/web/app/docs/clients/connect-actions';
 import { GET } from '../apps/web/app/setup.md/route';
+import { parseGenerationRequest } from '@media-router/contracts/generation';
+import { webEdition } from '@opengen/web-edition';
+import { help as cliHelp } from '../apps/cli/src/index';
+import { submitsWithoutAsking } from './helpers/price-first';
 
 const origin = 'https://gateway.example:8443';
+/** The first request to copy under a heading of the setup document. */
+const jsonAfter = (guide: string, heading: string) =>
+  JSON.parse(guide.split(`\n${heading}\n`)[1]!.split('```json\n')[1]!.split('\n```')[0]!);
+const edition = webEdition as { features: typeof webEdition.features };
+const original = edition.features;
+/** Hosted copies have billing and free images. Self-hosted ones have neither. */
+const host = (billing: boolean) => {
+  edition.features = { ...original, billing };
+};
+const imagePart = (guide: string) => guide.split('\n## Make one image\n')[1]!.split('\n## ')[0]!;
+
 describe('agent setup', () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    edition.features = original;
+    vi.unstubAllEnvs();
+  });
   it('uses the validated gateway for every link and includes a parseable public estimate', async () => {
     vi.stubEnv('OPENGEN_PUBLIC_URL', origin + '/prefix');
+    host(true);
     const response = GET();
     expect(response.headers.get('Content-Type')).toMatch(/^text\/markdown/);
     const guide = await response.text();
@@ -24,8 +52,9 @@ describe('agent setup', () => {
     expect(guide).toContain(origin + '/v1/pricing/estimate');
     expect(guide).not.toContain('opengen.dev');
     expect(guide).toContain('Refresh tools');
-    expect(JSON.parse(guide.split('```json\n')[1]!.split('\n```')[0]!)).toEqual(setupEstimate);
-    expect(guide).toContain('Never retry a paid call');
+    expect(jsonAfter(guide, '## Check a price without an account')).toEqual(setupEstimate);
+    expect(jsonAfter(guide, '## Make one image')).toEqual(firstImage);
+    expect(guide).toContain('Never send a paid call again with a new key');
   });
 
   it('keeps the one-click text, preview and setup document in sync', () => {
@@ -75,13 +104,123 @@ describe('agent setup', () => {
 
   it('sends a connected user on to the image after a restart', async () => {
     vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
+    host(true);
     const guide = await GET().text();
     const resume = guide.split('\n').find((line) => line.includes('After a restart'))!;
     expect(guide).toContain('## Make one image');
     expect(resume).toContain(`connected to ${origin}/mcp`);
     expect(resume).toContain('Make one image');
     expect(resume).toContain('repeat the public estimate');
+    // Pasting the same line again is all a person has to remember.
+    expect(resume).toContain(setupLine(origin, true));
   });
+
+  it.each(['https://opengen.dev', origin])(
+    'gives an assistant on %s the exact command for its own client',
+    async (address) => {
+      vi.stubEnv('OPENGEN_PUBLIC_URL', address);
+      const guide = await GET().text();
+      const own = connectActions(address).filter(
+        ({ place, id }) => place === 'terminal' || id === 'cursor' || id === 'vscode',
+      );
+      expect(own.length).toBeGreaterThan(10);
+      for (const { name, copy } of own) {
+        const [, section] = guide.split(`\n### ${name}\n`);
+        expect(section, name).toBeDefined();
+        expect(section!.split('\n### ')[0], name).toContain(`\`\`\`text\n${copy!.text}\n\`\`\``);
+      }
+    },
+  );
+
+  it('takes the pasted line as the request to add OpenGen, and nothing more', async () => {
+    vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
+    host(true);
+    const guide = await GET().text();
+    const rules = guide.split('\n## ')[1]!;
+    expect(rules).toContain(setupLine(origin, true));
+    expect(rules).toMatch(/Show the command you run\. You do not need to ask a second time/);
+    expect(rules).toMatch(/Ask before (?:anything else|you install)/);
+    expect(rules).toMatch(/Never pay, add credit or upload/);
+    expect(rules).toMatch(/Never ask for passwords, keys or sign-in codes/);
+    // The person has one thing to do, and it is said in words they can be given.
+    expect(guide).toContain('“Approve access in the browser page that just opened.”');
+    // The image needs no second yes only because it cannot cost anything.
+    const image = imagePart(guide);
+    expect(image).toMatch(/approval at \$0 only/);
+    expect(image).toMatch(/refuses? .*costs? anything/);
+    expect(image).toMatch(/call generate once/);
+    expect(image).toContain('waitMs 25000');
+    expect(image).toMatch(/If it is refused,[^.]*tell them the price and stop/);
+    expect(image).toMatch(/If it finds no job, send the same request again with the same key/);
+    expect(image).toMatch(/Never use a new key/);
+  });
+
+  // A self-hosted copy has no free offer, so a $0 cap there is always refused.
+  it('asks before the first image where nothing is free', async () => {
+    vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
+    host(false);
+    const guide = await GET().text();
+    expect(guide.split(setupLine(origin, false))).toHaveLength(3);
+    expect(guide).not.toMatch(/make my first image|maxCostMicros": 0|at \$0|free/i);
+    const image = imagePart(guide);
+    const request = jsonAfter(guide, '## Make one image');
+    expect(parseGenerationRequest(request)).toMatchObject({ modelId: 'openai/gpt-image-2' });
+    expect(request).not.toHaveProperty('maxCostMicros');
+    const prices = estimateGenerationPricing(request).candidates;
+    expect(prices.some(({ estimatedCostMicros }) => estimatedCostMicros)).toBe(true);
+    const order = ['estimate_cost', 'the price', 'Wait for a clear yes', 'call generate once'].map(
+      (part) => image.indexOf(part),
+    );
+    expect(Math.min(...order)).toBeGreaterThan(-1);
+    expect(order).toEqual(order.toSorted((a, b) => a - b));
+    expect(submitsWithoutAsking(image)).toBe(false);
+    expect(image).toMatch(/If it finds no job, send the same request again with the same key/);
+    expect(image).toMatch(/Never use a new key/);
+    expect(image).toContain(`${origin}/app/providers`);
+  });
+
+  // Some assistants run commands and cannot add a server. The tools above do not exist for them.
+  it.each([true, false])(
+    'takes an assistant with only the command line to the image too (hosted %s)',
+    async (hosted) => {
+      vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
+      host(hosted);
+      const guide = await GET().text();
+      const title = 'With only the OpenGen CLI';
+      const [tools, cli] = imagePart(guide).split(`\n### ${title}\n`);
+      expect(tools).toContain(`“${title}”`);
+      expect(guide.split('\n### Another client\n')[1]!.split('\n## ')[0]).toContain(`“${title}”`);
+      expect(cli).toBeDefined();
+      // It names commands, never a tool that this assistant does not have.
+      expect(cli).not.toMatch(/job_get|estimate_cost|waitMs/);
+      const commands = [...cli!.matchAll(/opengen ((?:pricing |job )?[a-z]+)(?= )/g)].map(
+        ([, command]) => command!,
+      );
+      expect(new Set(commands)).toEqual(
+        new Set(['generate', 'pricing estimate', 'job resume', 'job recover']),
+      );
+      for (const command of commands) expect(cliHelp).toMatch(new RegExp(`^ +${command} `, 'm'));
+      // One saved key for the request, for looking it up and for sending it again.
+      expect(cli).toContain('test -s first-image.key || uuidgen > first-image.key');
+      expect(cli!.split('--idempotency-key "$(cat first-image.key)"')).toHaveLength(3);
+      expect(cli).toMatch(/Only if it finds no job, run the same generate line again/);
+      const [price, yes, submit] = [
+        'opengen pricing estimate',
+        'clear yes',
+        'opengen generate',
+      ].map((part) => cli!.indexOf(part));
+      if (hosted) {
+        const request = JSON.parse(/<<'EOF' > request\.json\n([\s\S]+?)\nEOF/.exec(cli!)![1]!);
+        expect(request).toEqual(firstImage);
+        expect(cli).toMatch(/If it was refused,[^.]*tell them the price and stop/);
+      } else {
+        expect(price).toBeGreaterThan(-1);
+        expect(yes).toBeGreaterThan(price!);
+        expect(submit).toBeGreaterThan(yes!);
+      }
+      expect(submitsWithoutAsking(cli!)).toBe(false);
+    },
+  );
 
   it('names a first image the catalog can really price', () => {
     const { maxCostMicros, ...request } = firstImage;
@@ -92,6 +231,7 @@ describe('agent setup', () => {
 
   it('tells the same story in the dialog and the setup guide', async () => {
     vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
+    host(true);
     const guide = await GET().text();
     expect(guide).toContain('## Make one image');
     expect(guide).toContain('"maxCostMicros": 0');
@@ -125,7 +265,7 @@ describe('agent setup', () => {
       const guide = await hosted.GET().text();
       expect(guide).toMatch(who);
       // It has to come before the sign-in it is about, and the estimate still decides.
-      expect(guide.indexOf('emailed code')).toBeLessThan(guide.indexOf('## If setup is needed'));
+      expect(guide.indexOf('emailed code')).toBeLessThan(guide.indexOf('### Claude Code'));
       expect(guide).toContain('recommendedMaxCostMicros is 0');
     } finally {
       vi.doUnmock('@opengen/web-edition');

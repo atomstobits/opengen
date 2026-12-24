@@ -28,7 +28,7 @@ keywords:
   - charged twice
   - retry safely
 schemaType: TechArticle
-reviewedAt: 2026-12-22
+reviewedAt: 2026-12-24
 mcpTopic: recovery
 ---
 
@@ -129,7 +129,16 @@ REST responses under `/v1/*` emit standard IETF draft **`RateLimit`** and **`Rat
 
 When you receive `429`, wait at least `Retry-After` seconds (adding small jitter) before retrying read/poll calls. Never loop tightly against `GET /v1/generations/{id}` — prefer `GET /v1/generations/{id}/events` (SSE), `GET /v1/generations/{id}/status?waitMs=25000`, or [webhooks](/docs/webhooks).
 
-On a gateway that runs a free offer, such as hosted [opengen.dev](https://opengen.dev), a `402 insufficient_balance` names the free generations before it asks for credit, unless this workspace has none. It adds `error.freeOffer`: `modelId`, `operation`, `routeId` and `remainingFreeUnits`, which is `null` when the server could not count them. With your API key, send the first three to `POST /v1/pricing/estimate` along with your `input` and `maxCostMicros: 0`, and check that the estimate is $0 before you submit.
+Over REST, on current gateways, a `402 insufficient_balance` also carries what the next step needs as fields beside `code` and `message`:
+
+- `error.requiredMicros`: the credit the request needs in all, in millionths of a US dollar.
+- `error.availableMicros`: the credit the workspace has now.
+- `error.billingUrl`: the billing page with a top-up that covers what is missing. Only on a gateway with billing.
+- `error.providersUrl`: where to connect a provider key of your own instead.
+
+On a gateway that runs a free offer, such as hosted [opengen.dev](https://opengen.dev), a `402 insufficient_balance` also names the free generations that this workspace may still have. It adds `error.freeOffer`: `modelId`, `operation`, `routeId` and `remainingFreeUnits`, which is `null` when the server could not count them. With your API key, send the first three to `POST /v1/pricing/estimate` along with your `input`, `billing: "managed"` and `maxCostMicros: 0`, and check that the estimate is $0 before you submit.
+
+On current gateways, a managed request with `maxCostMicros: 0` that is not free gets a `402 budget_exceeded` whose message says what the request costs in US dollars and how to pay for it. On a gateway that runs a free offer, it also says what this workspace has left for free. No job is made and nothing is charged.
 
 A managed request can return `402 budget_exceeded` when the required temporary hold exceeds the effective spending limit, even when the listed estimate fits. Check `recommendedMaxCostMicros` on a fresh estimate. After a confirmed budget rejection, no job exists for that attempt. A corrected request needs its own key and an approved limit. Never treat a missing lookup as proof of rejection.
 
@@ -139,7 +148,7 @@ Follow these strict rules whenever a network error or timeout interrupts a gener
 
 1. **Persist before submitting**: Store your generated `Idempotency-Key` and exact canonical JSON body before calling `POST /v1/generations`.
 2. **Recover read-only first**: If the client disconnects before receiving the `202`/`200` response, call `GET /v1/generations/lookup?idempotencyKey=<key>` (or MCP `job_get({ idempotencyKey })` / `opengen job recover --idempotency-key <key>`).
-3. **Never mint a replacement key blindly**: If `lookup` finds the job, persist its `id` and resume polling. If the job is in `status: "submission-unknown"`, reserved funds remain held until reconciliation confirms whether the provider accepted the task — **do not** submit a second job.
+3. **Never mint a replacement key blindly**: If `lookup` finds the job, persist its `id` and resume polling. If the job is in `status: "submission-unknown"`, reserved funds remain held until reconciliation confirms whether the provider accepted the task — **do not** submit a second job. If `lookup` finds no job, send the identical request again with the same key: one key never makes two jobs.
 4. **Never mutate a replayed payload**: Re-sending the same `Idempotency-Key` with a different prompt, model, routing, `maxCostMicros`, `webhookUrl`, or `webhookEvents` fails with `409 idempotency_conflict`.
 
 ```bash tab="cURL"

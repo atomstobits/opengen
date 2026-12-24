@@ -24,7 +24,14 @@ import {
   resolveCatalogRoute,
 } from '@media-router/contracts';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
-import { browserLogin, savedLogin, logout } from './login.js';
+import {
+  beginDeviceLogin,
+  cannotOpenBrowser,
+  deviceLogin,
+  DeviceLoginUnavailableError,
+  resumeDeviceLogin,
+} from './device-login.js';
+import { browserLogin, keysForScripts, savedLogin, logout } from './login.js';
 import { runBindingCommand } from './bindings-command.js';
 import { jobRecovery, serializeCommandError } from './recovery.js';
 export { serializeCommandError } from './recovery.js';
@@ -43,6 +50,10 @@ export const help = `OpenGen — discover → inspect → upload → submit → 
 
 Commands:
   login [--timeout-ms 300000]
+  login --device (approve on your phone or another computer; chosen by itself over SSH and without a display)
+  login --no-wait (print the link and code as JSON and exit), then login --resume (wait for the approval)
+      Over SSH or without a display, login does the same as login --no-wait if there is no terminal.
+      login and login --resume exit with 1 while nobody has approved.
   status | doctor (read-only, also the default command)
   logout
   bind preview --client <cursor|claude-code> --config <private.json> --url <gateway-origin>
@@ -73,6 +84,7 @@ Commands:
 
 OPENGEN_API_URL selects the gateway (default ${DEFAULT_GATEWAY_URL}; MEDIA_ROUTER_URL alias supported).
 OPENGEN_API_KEY explicitly overrides browser login (MEDIA_ROUTER_TOKEN / OPENGEN_TOKEN aliases supported). No token or provider-key argv option exists.
+For scripts and CI, ${keysForScripts(DEFAULT_GATEWAY_URL)}. Then no sign-in is needed.
 Run login to select a paying workspace in your browser; status validates access without refreshing or changing credentials.
 Use a private input file or stdin for account/connection payloads. Catalog listing is not live verification.
 Persist the original input/key before generation and the returned job ID before waiting.
@@ -86,8 +98,15 @@ interface CommandOptions {
   env?: NodeJS.ProcessEnv;
   request?: typeof fetch;
   profilePath?: string;
-  openBrowser?: (url: string) => void | Promise<void>;
+  /** Returns false if no browser opened. Without this, the tool finds out whether one can open. */
+  openBrowser?: (url: string) => void | boolean | Promise<void | boolean>;
   onLoginUrl?: (url: string) => void;
+  /** Text for the person while a command runs. It is not part of the result. */
+  onNotice?: (text: string) => void;
+  /** Whether a person reads the terminal while a command runs. */
+  interactive?: boolean;
+  now?: () => number;
+  sleep?: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
   signal?: AbortSignal;
   uploadFetch?: typeof fetch;
   stdin?: AsyncIterable<Uint8Array>;
@@ -117,6 +136,64 @@ async function readBounded(stream: AsyncIterable<Uint8Array>, limit: number): Pr
     chunks.push(Buffer.from(chunk));
   }
   return Buffer.concat(chunks, size);
+}
+/** An agent's own limit for one command is often two minutes. Return before that and let it ask again. */
+const unattendedWaitMs = 110_000;
+async function login(
+  flags: { device?: boolean; 'no-wait'?: boolean; resume?: boolean; 'timeout-ms'?: string },
+  options: CommandOptions & { baseUrl: string; env: NodeJS.ProcessEnv },
+) {
+  const interactive = options.interactive ?? Boolean(process.stdin.isTTY);
+  const timeoutMs = flags['timeout-ms'] === undefined ? undefined : Number(flags['timeout-ms']);
+  const { baseUrl, profilePath, request, signal, onNotice, now, sleep } = options;
+  const device = { baseUrl, profilePath, request, signal, onNotice, now, sleep };
+  const chosen = flags.device || flags['no-wait'] || flags.resume;
+  const otherDevice = !options.openBrowser && cannotOpenBrowser(options.env);
+  if (
+    (chosen || otherDevice) &&
+    timeoutMs !== undefined &&
+    !(timeoutMs >= 1 && timeoutMs <= 900_000)
+  )
+    throw new Error('Login timeout must be between 1 and 900000 milliseconds.');
+  if (flags.resume)
+    return resumeDeviceLogin({
+      ...device,
+      timeoutMs: flags['no-wait'] ? 0 : (timeoutMs ?? (interactive ? undefined : unattendedWaitMs)),
+    });
+  if (flags['no-wait']) return beginDeviceLogin(device);
+  if (flags.device) return deviceLogin({ ...device, timeoutMs });
+  if (otherDevice)
+    try {
+      return interactive
+        ? await deviceLogin({ ...device, timeoutMs })
+        : await beginDeviceLogin(device);
+    } catch (error) {
+      if (!(error instanceof DeviceLoginUnavailableError)) throw error;
+      onNotice?.(
+        `This OpenGen server cannot sign in from another device yet, so the link must be opened on this machine. For scripts, ${error.keys}.`,
+      );
+    }
+  const { openBrowser, onLoginUrl } = options;
+  return browserLogin({
+    baseUrl,
+    profilePath,
+    request,
+    signal,
+    onNotice,
+    openBrowser,
+    onLoginUrl,
+    timeoutMs,
+  });
+}
+/**
+ * A script that runs `opengen login && …` must stop while nobody has approved. `login --no-wait` is
+ * asked only to start a sign-in, so it succeeds once the link and the code are there.
+ */
+export function resultExitCode(args: string[], result: unknown): 0 | 1 {
+  const { connected, status } = Object(result) as { connected?: unknown; status?: unknown };
+  if (connected !== false) return 0;
+  const unfinished = status === 'approval_required' && !args.includes('--no-wait');
+  return unfinished || status === 'waiting' ? 1 : 0;
 }
 async function jsonInput(
   path: string | undefined,
@@ -163,6 +240,9 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
           limit: { type: 'string' },
           cursor: { type: 'string' },
           'timeout-ms': { type: 'string' },
+          device: { type: 'boolean' },
+          'no-wait': { type: 'boolean' },
+          resume: { type: 'boolean' },
           'poll-interval-ms': { type: 'string' },
           wait: { type: 'string' },
           'wait-ms': { type: 'string' },
@@ -179,14 +259,7 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
   const baseUrl = resolveGatewayUrl(env);
   const environmentToken = resolveGatewayToken(env);
   const loginOptions = { baseUrl, profilePath: options.profilePath, request: options.request };
-  if (command === 'login')
-    return browserLogin({
-      ...loginOptions,
-      signal,
-      openBrowser: options.openBrowser,
-      onLoginUrl: options.onLoginUrl,
-      ...(values['timeout-ms'] ? { timeoutMs: Number(values['timeout-ms']) } : {}),
-    });
+  if (command === 'login') return login(values, { ...options, baseUrl, env });
   if (command === 'logout')
     return {
       ...(await logout({ profilePath: options.profilePath, request: options.request })),
@@ -296,7 +369,7 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
         api?.status === 401
           ? summary.credentialPresent
             ? 'The gateway rejected this credential. Sign in again or replace the environment token.'
-            : 'No credential is configured. Sign in to choose the paying workspace and grant scoped access.'
+            : `No credential is configured. Sign in to choose the paying workspace and grant scoped access. If this machine has no browser, run opengen login --device. For scripts, ${keysForScripts(new URL(baseUrl).origin)}.`
           : scopeDenied
             ? 'The gateway denied diagnosis for this credential. Read scope is required.'
             : 'The gateway could not validate access. Check the selected origin and deployment; configured credentials do not establish authentication.';
@@ -604,12 +677,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       new Error('Client interrupted. Existing provider work was not cancelled or replaced.'),
     );
   process.once('SIGINT', stop);
+  const args = process.argv.slice(2);
   try {
-    const result = await runCommand(process.argv.slice(2), {
+    const result = await runCommand(args, {
       onLoginUrl: (url) => console.error(`Complete OpenGen sign-in in your browser: ${url}`),
+      onNotice: (text) => console.error(text),
       signal: controller.signal,
     });
     console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
+    process.exitCode = resultExitCode(args, result);
   } catch (error) {
     console.error(
       JSON.stringify(
