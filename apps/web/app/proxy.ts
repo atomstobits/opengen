@@ -268,6 +268,16 @@ const unavailable = () =>
     { status: 503, headers: { 'Cache-Control': 'no-store' } },
   );
 
+/** An assistant reads this. The server may still be working on the request. */
+const noMcpAnswerInTime = () =>
+  Response.json(
+    {
+      error:
+        'No answer in time. The request may have been accepted. If it was a generation, call job_get with the same idempotencyKey to find the job. If job_get finds none, send the same request again with the same idempotencyKey. Never send it with a new key.',
+    },
+    { status: 504, headers: { 'Cache-Control': 'no-store' } },
+  );
+
 async function requestBody(
   request: Request,
   path: string,
@@ -357,6 +367,7 @@ const MEDIA_TASK_SUBMIT_PATHS = new Set([
   '/v1/media/render',
   '/v1/media/diff',
 ]);
+const MCP_PATHS = new Set(['/mcp', '/mcp/readonly', '/mpc']);
 
 export function proxyUpstreamTimeoutMs(
   request: Pick<Request, 'method' | 'headers'>,
@@ -364,15 +375,15 @@ export function proxyUpstreamTimeoutMs(
 ): number {
   const normalizedPath = pathname.split('?')[0]!;
   if (STATUS_EVENTS_PATH_RE.test(normalizedPath)) return 55_000;
+  // The function that serves these paths ends after 60 seconds. generate answers within 43 seconds
+  // of reaching the server, so the rest is for a server that still has to start.
+  if (MCP_PATHS.has(normalizedPath)) return 57_000;
   const isGenerationPost = normalizedPath === '/v1/generations' && request.method === 'POST';
   const isMediaSubmitPost =
     MEDIA_TASK_SUBMIT_PATHS.has(normalizedPath) && request.method === 'POST';
   if (
     COMPACT_STATUS_PATH_RE.test(normalizedPath) ||
     MEDIA_TASK_STATUS_PATH_RE.test(normalizedPath) ||
-    normalizedPath === '/mcp' ||
-    normalizedPath === '/mcp/readonly' ||
-    normalizedPath === '/mpc' ||
     (isGenerationPost && request.headers.has('prefer')) ||
     (isMediaSubmitPost && request.headers.has('prefer')) ||
     (normalizedPath === '/v1/assets' && request.method === 'POST') ||
@@ -434,6 +445,10 @@ export function createForwarder(
     }
     const preflight = hooks?.preflightRequest?.({ request, path, pathname, env, unavailable });
     if (preflight) return preflight;
+    const mcpPost = request.method === 'POST' && MCP_PATHS.has(pathname);
+    const startTimeout = () => AbortSignal.timeout(proxyUpstreamTimeoutMs(request, pathname));
+    // Its limit is close to that of the function, so what happens before the request counts too.
+    const mcpTimeout = mcpPost ? startTimeout() : undefined;
     try {
       const backend = new URL(env.MEDIA_ROUTER_API_URL ?? 'http://127.0.0.1:4310');
       if (
@@ -477,10 +492,7 @@ export function createForwarder(
         if (value) headers.set(name, value);
       }
       if (body !== undefined) headers.set('content-type', body.contentType);
-      if (
-        request.method === 'POST' &&
-        (pathname === '/mcp' || pathname === '/mcp/readonly' || pathname === '/mpc')
-      ) {
+      if (mcpPost) {
         headers.set('accept', normalizeMcpAcceptHeader(headers.get('accept')));
       }
       const proxyClientSecret = env.OPENGEN_PROXY_CLIENT_SECRET?.trim() ?? '';
@@ -523,7 +535,7 @@ export function createForwarder(
       if (hooks?.requiresTransportIdentity?.(pathname) && !identity) return unavailable();
       if (identity) headers.set('X-Serverless-Authorization', `Bearer ${identity}`);
       const backendPath = mediaCapability ? pathname : path;
-      const timeoutSignal = AbortSignal.timeout(proxyUpstreamTimeoutMs(request, pathname));
+      const timeoutSignal = mcpTimeout ?? startTimeout();
       const upstreamSignal = request.signal
         ? AbortSignal.any([request.signal, timeoutSignal])
         : timeoutSignal;
@@ -690,6 +702,7 @@ export function createForwarder(
           },
           { status: Number(error.status), headers: { 'Cache-Control': 'no-store' } },
         );
+      if (mcpTimeout?.aborted) return noMcpAnswerInTime();
       return unavailable();
     }
   };
