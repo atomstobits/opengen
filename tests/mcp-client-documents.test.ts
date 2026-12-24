@@ -788,6 +788,7 @@ databaseDescribe('signing in with the address of a client document', () => {
         },
         sends: ['https://claude.ai/api/mcp/auth_callback'],
         host: 'claude.ai',
+        assistant: 'claude',
       },
       'https://claude.ai/oauth/claude-code-client-metadata': {
         document: {
@@ -801,6 +802,7 @@ databaseDescribe('signing in with the address of a client document', () => {
         },
         sends: ['http://localhost:59158/callback', 'http://127.0.0.1:59158/callback'],
         host: 'claude.ai',
+        assistant: 'claude_code',
       },
       'https://chatgpt.com/oauth/client.json': {
         document: {
@@ -820,6 +822,7 @@ databaseDescribe('signing in with the address of a client document', () => {
         },
         sends: ['https://chatgpt.com/connector_platform_oauth_redirect'],
         host: 'chatgpt.com',
+        assistant: 'chatgpt',
       },
       'https://chatgpt.com/oauth/codex/client.json': {
         document: {
@@ -834,6 +837,7 @@ databaseDescribe('signing in with the address of a client document', () => {
         },
         sends: ['http://127.0.0.1:59158/callback'],
         host: 'chatgpt.com',
+        assistant: 'codex',
       },
       'https://vscode.dev/oauth/client-metadata.json': {
         document: {
@@ -851,14 +855,17 @@ databaseDescribe('signing in with the address of a client document', () => {
         },
         sends: ['http://127.0.0.1:33418/', 'https://vscode.dev/redirect'],
         host: 'vscode.dev',
+        assistant: 'vscode',
       },
     };
     const f = await fixture();
     try {
-      for (const [clientId, { document, sends, host }] of Object.entries(published)) {
+      for (const [clientId, { document, sends, host, assistant }] of Object.entries(published)) {
         f.s.answer(json({ client_id: clientId, ...document }));
         for (const redirectUri of sends) {
-          const { requestId } = await f.begin({ clientId, redirectUri });
+          const { requestId, ...begun } = await f.begin({ clientId, redirectUri });
+          expect(begun.assistant, clientId).toBe(assistant);
+          expect(await f.store.authorizationAssistant(requestId), clientId).toBe(assistant);
           await expect(f.store.consentView(requestId, f.browser), clientId).resolves.toMatchObject({
             client: { host, name: document.client_name },
           });

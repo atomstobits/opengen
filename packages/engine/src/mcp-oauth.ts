@@ -15,6 +15,7 @@ import {
   type ClientDocumentNetwork,
 } from './mcp-client-document.js';
 import { McpOAuthError } from './mcp-oauth-error.js';
+import { assistantFamily, type AssistantFamily } from './mcp-assistant.js';
 import { intersectRoutingPolicies } from './routing-governance.js';
 import { revalidateGovernanceAuthority } from './governance-authority.js';
 
@@ -514,12 +515,12 @@ export class McpOAuthStore {
     await this.pool.query(
       'DELETE FROM mr_mcp_oauth_requests WHERE expires_at<now() AND id NOT IN (SELECT request_id FROM mr_mcp_oauth_codes)',
     );
-    await this.transaction(async (client) => {
+    const assistant = await this.transaction(async (client) => {
       // Holds the app record until the sign-in is saved, so removeUnapprovedClients skips it.
       // With documents switched off, nothing keeps their copies up to date, so none may serve.
       const row = (
         await client.query(
-          `SELECT id,redirect_uris FROM mr_mcp_oauth_clients
+          `SELECT id,name,redirect_uris FROM mr_mcp_oauth_clients
            WHERE id=$1 AND (document_expires_at IS NULL OR $2) FOR KEY SHARE`,
           [input.clientId, this.clientIdDocuments],
         )
@@ -551,11 +552,28 @@ export class McpOAuthStore {
           targetResource,
         ],
       );
+      return assistantFamily({ ...input, name: row.name });
     });
     return {
       requestId: id,
       consentUrl: `${this.issuer}/oauth/consent?request=${encodeURIComponent(id)}`,
+      assistant,
     };
+  }
+  /** For analytics only. Also answers for a request that was approved, refused or ran out of time. */
+  async authorizationAssistant(id: string): Promise<AssistantFamily | null> {
+    if (!requestPattern.test(id)) return null;
+    const row = (
+      await this.pool.query<{ client_id: string; name: string; redirect_uri: string }>(
+        `SELECT r.client_id,r.redirect_uri,c.name
+         FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id
+         WHERE r.id=$1`,
+        [id],
+      )
+    ).rows[0];
+    return row
+      ? assistantFamily({ clientId: row.client_id, name: row.name, redirectUri: row.redirect_uri })
+      : null;
   }
   async pendingAuthorization(id: string) {
     if (!requestPattern.test(id)) return false;
