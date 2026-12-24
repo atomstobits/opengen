@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Icon } from '../../ui';
 import styles from '../consent/consent.module.css';
+import { DeviceWarning } from './device-check';
 import { openRequest } from './open-request';
 import device from './device.module.css';
 
@@ -49,10 +50,7 @@ export function DeviceCode({ code }: { code: string }) {
         spellCheck={false}
         required
       />
-      <p id="code-warning" className={device.warning}>
-        Continue only if you just ran <code>opengen login</code> yourself. If someone sent you this
-        link or code, close this page. Approving it lets them spend your credit.
-      </p>
+      <DeviceWarning id="code-warning" />
       {problem && (
         <p className="error-notice" role="alert">
           {problem}

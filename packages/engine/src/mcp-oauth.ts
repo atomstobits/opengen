@@ -772,8 +772,9 @@ export class McpOAuthStore {
         // The site that serves the app's document. A name can be anything.
         host: clientDocumentHost(request.client_id),
         redirectOrigin: new URL(request.redirect_uri).origin,
-        // The program waits on another device, so the page must not say "this computer".
-        ...(request.device_code_hash ? { otherDevice: true } : {}),
+        // The program waits on another device, so the page must not say "this computer". A link can
+        // lead straight here, so the person must be able to compare the code here too.
+        ...(request.device_code_hash ? { otherDevice: true, userCode: request.user_code } : {}),
       },
       requestedScopes: request.scopes,
       availableScopes: request.scopes.filter((scope: McpOAuthScope) =>

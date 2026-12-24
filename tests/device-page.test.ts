@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { NextRequest } from 'next/server';
+import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, describe, expect, it } from 'vitest';
 import { readUserCode } from '@media-router/contracts';
@@ -20,7 +21,8 @@ const temporary = await mkdtemp(join(nodeModules, '.device-page-ui-'));
 const bundle = join(temporary, 'device-page.cjs');
 await build({
   stdin: {
-    contents: `export { default as DevicePage, metadata } from './apps/web/app/oauth/device/page';`,
+    contents: `export { default as DevicePage, metadata } from './apps/web/app/oauth/device/page';
+      export { DeviceCheck } from './apps/web/app/oauth/device/device-check';`,
     resolveDir: ossRoot,
     loader: 'tsx',
   },
@@ -37,9 +39,11 @@ await build({
   external: ['react', 'react-dom', 'react/jsx-runtime', 'next/image', 'next/link'],
   loader: { '.css': 'empty' },
 });
-const { DevicePage, metadata } = requireFromTest(
-  bundle,
-) as typeof import('../apps/web/app/oauth/device/page');
+const { DevicePage, metadata, DeviceCheck } = requireFromTest(bundle) as {
+  DevicePage: typeof import('../apps/web/app/oauth/device/page').default;
+  metadata: typeof import('../apps/web/app/oauth/device/page').metadata;
+  DeviceCheck: typeof import('../apps/web/app/oauth/device/device-check').DeviceCheck;
+};
 afterAll(() => rm(temporary, { recursive: true, force: true }));
 
 const render = async (query: Record<string, string | string[]>) =>
@@ -204,6 +208,21 @@ describe('sending the code', () => {
       expect(await openRequest('WDJB-MJHT', reply)).toEqual({
         problem: 'Sign-in is not available right now. Wait a minute, then press Continue again.',
       });
+  });
+});
+
+describe('the approval page for a terminal on another device', () => {
+  // A link can lead straight here, so everything the code page says must be here too.
+  it('shows the code and the same warning as the code page', async () => {
+    const html = renderToStaticMarkup(createElement(DeviceCheck, { userCode: 'WDJB-MJHT' }));
+    expect(html).toContain('Check that your terminal shows this code.');
+    expect(html).toContain('WDJB-MJHT');
+    const [warning] = /<p[^>]*>Continue only if.*?<\/p>/.exec(html)!;
+    const text = (markup: string) => markup.replace(/<[^>]+>/g, '');
+    expect(text(warning)).toBe(
+      'Continue only if you just ran opengen login yourself. If someone sent you this link or code, close this page. Approving it lets them spend your credit.',
+    );
+    expect(text(await render({}))).toContain(text(warning));
   });
 });
 

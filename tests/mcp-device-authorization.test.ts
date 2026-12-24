@@ -113,6 +113,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('sign-in from another device', (
         name: 'OpenGen CLI',
         redirectOrigin: 'http://127.0.0.1',
         otherDevice: true,
+        userCode: started.user_code,
       });
       const approved = await f.store.approve(requestId, f.person, f.person.workspaceId, ['read']);
       expect(approved.redirectTo).toBe(`${issuer}/oauth/device?result=approved`);
@@ -126,6 +127,44 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('sign-in from another device', (
       expect(await f.store.authenticate(tokens.access_token)).toMatchObject({
         workspaceId: f.person.workspaceId,
         scopes: ['read'],
+      });
+    } finally {
+      await f.engine.close();
+    }
+  });
+
+  it('shows the code on the approval page while the sign-in is open, and only for a terminal', async () => {
+    const f = await fixture();
+    try {
+      const view = async (id: string) => (await f.store.consentView(id, f.person)).client;
+      const invalid = { code: 'invalid_grant' };
+      // A stranger can enter their own code and send only the address of the approval page.
+      const sent = await f.begin();
+      const link = await f.enter(sent.user_code);
+      expect((await view(link)).userCode).toBe(sent.user_code);
+      await f.store.approve(link, f.person, f.person.workspaceId, [], false);
+      await expect(view(link)).rejects.toMatchObject(invalid);
+
+      const late = await f.begin();
+      const ended = await f.enter(late.user_code);
+      await f.shift(late.device_code, 16);
+      await expect(view(ended)).rejects.toMatchObject(invalid);
+
+      const { requestId } = await f.store.beginAuthorization(
+        {
+          clientId: f.clientId,
+          redirectUri: callback,
+          responseType: 'code',
+          codeChallenge: 'c'.repeat(43),
+          codeChallengeMethod: 'S256',
+        },
+        randomUUID(),
+      );
+      expect(await view(requestId)).toEqual({
+        id: f.clientId,
+        name: 'OpenGen CLI',
+        host: null,
+        redirectOrigin: 'http://127.0.0.1',
       });
     } finally {
       await f.engine.close();
