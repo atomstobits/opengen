@@ -198,10 +198,9 @@ describe('a supplier price that ends on a date', () => {
 
   it('keeps one price for a job that is submitted while the price changes', async () => {
     const pg = new PGlite();
-    let duringSubmit: (() => void) | undefined;
+    let onQuery: ((text: string) => void) | undefined;
     const query = async (text: string, values?: unknown[]) => {
-      // The plan is priced by now, and the job is not stored yet.
-      if (/mr_execution_pools/.test(text)) duringSubmit?.();
+      onQuery?.(text);
       if (!values?.length && text.includes(';')) {
         const last = (await pg.exec(text)).at(-1);
         return { rows: last?.rows ?? [], rowCount: last?.rows.length || last?.affectedRows || 0 };
@@ -229,25 +228,51 @@ describe('a supplier price that ends on a date', () => {
     at(LAST_OFFER_MOMENT);
     await engine.initialize();
     await engine.ensureWorkspace('w', 90_000_000);
-    duringSubmit = () => at(FIRST_LIST_MOMENT);
-    const job = await engine.submit({
-      workspaceId: 'w',
-      idempotencyKey: 'submitted-across-the-change',
-      input: parseGenerationRequest({
-        modelId: 'minimax/h3-lite',
-        operation: 'text-to-video',
-        billing: 'managed',
-        routing: { fallback: true },
-        input: { prompt: 'Paper lanterns over a river', resolution: '768p', duration: 5 },
-      }),
-    });
-    expect(Date.now()).toBe(FIRST_LIST_MOMENT.getTime());
-    const { rows } = await pg.query<{ route_snapshot: Route }>(
-      'SELECT route_snapshot FROM mr_jobs WHERE id=$1',
-      [job.id],
-    );
-    expect(rows[0]!.route_snapshot.id).toBe(routeIdOf('minimax/h3-lite'));
-    expect(listedRate(rows[0]!.route_snapshot, '768p')).toBe(20_000);
+
+    /** Submits one job. The clock passes the moment of the change at the given read of the time. */
+    const submitWithChangeAt = async (read: number) => {
+      let reads = 0;
+      const plan = { from: 0, to: 0 };
+      onQuery = (text) => {
+        if (text.includes('mr_managed_route_cooldowns')) plan.from = reads + 1;
+        if (text.includes('INTO mr_execution_pools')) plan.to ||= reads + 1;
+      };
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => {
+        reads += 1;
+        return (reads < read ? LAST_OFFER_MOMENT : FIRST_LIST_MOMENT).getTime();
+      });
+      const { id } = await engine.submit({
+        workspaceId: 'w',
+        idempotencyKey: randomUUID(),
+        input: parseGenerationRequest({
+          modelId: 'minimax/h3-lite',
+          routeId: routeIdOf('minimax/h3-lite'),
+          operation: 'text-to-video',
+          billing: 'managed',
+          input: { prompt: 'Paper lanterns over a river', resolution: '768p', duration: 5 },
+        }),
+      });
+      clock.mockRestore();
+      onQuery = undefined;
+      const { rows } = await pg.query<{ route: Route; hold: string }>(
+        'SELECT route_snapshot AS route, reserved_micros AS hold FROM mr_jobs WHERE id=$1',
+        [id],
+      );
+      const { route, hold } = rows[0]!;
+      return { plan, hold: Number(hold), stored: 5 * listedRate(route, '768p')! };
+    };
+
+    // Try every read of the time between the query before the plan and the first one after it.
+    const { plan } = await submitWithChangeAt(Infinity);
+    expect(plan.from).toBeGreaterThan(0);
+    expect(plan.to).toBeGreaterThan(plan.from);
+    const holds = new Set<number>();
+    for (let read = plan.from; read <= plan.to; read += 1) {
+      const { hold, stored } = await submitWithChangeAt(read);
+      expect(stored, `price changed at read ${read} of ${plan.from}-${plan.to}`).toBe(hold);
+      holds.add(hold);
+    }
+    expect([...holds].sort()).toEqual([100_000, 200_000]);
     await pg.close();
   }, 30_000);
 

@@ -88,6 +88,7 @@ import {
   minimumBlockedHold,
   catalog as defaultCatalog,
   planGeneration as defaultPlanGeneration,
+  startedScheduledPrices,
   type InputMediaHints,
 } from '@media-router/catalog';
 import {
@@ -4315,22 +4316,29 @@ export class Engine {
       input.billing === 'byok'
         ? new Set<string>()
         : await this.activeDeprioritizedManagedRouteIds(client, workspaceId);
-    const { plan: basePlan, snapshot } = this.generationPlan(prepared, {
-      executableRouteIds: admissionExecutableRouteIds,
-      ...(deprioritizedRouteIds.size ? { deprioritizedRouteIds } : {}),
-      metrics,
-      scopeInput: storedInput,
-      ...(inputMedia ? { inputMedia } : {}),
-    });
-    // Copied in the same step as the plan. A scheduled price can start before the job is stored,
-    // and the job is settled from the stored route.
-    const plannedRoutes = new Map(
-      this.catalog.routes
-        .filter(({ id }) => basePlan.candidates.some(({ routeId }) => routeId === id))
-        .map((route) => [route.id, { ...route }]),
-    );
+    const planWithRoutes = () => {
+      const pricesBefore = startedScheduledPrices();
+      const planned = this.generationPlan(prepared, {
+        executableRouteIds: admissionExecutableRouteIds,
+        ...(deprioritizedRouteIds.size ? { deprioritizedRouteIds } : {}),
+        metrics,
+        scopeInput: storedInput,
+        ...(inputMedia ? { inputMedia } : {}),
+      });
+      const routes = new Map(
+        this.catalog.routes
+          .filter(({ id }) => planned.plan.candidates.some(({ routeId }) => routeId === id))
+          .map((route) => [route.id, { ...route }]),
+      );
+      return { ...planned, routes, onePrice: startedScheduledPrices() === pricesBefore };
+    };
+    // A job is settled from its stored route, so the plan and the route must have one price. Plan
+    // again if a scheduled price started in between, and keep these routes until the job is stored.
+    let planned = planWithRoutes();
+    while (!planned.onePrice) planned = planWithRoutes();
+    const { plan: basePlan, snapshot } = planned;
     const plannedRoute = (id: string): Route | undefined =>
-      plannedRoutes.get(id) ?? this.catalog.routes.find((route) => route.id === id);
+      planned.routes.get(id) ?? this.catalog.routes.find((route) => route.id === id);
     const promotionAdmission =
       this.commercialHooks?.promotions && input.billing !== 'byok' && !snapshot
         ? await this.commercialHooks.promotions.prepareAdmissionInTransaction(client, {
