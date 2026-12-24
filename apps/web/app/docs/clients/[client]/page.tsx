@@ -1,11 +1,10 @@
 import { notFound } from 'next/navigation';
+import type { ReactNode } from 'react';
 import { webEdition } from '@opengen/web-edition';
-import { AgentIcon } from '../../../brand-icons';
+import { setupLine } from '../../../agent-setup-prompt';
 import { JsonLd, pageMetadata, siteOrigin } from '../../../seo';
-import { CopyButton, Footer } from '../../../ui';
 import { AgentPromptBox } from '../../agent-prompt-box';
 import { buildDocPageJsonLd } from '../../docs-jsonld';
-import { DocsShell } from '../../docs-shell';
 import { renderInlineMarkdown } from '../../markdown-article';
 import { RelatedArticles } from '../../related-articles-list';
 import { buildClientAgentPrompt, renderClientPageMarkdown } from '../client-markdown';
@@ -14,12 +13,24 @@ import {
   agentClients,
   buildClientSetupTitle,
   findAgentClient,
+  type AgentClient,
 } from '../clients';
-import { actionsForGuide, mcpAddress } from '../connect-actions';
+import { connectActions, mcpAddress } from '../connect-actions';
 import { clientExample, firstPrompt, freeImageNote, startsFree } from '../first-image';
-import { ConnectBody, ConnectCard } from '../connect-cards';
-import connect from '../connect-cards.module.css';
-import styles from '../setup.module.css';
+import { guideContent, mainAction, runsCommands } from '../guide-content';
+import {
+  CopyBlock,
+  Examples,
+  FreeLine,
+  MainButton,
+  PressCopy,
+  PressLink,
+  ResultMock,
+  Steps,
+  copyPress,
+} from '../guide-parts';
+import { GuideShell } from '../guide-shell';
+import styles from '../guide.module.css';
 
 export function generateStaticParams() {
   return agentClients.map(({ slug }) => ({ client: slug }));
@@ -38,312 +49,436 @@ export async function generateMetadata({ params }: { params: Promise<{ client: s
   });
 }
 
-const onThisPage = [
-  ['setup-title', 'Setup steps'],
-  ['consent-title', 'Workspace consent'],
-  ['recovery-title', 'Troubleshooting'],
-] as const;
+function Answer({ question, children }: { question: string; children: ReactNode }) {
+  return (
+    <div>
+      <h3>{question}</h3>
+      <p>{children}</p>
+    </div>
+  );
+}
+
+function Answers({
+  client,
+  app,
+  origin,
+}: {
+  client: AgentClient;
+  /** Left out for the terminal guide, which has no app to name. */
+  app?: string;
+  origin: string;
+}) {
+  const { extra } = guideContent(client);
+  const imageNote = freeImageNote();
+  if (client.publicDiscoveryOnly)
+    return (
+      <div className={styles.answers}>
+        <Answer question="Do I need an account?">
+          No. Public model discovery works without a workspace, payment or API key.
+        </Answer>
+        <Answer question="Can it make a picture?">
+          Not from here. The read-only address can’t generate, upload or see an account. Use the{' '}
+          <a href="/playground">Playground</a>, or <a href="/docs/clients">connect an assistant</a>{' '}
+          that can sign in.
+        </Answer>
+      </div>
+    );
+  return (
+    <div className={styles.answers}>
+      <Answer question="What does it cost?">
+        Adding OpenGen and looking up models and prices is free. You pay for what you make, and you
+        see the price first.{' '}
+        {imageNote ? (
+          renderInlineMarkdown(imageNote, origin)
+        ) : (
+          <>
+            To make something, add <a href="/app/providers">your own provider keys (BYOK)</a> or
+            workspace credit on your gateway.
+          </>
+        )}
+      </Answer>
+      <Answer question="Which account pays?">
+        The OpenGen workspace you choose when you sign in{app && `, not your ${app} plan`}. If you
+        add your own provider keys (BYOK), a request can use those instead. You can also set a
+        spending limit.
+      </Answer>
+      <Answer question="What am I approving?">
+        The sign-in page shows the app’s name, where it sends you back, its permissions and the
+        workspace that pays. Read lets it look up models and prices. Generate lets it start paid
+        jobs within your workspace’s rules. Denying access gives it nothing.
+      </Answer>
+      <Answer question="How do I remove access?">
+        {app ? (
+          <>
+            Revoke it in <a href="/app/apps">your connected apps</a>, then remove OpenGen from {app}
+            .
+          </>
+        ) : (
+          <>
+            Run <code>opengen logout</code>. You can also revoke it in{' '}
+            <a href="/app/apps">your connected apps</a>.
+          </>
+        )}{' '}
+        Signing out of the website does not revoke it. Use a separate API key for each application.
+      </Answer>
+      {extra && <Answer question={extra.question}>{extra.answer}</Answer>}
+      <Answer question="Can I only look up prices?">
+        {app ? 'Yes. Add ' : 'An assistant can. Give it '}
+        <code>{origin}/mcp/readonly</code>
+        {app && ' instead'}. It needs no sign-in and can’t make or spend anything.
+      </Answer>
+    </div>
+  );
+}
+
+const Help = () => (
+  <section className={styles.section} data-testid="guide-help" aria-labelledby="recovery-title">
+    <h2 id="recovery-title">If setup stops halfway</h2>
+    <div className={styles.folds}>
+      <details>
+        <summary>The browser sign-in is unavailable</summary>
+        <p>
+          The OpenGen site you use must have sign-in set up. Open <a href="/app">your workspace</a>{' '}
+          to check. An assistant that runs on its maker’s servers also needs a public HTTPS address.
+          Installing code inside its sandbox does not connect it.
+        </p>
+      </details>
+      <details>
+        <summary>I denied consent or chose the wrong workspace</summary>
+        <p>
+          Connect again and check the workspace before you approve. A key stays in the workspace it
+          was made in. To change an assistant’s workspace, revoke its old access and sign in again.
+        </p>
+      </details>
+      <details>
+        <summary>Local login expired or was interrupted</summary>
+        <p>
+          Run <code>opengen doctor</code> with the CLI installed, and sign in again if it says
+          expired or revoked. If a profile lock is left over, make sure that no OpenGen process is
+          running before you remove it. Never bypass token-reuse checks or share the profile.
+        </p>
+      </details>
+      <details>
+        <summary>I want to disconnect</summary>
+        <p>
+          Revoke the app in <a href="/app/apps">your connected apps</a>, then remove it from the
+          assistant’s settings. In the CLI, <code>opengen logout</code> revokes access before it
+          deletes the private profile. If that fails, keep the profile and try again.
+        </p>
+      </details>
+    </div>
+  </section>
+);
 
 export default async function ClientSetupPage({ params }: { params: Promise<{ client: string }> }) {
   const client = findAgentClient((await params).client);
   if (!client) notFound();
   const origin = siteOrigin();
   const reviewedAt = client.reviewedAt ?? AGENT_REVIEW_DATE;
-  const actions = actionsForGuide(client.slug, origin);
+  const path = `/docs/clients/${client.slug}`;
+  const { app, heading, lead, steps } = guideContent(client);
+  const main = mainAction(client, origin);
+  const { assistant } = main;
+  const terminal = runsCommands(client);
+  const cli = client.slug === 'cli';
+  const [own, ...others] = connectActions(origin).filter(({ guide }) => guide === client.slug);
+  const canCreate = !client.publicDiscoveryOnly;
+  const name = client.slug === 'muse' ? app : client.name;
+
+  const actions = [own!, ...others];
+  /** The commands printed under the buttons. */
+  const printed = terminal ? actions : cli ? [own!] : others;
   const snippet = client.snippet?.(origin);
-  const repeatsAction = actions.some((action) => action.copy?.text === snippet?.code);
-  const copiesAddress = actions.some((action) => action.copy?.text === mcpAddress(origin));
+  const visible = new Set([mcpAddress(origin), ...printed.map(({ copy }) => copy?.text)]);
   const secondarySnippet = clientExample(client, origin);
   const bindingCommand = ['cursor', 'claude-code'].includes(client.slug)
     ? `opengen bind preview --client ${client.slug} --config "$PWD/${client.slug === 'cursor' ? '.cursor/mcp.json' : '.mcp.json'}" --url ${origin}`
     : null;
   const prompt = firstPrompt(client, origin);
-  const imageNote = client.publicDiscoveryOnly ? null : freeImageNote();
+  const inSteps = (action: 'copy_command' | 'copy_address' | 'copy_prompt') =>
+    ({ assistant, action, place: 'steps' }) as const;
 
   return (
-    <>
+    <GuideShell
+      current={{ slug: client.slug, name }}
+      stickyAction={<MainButton action={main} place="sticky_bar" />}
+    >
       <JsonLd
         data={buildDocPageJsonLd({
           schemaType: 'HowTo',
           title: buildClientSetupTitle(client),
-          h1: `Create with ${client.name}`,
+          h1: heading,
           description: `${client.summary} Setup steps and what we have tested.`,
-          path: `/docs/clients/${client.slug}`,
+          path,
           reviewedAt,
           keywords: [client.name, 'OpenGen', 'MCP', client.approach, client.kind],
           breadcrumbs: [
             { name: 'OpenGen', path: '/' },
             { name: 'Docs', path: '/docs' },
             { name: 'Agent clients', path: '/docs/clients' },
-            { name: client.name, path: `/docs/clients/${client.slug}` },
+            { name: client.name, path },
           ],
-          steps: client.steps.map((step, index) => ({
-            name: `Step ${index + 1}`,
-            text: step,
-          })),
+          steps: steps.map(({ title, help }) => ({ name: title, text: help })),
         })}
       />
-      <DocsShell
-        activePath={`/docs/clients/${client.slug}`}
-        onThisPage={client.publicDiscoveryOnly ? [onThisPage[0]] : onThisPage}
-      >
-        <main className={styles.page}>
-          <nav className={styles.breadcrumb} aria-label="Breadcrumb">
-            <a href="/">OpenGen</a>
-            <span aria-hidden="true">/</span>
-            <a href="/docs">Docs</a>
-            <span aria-hidden="true">/</span>
-            <a href="/docs/clients">Agent clients</a>
-            <span aria-hidden="true">/</span>
-            <span>{client.name}</span>
-          </nav>
-          <header className={styles.detailHero}>
-            <span className={styles.monogram} aria-hidden="true">
-              <AgentIcon slug={client.slug} fallback={client.monogram} size={26} />
-            </span>
-            <span className="eyebrow">{client.kind.toUpperCase()}</span>
-            <h1>Create with {client.name}.</h1>
-            <p>{client.summary}</p>
-            <div className={connect.onGuide} id="connect">
-              {actions.length === 1 ? (
-                <div className={connect.card}>
-                  <ConnectBody action={actions[0]!} />
-                </div>
-              ) : (
-                actions.map((action) => <ConnectCard key={action.name} action={action} onGuide />)
-              )}
-            </div>
-            <div className={styles.actions}>
-              {client.publicDiscoveryOnly ? (
-                <a className="button button-outline" href="/models">
-                  Explore models →
-                </a>
-              ) : (
-                <a className="button button-outline" href="/app">
-                  Open your workspace ↗
-                </a>
-              )}
-              <a className={styles.textLink} href="/playground">
-                Create in browser →
+      <header className={styles.hero} data-testid="guide-first-screen">
+        <div className={styles.pitch}>
+          <h1>{heading}</h1>
+          <p className={styles.lead}>{lead}</p>
+          <div className={styles.actions}>
+            <MainButton action={main} place="first_screen" />
+            {/* Instinct cannot make a picture, so there the offer belongs to the Playground. */}
+            {!canCreate && (
+              <a className={`button button-outline ${styles.secondButton}`} href="/playground">
+                Make a picture in the Playground
               </a>
-            </div>
-          </header>
-          <div className={styles.detailGrid}>
-            <section className={styles.instructions} aria-labelledby="setup-title">
-              <span className={styles.kind}>{client.approach}</span>
-              <h2 id="setup-title">A few steps to get connected.</h2>
-              <ol className={styles.steps}>
-                {client.steps.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
-              {!client.publicDiscoveryOnly && client.slug !== 'cli' && !copiesAddress && (
-                <div className={styles.codeBlock}>
-                  <span>Endpoint format · use your configured gateway</span>
-                  <div>
-                    <code>{origin}/mcp</code>
-                    <CopyButton text={`${origin}/mcp`} label="Copy address" />
-                  </div>
-                </div>
-              )}
-              {snippet && !repeatsAction && (
-                <div className={styles.codeBlock}>
-                  <span>{snippet.label}</span>
-                  <pre>
-                    <code>{snippet.code}</code>
-                  </pre>
-                  <CopyButton text={snippet.code} label="Copy example" />
-                </div>
-              )}
-              {secondarySnippet && (
-                <div className={styles.codeBlock}>
-                  <span>{secondarySnippet.label}</span>
-                  <pre>
-                    <code>{secondarySnippet.code}</code>
-                  </pre>
-                  <CopyButton
-                    text={secondarySnippet.code}
-                    label={client.slug === 'cli' ? 'Copy generate command' : 'Copy configuration'}
-                  />
-                </div>
-              )}
-              {bindingCommand && (
-                <details className={styles.codeBlock}>
-                  <summary>Preview a project configuration change</summary>
-                  <p>
-                    With the reviewed portable OpenGen CLI installed on Node 22.12 or later, preview
-                    the change below. Preview writes nothing. Preserve the printed previewId, then
-                    use apply with the same options and --preview-id only after review. No global
-                    destination is selected and no token is copied.
-                  </p>
-                  <pre>
-                    <code>{bindingCommand}</code>
-                  </pre>
-                  <CopyButton text={bindingCommand} label="Copy preview command" />
-                </details>
-              )}
-              <div
-                className={`${styles.codeBlock} ${styles.promptBlock}`}
-                data-testid="first-prompt"
-              >
-                <span>
-                  {startsFree(client)
-                    ? 'Make your first image · check it costs $0'
-                    : 'Try your first prompt · discovery is free'}
-                </span>
-                <pre className={styles.promptPre}>
-                  <code>{prompt}</code>
-                </pre>
-                <CopyButton text={prompt} label="Copy first prompt" />
-              </div>
-              {imageNote && <p>{renderInlineMarkdown(imageNote, origin)}</p>}
-              <p className={styles.source}>
-                Instructions based on <a href={client.source.url}>{client.source.label} ↗</a>,
-                reviewed {reviewedAt}. Client interfaces and permissions can change.
+            )}
+            <FreeLine />
+            {terminal && (
+              <p className={styles.hint}>Paste this into {app}. You only approve the sign-in.</p>
+            )}
+            {!terminal && main.href !== undefined && own?.copy && (
+              <PressCopy
+                press={copyPress(own, 'first_screen')}
+                text={own.copy.text}
+                label={own.copy.label}
+                className={`button button-outline ${styles.secondButton}`}
+              />
+            )}
+            {(client.kind !== 'Hosted assistant' || cli) && (
+              <p className={styles.onPhone} data-testid="guide-on-phone">
+                <a href="/docs/clients/claude">On your phone? Add OpenGen to Claude instead.</a>
               </p>
-              {client.publicDiscoveryOnly ? null : client.slug === 'cli' ? (
-                <p>
-                  Need a scoped key for scripts or servers?{' '}
-                  <a href="/app/keys">Manage workspace API keys →</a>
-                </p>
-              ) : (
-                <p>
-                  Prefer a shell workflow?{' '}
-                  <a href="/docs/clients/cli">Use OpenGen’s CLI and browser login →</a>
-                </p>
-              )}
-            </section>
-            <aside className={styles.aside} aria-label="Setup evidence and permissions">
-              <span className={styles.status}>
-                {client.verification?.badge ?? 'VERIFICATION PENDING'}
-              </span>
-              <h2>Know what you’re connecting.</h2>
-              <p>{client.caution}</p>
-              {!imageNote && (
-                <p className={styles.creditNote}>
-                  {client.publicDiscoveryOnly ? (
-                    'Public model discovery works without a workspace, payment or API key.'
-                  ) : (
-                    <>
-                      Model discovery is free. Connect your own provider keys in{' '}
-                      <a href="/app/providers">Provider keys (BYOK) ↗</a>
-                    </>
-                  )}
-                </p>
-              )}
-              <dl className={styles.evidence}>
-                <div>
-                  <dt>Documentation reviewed</dt>
-                  <dd>{reviewedAt}</dd>
-                </div>
-                <div>
-                  <dt>Actual client / version / test date</dt>
-                  <dd>
-                    {client.verification?.detailEvidence ??
-                      (client.slug === 'cli'
-                        ? 'Source CLI fixtures only. No deployed identity-provider test.'
-                        : 'None recorded. Not verified end to end.')}
-                  </dd>
-                </div>
-                <div>
-                  <dt>OpenGen protocol evidence</dt>
-                  <dd>Local authorization and CLI fixtures, separate from client compatibility.</dd>
-                </div>
-              </dl>
-              <a href="/docs/clients#support-matrix">Compare support evidence →</a>
-            </aside>
+            )}
           </div>
-          {!client.publicDiscoveryOnly && (
+        </div>
+        <ResultMock typed={terminal || cli} />
+        {printed.length > 0 && (
+          <div className={styles.commands}>
+            {terminal && (
+              <p className={styles.setupLine}>
+                <span>The button copies this line</span>
+                <code>{setupLine(origin)}</code>
+              </p>
+            )}
+            {printed.map((action) => (
+              <CopyBlock
+                key={action.id}
+                label={
+                  cli
+                    ? 'Run these in your terminal'
+                    : terminal
+                      ? 'Or run it yourself'
+                      : `Or in ${action.name}`
+                }
+                text={action.copy!.text}
+                copyLabel={cli ? undefined : action.copy!.label}
+                ariaLabel={`${action.copy!.label} for ${action.name}`}
+                press={copyPress(action, 'first_screen')}
+              />
+            ))}
+            {terminal && own?.link && (
+              <PressLink
+                press={{ assistant, action: 'add', place: 'first_screen' }}
+                href={own.link.href}
+                className={`button button-outline ${styles.secondButton}`}
+              >
+                {own.link.label}
+              </PressLink>
+            )}
+          </div>
+        )}
+      </header>
+
+      <section className={styles.section} data-testid="guide-steps" aria-labelledby="setup-title">
+        <h2 id="setup-title">How it works</h2>
+        <Steps steps={steps} />
+        {secondarySnippet && cli && (
+          <CopyBlock
+            label={secondarySnippet.label}
+            text={secondarySnippet.code}
+            copyLabel="Copy generate command"
+            press={inSteps('copy_command')}
+          />
+        )}
+        <CopyBlock
+          testId="first-prompt"
+          label={
+            cli
+              ? 'Or paste this into an assistant that runs commands'
+              : startsFree(client)
+                ? 'Your first picture. It is refused unless it costs $0.'
+                : canCreate
+                  ? 'Your first prompt. Looking up models and prices is free.'
+                  : 'Your first question. It is free.'
+          }
+          text={prompt}
+          copyLabel="Copy first prompt"
+          press={inSteps('copy_prompt')}
+        />
+        <details className={styles.fold}>
+          <summary>Set it up by hand</summary>
+          {canCreate && !cli && (
+            <CopyBlock
+              label="OpenGen’s address"
+              text={mcpAddress(origin)}
+              copyLabel="Copy address"
+              press={inSteps('copy_address')}
+            />
+          )}
+          {snippet && !visible.has(snippet.code) && (
+            <CopyBlock
+              label={snippet.label}
+              text={snippet.code}
+              copyLabel="Copy example"
+              press={inSteps('copy_command')}
+            />
+          )}
+          <ol className={styles.longSteps}>
+            {client.steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          {actions.map(({ id, then }) => (
+            <p key={id}>{then}</p>
+          ))}
+          {secondarySnippet && !cli && (
+            <CopyBlock
+              label={secondarySnippet.label}
+              text={secondarySnippet.code}
+              copyLabel="Copy configuration"
+              press={inSteps('copy_address')}
+            />
+          )}
+          {bindingCommand && (
             <>
-              <section className={styles.consent} aria-labelledby="consent-title">
-                <span className="eyebrow">YOU CHOOSE THE WORKSPACE</span>
-                <h2 id="consent-title">Connect with a clear view of the cost.</h2>
-                <div className={styles.routes}>
-                  <div>
-                    <h3>Review consent</h3>
-                    <p>
-                      Check the app name, callback destination, permissions and paying workspace.
-                      Read allows discovery; generate permits billable jobs within your workspace’s
-                      rules. Denying consent grants no access.
-                    </p>
-                  </div>
-                  <div>
-                    <h3>Start with discovery</h3>
-                    <p>
-                      Ask for catalog search and inspect a model’s schema and published pricing.
-                      Check availability and the spending ceiling before generation.{' '}
-                      {webEdition.features.billing ? (
-                        <>
-                          <a href="/billing">Add workspace credit ↗</a> when you are ready to run
-                          paid jobs.
-                        </>
-                      ) : (
-                        <>
-                          Configure <a href="/app/providers">provider keys (BYOK) ↗</a> or workspace
-                          credit on your gateway when you are ready to run jobs.
-                        </>
-                      )}
-                    </p>
-                  </div>
-                  <div>
-                    <h3>Stay in control</h3>
-                    <p>
-                      Manage connected apps and revoke their authorizations in your workspace. Keep
-                      API keys separate for each application. Signing out of the website does not
-                      revoke an agent’s grant.
-                    </p>
-                  </div>
-                </div>
-              </section>
-              <section className={styles.recovery} aria-labelledby="recovery-title">
-                <h2 id="recovery-title">If setup stops halfway</h2>
-                <details>
-                  <summary>The browser sign-in is unavailable</summary>
-                  <p>
-                    Your deployment must have sign-in configured. Start at{' '}
-                    <a href="/app">your workspace</a> to check availability. Hosted assistants need
-                    a publicly reachable HTTPS endpoint; installing code inside their sandbox does
-                    not create a hosted connector.
-                  </p>
-                </details>
-                <details>
-                  <summary>I denied consent or chose the wrong workspace</summary>
-                  <p>
-                    Start connection again and review the paying workspace before approving. A key
-                    stays in its issued workspace. To change an agent’s workspace, revoke its old
-                    authorization and sign in again with the intended selection.
-                  </p>
-                </details>
-                <details>
-                  <summary>Local login expired or was interrupted</summary>
-                  <p>
-                    Run <code>opengen doctor</code> using the installed CLI. Sign in again when
-                    expired or revoked. A stale profile lock requires checking that no OpenGen
-                    process is active before removing it; never bypass token-reuse checks or share
-                    the profile.
-                  </p>
-                </details>
-                <details>
-                  <summary>I want to disconnect</summary>
-                  <p>
-                    Revoke the connected app in OpenGen’s workspace, then remove its client
-                    configuration. For OpenGen’s CLI, <code>opengen logout</code> revokes before
-                    deleting the private profile. If revocation fails, keep the profile and retry.
-                  </p>
-                </details>
-              </section>
+              <h3>Preview a project configuration change</h3>
+              <p>
+                With the OpenGen CLI installed on Node 22.12 or later, this shows the change and
+                writes nothing. Keep the printed previewId. After you have checked it, run apply
+                with the same options and --preview-id. No global file is touched and no token is
+                copied.
+              </p>
+              <CopyBlock
+                label="In your project folder"
+                text={bindingCommand}
+                copyLabel="Copy preview command"
+                press={inSteps('copy_command')}
+              />
             </>
           )}
-          <RelatedArticles path={`/docs/clients/${client.slug}`} className={styles.articles} />
-          <AgentPromptBox
-            prompt={buildClientAgentPrompt(client)}
-            markdownUrl={`/docs/clients/${client.slug}.md`}
-            pageMarkdown={renderClientPageMarkdown(client, origin)}
-            label={`${client.name} setup agent prompt`}
-          />
-        </main>
-      </DocsShell>
-      <Footer />
-    </>
+        </details>
+      </section>
+
+      {canCreate && (
+        <section
+          className={styles.section}
+          data-testid="guide-examples"
+          aria-labelledby="examples-title"
+        >
+          <h2 id="examples-title">Try one of these</h2>
+          <p className={styles.sectionLead}>
+            Real results. {cli ? 'Each command shows the price first.' : 'You see the price first.'}
+          </p>
+          <Examples client={client} assistant={assistant} origin={origin} />
+        </section>
+      )}
+
+      <section
+        className={styles.section}
+        data-testid="guide-answers"
+        aria-labelledby="answers-title"
+      >
+        <h2 id="answers-title">Good to know</h2>
+        <Answers client={client} app={cli ? undefined : app} origin={origin} />
+      </section>
+
+      {canCreate && <Help />}
+
+      <section className={styles.section}>
+        <details className={styles.fold} data-testid="guide-evidence" id="evidence">
+          <summary>What we have tested</summary>
+          <p className={styles.badge}>{client.verification?.badge ?? 'VERIFICATION PENDING'}</p>
+          <p>{client.caution}</p>
+          <dl className={styles.evidence}>
+            <div>
+              <dt>Actual client, version and test date</dt>
+              <dd>
+                {client.verification?.detailEvidence ?? 'None recorded. Not verified end to end.'}
+              </dd>
+            </div>
+            <div>
+              <dt>OpenGen protocol evidence</dt>
+              <dd>Local authorization and CLI fixtures, separate from client compatibility.</dd>
+            </div>
+            <div>
+              <dt>How it connects</dt>
+              <dd>
+                {client.approach}. {client.kind}.
+              </dd>
+            </div>
+            <div>
+              <dt>Instructions based on</dt>
+              <dd>
+                <a href={client.source.url}>{client.source.label}</a>, reviewed {reviewedAt}. Client
+                interfaces and permissions can change.
+              </dd>
+            </div>
+          </dl>
+          <p>
+            <a href="/docs/clients#support-matrix">Compare every app we have tested</a>
+          </p>
+        </details>
+      </section>
+
+      <section className={styles.section} data-testid="guide-docs" aria-labelledby="docs-title">
+        <h2 id="docs-title">More from OpenGen</h2>
+        <ul className={styles.links}>
+          {canCreate && (
+            <li>
+              <a href="/app">Open your workspace</a>
+            </li>
+          )}
+          <li>
+            <a href="/playground">Create in browser</a>
+          </li>
+          <li>
+            <a href="/models">Explore models</a>
+          </li>
+          {canCreate && !cli && (
+            <li>
+              <a href="/docs/clients/cli">Use the command line instead</a>
+            </li>
+          )}
+          {canCreate && (
+            <li>
+              <a href="/app/keys">Manage workspace API keys</a>
+            </li>
+          )}
+          {canCreate && webEdition.features.billing && (
+            <li>
+              <a href="/billing">Add workspace credit</a>
+            </li>
+          )}
+          <li>
+            <a href="/docs/mcp">All MCP tools</a>
+          </li>
+          <li>
+            <a href="/docs/quickstart">Quickstart</a>
+          </li>
+          <li>
+            <a href="/docs">All docs</a>
+          </li>
+        </ul>
+        <RelatedArticles path={path} className={styles.articles} />
+      </section>
+
+      <AgentPromptBox
+        prompt={buildClientAgentPrompt(client)}
+        markdownUrl={`${path}.md`}
+        pageMarkdown={renderClientPageMarkdown(client, origin)}
+        label={`${client.name} setup agent prompt`}
+      />
+    </GuideShell>
   );
 }

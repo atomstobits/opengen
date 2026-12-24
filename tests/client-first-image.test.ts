@@ -18,6 +18,7 @@ import {
   firstPrompt,
   freeImageNote,
 } from '../apps/web/app/docs/clients/first-image';
+import { submitsWithoutAsking } from './helpers/price-first';
 
 const ORIGIN = 'https://opengen.dev';
 const edition = webEdition as { features: typeof webEdition.features };
@@ -71,19 +72,27 @@ describe('assistant setup pages', () => {
         if (client.publicDiscoveryOnly) continue;
         expect(prompt, client.name).toContain(firstPrompt(client, ORIGIN));
         expect(prompt, client.name).toMatch(/Ask before|ask before/);
-        expect(prompt, client.name).toMatch(/after I say yes|wait for my approval/);
+        // The hosted copy may go ahead at $0, because the zero cap refuses everything else.
+        if (hosted) expect(prompt, client.name).toContain('You have my approval at $0 only');
+        else expect(prompt, client.name).toContain('wait for my approval');
+        // Calls that only added a question or a step before the picture.
+        expect(prompt, client.name).not.toMatch(/which workspace is connected|catalog discovery/);
       }
     },
   );
 
-  it('start with the free image on the hosted site, only if the estimate is $0', () => {
+  it('start with the free image on the hosted site, and cannot spend anything', () => {
     host(true);
     for (const client of mcpGuides) {
       const prompt = firstPrompt(client, ORIGIN);
       expect(prompt, client.name).toContain(firstImage.modelId);
       expect(prompt, client.name).toMatch(/maxCostMicros"?:? ?0/);
-      expect(prompt, client.name).toContain('If it costs $0, ask to make that image');
-      expect(prompt, client.name).toContain('If it costs anything, tell me the price and stop.');
+      expect(prompt, client.name).toContain('call generate once');
+      expect(prompt, client.name).toContain(`“${firstImage.input.prompt}”`);
+      expect(prompt, client.name).toContain('waitMs 25000');
+      expect(prompt, client.name).toContain('the cap refuses anything that costs money');
+      expect(prompt, client.name).toContain('If it is refused, tell me the price and stop.');
+      expect(submitsWithoutAsking(prompt), client.name).toBe(false);
       expect(prompt, client.name).not.toContain('gpt-image-2');
     }
 
@@ -108,15 +117,17 @@ describe('assistant setup pages', () => {
     }
   });
 
-  it('start the CLI guide with the free image too, only if the estimate is $0', () => {
+  it('start the CLI guide with the free image too, and cannot spend anything', () => {
     host(true);
     const { code } = clientExample(cli, ORIGIN)!;
     const request = JSON.parse(/<<'EOF' > request\.json\n([\s\S]+?)\nEOF/.exec(code)![1]!);
     expect(request).toEqual(firstImage);
     expect(parseGenerationRequest(request)).toMatchObject({ maxCostMicros: 0 });
-    expect(code.indexOf('opengen pricing estimate --input request.json')).toBeLessThan(
-      code.indexOf('opengen generate --input request.json --idempotency-key'),
-    );
+    expect(code).toContain('opengen generate --input request.json --wait 25 --idempotency-key');
+    expect(code).toContain('opengen pricing estimate --input request.json');
+    // Running the block twice must not use up the second free image.
+    expect(code).toContain('test -s first-image.key || uuidgen > first-image.key');
+    expect(submitsWithoutAsking(code)).toBe(false);
     expect(firstPrompt(cli, ORIGIN)).toContain(JSON.stringify(firstImage));
     expect(renderClientDetailMarkdown(cli, ORIGIN)).toContain(code);
     expect(renderClientPageMarkdown(cli, ORIGIN)).toContain(code);
