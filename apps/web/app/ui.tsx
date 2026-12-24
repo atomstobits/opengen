@@ -2,6 +2,7 @@
 
 import {
   Suspense,
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -1371,7 +1372,7 @@ export function HomeHero({
   const setupPrompt = publicSetupPrompt(publicOrigin);
   const setup = useAgentSetup();
   const [sequenceIndex, setSequenceIndex] = useState(0);
-  const [progress, setProgress] = useState(0);
+  const progressFillRef = useRef<HTMLDivElement>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const HeroMedia = webEditionClient.HeroMedia;
   const HeroSplitMedia = webEditionClient.HeroSplitMedia;
@@ -1383,11 +1384,18 @@ export function HomeHero({
       ? comparisons[(sequenceIndex + 1) % comparisons.length]
       : undefined;
 
-  const advanceClip = () => {
+  const setProgressBar = useCallback((percent: number) => {
+    const fill = progressFillRef.current;
+    if (!fill) return;
+    const clamped = Math.max(0, Math.min(100, percent));
+    fill.style.transform = `scaleX(${(clamped / 100).toFixed(4)})`;
+  }, []);
+
+  const advanceClip = useCallback(() => {
     if (comparisons.length <= 1) return;
-    setProgress(0);
+    setProgressBar(0);
     setSequenceIndex((prev) => (prev + 1) % comparisons.length);
-  };
+  }, [comparisons.length, setProgressBar]);
 
   return (
     <section
@@ -1445,7 +1453,7 @@ export function HomeHero({
             paused={modalOpen || !!setup.dialog}
             loopSingle={comparisons.length === 1}
             onEnded={advanceClip}
-            onProgress={setProgress}
+            onProgress={setProgressBar}
           />
           <button
             className="hero-reel-trigger"
@@ -1494,10 +1502,7 @@ export function HomeHero({
               Generate
             </button>
             <div className="hero-prompt-progress" aria-hidden="true">
-              <div
-                className="hero-prompt-progress-fill"
-                style={{ width: `${progress.toFixed(1)}%` }}
-              />
+              <div ref={progressFillRef} className="hero-prompt-progress-fill" />
             </div>
           </div>
         </div>

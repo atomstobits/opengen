@@ -79,7 +79,8 @@ export function ModelSelect<T extends { id: string; name: string }>({
   useEffect(() => {
     if (active === null) return;
     const menu = list.current!;
-    const row = menu.children[active] as HTMLElement;
+    const row = menu.children[active] as HTMLElement | undefined;
+    if (!row) return;
     if (row.offsetTop < menu.scrollTop + 5) menu.scrollTop = row.offsetTop - 5;
     else if (row.offsetTop + row.offsetHeight > menu.scrollTop + menu.clientHeight - 5)
       menu.scrollTop = row.offsetTop + row.offsetHeight - menu.clientHeight + 5;
@@ -144,28 +145,29 @@ export function ModelSelect<T extends { id: string; name: string }>({
         data-priced={!!describe}
         onMouseDown={(e) => e.preventDefault()}
       >
-        {options.map((item, i) => (
-          <div
-            key={item.id}
-            role="option"
-            id={id + '-' + i}
-            aria-label={item.name}
-            aria-describedby={describe ? id + '-' + i + '-details' : undefined}
-            aria-selected={i === selected}
-            data-active={active === i}
-            onClick={() => choose(i)}
-          >
-            <ModelIcon modelId={item.id} />
-            {describe ? (
-              describe(item, i === selected, id + '-' + i + '-details')
-            ) : (
-              <>
-                <span>{item.name}</span>
-                {i === selected && <Icon name="check" size={17} />}
-              </>
-            )}
-          </div>
-        ))}
+        {expanded &&
+          options.map((item, i) => (
+            <div
+              key={item.id}
+              role="option"
+              id={id + '-' + i}
+              aria-label={item.name}
+              aria-describedby={describe ? id + '-' + i + '-details' : undefined}
+              aria-selected={i === selected}
+              data-active={active === i}
+              onClick={() => choose(i)}
+            >
+              <ModelIcon modelId={item.id} />
+              {describe ? (
+                describe(item, i === selected, id + '-' + i + '-details')
+              ) : (
+                <>
+                  <span>{item.name}</span>
+                  {i === selected && <Icon name="check" size={17} />}
+                </>
+              )}
+            </div>
+          ))}
       </div>
     </>
   );

@@ -303,6 +303,7 @@ p {
   gap: 8px;
   margin-left: auto;
   flex-shrink: 0;
+  min-height: 36px;
 }
 .header-action {
   height: 36px;
@@ -7410,9 +7411,12 @@ select option {
 }
 .hero-prompt-progress-fill {
   height: 100%;
-  width: 0%;
+  width: 100%;
   background: color-mix(in srgb, var(--ink) 55%, transparent);
-  transition: width 0.25s linear;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.25s linear;
+  will-change: transform;
 }
 .hero-comparison-backdrop {
   padding: 20px;

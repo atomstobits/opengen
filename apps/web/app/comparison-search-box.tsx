@@ -1,13 +1,21 @@
 'use client';
 
-import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  memo,
+  useDeferredValue,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { ModelIcon } from './brand-icons';
 import { searchModels } from './comparison-search';
 import type { ComparisonModel, SearchResult } from './home-price-data';
 import { Icon } from './ui';
 import styles from './home-price-comparison.module.css';
 
-export function ComparisonSearchBox({
+export const ComparisonSearchBox = memo(function ComparisonSearchBox({
   directory,
   selectedId,
   onSelect,
@@ -20,15 +28,18 @@ export function ComparisonSearchBox({
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<'all' | SearchResult['modality']>('all');
-  const matches = open
-    ? searchModels(
-        filter === 'all' ? directory : directory.filter((m) => m.modality === filter),
-        query,
-      )
-    : [];
+  const filteredDirectory = useMemo(
+    () => (filter === 'all' ? directory : directory.filter((m) => m.modality === filter)),
+    [directory, filter],
+  );
+  const matches = useMemo(
+    () => (open ? searchModels(filteredDirectory, deferredQuery) : []),
+    [open, filteredDirectory, deferredQuery],
+  );
   const highlighted = matches[active];
 
   function close() {
@@ -53,7 +64,7 @@ export function ComparisonSearchBox({
       close();
     } else if (event.key === 'Enter' && open) {
       event.preventDefault();
-      if (highlighted) select(highlighted, true);
+      if (highlighted && query === deferredQuery) select(highlighted, true);
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       setOpen(true);
@@ -97,12 +108,18 @@ export function ComparisonSearchBox({
         aria-activedescendant={highlighted ? listId + '-' + active : undefined}
         onKeyDown={handleKey}
         onFocus={(event) => {
-          // The hero can leave the field at the bottom of the first screen.
-          event.currentTarget.parentElement?.scrollIntoView({
-            block: 'nearest',
-            behavior: 'instant',
-          });
+          // The hero can leave the field at the bottom of the first screen; defer
+          // scrollIntoView to the next frame so focus does not force a synchronous layout flush.
+          const container = event.currentTarget.parentElement;
           setOpen(true);
+          if (container) {
+            requestAnimationFrame(() => {
+              container.scrollIntoView({
+                block: 'nearest',
+                behavior: 'instant',
+              });
+            });
+          }
         }}
         onClick={() => setOpen(true)}
         onChange={(event) => {
@@ -198,4 +215,4 @@ export function ComparisonSearchBox({
       )}
     </div>
   );
-}
+});
