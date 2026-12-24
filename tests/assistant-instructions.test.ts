@@ -200,6 +200,26 @@ describe('what OpenGen tells assistants', () => {
     expect(second).toContain('openai/gpt-image-2');
   });
 
+  it('sends a first image straight to generate with a cap that cannot spend', () => {
+    const [, options] = agentEntry(ORIGIN).split('## First 60 seconds');
+    const [before, first] = options!.split(/\n(?=\d\. )/);
+    const request = JSON.parse(/`(\{"modelId"[^`]+\})`/.exec(first!)![1]!);
+    // Gateways that are not updated yet refuse a longer wait than 25 seconds.
+    expect(request).toMatchObject({
+      modelId: 'kling/kling-image-4.0',
+      operation: 'text-to-image',
+      billing: 'managed',
+      maxCostMicros: 0,
+      waitMs: 25_000,
+    });
+    expect(first!.indexOf('`generate`')).toBeLessThan(first!.indexOf('`estimate_cost`'));
+    expect(first).toContain('`budget_exceeded`');
+    // Anything that is not free still needs a price and a yes.
+    expect(first).toMatch(/tell the user the price and wait for a yes/);
+    expect(before).toMatch(/readiness check only when/);
+    expect(agentEntry(ORIGIN)).not.toMatch(/\$5(?!\d)/);
+  });
+
   it('writes a paragraph that llms.txt and the skill share only once', async () => {
     const long = (text: string) => text.split('\n').filter((line) => line.length > 80);
     // SKILL.md is the source. The build copies this part of it into every llms.txt, which names the
