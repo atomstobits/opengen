@@ -224,6 +224,8 @@ describe('what OpenGen tells assistants', () => {
     );
     for (const rule of [trustsAnyZeroCap, makesAnyImageFromWords, forbidsTheSameKey])
       expect(problems(pages, rule), rule.name).toEqual([]);
+    // Each gateway sets its own smallest top-up. opengen.dev changed it from $5 to $10.
+    expect(problems(pages, (text) => text.match(/minTopUpUsd`? \(`?\d+/g) ?? [])).toEqual([]);
   });
 
   it('puts the price before the balance in every page prompt', async () => {
