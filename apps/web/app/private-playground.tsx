@@ -489,6 +489,7 @@ export type PlaygroundDraftTransfer = {
   boundary: string;
   assetPreviews?: AssetPreviewMap;
   notice?: string;
+  focusPrompt?: boolean;
 };
 const isLineage = (value: unknown): value is ReuseLineage[] =>
   Array.isArray(value) &&
@@ -1402,6 +1403,23 @@ export function Playground({
     return () => clearInterval(timer);
   }, [job?.id, job?.status, job?.deliveryStatus, resultKey, authorityPending]);
 
+  const [promptFocusNonce, setPromptFocusNonce] = useState(0);
+
+  useEffect(() => {
+    if (promptFocusNonce === 0) return;
+    const field = document.querySelector<HTMLTextAreaElement>(
+      '#playground-input-form textarea[name="prompt"]',
+    );
+    if (field) {
+      field.focus({ preventScroll: true });
+      field.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    const input = document.getElementById('playground-input');
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: 'start' });
+  }, [promptFocusNonce]);
+
   useEffect(() => {
     if (!transferredDraft || authorityPending || !context) return;
     onDraftTransferConsumed?.();
@@ -1424,6 +1442,10 @@ export function Playground({
       transferredDraft.notice ??
         'Private output attached to this draft. Review settings before generating.',
     );
+    if (transferredDraft.focusPrompt) {
+      setMobilePane('input');
+      setPromptFocusNonce((nonce) => nonce + 1);
+    }
   }, [transferredDraft, resultKey, authorityPending]);
 
   const { savedSubmission, hasResultSubmission } = useMemo(() => {
@@ -1794,6 +1816,7 @@ export function Playground({
         lineage: [],
         boundary,
         notice: switchNotice,
+        focusPrompt: true,
       });
       return;
     }
@@ -1809,9 +1832,7 @@ export function Playground({
     update(next);
     setNotice(switchNotice);
     setMobilePane('input');
-    const input = document.getElementById('playground-input');
-    input?.focus({ preventScroll: true });
-    input?.scrollIntoView({ block: 'start' });
+    setPromptFocusNonce((nonce) => nonce + 1);
   }
 
   const freeOfferAction = insufficientBalanceOffer

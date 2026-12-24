@@ -7,7 +7,13 @@ import {
   type Operation,
   type Route,
 } from '@media-router/contracts';
-import { generationOperations, getGenerationDefinition } from '@media-router/contracts/generation';
+import {
+  GenerationValidationError,
+  generationOperations,
+  getGenerationDefinition,
+  validateRouteInput,
+  type GenerationIssue,
+} from '@media-router/contracts/generation';
 import { canonicalModelId } from '@media-router/contracts/route-helpers';
 import { playgroundHref } from './links';
 import { playgroundExamples } from './playground-example-data';
@@ -253,10 +259,36 @@ export function formatFreeOfferSwitchNotice(
   return `Switched to ${offer.model.name} (${routeDesc})${quota}.${promptNote} Select Generate free to submit.`;
 }
 
+const MISSING_MEDIA_FIELDS = new Set(['input.references', 'input.firstFrame', 'input.sourceVideo']);
+
+function isMissingRequiredMediaIssue(issue: GenerationIssue): boolean {
+  return issue.code === 'required_argument' && MISSING_MEDIA_FIELDS.has(issue.field);
+}
+
+function isMediaDependentIssue(issue: GenerationIssue, candidate: GenerateInput): boolean {
+  return (
+    isMissingRequiredMediaIssue(issue) ||
+    (issue.code === 'incompatible_combination' &&
+      issue.field === 'input.aspectRatio' &&
+      candidate.input.aspectRatio === 'source')
+  );
+}
+
+function isOnlyMissingRequiredMedia(
+  issues: readonly GenerationIssue[],
+  candidate: GenerateInput,
+): boolean {
+  return (
+    issues.some(isMissingRequiredMediaIssue) &&
+    issues.every((issue) => isMediaDependentIssue(issue, candidate))
+  );
+}
+
 /**
  * Builds a clean, single-unit managed draft pinned to the free-offer model, operation, and route.
- * Preserves the user's current text prompt when accepted and valid on the target model; otherwise
- * falls back to the seeded public example prompt for text-to-image if available.
+ * Preserves the user's current text prompt when accepted and valid on the target model (including
+ * media-input operations where source media has not been attached yet); otherwise falls back to
+ * the seeded public example prompt for text-to-image if available.
  */
 export function buildFreeOfferDraft(
   offer: ResolvedPlaygroundFreeOffer,
@@ -289,17 +321,26 @@ export function buildFreeOfferDraft(
     getGenerationDefinition(offer.model.id, offer.operation)?.commonArguments.includes('prompt'),
   );
   if (trimmedPrompt && acceptsPrompt) {
+    const candidate: GenerateInput = {
+      ...pinnedBase,
+      input: { ...pinnedBase.input, prompt: trimmedPrompt },
+    };
     try {
-      const validated = validatePlaygroundRequest(
-        {
-          ...pinnedBase,
-          input: { ...pinnedBase.input, prompt: trimmedPrompt },
-        },
-        catalog,
-        offer.model.id,
-      );
+      const validated = validatePlaygroundRequest(candidate, catalog, offer.model.id);
       return { draft: validated, preservedPrompt: true };
-    } catch {
+    } catch (cause) {
+      // Media-input operations (image-edit, image-to-video, reference-to-video, etc.) omit
+      // source media on a fresh offer draft. Retain the prompt when missing media is the sole
+      // validation error on both the contract and the pinned route.
+      if (
+        cause instanceof GenerationValidationError &&
+        isOnlyMissingRequiredMedia(cause.issues, candidate)
+      ) {
+        const routeIssues = validateRouteInput(candidate, offer.route);
+        if (routeIssues.length === 0 || isOnlyMissingRequiredMedia(routeIssues, candidate)) {
+          return { draft: candidate, preservedPrompt: true };
+        }
+      }
       // Fall through to clean defaults when the existing prompt does not fit the target contract.
     }
   }

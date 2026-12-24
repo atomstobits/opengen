@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { catalog } from '@media-router/catalog';
-import type { GenerateInput } from '@media-router/contracts';
+import type { GenerateInput, Operation } from '@media-router/contracts';
+import { getGenerationDefinition } from '@media-router/contracts/generation';
 import {
   buildFreeOfferDraft,
   consumeFreeOfferHandoff,
@@ -205,6 +206,60 @@ describe('Playground 402 insufficient_balance free-offer action', () => {
     expect(fallback.preservedPrompt).toBe(false);
     expect(typeof fallback.draft.input.prompt).toBe('string');
     expect((fallback.draft.input.prompt ?? '').trim().length).toBeGreaterThan(0);
+  });
+
+  it('retains a valid prompt for media-input offers while keeping source media omitted, and rejects overlong prompts', () => {
+    for (const op of ['image-edit', 'image-to-video', 'reference-to-video'] as Operation[]) {
+      const route = catalog.routes.find((entry) => {
+        if (entry.status === 'retired' || !entry.operations.includes(op)) return false;
+        const def = getGenerationDefinition(entry.modelId, op);
+        return Boolean(def?.commonArguments.includes('prompt') && def.promptMaximum !== null);
+      });
+      expect(route).toBeDefined();
+      const offer = parsePlaygroundFreeOffer(
+        {
+          modelId: route!.modelId,
+          operation: op,
+          routeId: route!.id,
+          remainingFreeUnits: 2,
+        },
+        catalog,
+      )!;
+      const existingPrompt = 'Soft morning daylight across handmade stoneware.';
+      const switched = buildFreeOfferDraft(
+        offer,
+        {
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
+          input: { prompt: existingPrompt },
+          billing: 'managed',
+        },
+        catalog,
+      );
+      expect(switched.preservedPrompt).toBe(true);
+      expect(switched.draft.input.prompt).toBe(existingPrompt);
+      expect(switched.draft.input.references).toBeUndefined();
+      expect(switched.draft.input.firstFrame).toBeUndefined();
+      expect(switched.draft.input.sourceVideo).toBeUndefined();
+      expect(switched.draft.billing).toBe('managed');
+      expect(switched.draft.routeId).toBe(route!.id);
+
+      // Overlong prompts that violate the target model's prompt limit are still rejected.
+      const def = getGenerationDefinition(route!.modelId, op)!;
+      const overlongPrompt = 'a'.repeat((def.promptMaximum ?? 4_000) + 50);
+      const rejected = buildFreeOfferDraft(
+        offer,
+        {
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
+          input: { prompt: overlongPrompt },
+          billing: 'managed',
+        },
+        catalog,
+      );
+      expect(rejected.preservedPrompt).toBe(false);
+      expect(rejected.draft.input.prompt).not.toBe(overlongPrompt);
+    }
   });
 
   it('renders clickable free-offer CTAs inside desktop error, mobile dock error, credit callout, and compare error', () => {

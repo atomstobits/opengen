@@ -622,9 +622,9 @@ test('402 insufficient_balance with freeOffer renders a clickable switch button 
     `/playground?model=${encodeURIComponent(freeModelId)}&operation=text-to-image&route=${encodeURIComponent(freeRouteId)}`,
   );
   await expect(errorCta).toHaveCount(0);
-  await expect(page.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveValue(
-    'Ceramic studio mug lit by morning sun.',
-  );
+  const switchedPrompt = page.getByRole('textbox', { name: 'Prompt', exact: true });
+  await expect(switchedPrompt).toHaveValue('Ceramic studio mug lit by morning sun.');
+  await expect(switchedPrompt).toBeFocused();
   await expect(page.getByText(/Switched to Kling Image 4\.0/i)).toBeVisible();
   await expect(page.getByRole('button', { name: /Generate/i }).first()).toBeEnabled();
 
@@ -649,9 +649,9 @@ test('402 insufficient_balance with freeOffer renders a clickable switch button 
     `/playground?model=${encodeURIComponent(freeModelId)}&operation=text-to-image&route=${encodeURIComponent(freeRouteId)}`,
   );
   await expect(mobileCta).toHaveCount(0);
-  await expect(page.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveValue(
-    'Sunlit ceramic teapot.',
-  );
+  const mobileSwitchedPrompt = page.getByRole('textbox', { name: 'Prompt', exact: true });
+  await expect(mobileSwitchedPrompt).toHaveValue('Sunlit ceramic teapot.');
+  await expect(mobileSwitchedPrompt).toBeFocused();
 });
 
 test('signed-out sign-in CTA passes returnTo and restores the sanitized draft once without cross-identity leakage', async ({
