@@ -22,6 +22,7 @@ import {
 import { GET } from '../apps/web/app/setup.md/route';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { webEdition } from '@opengen/web-edition';
+import { help as cliHelp } from '../apps/cli/src/index';
 import { submitsWithoutAsking } from './helpers/price-first';
 
 const origin = 'https://gateway.example:8443';
@@ -150,7 +151,8 @@ describe('agent setup', () => {
     expect(image).toMatch(/call generate once/);
     expect(image).toContain('waitMs 25000');
     expect(image).toMatch(/If it is refused,[^.]*tell them the price and stop/);
-    expect(image).toMatch(/Never call generate twice/);
+    expect(image).toMatch(/If it finds no job, send the same request again with the same key/);
+    expect(image).toMatch(/Never use a new key/);
   });
 
   // A self-hosted copy has no free offer, so a $0 cap there is always refused.
@@ -172,9 +174,53 @@ describe('agent setup', () => {
     expect(Math.min(...order)).toBeGreaterThan(-1);
     expect(order).toEqual(order.toSorted((a, b) => a - b));
     expect(submitsWithoutAsking(image)).toBe(false);
-    expect(image).toMatch(/Never call generate twice/);
+    expect(image).toMatch(/If it finds no job, send the same request again with the same key/);
+    expect(image).toMatch(/Never use a new key/);
     expect(image).toContain(`${origin}/app/providers`);
   });
+
+  // Some assistants run commands and cannot add a server. The tools above do not exist for them.
+  it.each([true, false])(
+    'takes an assistant with only the command line to the image too (hosted %s)',
+    async (hosted) => {
+      vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
+      host(hosted);
+      const guide = await GET().text();
+      const title = 'With only the OpenGen CLI';
+      const [tools, cli] = imagePart(guide).split(`\n### ${title}\n`);
+      expect(tools).toContain(`“${title}”`);
+      expect(guide.split('\n### Another client\n')[1]!.split('\n## ')[0]).toContain(`“${title}”`);
+      expect(cli).toBeDefined();
+      // It names commands, never a tool that this assistant does not have.
+      expect(cli).not.toMatch(/job_get|estimate_cost|waitMs/);
+      const commands = [...cli!.matchAll(/opengen ((?:pricing |job )?[a-z]+)(?= )/g)].map(
+        ([, command]) => command!,
+      );
+      expect(new Set(commands)).toEqual(
+        new Set(['generate', 'pricing estimate', 'job resume', 'job recover']),
+      );
+      for (const command of commands) expect(cliHelp).toMatch(new RegExp(`^ +${command} `, 'm'));
+      // One saved key for the request, for looking it up and for sending it again.
+      expect(cli).toContain('test -s first-image.key || uuidgen > first-image.key');
+      expect(cli!.split('--idempotency-key "$(cat first-image.key)"')).toHaveLength(3);
+      expect(cli).toMatch(/Only if it finds no job, run the same generate line again/);
+      const [price, yes, submit] = [
+        'opengen pricing estimate',
+        'clear yes',
+        'opengen generate',
+      ].map((part) => cli!.indexOf(part));
+      if (hosted) {
+        const request = JSON.parse(/<<'EOF' > request\.json\n([\s\S]+?)\nEOF/.exec(cli!)![1]!);
+        expect(request).toEqual(firstImage);
+        expect(cli).toMatch(/If it was refused,[^.]*tell them the price and stop/);
+      } else {
+        expect(price).toBeGreaterThan(-1);
+        expect(yes).toBeGreaterThan(price!);
+        expect(submit).toBeGreaterThan(yes!);
+      }
+      expect(submitsWithoutAsking(cli!)).toBe(false);
+    },
+  );
 
   it('names a first image the catalog can really price', () => {
     const { maxCostMicros, ...request } = firstImage;

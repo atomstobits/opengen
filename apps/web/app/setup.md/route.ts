@@ -1,7 +1,8 @@
 import { webEdition } from '@opengen/web-edition';
 import { firstImage, setupEstimate, setupLine } from '../agent-setup-prompt';
 import { connectActions, renderConnectActionsMarkdown } from '../docs/clients/connect-actions';
-import { pricedFirstImage } from '../docs/clients/first-image';
+import { findAgentClient } from '../docs/clients/clients';
+import { clientExample, pricedFirstImage } from '../docs/clients/first-image';
 import { siteOrigin } from '../origin';
 
 export function GET() {
@@ -22,10 +23,31 @@ export function GET() {
   const firstImageRules = hosted
     ? `- If the person asked for a first image, as the line above does, that is their approval at $0 only. Tell them the prompt, then call generate once with this object, waitMs 25000 and a saved idempotencyKey. The zero cap refuses it if it costs anything. A $0 balance is fine here. Do not add credit first.
 - If they did not ask for an image, show the prompt and wait for a clear yes.
-- If it is refused, call estimate_cost with the same object, tell them the price and stop. It is free only when recommendedMaxCostMicros is 0. Offer paid work or credit only if they ask for it.`
-    : `- Call estimate_cost with this object. Tell them the prompt, the route, the price and the spending limit, which is recommendedMaxCostMicros. If they pay with their own provider keys, set billing to "byok" first.
+- If it is refused, call estimate_cost with the same object, tell them the price and stop. It is free only when recommendedMaxCostMicros is 0. Offer paid work or credit only if they ask for it.
+- Keep billing managed. With “byok” the person’s own provider charges them whatever the cap is, so first tell them the price and the route and wait for a clear yes.`
+    : `- Call estimate_cost with this object. Tell them the prompt, the route, the price and the spending limit, which is recommendedMaxCostMicros. If they pay with their own provider keys, set billing to "byok" first. Then that provider charges them directly, and the spending limit does not apply.
 - Wait for a clear yes. The line above asks for a price and does not approve spending. Then call generate once with the same object, the agreed limit as maxCostMicros, waitMs 25000 and a saved idempotencyKey.
 - If there is no key or credit to pay with, stop. Tell them to add their own provider key in ${origin}/app/providers, or to ask whoever runs this OpenGen for workspace credit.`;
+  // These commands are also in version 0.1.5, which many people still have.
+  const key = '--idempotency-key "$(cat first-image.key)"';
+  const cliImage = hosted
+    ? `The same rules apply. Tell them the prompt, then run this:
+
+\`\`\`bash
+${clientExample(findAgentClient('cli')!, origin)!.code}
+\`\`\`
+
+- If it was refused, tell them the price and stop.`
+    : `The same rules apply.
+
+1. Save the object above as request.json and run \`opengen pricing estimate --input request.json\`. Tell them the route, the price and the spending limit.
+2. Wait for a clear yes. Add the agreed limit to request.json as maxCostMicros. Then run this once:
+
+\`\`\`bash
+test -s first-image.key || uuidgen > first-image.key
+opengen generate --input request.json --wait 25 ${key}
+\`\`\`
+`;
   const guide = `# Set up OpenGen and make one image
 
 OpenGen makes images, video and audio from an assistant. These instructions use ${origin}.
@@ -52,21 +74,28 @@ ${renderConnectActionsMarkdown(own)}
 
 Add ${origin}/mcp as a remote server, type HTTP or Streamable HTTP, and sign in with OAuth. If asked how the app registers, keep the option it detected.
 
-If your client can run commands but cannot add a server, ask before you install the OpenGen CLI.
+If your client can run commands but cannot add a server, ask before you install the OpenGen CLI. To make the image, go to “With only the OpenGen CLI”.
 
 ${renderConnectActionsMarkdown(cli)}
 
 ## Make one image
 
-Do this only when connected to ${origin}/mcp.
+Do this only when connected to ${origin}/mcp. If you use OpenGen commands instead, read the rules here and go to “With only the OpenGen CLI”.
 
 \`\`\`json
 ${JSON.stringify(hosted ? firstImage : pricedFirstImage, null, 2)}
 \`\`\`
 
 ${firstImageRules}
-- Give them the image link, its expiry and the job ID. If the call times out, use job_get with the same idempotencyKey. Never call generate twice.
+- Give them the image link, its expiry and the job ID. If the call times out, use job_get with the same idempotencyKey. If it finds no job, send the same request again with the same key. Never use a new key.
 - Then say what they can do next: ask for any picture or video in their own words. For everything that costs money, tell them the price first and wait for a yes.
+
+### With only the OpenGen CLI
+
+${cliImage}
+- If the job is still running, run \`opengen job resume JOB_ID\`. It waits for the image and gives its link.
+- If no reply came, run \`opengen job recover ${key}\`. Only if it finds no job, run the same generate line again. The saved key never makes a second image.
+- A new shell needs the two export lines from “OpenGen CLI” again.
 
 ## Check a price without an account
 
@@ -86,7 +115,7 @@ Then offer to connect ${origin}/mcp to make images here. Do it only when the per
 
 ## Finish or recover
 
-- After a restart, the person pastes the same line again: “${line}” If you are now connected to ${origin}/mcp, continue with Make one image. If not, repeat the public estimate, then offer to connect.
+- After a restart, the person pastes the same line again: “${line}” If you are now connected to ${origin}/mcp, or signed in with the OpenGen CLI, continue with Make one image. If not, repeat the public estimate, then offer to connect.
 - Tools missing or “not returned by tools/list”: for a custom ChatGPT plugin open Plugins → OpenGen → Settings → Refresh tools. Otherwise reload the MCP connection. Start a fresh session and rediscover tools once. Use only advertised names. Never retry a paid call during setup.
 - HTTP 401 on /mcp: they have not signed in yet. Run your client’s sign-in command again, or use /mcp/readonly without credentials.
 - Report what really happened: connected, only the public prices worked, or setup is pending. A copied prompt or saved configuration is not proof of access. Say how to undo it: remove only the opengen entry, and revoke access in ${origin}/app/apps.
