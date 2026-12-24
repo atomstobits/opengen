@@ -1321,46 +1321,47 @@ export function ComparisonWorkspace({
                   })
                 }
               />
-              {errorFreeOffer && (() => {
-                const handoffFreeOffer = () => {
-                  const { draft: freeDraft, preservedPrompt } = buildFreeOfferDraft(
-                    errorFreeOffer,
-                    {
-                      modelId: errorFreeOffer.model.id,
-                      operation: 'text-to-image',
-                      input: { prompt },
-                    },
-                    catalog,
+              {errorFreeOffer &&
+                (() => {
+                  const handoffFreeOffer = () => {
+                    const { draft: freeDraft, preservedPrompt } = buildFreeOfferDraft(
+                      errorFreeOffer,
+                      {
+                        modelId: errorFreeOffer.model.id,
+                        operation: 'text-to-image',
+                        input: { prompt },
+                      },
+                      catalog,
+                    );
+                    writeFreeOfferHandoff(
+                      {
+                        workspaceId: context.workspaceId,
+                        recoveryScope: context.recoveryScope,
+                        scopes: context.scopes,
+                        modelId: errorFreeOffer.model.id,
+                        operation: errorFreeOffer.operation,
+                      },
+                      {
+                        draft: freeDraft,
+                        notice: formatFreeOfferSwitchNotice(errorFreeOffer, preservedPrompt),
+                      },
+                    );
+                  };
+                  return (
+                    <>
+                      {' '}
+                      <a
+                        className="text-link"
+                        href={errorFreeOffer.href}
+                        data-testid="comparison-error-free-offer-cta"
+                        onClick={handoffFreeOffer}
+                        onAuxClick={handoffFreeOffer}
+                      >
+                        {formatFreeOfferActionLabel(errorFreeOffer)} →
+                      </a>
+                    </>
                   );
-                  writeFreeOfferHandoff(
-                    {
-                      workspaceId: context.workspaceId,
-                      recoveryScope: context.recoveryScope,
-                      scopes: context.scopes,
-                      modelId: errorFreeOffer.model.id,
-                      operation: errorFreeOffer.operation,
-                    },
-                    {
-                      draft: freeDraft,
-                      notice: formatFreeOfferSwitchNotice(errorFreeOffer, preservedPrompt),
-                    },
-                  );
-                };
-                return (
-                  <>
-                    {' '}
-                    <a
-                      className="text-link"
-                      href={errorFreeOffer.href}
-                      data-testid="comparison-error-free-offer-cta"
-                      onClick={handoffFreeOffer}
-                      onAuxClick={handoffFreeOffer}
-                    >
-                      {formatFreeOfferActionLabel(errorFreeOffer)} →
-                    </a>
-                  </>
-                );
-              })()}
+                })()}
             </div>
           )}
         </section>
