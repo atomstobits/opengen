@@ -131,6 +131,7 @@ export interface EngineLike extends AccountsEngine, Partial<ComparisonEngine> {
     idempotencyKey: string;
     input: GenerateInput;
     principal?: Principal;
+    onReplay?: () => void;
   }): Promise<unknown>;
   getJob(workspaceId: string, id: string): Promise<unknown>;
   inspectJob?(workspaceId: string, id: string): Promise<Job | null>;
@@ -830,12 +831,16 @@ export async function buildApp(options: AppOptions = {}) {
               ? 'mcp'
               : 'api';
     let job: Job;
+    let replayed = false;
     try {
       job = (await engine.submit({
         workspaceId: principal.workspaceId,
         idempotencyKey: key,
         input,
         principal,
+        onReplay: () => {
+          replayed = true;
+        },
       })) as Job;
     } catch (error) {
       const cause = error as {
@@ -874,19 +879,21 @@ export async function buildApp(options: AppOptions = {}) {
       typeof job.reservedMicros === 'number' && Number.isFinite(job.reservedMicros)
         ? job.reservedMicros
         : null;
-    emitTelemetry({
-      name: 'generation_submitted',
-      distinctId: principal.workspaceId,
-      properties: {
-        model_id: job.input?.modelId ?? input.modelId,
-        operation: job.input?.operation ?? input.operation,
-        billing_mode: billingMode,
-        surface,
-        route_id: job.routeId ?? null,
-        reserved_micros: reservedMicros,
-        is_free: billingMode === 'managed' && reservedMicros === 0,
-      },
-    });
+    // A caller that waits for its image sends the same request again. That is still one job.
+    if (!replayed)
+      emitTelemetry({
+        name: 'generation_submitted',
+        distinctId: principal.workspaceId,
+        properties: {
+          model_id: job.input?.modelId ?? input.modelId,
+          operation: job.input?.operation ?? input.operation,
+          billing_mode: billingMode,
+          surface,
+          route_id: job.routeId ?? null,
+          reserved_micros: reservedMicros,
+          is_free: billingMode === 'managed' && reservedMicros === 0,
+        },
+      });
     reply.header('Location', `/v1/generations/${job.id}`);
     if (!preferWait) {
       reply.code(202);
