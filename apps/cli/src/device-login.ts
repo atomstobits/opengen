@@ -1,4 +1,4 @@
-import { unlink } from 'node:fs/promises';
+import { stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   baseOrigin,
@@ -211,6 +211,37 @@ function sleep(milliseconds: number, signal?: AbortSignal) {
     signal?.addEventListener('abort', done, { once: true });
   });
 }
+/** Longer than one request can take. A lock that is older was left behind by a stopped command. */
+const staleLockMs = 30_000;
+/**
+ * Runs one request while no other command here asks with the same code. The gateway revokes a login
+ * whose code is used twice. The lock covers one request, not the wait for the person.
+ */
+async function alone<T>(options: DeviceLoginOptions, work: () => Promise<T>): Promise<T> {
+  const lock = `${pendingPath(options.profilePath)}.lock`;
+  while (true) {
+    if (options.signal?.aborted) throw cancelledError();
+    try {
+      await writeFile(lock, '', { flag: 'wx', mode: 0o600 });
+      break;
+    } catch (error) {
+      // The lock is only a guard. If it cannot be made at all, signing in must still work.
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return work();
+    }
+    const since = await stat(lock).then(
+      ({ mtimeMs }) => mtimeMs,
+      () => undefined,
+    );
+    if (since !== undefined && Math.abs(Date.now() - since) > staleLockMs)
+      await unlink(lock).catch(() => {});
+    await sleep(200, options.signal);
+  }
+  try {
+    return await work();
+  } finally {
+    await unlink(lock).catch(() => {});
+  }
+}
 /** Asks until the person answers. Returns nothing if the time to wait ends before the code does. */
 async function finish(pending: PendingLogin, options: DeviceLoginOptions) {
   const now = options.now ?? Date.now,
@@ -221,14 +252,26 @@ async function finish(pending: PendingLogin, options: DeviceLoginOptions) {
     waiting = false;
   try {
     while (true) {
-      if (options.signal?.aborted) throw cancelledError();
-      const answer = await ask(pending, options);
-      if (options.signal?.aborted) throw cancelledError();
-      if (typeof answer === 'object')
-        return await storeLogin(
-          options.profilePath ?? defaultLoginProfile(),
-          profileFromResponse(answer.tokens, pending.baseUrl, pending.clientId, pending),
-        );
+      const answer = await alone(options, async () => {
+        // Asking with a code that another command already used would revoke the login it just saved.
+        if (!(await privateProfileExists(pendingPath(options.profilePath))))
+          throw new Error(
+            'Another opengen command finished this sign-in. Run opengen status to check it.',
+          );
+        const reply = await ask(pending, options);
+        if (options.signal?.aborted) throw cancelledError();
+        if (typeof reply !== 'object') return reply;
+        try {
+          return await storeLogin(
+            options.profilePath ?? defaultLoginProfile(),
+            profileFromResponse(reply.tokens, pending.baseUrl, pending.clientId, pending),
+          );
+        } finally {
+          // Before another command may ask, so that it sees that the code is used.
+          await forget(pending, options);
+        }
+      });
+      if (typeof answer === 'object') return answer;
       // The gateway gives a login once. If the last reply never came, that one carried the login.
       if (answer === 'used')
         throw failures
@@ -250,14 +293,6 @@ async function finish(pending: PendingLogin, options: DeviceLoginOptions) {
       const pause =
         answer === 'limited' ? 60_000 : Math.min(60_000, interval * 2 ** Math.min(failures, 6));
       await (options.sleep ?? sleep)(Math.min(pause, left), options.signal);
-      // Asking with a code that another command already used would revoke the login it just saved.
-      if (
-        !options.signal?.aborted &&
-        !(await privateProfileExists(pendingPath(options.profilePath)))
-      )
-        throw new Error(
-          'Another opengen command finished this sign-in. Run opengen status to check it.',
-        );
     }
   } finally {
     if (!waiting) await forget(pending, options);

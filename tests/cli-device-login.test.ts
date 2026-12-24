@@ -1,6 +1,6 @@
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runCommand } from '../apps/cli/src/index';
@@ -434,6 +434,47 @@ describe('sign-in for an agent, in two commands', () => {
       'Another opengen command finished this sign-in. Run opengen status to check it.',
     );
     expect(f.polls()).toHaveLength(1);
+  });
+
+  it('lets only one of two commands at the same moment use the code', async () => {
+    // The gateway revokes the login when its code is used twice, so the second must not ask.
+    let answered = 0;
+    const f = await fixture({
+      answers: [() => (answered++ ? refused('invalid_grant') : connected())],
+    });
+    const { request } = f.options;
+    f.options.request = async (input, init) => {
+      const answer = await request(input, init);
+      // Both commands are running before the first gets its answer.
+      if (String(input).endsWith('/oauth/token'))
+        await new Promise((next) => setTimeout(next, 300));
+      return answer;
+    };
+    await runCommand(['login', '--no-wait'], f.options);
+    const both = await Promise.allSettled([
+      runCommand(['login', '--resume'], f.options),
+      runCommand(['login', '--resume'], f.options),
+    ]);
+    expect(f.polls()).toHaveLength(1);
+    expect(both.filter(({ status }) => status === 'fulfilled')).toEqual([
+      { status: 'fulfilled', value: expect.objectContaining({ connected: true }) },
+    ]);
+    expect(both.find(({ status }) => status === 'rejected')).toMatchObject({
+      reason: new Error(
+        'Another opengen command finished this sign-in. Run opengen status to check it.',
+      ),
+    });
+    expect(await readdir(dirname(f.profilePath))).toEqual(['auth.json']);
+  });
+
+  it('is not blocked by a command that was stopped while it asked', async () => {
+    const f = await fixture();
+    await runCommand(['login', '--no-wait'], f.options);
+    await writeFile(`${f.pendingPath}.lock`, '');
+    const minuteAgo = new Date(Date.now() - 60_000);
+    await utimes(`${f.pendingPath}.lock`, minuteAgo, minuteAgo);
+    expect(await runCommand(['login', '--resume'], f.options)).toMatchObject({ connected: true });
+    expect(await readdir(dirname(f.profilePath))).toEqual(['auth.json']);
   });
 
   it('continues only its own private file, for the same gateway', async () => {
