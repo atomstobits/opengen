@@ -126,6 +126,8 @@ export interface McpExtensionToolContext {
 }
 
 export interface ServerBalanceExtrasContext {
+  /** Which MCP server asks. The read-only one has no generate tool to name. */
+  readonly mode?: 'full' | 'readonly';
   readonly publicUrl?: string;
   readonly workspaceId?: string;
   readonly principal?: Principal;
@@ -150,6 +152,31 @@ export interface ServerFreeOffer {
   readonly routeId: string;
   /** Null when the server could not find out how many are left. */
   readonly remainingFreeUnits: number | null;
+  /**
+   * The MCP generate call that makes one, still without the prompt and the idempotencyKey. Only for
+   * MCP replies, and only while some are known to be left. Its cap of 0 refuses anything with a price.
+   */
+  readonly arguments?: {
+    readonly modelId: string;
+    readonly operation: Operation;
+    readonly billing: 'managed';
+    readonly maxCostMicros: 0;
+    readonly waitMs: number;
+  };
+}
+
+/** What to do with `freeOffer.arguments`, in the words every MCP reply uses. */
+export const useFreeOfferArguments =
+  'To make a free one, call generate with freeOffer.arguments, the user’s prompt as input.prompt and a new idempotencyKey. It cannot cost anything, so it needs no price check.';
+
+/** What one workspace can still make for free. */
+export interface ServerWorkspaceFreeOffer {
+  /** How many are left, or why there are none. Plain sentences, at most 500 bytes. */
+  readonly note: string;
+  /** The route of the standing offer that this is about. */
+  readonly routeId: string;
+  /** Present while some are left, or while the number is unknown. */
+  readonly freeOffer?: ServerFreeOffer;
 }
 
 /**
@@ -215,6 +242,13 @@ export interface ServerExtension {
   getInsufficientBalanceExtras?(
     ctx: ServerCreditRefusalContext,
   ): ServerExtras | Promise<ServerExtras>;
+  /**
+   * Optional: what this workspace can still make for free. MCP uses it in a search, when it refuses a
+   * request with a $0 cap, and after a free result. Undefined when no free offer runs.
+   */
+  getWorkspaceFreeOffer?(
+    ctx: ServerBalanceExtrasContext,
+  ): ServerWorkspaceFreeOffer | undefined | Promise<ServerWorkspaceFreeOffer | undefined>;
   /** Optional standing offers, so MCP model search shows the price an estimate would. */
   getRouteOffers?(): readonly ServerRouteOffer[];
   /** Optional extra upload guidance merged into MCP upload_asset tool description and upload error hints (e.g. interactive browser upload link tool). */
@@ -295,6 +329,22 @@ export async function mergeExtensionInsufficientBalanceExtras(
     }
   }
   return merged;
+}
+
+/** What this workspace can still make for free. It never fails, because it is only advice. */
+export async function findWorkspaceFreeOffer(
+  extensions: readonly ServerExtension[] | undefined,
+  ctx: ServerBalanceExtrasContext,
+): Promise<ServerWorkspaceFreeOffer | undefined> {
+  for (const ext of extensions ?? []) {
+    try {
+      const offer = await ext.getWorkspaceFreeOffer?.(ctx);
+      if (offer) return offer;
+    } catch {
+      // The reply it belongs to must still arrive.
+    }
+  }
+  return undefined;
 }
 
 export function collectExtensionRouteOffers(

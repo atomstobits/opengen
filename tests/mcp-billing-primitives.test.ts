@@ -209,7 +209,8 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       });
       const instructions = String(init.result?.instructions ?? '');
       expect(instructions).toContain('call the tool named in topUpTool');
-      expect(instructions).toContain('raw /billing');
+      expect(instructions).toContain('Use billingUrl only without a topUpTool');
+      expect(instructions).toContain('/billing asks for sign-in inside app browsers');
 
       const toolsRes = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
       const tools = toolsRes.result?.tools as Array<{ name: string; description: string }>;

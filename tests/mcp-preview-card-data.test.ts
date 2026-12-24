@@ -146,6 +146,15 @@ describe('what the server tells the preview card', () => {
     expect((await cardData()).charge).toEqual({ finalMicros: 0 });
   });
 
+  it('says when nobody knows whether the provider made it', async () => {
+    Object.assign(job.input as object, { billing: 'byok' });
+    Object.assign(job, { status: 'failed', reservedMicros: 0, settledMicros: 0 });
+    job.structuredError = { code: 'provider_rejected', message: 'No.', recovery: 'none' };
+    expect(await cardData()).not.toHaveProperty('outcomeUnknown');
+    job.structuredError = { code: 'byok_submission_unknown', message: '?', recovery: 'none' };
+    expect(await cardData()).toMatchObject({ status: 'failed', outcomeUnknown: true });
+  });
+
   it('gives no price when none is recorded', async () => {
     delete job.reservedMicros;
     delete job.settledMicros;
