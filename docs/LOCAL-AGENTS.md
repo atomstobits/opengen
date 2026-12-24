@@ -30,6 +30,8 @@ Bare `opengen`, `status` and `doctor` run read-only diagnosis. They distinguish 
 
 The consent screen shows the client, permissions and paying workspace. A new account/workspace starts unfunded. `generate` scope permits billable submissions subject to funds/policy; installation/login/discovery is not spending authorization.
 
+If the machine has no browser, run `opengen login --device` and approve on another device; over SSH, in CI and on Linux without a display `opengen login` does this by itself. An agent can run `opengen login --no-wait`, show the link and code to the person, and finish with `opengen login --resume`. For scripts, create an API key at `/app/keys` and set `OPENGEN_API_KEY`.
+
 Tokens stay in a private `0600` profile at `$XDG_CONFIG_HOME/opengen/auth.json` or `~/.config/opengen/auth.json`, refreshed under an exclusive lock. The profile must remain outside Git and is not a setup snippet. `MEDIA_ROUTER_TOKEN` explicitly overrides it; there is no token argv flag. Never copy browser cookies, installation tokens or provider secrets into client configuration.
 
 ```sh
