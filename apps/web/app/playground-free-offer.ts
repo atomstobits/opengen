@@ -52,22 +52,21 @@ export function writeFreeOfferHandoff(
   handoff: FreeOfferDraftHandoff,
   storage: HandoffStorage | null = defaultSessionStorage(),
   nowMs = Date.now(),
-): void {
-  if (!storage) return;
+): boolean {
+  if (!storage) return false;
   try {
     const key = freeOfferHandoffKey(context);
-    storage.setItem(
-      key,
-      JSON.stringify({
-        version: 1,
-        namespace: key,
-        savedAt: nowMs,
-        draft: handoff.draft,
-        notice: handoff.notice,
-      }),
-    );
+    const serialized = JSON.stringify({
+      version: 1,
+      namespace: key,
+      savedAt: nowMs,
+      draft: handoff.draft,
+      notice: handoff.notice,
+    });
+    storage.setItem(key, serialized);
+    return storage.getItem(key) === serialized;
   } catch {
-    // Storage is optional; query params still direct Playground to the free model and route.
+    return false;
   }
 }
 

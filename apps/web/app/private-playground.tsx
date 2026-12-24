@@ -1799,6 +1799,14 @@ export function Playground({
       ? headerSession.balance.availableMicros
       : null;
   function applyFreeOffer(offer: ResolvedPlaygroundFreeOffer) {
+    if (jsonDirty) {
+      setError('Apply or discard your JSON edits before switching to the free offer.');
+      return;
+    }
+    if (!controlsValid) {
+      setError('Apply or discard the structured field edits before switching to the free offer.');
+      return;
+    }
     const { draft: next, preservedPrompt } = buildFreeOfferDraft(offer, draftRef.current, catalog);
     const switchNotice = formatFreeOfferSwitchNotice(offer, preservedPrompt);
     trackClientEvent('playground_free_offer_clicked', {

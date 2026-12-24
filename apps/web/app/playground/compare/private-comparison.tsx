@@ -1323,7 +1323,7 @@ export function ComparisonWorkspace({
               />
               {errorFreeOffer &&
                 (() => {
-                  const handoffFreeOffer = () => {
+                  const handoffFreeOffer = (event: { preventDefault: () => void }) => {
                     const { draft: freeDraft, preservedPrompt } = buildFreeOfferDraft(
                       errorFreeOffer,
                       {
@@ -1333,7 +1333,7 @@ export function ComparisonWorkspace({
                       },
                       catalog,
                     );
-                    writeFreeOfferHandoff(
+                    const saved = writeFreeOfferHandoff(
                       {
                         workspaceId: context.workspaceId,
                         recoveryScope: context.recoveryScope,
@@ -1346,6 +1346,12 @@ export function ComparisonWorkspace({
                         notice: formatFreeOfferSwitchNotice(errorFreeOffer, preservedPrompt),
                       },
                     );
+                    if (!saved) {
+                      event.preventDefault();
+                      setError(
+                        'Browser tab storage could not save the clean managed free-offer draft. Free up tab storage or switch to managed billing directly in Playground.',
+                      );
+                    }
                   };
                   return (
                     <>

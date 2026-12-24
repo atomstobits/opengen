@@ -319,7 +319,20 @@ describe('Playground 402 insufficient_balance free-offer action', () => {
       operation: 'text-to-image',
     };
 
-    writeFreeOfferHandoff(targetContext, { draft, notice }, storage, 1_000);
+    expect(writeFreeOfferHandoff(targetContext, { draft, notice }, storage, 1_000)).toBe(true);
+
+    // Storage write failures (quota exceeded or null storage) report false so callers can block navigation.
+    const throwingStorage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+      removeItem: () => {},
+    };
+    expect(writeFreeOfferHandoff(targetContext, { draft, notice }, throwingStorage, 1_000)).toBe(
+      false,
+    );
+    expect(writeFreeOfferHandoff(targetContext, { draft, notice }, null, 1_000)).toBe(false);
 
     // Different workspace, identity, or scopes never read the handoff.
     expect(
@@ -387,7 +400,7 @@ describe('Playground 402 insufficient_balance free-offer action', () => {
     ).toBeNull();
 
     // Rejects expired entries and non-managed drafts.
-    writeFreeOfferHandoff(targetContext, { draft, notice }, storage, 1_000);
+    expect(writeFreeOfferHandoff(targetContext, { draft, notice }, storage, 1_000)).toBe(true);
     expect(
       consumeFreeOfferHandoff(
         targetContext,
