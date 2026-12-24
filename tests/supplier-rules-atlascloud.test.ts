@@ -5,6 +5,7 @@ import type { GenerateInput, Operation } from '@media-router/contracts';
 import { parseGenerationRequest, validateRouteInput } from '@media-router/contracts/generation';
 import { atlascloudInputRules } from '../packages/contracts/src/route-input-rules/atlascloud.js';
 import { createAtlasCloudAdapter } from '../packages/engine/src/atlascloud.js';
+import { ELEVENLABS_PRESET_VOICE_IDS } from '../packages/engine/src/elevenlabs.js';
 import { inputMediaIssue, type MeasuredInput } from '../packages/engine/src/input-media-rules.js';
 import { megabyte } from '../packages/engine/src/units.js';
 
@@ -510,6 +511,18 @@ describe('ElevenLabs voices on Atlas Cloud', () => {
       expect(await voiceSent('elevenlabs/eleven-v3', voice), voice).toBe('6WwXjDDEMyNmFG95zycZ');
     expect(await voiceSent('elevenlabs/eleven-v3')).toBe('OZ0L6eISlOejga3XjDFt');
   });
+
+  it.each(['elevenlabs/eleven-v4', 'elevenlabs/eleven-v4-turbo', 'elevenlabs/eleven-v3'])(
+    'names in the price conditions of %s the presets that it refuses',
+    (modelId) => {
+      const conditions = speech(modelId).route.publishedPricing!.conditions.join(' ');
+      for (const [name, id] of Object.entries(ELEVENLABS_PRESET_VOICE_IDS)) {
+        const refused = Boolean(adapter.preflight!(speech(modelId, name)));
+        expect(Boolean(adapter.preflight!(speech(modelId, id))), name).toBe(refused);
+        expect(new RegExp(`except.*\\b${name}\\b`, 'i').test(conditions), name).toBe(refused);
+      }
+    },
+  );
 
   it.each([
     ['elevenlabs/eleven-v4', 'Callum'],
