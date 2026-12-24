@@ -1,5 +1,9 @@
-import { execFileSync } from 'node:child_process';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingHttpHeaders } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   catalog,
   CatalogError,
@@ -13,14 +17,19 @@ import {
 } from '@media-router/contracts';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { firstImage } from '../apps/web/app/agent-setup-prompt';
+import { copyFirstCommand, firstKeyRequest } from '../apps/web/app/dashboard/first-key';
 import {
   findFirstRequest,
   firstRequestChoices,
   firstRequestCurl,
   freeImageFrom,
   loadFreeImage,
+  makeFirstImage,
   pickFirstRequest,
+  saveImageCommand,
+  type FirstRequest,
 } from '../apps/web/app/dashboard/first-request';
+import { runCommand, sentByCommand, shells } from './helpers/shell-command';
 
 const klingRoute = 'kling-ap-southeast-1/kling-kling-image-4.0';
 const token = `og_sk_${'a'.repeat(64)}`;
@@ -256,51 +265,433 @@ describe('which request a new key starts with', () => {
 describe('the command beside a new key', () => {
   const origin = 'https://opengen.dev';
   const request = { ...firstImage, routeId: klingRoute };
-
-  /** Runs the command in a real shell with a stand-in for curl, and returns what curl was given. */
-  function run(command: string): string[] {
-    const output = execFileSync(
-      'sh',
-      ['-c', `curl() { for a in "$@"; do printf '%s\\0' "$a"; done; }\n${command}`],
-      { encoding: 'utf8' },
-    );
-    return output.split('\0').slice(0, -1);
-  }
+  const command = (options: Partial<Parameters<typeof firstRequestCurl>[0]> = {}) =>
+    firstRequestCurl({ origin, token, keyId: 'key-1', request, ...options });
 
   it('sends one valid generation with the key, a spend cap and a fixed request key', () => {
-    const args = run(firstRequestCurl({ origin, token, keyId: 'key-1', request }));
-    expect(args).toContain(`${origin}/v1/generations`);
-    const headers = args.filter((_, i) => args[i - 1] === '-H');
-    expect(headers).toEqual([
-      `Authorization: Bearer ${token}`,
-      'Content-Type: application/json',
-      'Idempotency-Key: first-image-key-1',
-      'Prefer: wait=20',
-    ]);
-    const body = JSON.parse(args[args.indexOf('-d') + 1]!);
+    const { url, headers, body } = sentByCommand(command());
+    expect(url).toBe(`${origin}/v1/generations`);
+    expect(headers).toEqual({
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      'idempotency-key': 'first-image-key-1',
+      prefer: 'wait=25',
+    });
     expect(body).toEqual(request);
-    expect(body.maxCostMicros).toBe(0);
+    expect(body).toHaveProperty('maxCostMicros', 0);
     expect(() => parseGenerationRequest(body)).not.toThrow();
   });
 
-  it('puts the key in the Authorization header and nowhere else', () => {
-    const args = run(firstRequestCurl({ origin, token, keyId: 'key-1', request }));
+  it('holds the key once, in a line that keeps it set for the next command', () => {
+    expect(command().split(token)).toHaveLength(2);
+    expect(command().split('\n')[0]).toBe(`export OPENGEN_API_KEY='${token}'`);
+    const { args } = sentByCommand(command());
     expect(args.filter((arg) => arg.includes(token))).toEqual([`Authorization: Bearer ${token}`]);
   });
 
   it('gives the same command each time, so a second run returns the same image', () => {
-    const options = { origin, token, keyId: 'key-1', request };
-    expect(firstRequestCurl(options)).toBe(firstRequestCurl(options));
-    expect(firstRequestCurl({ ...options, keyId: 'key-2' })).toContain('first-image-key-2');
+    expect(command()).toBe(command());
+    expect(command({ keyId: 'key-2' })).toContain('first-image-key-2');
   });
 
   it('keeps quotes safe in the shell', () => {
     const quoted = { ...request, input: { prompt: `A cat's "boat" $(whoami)` } };
-    const args = run(
-      firstRequestCurl({ origin: "https://a'b.test", token, keyId: 'k', request: quoted }),
+    const { url, body } = sentByCommand(command({ origin: "https://a'b.test", request: quoted }));
+    expect(url).toBe("https://a'b.test/v1/generations");
+    expect(body).toEqual(quoted);
+  });
+
+  it('has nothing an interactive shell would change', () => {
+    // A comment is an error in an interactive zsh, and “!” recalls an old command in bash.
+    expect(command()).not.toMatch(/[#!](?![*"])/);
+    // Every terminal can show plain ASCII.
+    expect(command()).toMatch(/^[\x20-\x7e\n]+$/);
+  });
+
+  describe.each(shells)('run in %s', (shell) => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    let folder: string;
+    let stop: () => Promise<void>;
+    let seen: { headers: IncomingHttpHeaders; body: string; key: unknown }[];
+    let gateway: string;
+    /** What the server answers, in order. The last answer repeats. */
+    let replies: { status: number; body: unknown }[];
+    /** Time does not pass in a test, so nothing waits for real. */
+    const noSleep = 'sleep() { :; }';
+
+    const job = (status: string, outputs: unknown[] = []) => ({
+      id: 'job-1',
+      status,
+      input: { ...request, input: { prompt: 'A sign that says "outputs":[{"url":"http://no"' } },
+      outputs,
+      error: null,
+    });
+    const image = (mediaType = 'image/png') => ({
+      sha256: 'a'.repeat(64),
+      url: `${gateway}/media/v1.payload.signature.png`,
+      mediaType,
+    });
+
+    beforeEach(async () => {
+      folder = await mkdtemp(join(tmpdir(), 'first image '));
+      seen = [];
+      const server = createServer((incoming, outgoing) => {
+        let body = '';
+        incoming.on('data', (chunk) => (body += chunk));
+        incoming.on('end', () => {
+          if (incoming.url!.startsWith('/media/')) {
+            // The link is enough. The key must not go with it.
+            const allowed = !incoming.headers.authorization && !incoming.url!.includes('gone');
+            outgoing.writeHead(allowed ? 200 : 410).end(allowed ? png : 'gone');
+            return;
+          }
+          seen.push({ headers: incoming.headers, body, key: incoming.headers['idempotency-key'] });
+          const reply = replies.length > 1 ? replies.shift()! : replies[0]!;
+          if (!reply.status) return void incoming.socket.destroy();
+          outgoing.writeHead(reply.status, { 'content-type': 'application/json' });
+          outgoing.end(JSON.stringify(reply.body));
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      gateway = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      stop = () => new Promise((resolve) => server.close(() => resolve()));
+    });
+    afterEach(async () => {
+      await stop();
+      await rm(folder, { recursive: true, force: true });
+    });
+    const run = (before = noSleep) =>
+      runCommand(command({ origin: gateway }), { shell, cwd: folder, before });
+
+    it('asks again until the image is ready, then saves it and says where', async () => {
+      replies = [
+        { status: 202, body: job('running') },
+        { status: 202, body: job('running') },
+        { status: 200, body: job('succeeded', [image()]) },
+      ];
+      const { code, printed } = await run();
+      expect(printed).toMatch(/Saved .*first image .*\/opengen-first-image\.png/);
+      expect(code).toBe(0);
+      expect(await readFile(join(folder, 'opengen-first-image.png'))).toEqual(png);
+      expect(printed).not.toContain('og_sk_');
+
+      // It is one submission however often it asks.
+      expect(seen).toHaveLength(3);
+      expect(new Set(seen.map(({ key }) => key))).toEqual(new Set(['first-image-key-1']));
+      expect(new Set(seen.map(({ body }) => body)).size).toBe(1);
+      expect(JSON.parse(seen[0]!.body)).toEqual(request);
+    });
+
+    it('names the file after the kind of image it got', async () => {
+      replies = [{ status: 200, body: job('succeeded', [image('image/jpeg')]) }];
+      expect((await run()).printed).toContain('opengen-first-image.jpeg');
+      expect(await readdir(folder)).toEqual(['opengen-first-image.jpeg']);
+    });
+
+    it('stops at once with the server’s reply when credit is missing or the job failed', async () => {
+      const refusal = { error: { code: 'insufficient_balance', message: 'Top up at 100% \\n' } };
+      for (const reply of [
+        { status: 402, body: refusal },
+        { status: 401, body: { error: { code: 'unauthorized' } } },
+        { status: 200, body: { ...job('failed'), error: 'The supplier refused it.' } },
+      ]) {
+        replies = [reply];
+        seen = [];
+        const { code, printed } = await run();
+        expect(printed).toContain(JSON.stringify(reply.body));
+        expect(printed).not.toMatch(/again/);
+        expect(printed).not.toContain('og_sk_');
+        expect(code).toBe(1);
+        expect(seen).toHaveLength(1);
+        expect(await readdir(folder)).toEqual([]);
+      }
+    });
+
+    it('gives up after a few minutes and says how to get the image later', async () => {
+      replies = [{ status: 202, body: job('running') }];
+      await writeFile(join(folder, 'clock'), '0');
+      // Each look at the clock is a minute after the last.
+      const clock = 'date() { t=$(cat clock); echo $((t + 60)) >clock; echo "$t"; }';
+      const { code, printed } = await run(`${noSleep}\n${clock}`);
+      expect(code).toBe(1);
+      expect(seen.length).toBeGreaterThan(2);
+      expect(seen.length).toBeLessThan(6);
+      expect(printed).toContain('Run the same command again');
+      expect(printed).toContain(`${gateway}/app/activity`);
+      expect(printed).not.toContain('og_sk_');
+    });
+
+    it('asks again after a dropped connection, but not for ever', async () => {
+      replies = [
+        { status: 0, body: null },
+        { status: 503, body: { error: { code: 'unavailable' } } },
+        { status: 200, body: job('succeeded', [image()]) },
+      ];
+      expect((await run()).code).toBe(0);
+      expect(seen).toHaveLength(3);
+
+      replies = [{ status: 0, body: null }];
+      seen = [];
+      const { code, printed } = await run();
+      expect(code).toBe(1);
+      expect(seen).toHaveLength(3);
+      expect(printed).toContain('Run the same command again');
+    });
+
+    it('gives the link when it cannot save the file', async () => {
+      replies = [
+        { status: 200, body: job('succeeded', [{ ...image(), url: `${gateway}/media/gone` }]) },
+      ];
+      const { code, printed } = await run();
+      expect(code).toBe(1);
+      expect(printed).toContain(`${gateway}/media/gone`);
+      expect(await readdir(folder)).toEqual([]);
+    });
+  });
+});
+
+describe('the quickstart', () => {
+  it('opens with the free command, and it is the one this site makes', async () => {
+    const page = await readFile(
+      join(import.meta.dirname, '../packages/docs/content/docs/quickstart.md'),
+      'utf8',
     );
-    expect(args).toContain("https://a'b.test/v1/generations");
-    expect(JSON.parse(args[args.indexOf('-d') + 1]!)).toEqual(quoted);
+    const [first, second] = page.split(/^## /m).slice(1);
+    expect(first).toMatch(/^Make your first image\n/);
+    expect(first).toContain('[`/app/keys`](/app/keys)');
+    expect(first).toContain('Create key and copy the command');
+    expect(second).toMatch(/^Set your key once\n/);
+    const [setKey, command] = [...second!.matchAll(/```bash\n([\s\S]+?)\n```/g)].map(
+      ([, code]) => code!,
+    );
+    expect(setKey).toContain('export OPENGEN_API_KEY=');
+    expect(command).toBe(
+      saveImageCommand({
+        origin: '{{ORIGIN}}',
+        requestKey: 'quickstart-first-image',
+        request: { ...firstImage, routeId: klingRoute },
+      }),
+    );
+    const { body } = sentByCommand(
+      `${setKey}\n${command}`.replaceAll('{{ORIGIN}}', 'https://opengen.dev'),
+    );
+    expect(body).toMatchObject({ modelId: 'kling/kling-image-4.0', maxCostMicros: 0 });
+    // A sample that needs credit is never the first thing a person can run.
+    expect(`${first}${second}`).not.toContain('gpt-image-2');
+  });
+});
+
+describe('the first key', () => {
+  const key = { id: 'key-1', token };
+  const freeFirst: FirstRequest = {
+    kind: 'free',
+    remaining: 2,
+    request: { ...firstImage, routeId: klingRoute },
+  };
+  const paidFirst: FirstRequest = {
+    kind: 'paid',
+    modelName: 'FLUX 3 Klein',
+    costMicros: 9_000,
+    needsCredit: false,
+    request: { ...firstImage, modelId: 'bfl/flux-3-klein', maxCostMicros: 9_000 },
+  };
+  const origin = 'https://opengen.dev';
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A browser that copies only inside the press, as Safari does, or only plain text later. */
+  function clipboard({ inPress = true, later = true } = {}) {
+    const copied: string[] = [];
+    let pressed = true;
+    vi.stubGlobal(
+      'ClipboardItem',
+      class {
+        constructor(readonly parts: Record<string, Promise<Blob>>) {}
+      },
+    );
+    vi.stubGlobal('navigator', {
+      clipboard: {
+        write: async ([item]: { parts: Record<string, Promise<Blob>> }[]) => {
+          if (!inPress || !pressed) throw new DOMException('Not allowed', 'NotAllowedError');
+          copied.push(await (await item!.parts['text/plain']!).text());
+        },
+        writeText: async (text: string) => {
+          if (!later) throw new DOMException('Not allowed', 'NotAllowedError');
+          copied.push(text);
+        },
+      },
+    });
+    return { copied, release: () => (pressed = false) };
+  }
+
+  it('can read and generate, and ends in 30 days', () => {
+    expect(firstKeyRequest(Date.parse('2026-12-24T10:00:00.000Z'))).toEqual({
+      name: 'My first key',
+      scopes: ['read', 'generate'],
+      expiresAt: '2027-01-23T10:00:00.000Z',
+    });
+  });
+
+  it('asks for the copy inside the press, before the key and the price are known', async () => {
+    const { copied, release } = clipboard({ later: false });
+    let created!: (value: typeof key) => void;
+    const result = copyFirstCommand({
+      key: new Promise((resolve) => (created = resolve)),
+      answer: Promise.resolve(freeFirst),
+      shown: null,
+      origin,
+    });
+    release();
+    created(key);
+    expect(await result).toBe(true);
+    expect(copied).toEqual([
+      firstRequestCurl({ origin, token, keyId: 'key-1', request: freeFirst.request }),
+    ]);
+  });
+
+  it('tries once more in a browser that has no copy inside the press', async () => {
+    const { copied } = clipboard({ inPress: false });
+    const asked = { key: Promise.resolve(key), answer: Promise.resolve(freeFirst), origin };
+    expect(await copyFirstCommand({ ...asked, shown: freeFirst })).toBe(true);
+    vi.stubGlobal('ClipboardItem', undefined);
+    expect(await copyFirstCommand({ ...asked, shown: freeFirst })).toBe(true);
+    expect(copied).toHaveLength(2);
+
+    clipboard({ inPress: false, later: false });
+    expect(await copyFirstCommand({ ...asked, shown: freeFirst })).toBe(false);
+  });
+
+  it('copies a command that costs money only when its price was on the page', async () => {
+    const { copied } = clipboard();
+    const asked = { key: Promise.resolve(key), answer: Promise.resolve(paidFirst), origin };
+    expect(await copyFirstCommand({ ...asked, shown: null })).toBe(false);
+    expect(copied).toEqual([]);
+    expect(await copyFirstCommand({ ...asked, shown: paidFirst })).toBe(true);
+    expect(copied).toHaveLength(1);
+  });
+
+  it('says it copied nothing when the key or the price did not come', async () => {
+    const { copied } = clipboard();
+    const failed = Promise.reject(new Error('refused'));
+    expect(
+      await copyFirstCommand({
+        key: failed,
+        answer: Promise.resolve(freeFirst),
+        shown: freeFirst,
+        origin,
+      }),
+    ).toBe(false);
+    expect(
+      await copyFirstCommand({
+        key: Promise.resolve(key),
+        answer: Promise.resolve(null),
+        shown: null,
+        origin,
+      }),
+    ).toBe(false);
+    expect(copied).toEqual([]);
+
+    // A page without https has no clipboard at all.
+    vi.stubGlobal('navigator', {});
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    const refused = new Promise<never>((_, reject) => setTimeout(reject, 5, new Error('refused')));
+    refused.catch(() => {});
+    expect(
+      await copyFirstCommand({
+        key: refused,
+        answer: Promise.resolve(freeFirst),
+        shown: freeFirst,
+        origin,
+      }),
+    ).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    process.off('unhandledRejection', unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+});
+
+describe('making the image on the page', () => {
+  const authority = { workspaceId: 'studio', recoveryScope: 'scope' };
+  const request = { ...firstImage, routeId: klingRoute };
+  const image = { url: 'https://opengen.dev/media/v1.a.b.png', mediaType: 'image/png' };
+  const job = (value: object) => ({ id: 'job-1', status: 'running', outputs: [], ...value });
+  afterEach(() => vi.unstubAllGlobals());
+
+  function server(...replies: (Response | Error)[]) {
+    const fetchMock = vi.fn(async (_path: string, _init: RequestInit) => {
+      const reply = replies.shift();
+      if (!reply || reply instanceof Error) throw reply ?? new Error('No reply left.');
+      return reply;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+  const make = (overrides: Partial<Parameters<typeof makeFirstImage>[0]> = {}) =>
+    makeFirstImage({
+      request,
+      keyId: 'key-1',
+      authority,
+      signal: AbortSignal.timeout(5_000),
+      everyMs: 1,
+      ...overrides,
+    });
+
+  it('sends the command’s own request with the session, then asks only how it is going', async () => {
+    const fetchMock = server(
+      Response.json(job({ status: 'queued' }), { status: 202 }),
+      new Error('offline'),
+      Response.json(job({ status: 'succeeded', deliveryStatus: 'pending' })),
+      Response.json(job({ status: 'succeeded', deliveryStatus: 'available', outputs: [image] })),
+    );
+    expect(await make()).toEqual(image);
+    expect(fetchMock.mock.calls.map(([path, init]) => [init.method ?? 'GET', path])).toEqual([
+      ['POST', '/api/generations'],
+      ['GET', '/api/generations/job-1'],
+      ['GET', '/api/generations/job-1'],
+      ['GET', '/api/generations/job-1'],
+    ]);
+    const [, sent] = fetchMock.mock.calls[0]!;
+    const command = sentByCommand(
+      firstRequestCurl({ origin: 'https://opengen.dev', token, keyId: 'key-1', request }),
+    );
+    expect(JSON.parse(String(sent.body))).toEqual(command.body);
+    const headers = new Headers(sent.headers);
+    expect(headers.get('idempotency-key')).toBe(command.headers['idempotency-key']);
+    expect(headers.get('x-opengen-workspace')).toBe('studio');
+    expect(headers.has('authorization')).toBe(false);
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toContain('og_sk_');
+  });
+
+  it('never sends a request that could cost something', async () => {
+    const fetchMock = server();
+    await expect(make({ request: { ...request, maxCostMicros: 9_000 } })).rejects.toThrow();
+    const { maxCostMicros: _cap, ...uncapped } = request;
+    await expect(make({ request: uncapped as GenerateInput })).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('gives the server’s reason when it refuses, or when the image fails', async () => {
+    const refusal = { error: { code: 'insufficient_balance', message: 'No free image is left.' } };
+    server(Response.json(refusal, { status: 402 }));
+    await expect(make()).rejects.toMatchObject({ message: 'No free image is left.' });
+
+    server(
+      Response.json(
+        job({ status: 'failed', structuredError: { message: 'The provider failed.' } }),
+      ),
+    );
+    await expect(make()).rejects.toMatchObject({ message: 'The provider failed.', ended: true });
+
+    server(new Error('offline'));
+    await expect(make()).rejects.toThrow('Check your connection');
+  });
+
+  it('stops asking when the dialog closes', async () => {
+    const closed = new AbortController();
+    const fetchMock = server(Response.json(job({})), Response.json(job({})));
+    const result = make({ signal: closed.signal, onAccepted: () => closed.abort() });
+    await expect(result).rejects.toThrow(/abort/i);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

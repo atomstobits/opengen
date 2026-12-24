@@ -4,11 +4,18 @@ const isOss = process.env.OPENGEN_EDITION === 'oss';
 const token = `og_sk_${'c'.repeat(64)}`;
 const klingRoute = 'kling-ap-southeast-1/kling-kling-image-4.0';
 
+const imageUrl = '/media/v1.fixture.signature.png';
+
 type EstimateRequest = { modelId: string; billing: string; maxCostMicros?: number };
 
 /** A signed-in workspace with no credit. `freeImages` is what the hosted site would answer. */
 async function fixture(page: Page, freeImages: number) {
-  const seen = { estimates: [] as EstimateRequest[], sent: [] as string[] };
+  const seen = {
+    estimates: [] as EstimateRequest[],
+    sent: [] as string[],
+    keys: [] as { name: string; scopes: string[]; expiresAt: string }[],
+    generations: [] as { key: string | undefined; body: unknown; authorization?: string }[],
+  };
   page.on('request', (request) => {
     seen.sent.push(`${request.url()} ${request.postData() ?? ''}`);
   });
@@ -36,6 +43,15 @@ async function fixture(page: Page, freeImages: number) {
       json: { estimates: route.request().postDataJSON().requests.map(estimate) },
     }),
   );
+  await page.route(`**${imageUrl}`, (route) =>
+    route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    }),
+  );
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/session')
@@ -53,8 +69,32 @@ async function fixture(page: Page, freeImages: number) {
       });
     if (path === '/api/balance')
       return route.fulfill({ json: { data: { availableMicros: 0, reservedMicros: 0 } } });
-    if (path === '/api/keys' && route.request().method() === 'POST')
-      return route.fulfill({ status: 201, json: { id: 'key-1', name: 'My app', token } });
+    if (path === '/api/keys' && route.request().method() === 'POST') {
+      const asked = route.request().postDataJSON();
+      seen.keys.push(asked);
+      return route.fulfill({ status: 201, json: { id: 'key-1', name: asked.name, token } });
+    }
+    if (path === '/api/generations' && route.request().method() === 'POST') {
+      const headers = route.request().headers();
+      seen.generations.push({
+        key: headers['idempotency-key'],
+        body: route.request().postDataJSON(),
+        authorization: headers.authorization,
+      });
+      return route.fulfill({
+        status: 202,
+        json: { id: 'job-1', status: 'running', deliveryStatus: 'pending', outputs: [] },
+      });
+    }
+    if (path === '/api/generations/job-1')
+      return route.fulfill({
+        json: {
+          id: 'job-1',
+          status: 'succeeded',
+          deliveryStatus: 'available',
+          outputs: [{ url: imageUrl, mediaType: 'image/png' }],
+        },
+      });
     return route.fulfill({ json: { data: [], items: [], nextCursor: null } });
   });
   return seen;
@@ -72,6 +112,55 @@ async function createKey(page: Page) {
 }
 
 for (const width of [1440, 390]) {
+  test(`one press makes the first key and copies its command (${width}px)`, async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.setViewportSize({ width, height: 844 });
+    const seen = await fixture(page, 2);
+    await page.goto('/app/keys');
+    const start = page.getByRole('button', { name: 'Create key and copy the command' });
+    await expect(start).toBeVisible();
+    await expect(
+      page.getByText('The key can read and generate, and ends in 30 days.'),
+    ).toBeVisible();
+    await expect(
+      page.getByText(isOss ? 'one image with FLUX 3 Klein for about $0.009.' : 'You have 2 left.'),
+    ).toBeVisible();
+    // Opening the page makes no key. Only the press does.
+    expect(seen.keys).toEqual([]);
+    await start.click();
+
+    const dialog = page.getByRole('dialog', { name: 'API key created', exact: true });
+    await expect(dialog).toContainText(token);
+    await expect(dialog).toContainText('The command is copied.');
+    expect(seen.keys).toMatchObject([{ name: 'My first key', scopes: ['read', 'generate'] }]);
+    const days = (Date.parse(seen.keys[0]!.expiresAt) - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(29.9);
+    expect(days).toBeLessThanOrEqual(30);
+    const command = await page.evaluate(() => navigator.clipboard.readText());
+    expect(command).toBe(await dialog.locator('pre').textContent());
+
+    const makeHere = dialog.getByRole('button', { name: 'Make it here', exact: true });
+    if (isOss) {
+      await expect(makeHere).toHaveCount(0);
+      return;
+    }
+    await makeHere.click();
+    await expect(dialog.getByRole('img', { name: 'Your first image' })).toBeVisible();
+    // The page sends the command's own request, with the session and never with the key.
+    expect(seen.generations).toEqual([
+      {
+        key: 'first-image-key-1',
+        body: JSON.parse(command.match(/-d '(\{.*\})'/)![1]!),
+        authorization: undefined,
+      },
+    ]);
+    expect(seen.sent.some((sent) => sent.includes('og_sk_'))).toBe(false);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  });
+
   test(`a new key comes with a request it can run at once (${width}px)`, async ({
     page,
     context,
@@ -86,16 +175,16 @@ for (const width of [1440, 390]) {
     await dialog.getByRole('button', { name: 'Copy command', exact: true }).click();
     const command = await page.evaluate(() => navigator.clipboard.readText());
     expect(command).toContain('/v1/generations');
-    expect(command).toContain(`Authorization: Bearer ${token}`);
+    expect(command).toContain(`export OPENGEN_API_KEY='${token}'`);
     expect(command).toContain('Idempotency-Key: first-image-key-1');
     if (isOss) {
       // A self-hosted copy has no free images, so it never asks for one or mentions one.
       expect(seen.estimates.some((request) => request.maxCostMicros === 0)).toBe(false);
       await expect(dialog).not.toContainText(/free/i);
-      expect(command).toContain('"maxCostMicros": 9000');
+      expect(command).toContain('"maxCostMicros":9000');
     } else {
       await expect(dialog).toContainText('You have 2 free images left');
-      expect(command).toContain('"maxCostMicros": 0');
+      expect(command).toContain('"maxCostMicros":0');
       expect(command).toContain(klingRoute);
     }
     const activity = dialog.getByRole('link', { name: /Activity/ });
@@ -118,7 +207,7 @@ test('a new key shows the live price when no free image is left', async ({ page 
   const dialog = await createKey(page);
   await expect(dialog).toContainText('makes one image with FLUX 3 Klein for about $0.009.');
   await expect(dialog).not.toContainText(/free/i);
-  await expect(dialog.locator('pre')).toContainText('"maxCostMicros": 9000');
+  await expect(dialog.locator('pre')).toContainText('"maxCostMicros":9000');
 });
 
 test('a failed price check offers another try and no command', async ({ page }) => {

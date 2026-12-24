@@ -36,9 +36,73 @@ keywords:
   - node
   - try it
 schemaType: HowTo
-reviewedAt: 2026-12-22
+reviewedAt: 2026-12-24
 mcpTopic: quickstart
 ---
+
+## Make your first image
+
+One key, one command, one image.
+
+1. **Get a key.** Sign in and open [`/app/keys`](/app/keys). Press **Create key and copy the command**.
+2. **Run the command.** Paste it into a terminal and press Enter. It needs only `curl`. On Windows, use WSL or Git Bash.
+3. **Open the image.** The command waits until the image is ready, saves it in the folder you are in, and prints where. Running it again gives you the same image, not a second one.
+
+The page shows the price before you run anything. On hosted [opengen.dev](https://opengen.dev), it is $0 while your account has a free image left, and **Make it here** shows the same image on the page without a terminal. See [who gets free images](#free-images-for-new-accounts). A self-hosted gateway has no free images, so its page shows a price.
+
+The button is there until you have a key. After that, use **Add key**, which gives you the same kind of command.
+
+## Set your key once
+
+The copied command sets your key for that terminal window. In a new window, set it again. Every example on this page then uses it:
+
+```bash
+export OPENGEN_API_URL="{{ORIGIN}}"
+export OPENGEN_API_KEY="og_sk_..."
+```
+
+With the key set, this is the whole command for the free image on opengen.dev:
+
+```bash
+(
+  echo 'Making your image. This can take a minute.'
+  stop=$(($(date +%s) + 240)); misses=0
+  while :; do
+    reply=$(curl -sS --max-time 60 -w '%{http_code}' -X POST '{{ORIGIN}}/v1/generations' \
+      -H "Authorization: Bearer $OPENGEN_API_KEY" \
+      -H 'Content-Type: application/json' \
+      -H 'Idempotency-Key: quickstart-first-image' \
+      -H 'Prefer: wait=25' \
+      -d '{"modelId":"kling/kling-image-4.0","operation":"text-to-image","billing":"managed","input":{"prompt":"A paper boat drifts across a sunlit pond."},"maxCostMicros":0,"routeId":"kling-ap-southeast-1/kling-kling-image-4.0"}')
+    body=${reply%???}; code=${reply#"${reply%???}"}
+    case $code in
+      202) echo 'Still working on it.' ;;
+      000 | 429 | 5??) misses=$((misses + 1)) ;;
+      *) break ;;
+    esac
+    if [ $misses -ge 3 ] || [ "$(date +%s)" -ge $stop ]; then break; fi
+    sleep 2
+  done
+  output=${body#*'"outputs":['}
+  url=${output#*'"url":"'}; url=${url%%'"'*}
+  type=${output#*'"mediaType":"image/'}; type=${type%%'"'*}
+  case $url in
+    http*)
+      file=opengen-first-image.$type
+      if curl -fsSL --max-time 120 -o "$file" "$url"; then echo "Saved $PWD/$file"; exit 0; fi
+      echo "The image is ready but was not saved. Open this link: $url" ;;
+    *)
+      case $code in 202) ;; *) printf '%s\n' "$body" ;; esac
+      case $code in 202 | 000 | 429 | 5??)
+        echo 'No image yet. Run the same command again later, or look in {{ORIGIN}}/app/activity'
+        echo 'It gives you the same image, not a second one.' ;;
+      esac ;;
+  esac
+  exit 1
+)
+```
+
+`maxCostMicros` is `0`, so this request can never spend credit. If your account has no free image left, it makes nothing and prints why. On a self-hosted gateway, use the command from [`/app/keys`](/app/keys) instead.
 
 ## When to use OpenGen
 
@@ -61,7 +125,7 @@ Choose the fastest path to get connected:
 3. **Try zero-auth discovery first (no login, `$0` spend):** Browse `GET /v1/models`, `GET /v1/models/{provider}/{model}`, `GET /v1/pricing`, `POST /v1/pricing/estimate`, [`/playground`](/playground), or [`/mcp/readonly`]({{ORIGIN}}/mcp/readonly) (`find_models`, `get_model`, `estimate_cost`, `search_docs`), then switch to [`/mcp`]({{ORIGIN}}/mcp) or add an API key when ready to generate.
 
 > [!NOTE]
-> **Workspace funding & BYOK:** New personal workspaces start with `$0` managed credit. On hosted [opengen.dev](https://opengen.dev) (and billing-enabled EE deployments), add prepaid USD credit in [`/billing`](/billing) (minimum `$5` USD top-up) or connect your own encrypted provider key per deployment in [`/app/providers`](/app/providers) and pass `"billing": "byok"` (0% OpenGen markup). On self-hosted OSS gateways without OIDC, configure OIDC or use the operator bootstrap described in [Self-Hosting](/docs/guides/self-hosting): `MR_INITIAL_BALANCE_MICROS` seeds only the bootstrap workspace when it is first created, and operators fund any workspace via `POST /v1/workspaces/{id}/credits` authenticated with the `MR_API_TOKEN` Bearer token.
+> **Workspace funding & BYOK:** New personal workspaces start with `$0` managed credit. On hosted [opengen.dev](https://opengen.dev) (and billing-enabled EE deployments), add prepaid USD credit in [`/billing`](/billing) (minimum `$10` USD top-up) or connect your own encrypted provider key per deployment in [`/app/providers`](/app/providers) and pass `"billing": "byok"` (0% OpenGen markup). On self-hosted OSS gateways without OIDC, configure OIDC or use the operator bootstrap described in [Self-Hosting](/docs/guides/self-hosting): `MR_INITIAL_BALANCE_MICROS` seeds only the bootstrap workspace when it is first created, and operators fund any workspace via `POST /v1/workspaces/{id}/credits` authenticated with the `MR_API_TOKEN` Bearer token.
 
 ## Free images for new accounts
 
@@ -278,6 +342,8 @@ curl --fail-with-body "$OPENGEN_API_URL/v1/balance" -H "Authorization: Bearer $O
 ```
 
 ## 3. Submit once with an Idempotency-Key
+
+This sample costs money. It needs credit in [`/billing`](/billing), or a provider key of your own with `"billing": "byok"`. For a first run at $0, use [the command above](#make-your-first-image).
 
 Every `POST /v1/generations` call requires a caller-generated `Idempotency-Key` header (1–200 characters). Persist both the key and the exact request payload into a private per-submission file before sending, and refuse to overwrite an existing unresolved submission record so retries never create a second paid job.
 

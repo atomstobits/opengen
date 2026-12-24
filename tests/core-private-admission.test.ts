@@ -302,6 +302,9 @@ describe('private generation admission and customer projection', () => {
           code: 'insufficient_balance',
           message:
             'Insufficient available credit: need $0.0527, have $0.01. Ask your gateway operator for workspace credit or configure BYOK at /app/providers.',
+          requiredMicros: 52_700,
+          availableMicros: 10_000,
+          providersUrl: 'http://localhost:4320/app/providers',
         },
       });
     } finally {
@@ -335,6 +338,9 @@ describe('private generation admission and customer projection', () => {
           code: 'insufficient_balance',
           message:
             'Insufficient available credit: need $0.0527, have $0.01. Top up at /billing or configure BYOK at /app/providers.',
+          requiredMicros: 52_700,
+          availableMicros: 10_000,
+          providersUrl: 'http://localhost:4320/app/providers',
         },
       });
     } finally {
@@ -594,6 +600,8 @@ describe('private generation admission and customer projection', () => {
       statusCode: 402,
       message:
         'Insufficient available credit: need $0.085, have $0.06. Top up at /billing or configure BYOK at /app/providers.',
+      requiredMicros: 85_000,
+      availableMicros: 60_000,
     });
     expect(available).toBe(60_000);
   });

@@ -99,7 +99,12 @@ export function CreatedKeyDialog({
           </dl>
 
           <div className="command-box">
-            <code className={styles.secretCode}>{token}</code>
+            <code
+              className={`${styles.secretCode} og-private-content ph-no-capture`}
+              data-og-private="true"
+            >
+              {token}
+            </code>
             <CopyButton text={token} label="Copy key" onCopied={() => setCopied(true)} />
           </div>
 
