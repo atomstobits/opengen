@@ -4,6 +4,7 @@ import {
   baseOrigin,
   boundedJson,
   cancelledError,
+  ConnectionLostError,
   defaultLoginProfile,
   deviceGrantType,
   discoverAuthority,
@@ -180,8 +181,15 @@ async function ask(pending: PendingLogin, options: DeviceLoginOptions): Promise<
   }
   if (response.status === 429) return 'limited';
   if (response.status >= 500) return 'unreachable';
-  if (response.ok) return { tokens: await boundedJson(response) };
-  const { error } = await boundedJson(response, { refusal: true });
+  let data: Record<string, unknown>;
+  try {
+    data = await boundedJson(response, { refusal: true });
+  } catch (cause) {
+    if (cause instanceof ConnectionLostError) return 'unreachable';
+    throw cause;
+  }
+  if (response.ok) return { tokens: data };
+  const { error } = data;
   if (error === 'authorization_pending') return 'waiting';
   if (error === 'slow_down') return 'slow-down';
   if (error === 'invalid_grant') return 'used';

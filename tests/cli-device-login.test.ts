@@ -27,6 +27,7 @@ const accessToken = `og_mcp_a_${'a'.repeat(43)}`;
 const refreshToken = `og_mcp_r_${'a'.repeat(43)}`;
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(value, { status, headers });
+const jsonType = { 'content-type': 'application/json' };
 const refused = (error: string, status = 400) => json({ error, error_description: 'x' }, status);
 const connected = () =>
   json({
@@ -37,6 +38,15 @@ const connected = () =>
     scope: 'read generate',
     workspace_id: 'team-studio',
   });
+/** The headers and half of the answer arrive, and then the connection breaks. */
+const broken = (whole: Response) => {
+  const half = new TextEncoder().encode('{"error":"authoriz');
+  const body = new ReadableStream<Uint8Array>({
+    start: (stream) => stream.enqueue(half),
+    pull: (stream) => stream.error(new TypeError('terminated')),
+  });
+  return new Response(body, { status: whole.status, headers: whole.headers });
+};
 const directories: string[] = [];
 afterEach(async () => {
   await Promise.all(
@@ -221,12 +231,28 @@ describe('opengen login --device', () => {
     expect(f.pauses).toEqual([10, 20, 5]);
   });
 
+  it('keeps waiting when the connection breaks in the middle of an answer', async () => {
+    const f = await fixture({ answers: [() => broken(pending()), pending, connected] });
+    expect(await runCommand(['login', '--device'], f.options)).toMatchObject({ connected: true });
+    expect(f.pauses).toEqual([10, 5]);
+
+    const later = await fixture({ answers: [() => broken(pending()), connected] });
+    await runCommand(['login', '--no-wait'], later.options);
+    expect(await runCommand(['login', '--resume', '--no-wait'], later.options)).toMatchObject({
+      status: 'waiting',
+    });
+    expect(await runCommand(['login', '--resume'], later.options)).toMatchObject({
+      connected: true,
+    });
+  });
+
   it('says that the reply was lost when the code turns out to be used', async () => {
     const lost: (() => Response)[] = [
       () => {
         throw new TypeError('fetch failed');
       },
       () => new Response('<html>Gateway timeout</html>', { status: 504 }),
+      () => broken(connected()),
     ];
     for (const reply of lost) {
       const f = await fixture({ answers: [pending, reply, () => refused('invalid_grant')] });
@@ -283,6 +309,11 @@ describe('opengen login --device', () => {
       () => refused('invalid_grant'),
       () => json({ access_token: 'private-value' }),
       () => new Response(accessToken, { status: 400 }),
+      // Whole answers that arrived, but are not what the protocol says.
+      () => new Response('{"error":"authoriz', { status: 400, headers: jsonType }),
+      () => new Response('{"access_token":', { headers: jsonType }),
+      () => json(['authorization_pending'], 400),
+      () => json({ error: 'authorization_pending', padding: 'x'.repeat(20_000) }, 400),
     ]) {
       const f = await fixture({ answers: [answer] });
       const error = await runCommand(['login', '--device'], f.options).catch((cause) => cause);
