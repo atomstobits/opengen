@@ -53,7 +53,7 @@ describe('examples to try', () => {
   it('names a price from the catalog, and calls only the free picture free', () => {
     host(true);
     const [first, ...paid] = guideExamples();
-    expect(examplePrice(first!)).toBe('Free for new accounts');
+    expect(examplePrice(first!)).toBe('Free for new Google or GitHub accounts');
     for (const example of paid)
       expect(examplePrice(example), example.title).toMatch(/^From \$\d+\.\d{2,}$/);
     host(false);
@@ -167,9 +167,12 @@ describe('text pasted in a shell', () => {
   });
 
   it('gives a terminal assistant one short line for the whole setup', () => {
-    expect(setupLine('https://opengen.dev')).toBe(
+    expect(setupLine('https://opengen.dev', true)).toBe(
       'Read https://opengen.dev/setup.md and set up OpenGen, then make my first image.',
     );
-    expect(setupLine(origins[1]!)).toContain(`${origins[1]}/setup.md`);
+    // Without the free offer a first image costs money, so the line asks for its price only.
+    expect(setupLine(origins[1]!, false)).toBe(
+      `Read ${origins[1]}/setup.md and set up OpenGen, then show me the price of a first image.`,
+    );
   });
 });

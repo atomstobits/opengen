@@ -159,7 +159,7 @@ export function ResultMock({ typed = false }: { typed?: boolean }) {
       />
       <figcaption>
         {model}
-        {webEdition.features.billing && ' · free for new accounts'}
+        {webEdition.features.billing && ' · free for new Google or GitHub accounts'}
       </figcaption>
     </figure>
   );

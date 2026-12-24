@@ -130,7 +130,7 @@ describe('the first screen of a setup guide', () => {
     expect(picture).toMatch(/alt="[^"]{20,}"/);
     expect(picture).not.toContain('loading="lazy"');
     expect(words).toContain('Example');
-    expect(words).toContain('Kling Image 4.0 · free for new accounts');
+    expect(words).toContain('Kling Image 4.0 · free for new Google or GitHub accounts');
 
     // Moved down the page or folded away.
     for (const late of [
@@ -212,8 +212,8 @@ describe('the main button', () => {
       const words = text(first);
       const name = slug === 'muse' ? 'Muse Code' : agentClients.find((c) => c.slug === slug)!.name;
       expect(words).toContain('Copy setup prompt');
-      expect(words).toContain(setupLine(ORIGIN));
-      expect(words).toContain(`Paste this into ${name}. You only approve the sign-in.`);
+      expect(words).toContain(setupLine(ORIGIN, true));
+      expect(words).toContain(`Paste this into ${name}, then approve the sign-in.`);
       expect(words).toContain('Or run it yourself');
       for (const line of connectCommand(slug as CommandClient, ORIGIN).split('\n'))
         expect(words).toContain(line);
@@ -277,6 +277,26 @@ describe('the page around it', () => {
       expect(titles[2]).toBe(slug === 'cli' ? 'Make a picture' : 'Ask for a picture');
     for (const title of titles) expect(title.length, title).toBeLessThanOrEqual(48);
   });
+
+  const lastStep = (html: string) =>
+    text(html.split('data-testid="guide-steps"')[1]!.split('</ol>')[0]!.split('<li>').at(-1)!);
+
+  it.each(['claude', 'cursor', 'grok-bot', 'claude-code', 'codex', 'hermes'])(
+    'says in the last step when it asks first: %s',
+    async (slug) => {
+      const terminal = !['claude', 'cursor', 'grok-bot'].includes(slug);
+      const hosted = lastStep(await page(slug, true));
+      // The free picture comes without a question, so the step may not promise one.
+      expect(hosted).toMatch(/A free picture is made at once|makes the first one if it’s free/);
+      expect(hosted).toMatch(/costs money.* waits for your yes/);
+      // No offer runs here, so everything waits, and the pasted line does not ask for more.
+      const own = await page(slug, false);
+      expect(lastStep(own)).not.toMatch(/free/i);
+      expect(lastStep(own)).toMatch(/price.* waits for your yes/);
+      if (terminal) expect(text(own)).toContain(setupLine(ORIGIN, false));
+      expect(text(own)).not.toContain('make my first image');
+    },
+  );
 
   it('keeps every fact of the old page, folded or further down', async () => {
     for (const client of makers) {

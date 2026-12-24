@@ -89,7 +89,7 @@ const canBeFree = (example: GuideExample, client?: AgentClient) =>
 
 /** From the published prices of every provider, at the example's own settings. Null if unknown. */
 export function examplePrice(example: GuideExample): string | null {
-  if (canBeFree(example)) return 'Free for new accounts';
+  if (canBeFree(example)) return 'Free for new Google or GitHub accounts';
   const { modelId, operation, input } = example;
   const costs = estimateGenerationPricing({
     modelId,

@@ -36,9 +36,12 @@ export function firstImageStep(): string {
   return `run estimate_cost for ${modelId} (${billing} ${operation}, same prompt, maxCostMicros ${maxCostMicros}). If it costs $0, ask to make that image and generate it once after I say yes. If it costs anything, tell me the price and stop.`;
 }
 
-/** The one line to paste in an assistant that runs commands. setup.md tells it the rest. */
-export const setupLine = (origin: string) =>
-  `Read ${origin}/setup.md and set up OpenGen, then make my first image.`;
+/**
+ * The one line to paste in an assistant that runs commands. setup.md tells it the rest. Only where
+ * there are free images may it ask for one: elsewhere the first image costs money.
+ */
+export const setupLine = (origin: string, hosted: boolean) =>
+  `Read ${origin}/setup.md and set up OpenGen, then ${hosted ? 'make my first image' : 'show me the price of a first image'}.`;
 
 // The guides approve the first image ahead of time. The zero cap is what makes that safe: the
 // gateway refuses the request when it costs anything, so no answer from the assistant can spend.

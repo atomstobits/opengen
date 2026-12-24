@@ -235,7 +235,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
             )}
             <FreeLine />
             {terminal && (
-              <p className={styles.hint}>Paste this into {app}. You only approve the sign-in.</p>
+              <p className={styles.hint}>Paste this into {app}, then approve the sign-in.</p>
             )}
             {!terminal && main.href !== undefined && own?.copy && (
               <PressCopy
@@ -258,7 +258,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
             {terminal && (
               <p className={styles.setupLine}>
                 <span>The button copies this line</span>
-                <code>{setupLine(origin)}</code>
+                <code>{setupLine(origin, startsFree(client))}</code>
               </p>
             )}
             {printed.map((action) => (

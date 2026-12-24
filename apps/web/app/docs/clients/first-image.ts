@@ -27,6 +27,18 @@ export function freeImageMarkdown(origin: string): string[] {
   return note ? ['', note.replaceAll('](/', `](${origin}/`)] : [];
 }
 
+/** What setup.md prices on a self-hosted copy: the same image as the prompt below asks for. */
+export const pricedFirstImage = {
+  modelId: 'openai/gpt-image-2',
+  operation: 'text-to-image',
+  billing: 'managed',
+  input: {
+    prompt: 'A studio product photo of a matte ceramic teapot on dark slate.',
+    resolution: '1K',
+    quality: 'low',
+  },
+} as const;
+
 /** The first thing to ask for once connected. The page and its text copies all use this one. */
 export function firstPrompt(client: AgentClient, origin: string): string {
   if (client.publicDiscoveryOnly) return agentSetupPrompt(client, origin);
