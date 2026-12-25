@@ -673,6 +673,13 @@
   max-height: none;
 }
 
+.mediaStage[data-media-kind='3d'] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  max-height: none;
+}
+
 .mediaStage img,
 .mediaStage video {
   display: block;

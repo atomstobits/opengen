@@ -16,7 +16,7 @@ export interface HomepageProviderChip {
   href: string;
 }
 
-const MODALITY_ORDER: readonly Model['modality'][] = ['video', 'image', 'audio'];
+const MODALITY_ORDER: readonly Model['modality'][] = ['video', 'image', 'audio', '3d', 'world'];
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const OFFICIAL_PROVIDER_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
@@ -85,7 +85,7 @@ export function selectLatestModelSeries(
 }
 
 /**
- * Deterministically selects featured homepage series covering video, image, and audio
+ * Deterministically selects featured homepage series covering video, image, audio, 3D, and world
  * ordered by catalog review recency and model launch date, preferring distinct creators
  * within each modality so newly launched flagship series surface automatically on `/`.
  */
@@ -172,11 +172,22 @@ export function buildHomepageProviderChips(options?: {
       (route) => deploymentsById.get(route.deploymentId)?.providerId === servingProvider.id,
     );
     if (routes.length === 0) continue;
-    const servesThirdParty = routes.some((route) => {
-      const model = modelsById.get(route.modelId);
-      return model ? !model.authorProviderIds.includes(servingProvider.id) : false;
-    });
-    if (servesThirdParty) {
+    const ownModelCount = new Set(
+      routes
+        .filter((route) =>
+          modelsById.get(route.modelId)?.authorProviderIds.includes(servingProvider.id),
+        )
+        .map((route) => route.modelId),
+    ).size;
+    const thirdPartyModelCount = new Set(
+      routes
+        .filter((route) => {
+          const model = modelsById.get(route.modelId);
+          return model ? !model.authorProviderIds.includes(servingProvider.id) : false;
+        })
+        .map((route) => route.modelId),
+    ).size;
+    if (thirdPartyModelCount > ownModelCount) {
       aggregatorIds.add(servingProvider.id);
       aggregators.push({
         id: servingProvider.id,

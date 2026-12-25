@@ -69,16 +69,31 @@ export const HomePriceComparison = memo(function HomePriceComparison({
   const { id: modelId, operation } = model;
   const video = operation === 'text-to-video';
   const audio = operation === 'text-to-speech';
+  const threeD = operation === 'text-to-3d';
+  const world = operation === 'world-session';
+  const perSecRate = video || world;
   const perSecond = audio && model.unit === 'output-second';
   const unit =
-    model.unit === 'character-1k' ? '1k chars' : model.unit === 'image' ? 'image' : 'sec';
+    model.unit === 'character-1k'
+      ? '1k chars'
+      : model.unit === 'image'
+        ? 'image'
+        : model.unit === 'model'
+          ? 'model'
+          : model.unit === 'session-second'
+            ? 'session sec'
+            : 'sec';
   const quantity = preset.characters
     ? preset.characters.toLocaleString('en-US') + ' chars'
     : perSecond
       ? 'output sec'
       : video
         ? preset.duration + 's clip'
-        : 'image';
+        : threeD
+          ? '3D model'
+          : world
+            ? (preset.maxDurationSeconds ?? 60) + 's max'
+            : 'image';
   const cheapest = rates[0]!;
   const rate = rates.find((r) => r.id === pin) ?? cheapest;
   const listOnly = rate.estimate === null;
@@ -107,7 +122,7 @@ export const HomePriceComparison = memo(function HomePriceComparison({
   const sizes = [...new Set(model.presets.flatMap((p) => (p.resolution ? [p.resolution] : [])))];
   const lengths = model.presets
     .filter((p) => p.resolution === input.resolution)
-    .map((p) => String(p.duration));
+    .map((p) => String(world ? p.maxDurationSeconds : p.duration));
   const operationModels = modelsByOperation.get(operation) ?? [];
 
   return (
@@ -133,7 +148,15 @@ export const HomePriceComparison = memo(function HomePriceComparison({
         </button>
         <ComparisonSearchBox directory={directory} selectedId={model.id} onSelect={change} />
         <div className={styles.tabs} role="group" aria-label="Model type">
-          {(['text-to-video', 'text-to-image', 'text-to-speech'] as const).map((op) => {
+          {(
+            [
+              'text-to-video',
+              'text-to-image',
+              'text-to-speech',
+              'text-to-3d',
+              'world-session',
+            ] as const
+          ).map((op) => {
             const first = modelsByOperation.get(op)?.[0];
             return (
               first && (
@@ -164,6 +187,17 @@ export const HomePriceComparison = memo(function HomePriceComparison({
                         strokeLinecap="round"
                         strokeWidth="2"
                       />
+                    ) : op === 'text-to-3d' ? (
+                      <>
+                        <path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z" />
+                        <path d="M12 12 4 7.5M12 12l8-4.5M12 12v9" />
+                      </>
+                    ) : op === 'world-session' ? (
+                      <>
+                        <circle cx="12" cy="12" r="9" />
+                        <ellipse cx="12" cy="12" rx="4" ry="9" />
+                        <path d="M3 12h18" />
+                      </>
                     ) : (
                       <>
                         <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -172,7 +206,15 @@ export const HomePriceComparison = memo(function HomePriceComparison({
                       </>
                     )}
                   </svg>
-                  {op === 'text-to-video' ? 'Video' : op === 'text-to-image' ? 'Image' : 'Audio'}
+                  {op === 'text-to-video'
+                    ? 'Video'
+                    : op === 'text-to-image'
+                      ? 'Image'
+                      : op === 'text-to-speech'
+                        ? 'Audio'
+                        : op === 'text-to-3d'
+                          ? '3D'
+                          : 'World'}
                 </button>
               )
             );
@@ -182,8 +224,8 @@ export const HomePriceComparison = memo(function HomePriceComparison({
       <div className={styles.results}>
         <div
           className={styles.rates}
-          data-unit-rate={video || perSecond || listOnly}
-          data-video={video}
+          data-unit-rate={perSecRate || perSecond || listOnly}
+          data-video={perSecRate}
         >
           <div className={styles.fields} data-audio={audio}>
             <ModelSelect model={model} options={operationModels} onChange={change} />
@@ -203,6 +245,59 @@ export const HomePriceComparison = memo(function HomePriceComparison({
                   }
                 />
               )
+            ) : threeD ? (
+              <>
+                {sizes.length > 0 && preset.resolution ? (
+                  <Field
+                    label="Resolution"
+                    value={preset.resolution}
+                    options={sizes}
+                    onChange={(v) =>
+                      change(
+                        model,
+                        model.presets.findIndex((p) => p.resolution === v),
+                      )
+                    }
+                  />
+                ) : (
+                  <span className={styles.field}>GLB mesh</span>
+                )}
+                <span className={styles.field}>1 model</span>
+              </>
+            ) : world ? (
+              <>
+                {sizes.length > 0 && preset.resolution && (
+                  <Field
+                    label="Resolution"
+                    value={preset.resolution}
+                    options={sizes}
+                    onChange={(v) => {
+                      const match = model.presets.findIndex(
+                        (p) =>
+                          p.resolution === v && p.maxDurationSeconds === input.maxDurationSeconds,
+                      );
+                      change(
+                        model,
+                        match >= 0 ? match : model.presets.findIndex((p) => p.resolution === v),
+                      );
+                    }}
+                  />
+                )}
+                <Field
+                  label="Max duration"
+                  value={String(input.maxDurationSeconds ?? preset.maxDurationSeconds ?? 60)}
+                  options={lengths}
+                  onChange={(v) =>
+                    change(
+                      model,
+                      model.presets.findIndex(
+                        (p) =>
+                          p.resolution === input.resolution && String(p.maxDurationSeconds) === v,
+                      ),
+                    )
+                  }
+                />
+              </>
             ) : (
               <>
                 <Field
@@ -287,7 +382,9 @@ export const HomePriceComparison = memo(function HomePriceComparison({
                   </span>
                   <span className={styles.listPrice} title={listPrice(r)}>
                     {shortListPrice(r)}
-                    {video && r.list !== null && <span className={styles.mobileRateUnit}>/s</span>}
+                    {perSecRate && r.list !== null && (
+                      <span className={styles.mobileRateUnit}>/s</span>
+                    )}
                   </span>
                   {r.estimate === null ? (
                     <small>List only ⓘ</small>
@@ -352,7 +449,18 @@ export const HomePriceComparison = memo(function HomePriceComparison({
               <div className={styles.delta}>
                 {rate.estimate === cheapest.estimate ? (
                   <>
-                    <span>Saved per {audio ? 'script' : video ? 'clip' : 'image'}</span>
+                    <span>
+                      Saved per{' '}
+                      {audio
+                        ? 'script'
+                        : video
+                          ? 'clip'
+                          : threeD
+                            ? '3D model'
+                            : world
+                              ? 'session'
+                              : 'image'}
+                    </span>
                     <strong>{formatUsdPrice(difference)}</strong>
                   </>
                 ) : (

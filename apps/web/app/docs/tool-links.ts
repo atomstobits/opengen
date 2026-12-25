@@ -23,6 +23,11 @@ export const apiTools: Readonly<Record<string, string>> = {
   'media.render': 'render_composition',
   'media.diff': 'diff_video',
   'media.getTask': 'media_task_get',
+  'worldSessions.create': 'world_session_create',
+  'worldSessions.list': 'world_session_list',
+  'worldSessions.lookup': 'world_session_get',
+  'worldSessions.get': 'world_session_get',
+  'worldSessions.end': 'world_session_end',
   'analytics.get': 'analytics',
   'balance.get': 'balance',
 };

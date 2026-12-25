@@ -15,6 +15,7 @@ import {
 } from './byteplus-video.js';
 import { createBytePlusTtsAdapter, isBytePlusTtsModel } from './byteplus-tts.js';
 import { createBytePlusAudioAdapter, isBytePlusAudioModel } from './byteplus-audio.js';
+import { createBytePlus3dAdapter, isBytePlus3dModel } from './byteplus-3d.js';
 import type { CaptureProviderOutputs } from './adapter-output.js';
 import type { StoreProviderOutput } from './openai.js';
 import { providerJson } from './provider-http.js';
@@ -248,6 +249,7 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
   const video = createBytePlusVideoAdapter(options);
   const tts = createBytePlusTtsAdapter(options);
   const audio = createBytePlusAudioAdapter(options);
+  const threeD = createBytePlus3dAdapter(options);
   const baseFields: (keyof GenerationArguments)[] = [
     'prompt',
     'resolution',
@@ -265,6 +267,7 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
     if (isBytePlusAudioModel(context.route.upstreamModelId)) return audio.preflight!(context);
     if (isBytePlusTtsModel(context.route.upstreamModelId)) return tts.preflight!(context);
+    if (isBytePlus3dModel(context.route.upstreamModelId)) return threeD.preflight!(context);
     if (isBytePlusVideoModel(context.route.upstreamModelId)) return video.preflight!(context);
     const config = seedreamModelConfigs.get(context.route.upstreamModelId);
     if (context.deployment.endpointRegion !== 'ap-southeast-1' || !config) {
@@ -324,29 +327,36 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
       'voice-cloning',
       'image-to-audio',
       'text-to-speech',
+      'text-to-3d',
+      'image-to-3d',
     ],
     inputFields: (context) =>
       isBytePlusAudioModel(context.route.upstreamModelId)
         ? audio.inputFields!(context)
         : isBytePlusTtsModel(context.route.upstreamModelId)
           ? tts.inputFields!(context)
-          : isBytePlusVideoModel(context.route.upstreamModelId)
-            ? video.inputFields!(context)
-            : imageFields(context.route.upstreamModelId),
+          : isBytePlus3dModel(context.route.upstreamModelId)
+            ? threeD.inputFields!(context)
+            : isBytePlusVideoModel(context.route.upstreamModelId)
+              ? video.inputFields!(context)
+              : imageFields(context.route.upstreamModelId),
     preflight,
     isConfigured: (route, deployment) =>
       isBytePlusAudioModel(route.upstreamModelId)
         ? audio.isConfigured(route, deployment)
         : isBytePlusTtsModel(route.upstreamModelId)
           ? tts.isConfigured(route, deployment)
-          : route.adapter === 'byteplus' &&
-            deployment.endpointRegion === 'ap-southeast-1' &&
-            (isBytePlusVideoModel(route.upstreamModelId) ||
-              seedreamModelConfigs.has(route.upstreamModelId)) &&
-            Boolean(env.BYTEPLUS_API_KEY),
+          : isBytePlus3dModel(route.upstreamModelId)
+            ? threeD.isConfigured(route, deployment)
+            : route.adapter === 'byteplus' &&
+              deployment.endpointRegion === 'ap-southeast-1' &&
+              (isBytePlusVideoModel(route.upstreamModelId) ||
+                seedreamModelConfigs.has(route.upstreamModelId)) &&
+              Boolean(env.BYTEPLUS_API_KEY),
     async submit(context) {
       if (isBytePlusAudioModel(context.route.upstreamModelId)) return audio.submit(context);
       if (isBytePlusTtsModel(context.route.upstreamModelId)) return tts.submit(context);
+      if (isBytePlus3dModel(context.route.upstreamModelId)) return threeD.submit(context);
       if (isBytePlusVideoModel(context.route.upstreamModelId)) return video.submit(context);
       const issue = preflight(context);
       if (issue) throw preflightRejected(issue);
@@ -502,6 +512,7 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
     async poll(context) {
       if (isBytePlusAudioModel(context.route.upstreamModelId)) return audio.poll(context);
       if (isBytePlusTtsModel(context.route.upstreamModelId)) return tts.poll(context);
+      if (isBytePlus3dModel(context.route.upstreamModelId)) return threeD.poll(context);
       if (isBytePlusVideoModel(context.route.upstreamModelId)) return video.poll(context);
       throw new Error('BytePlus synchronous image requests do not have a pollable task ID.');
     },

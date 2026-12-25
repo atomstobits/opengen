@@ -29,6 +29,8 @@ keywords:
   - client library
   - train
   - other people
+  - 3d
+  - world sessions
 schemaType: FAQPage
 reviewedAt: 2026-12-18
 mcpTopic: quickstart
@@ -60,7 +62,7 @@ Pass a public HTTPS `webhookUrl` (port 443) and optional `webhookEvents` on `POS
 
 ## Can AI agents and IDEs inspect OpenGen models over MCP without signing in?
 
-Yes. OpenGen serves a read-only Streamable HTTP MCP endpoint at `/mcp/readonly` where `initialize`, `tools/list`, `resources/*`, `prompts/*`, public `opengen://` resources, and four discovery tools (`find_models`, `get_model`, `estimate_cost`, and `search_docs`) work with zero authentication, wildcard CORS (`Access-Control-Allow-Origin: *`), and standard `curl`/`fetch` `Accept` headers without `406` errors. Unauthenticated `tools/list` on `/mcp/readonly` exposes only those four public discovery tools; supplying `read` auth unlocks the workspace-private read tools (`balance`, `analytics`, `job_get`, `job_preview`, `jobs_list`, `assets_list`, `media_task_get`), while unauthenticated calls to workspace-private read tools return HTTP `401` with RFC 9728 `WWW-Authenticate` metadata pointing to `/.well-known/oauth-protected-resource/mcp/readonly` (and under-scoped tokens receive HTTP `403` `insufficient_scope`). Write and billable tools require `/mcp` with `generate` scope.
+Yes. OpenGen serves a read-only Streamable HTTP MCP endpoint at `/mcp/readonly` where `initialize`, `tools/list`, `resources/*`, `prompts/*`, public `opengen://` resources, and four discovery tools (`find_models`, `get_model`, `estimate_cost`, and `search_docs`) work with zero authentication, wildcard CORS (`Access-Control-Allow-Origin: *`), and standard `curl`/`fetch` `Accept` headers without `406` errors. Unauthenticated `tools/list` on `/mcp/readonly` exposes only those four public discovery tools; supplying `read` auth unlocks the nine workspace-private read tools (`balance`, `analytics`, `job_get`, `job_preview`, `jobs_list`, `assets_list`, `media_task_get`, `world_session_get`, `world_session_list` — 13 read-only tools total), while unauthenticated calls to workspace-private read tools return HTTP `401` with RFC 9728 `WWW-Authenticate` metadata pointing to `/.well-known/oauth-protected-resource/mcp/readonly` (and under-scoped tokens receive HTTP `403` `insufficient_scope`). Write, billable, media utility, and world-session tools (25 core tools total; a gateway can add its own tools) require `/mcp` with `generate` scope.
 
 ## How do I migrate an existing integration?
 
@@ -86,6 +88,10 @@ Through the unified `POST /v1/assets` endpoint, single-step `multipart/form-data
 
 Standalone third-party SDK distribution and language-specific framework adapters are deferred. Instead, OpenGen maintains an authoritative OpenAPI `3.1.0` contract (`GET /openapi.json`), raw HTTP examples using standard `curl`, `fetch`, and Python `httpx`, Streamable HTTP MCP servers (`/mcp` and `/mcp/readonly`), and a published zero-dependency portable CLI ([`@opengen-dev/cli`](https://www.npmjs.com/package/@opengen-dev/cli) on npm).
 
-## Are all 317 routes in the catalog live-verified on opengen.dev?
+## How do 3D models and real-time interactive World Sessions differ on OpenGen?
 
-No. OpenGen explicitly distinguishes `live-verified` routes (`53` routes across all `15` serving providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`264` catalog routes documented from primary provider sources across `11` providers). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.
+3D asset models (`modality: "3d"`, operations `text-to-3d`, `image-to-3d`, `3d-retexture`, and `3d-rig`) run on OpenGen's durable async `/v1/generations` job pipeline and archive verified glTF 2.0 binary (`.glb`, `model/gltf-binary`) outputs billed per `'model'`. Real-time interactive streaming World Models (`modality: "world"`, `operation: "world-session"`, such as Google Genie 4 and fal Worlds WMA models) run on the stateful `/v1/world-sessions` control plane billed per `'session-second'`. World sessions use a 2-phase deferred start (`POST /v1/world-sessions` holds the `maxDurationSeconds` budget ceiling with `$0` upstream spend until `/signal` or `playgroundUrl` activates), never expose provider API keys to browsers, enforce automatic server-side heartbeat and deadline reapers, and refund every unused micro-USD when stopped early.
+
+## Are all 347 routes in the catalog live-verified on opengen.dev?
+
+No. OpenGen explicitly distinguishes `live-verified` routes (`53` routes across all `15` serving providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`294` catalog routes documented from primary provider sources across `11` providers, including all newly added 3D and World Model routes). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.

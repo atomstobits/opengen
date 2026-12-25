@@ -27,6 +27,8 @@ function formatRateUnitShort(unit: Rate['unit']): string {
   if (unit === 'image') return 'image';
   if (unit === 'megapixel') return 'MP';
   if (unit === 'character-1k') return '1k chars';
+  if (unit === 'model') return 'model';
+  if (unit === 'session-second') return 'session sec';
   return 'sec';
 }
 

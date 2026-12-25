@@ -402,7 +402,7 @@ export async function storeLogin(path: string, profile: LoginProfile) {
   };
 }
 /** Resolves to false when no browser opened. A program that keeps running counts as a browser. */
-function openBrowser(url: string): Promise<boolean> {
+export function openBrowser(url: string): Promise<boolean> {
   const command =
     process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'rundll32' : 'xdg-open';
   const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url];

@@ -17,11 +17,14 @@ import {
   type Job,
   type OwnedAssetMediaPrefix,
   type OwnedAssetState,
+  type WorldSessionCreateRequest,
   catalogSearchFiltersSchema,
   operationTargets,
   pricingQuerySchema,
   canonicalModelId,
   resolveCatalogRoute,
+  worldSessionCreateRequestSchema,
+  worldSessionListQuerySchema,
 } from '@media-router/contracts';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import {
@@ -31,7 +34,7 @@ import {
   DeviceLoginUnavailableError,
   resumeDeviceLogin,
 } from './device-login.js';
-import { browserLogin, keysForScripts, savedLogin, logout } from './login.js';
+import { browserLogin, keysForScripts, openBrowser, savedLogin, logout } from './login.js';
 import { runBindingCommand } from './bindings-command.js';
 import { jobRecovery, serializeCommandError } from './recovery.js';
 export { serializeCommandError } from './recovery.js';
@@ -59,17 +62,22 @@ Commands:
   bind preview --client <cursor|claude-code> --config <private.json> --url <gateway-origin>
   bind apply --client <cursor|claude-code> --config <private.json> --url <gateway-origin> --preview-id <previewId>
   bind status --url <gateway-origin>
-  catalog search [query] [--modality image|video|audio] [--provider ID] [--region REGION]
+  catalog search [query] [--modality image|video|audio|3d|world] [--provider ID] [--region REGION]
       [--family ID] [--operation OPERATION] [--input-role ROLE] [--collection SLUG]
   catalog get <model-or-route-id>
   collections [slug]
   routes [--model ID] [--operation OPERATION]
   pricing [--model ID] [--route ID] [--provider ID] [--region REGION]
-      [--modality image|video|audio] [--operation OPERATION]
+      [--modality image|video|audio|3d|world] [--operation OPERATION]
   pricing estimate --input <request.json|->
   generate --input <request.json|-> --idempotency-key <persisted-key> [--wait <0-25>]
-  upload <file> [--media-type image/png|image/jpeg|image/webp|video/mp4|application/pdf|...]
-  assets list [--state ready|...] [--media-type-prefix image/|video/|audio/|application/pdf] [--limit 1-100] [--cursor <cursor>]
+  world start --input <request.json|-> --idempotency-key <persisted-key> [--open]
+  world get <id>
+  world recover --idempotency-key <persisted-key> (read-only lookup)
+  world list [--status <status>] [--model ID] [--provider ID] [--project NAME] [--limit 1-100] [--cursor <cursor>]
+  world end <id>
+  upload <file> [--media-type image/png|image/jpeg|image/webp|video/mp4|application/pdf|model/gltf-binary|...]
+  assets list [--state ready|...] [--media-type-prefix image/|video/|audio/|application/pdf|model/gltf-binary] [--limit 1-100] [--cursor <cursor>]
   call <registered-operation-id> [--input <private.json|->] [--idempotency-key <persisted-key>]
   job recover --idempotency-key <persisted-key> (read-only lookup)
   comparison recover --idempotency-key <persisted-key> (read-only lookup)
@@ -125,6 +133,7 @@ const mediaTypes = new Map([
   ['.flac', 'audio/flac'],
   ['.m4a', 'audio/mp4'],
   ['.pdf', 'application/pdf'],
+  ['.glb', 'model/gltf-binary'],
 ]);
 const uploadLimit = 100 * 1024 * 1024;
 async function readBounded(stream: AsyncIterable<Uint8Array>, limit: number): Promise<Buffer> {
@@ -238,6 +247,9 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
           'media-type': { type: 'string' },
           'media-type-prefix': { type: 'string' },
           state: { type: 'string' },
+          status: { type: 'string' },
+          project: { type: 'string' },
+          open: { type: 'boolean' },
           limit: { type: 'string' },
           cursor: { type: 'string' },
           'timeout-ms': { type: 'string' },
@@ -479,6 +491,15 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
     const requestOptions = { signal, idempotencyKey: values['idempotency-key'] } as SubmitOptions;
     let payload = await input();
     if (action === 'media.generate') payload = parseGenerationRequest(payload);
+    if (action === 'worldSessions.create') {
+      const { heartbeatTimeoutSeconds, ...envelope } =
+        worldSessionCreateRequestSchema.parse(payload);
+      const validated = parseGenerationRequest({ ...envelope, operation: 'world-session' });
+      payload = {
+        ...validated,
+        ...(heartbeatTimeoutSeconds !== undefined ? { heartbeatTimeoutSeconds } : {}),
+      };
+    }
     if (action === 'jobs.list') {
       return client.listJobsPage(payload as JobHistoryQuery, { signal });
     }
@@ -500,12 +521,14 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
   }
   if (command === 'upload') {
     if (!action)
-      throw new Error('Supply a supported private image, video, audio or PDF document file.');
+      throw new Error(
+        'Supply a supported private image, video, audio, PDF document, or .glb 3D model file.',
+      );
     const file = resolve(action);
     const mediaType = values['media-type'] ?? mediaTypes.get(extname(file).toLowerCase());
     if (!mediaType || ![...mediaTypes.values(), 'audio/webm'].includes(mediaType))
       throw new Error(
-        'Upload a supported PNG/JPEG/WebP image, MP4/WebM video, MPEG/WAV/Ogg/FLAC/MP4/WebM audio or PDF document; use --media-type for an exact supported container.',
+        'Upload a supported PNG/JPEG/WebP image, MP4/WebM video, MPEG/WAV/Ogg/FLAC/MP4/WebM audio, PDF document, or glTF binary (.glb / model/gltf-binary); use --media-type for an exact supported container.',
       );
     const metadata = await stat(file);
     if (!metadata.isFile() || metadata.size < 1 || metadata.size > uploadLimit)
@@ -564,7 +587,7 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
       throw new Error('--state must be a nonempty asset state.');
     if (values['media-type-prefix'] !== undefined && !values['media-type-prefix'].length)
       throw new Error(
-        '--media-type-prefix must be one of image/, video/, audio/, or application/pdf.',
+        '--media-type-prefix must be one of image/, video/, audio/, application/pdf, or model/gltf-binary.',
       );
     if (values.cursor !== undefined && !values.cursor.length)
       throw new Error('--cursor must be a nonempty pagination cursor.');
@@ -579,6 +602,102 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
       },
       { signal },
     );
+  }
+  if (command === 'world') {
+    if (action === 'start') {
+      if (!values['idempotency-key'])
+        throw new Error(
+          'Supply --idempotency-key. Persist it with the original input before starting a world session.',
+        );
+      const raw = await jsonInput(values.input, id, options.stdin ?? process.stdin);
+      const { heartbeatTimeoutSeconds, ...envelope } = worldSessionCreateRequestSchema.parse(raw);
+      const validated = parseGenerationRequest({ ...envelope, operation: 'world-session' });
+      const createPayload: WorldSessionCreateRequest = {
+        modelId: validated.modelId,
+        operation: 'world-session',
+        input: validated.input,
+        ...(validated.billing !== undefined ? { billing: validated.billing } : {}),
+        ...(validated.feeAcceptance !== undefined
+          ? { feeAcceptance: validated.feeAcceptance }
+          : {}),
+        ...(validated.routing !== undefined ? { routing: validated.routing } : {}),
+        ...(validated.routeId !== undefined ? { routeId: validated.routeId } : {}),
+        ...(validated.maxCostMicros !== undefined
+          ? { maxCostMicros: validated.maxCostMicros }
+          : {}),
+        ...(heartbeatTimeoutSeconds !== undefined ? { heartbeatTimeoutSeconds } : {}),
+        ...(validated.metadata !== undefined ? { metadata: validated.metadata } : {}),
+      };
+      const session = await client.worldSessions.create(createPayload, {
+        idempotencyKey: values['idempotency-key'],
+        signal,
+      });
+      if (values.open && session.playgroundUrl) {
+        try {
+          const parsed =
+            session.playgroundUrl.startsWith('/') && !session.playgroundUrl.startsWith('//')
+              ? new URL(session.playgroundUrl, baseUrl)
+              : new URL(session.playgroundUrl);
+          if (
+            (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+            !parsed.username &&
+            !parsed.password
+          ) {
+            await (options.openBrowser ?? openBrowser)(parsed.href);
+          }
+        } catch {
+          // Never throw after a paid session has already been created.
+        }
+      }
+      return session;
+    }
+    if (action === 'recover') {
+      if (!values['idempotency-key'])
+        throw new Error('Supply the original persisted --idempotency-key for read-only lookup.');
+      try {
+        return await client.worldSessions.lookup(values['idempotency-key'], { signal });
+      } catch (error) {
+        throw new SubmissionUncertainError(
+          values['idempotency-key'],
+          error instanceof OpenGenAPIError ? error.status : undefined,
+          error,
+          undefined,
+          {
+            operation: 'worldSessions.create',
+            recoveryOperation: 'worldSessions.lookup',
+            recoveryPath: '/v1/world-sessions/lookup',
+          },
+        );
+      }
+    }
+    if (action === 'list') {
+      let limit: number | undefined;
+      if (values.limit !== undefined) {
+        if (!/^[1-9]\d{0,2}$/.test(values.limit))
+          throw new Error('--limit must be an integer between 1 and 100.');
+        limit = Number.parseInt(values.limit, 10);
+        if (limit < 1 || limit > 100)
+          throw new Error('--limit must be an integer between 1 and 100.');
+      }
+      const query = worldSessionListQuerySchema.parse({
+        ...(values.status !== undefined ? { status: values.status } : {}),
+        ...(values.model !== undefined ? { modelId: values.model } : {}),
+        ...(values.provider !== undefined ? { providerId: values.provider } : {}),
+        ...(values.project !== undefined ? { project: values.project } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+        ...(values.cursor !== undefined ? { cursor: values.cursor } : {}),
+      });
+      return client.worldSessions.list(query, { signal });
+    }
+    if (action === 'get') {
+      if (!id) throw new Error('Supply the existing world session ID.');
+      return client.worldSessions.get(id, { signal });
+    }
+    if (action === 'end') {
+      if (!id) throw new Error('Supply the existing world session ID.');
+      return client.worldSessions.end(id, { signal });
+    }
+    throw new Error('Unknown world command. Use start, get, recover, list, or end.');
   }
   if (command === 'comparison') {
     if (action === 'recover') {

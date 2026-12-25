@@ -18,7 +18,7 @@ export const pricingQuerySchema = z
     routeId: z.string().min(1).max(200).optional(),
     providerId: z.string().min(1).max(160).optional(),
     endpointRegion: z.string().min(1).max(160).optional(),
-    modality: z.enum(['image', 'video', 'audio']).optional(),
+    modality: z.enum(['image', 'video', 'audio', '3d', 'world']).optional(),
     operation: z
       .enum([
         'text-to-image',
@@ -39,6 +39,11 @@ export const pricingQuerySchema = z
         'video-translation',
         'audio-separation',
         'text-to-dialogue',
+        'text-to-3d',
+        'image-to-3d',
+        '3d-retexture',
+        '3d-rig',
+        'world-session',
         ...unreleasedOperations,
       ])
       .optional(),

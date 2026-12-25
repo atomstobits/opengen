@@ -23,11 +23,12 @@ export function settingsLabel(p: HomePreset) {
     [
       p.resolution,
       p.duration && p.duration + 's',
+      p.maxDurationSeconds && `up to ${p.maxDurationSeconds}s`,
       p.quality,
       p.characters && p.characters.toLocaleString('en-US') + ' chars',
     ]
       .filter(Boolean)
-      .join(' · ') || 'Per output second'
+      .join(' · ') || 'Default'
   );
 }
 export function unitLabel(model: HomeModel) {
@@ -35,9 +36,13 @@ export function unitLabel(model: HomeModel) {
     ? 'clip'
     : model.unit === 'image'
       ? 'image'
-      : model.unit === 'character-1k'
-        ? 'sample'
-        : 'output second';
+      : model.unit === 'model'
+        ? '3D model'
+        : model.unit === 'session-second'
+          ? 'session'
+          : model.unit === 'character-1k'
+            ? 'sample'
+            : 'output second';
 }
 export function quoteLabel(q: Estimate) {
   return formatUsdMicros(
@@ -93,7 +98,11 @@ export function playgroundRoute(
               ? 'image'
               : model.operation === 'text-to-video'
                 ? 'video'
-                : 'audio',
+                : model.operation === 'text-to-3d' || model.unit === 'model'
+                  ? '3d'
+                  : model.operation === 'world-session' || model.unit === 'session-second'
+                    ? 'world'
+                    : 'audio',
           operation: model.operation,
           official,
         })

@@ -6,6 +6,7 @@ import { resolvePublicTarget, type PublicResolver } from './public-network.js';
 import { verifyC2pa, type C2paVerification, type ProvenanceOptions } from './provenance.js';
 import { outputLimitBytes } from './output-limits.js';
 import { isBlenderFile, isSourceText, outputExtensionPattern } from './output-types.js';
+import { isValidGlb } from './glb.js';
 
 export { outputLimitBytes };
 export interface ArchivedOutput extends OutputAsset {
@@ -55,6 +56,7 @@ export function detectedMediaType(bytes: Uint8Array): string | null {
   )
     return 'audio/wav';
   if (buffer.length >= 12 && buffer.toString('ascii', 4, 8) === 'ftyp') return 'video/mp4';
+  if (isValidGlb(buffer)) return 'model/gltf-binary';
   let mp3Offset = 0;
   if (buffer.length >= 10 && buffer.toString('ascii', 0, 3) === 'ID3') {
     if ([buffer[6], buffer[7], buffer[8], buffer[9]].some((v) => v === undefined || v > 127))
@@ -164,7 +166,8 @@ export async function readPublicAsset(
         headers: {
           ...headers,
           Accept:
-            options.mediaType ?? 'image/png,image/jpeg,image/webp,video/mp4,audio/mpeg,audio/wav',
+            options.mediaType ??
+            'image/png,image/jpeg,image/webp,video/mp4,audio/mpeg,audio/wav,model/gltf-binary',
           'User-Agent': 'OpenGen-Outputs/0.1',
         },
       },
@@ -180,7 +183,9 @@ export async function readPublicAsset(
             ?.trim()
             .toLowerCase()
             .replace('image/jpg', 'image/jpeg')
-            .replace('audio/x-wav', 'audio/wav');
+            .replace('audio/x-wav', 'audio/wav')
+            .replace('model/gltf+binary', 'model/gltf-binary')
+            .replace('application/gltf-binary', 'model/gltf-binary');
           if (
             declaredType &&
             declaredType !== options.mediaType &&
@@ -191,6 +196,7 @@ export async function readPublicAsset(
               'video/mp4',
               'audio/mpeg',
               'audio/wav',
+              'model/gltf-binary',
               'application/octet-stream',
               'binary/octet-stream',
             ].includes(declaredType)

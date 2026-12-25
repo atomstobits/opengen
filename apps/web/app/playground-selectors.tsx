@@ -15,7 +15,7 @@ import { ProviderIcon } from './brand-icons';
 import { Icon } from './ui';
 import styles from './playground-selectors.module.css';
 
-type ModalityFilter = 'video' | 'image' | 'audio';
+type ModalityFilter = Model['modality'];
 
 interface PickerEntry {
   model: Model;
@@ -28,6 +28,8 @@ const MODALITY_FILTERS: { id: ModalityFilter; label: string }[] = [
   { id: 'video', label: 'Video' },
   { id: 'image', label: 'Image' },
   { id: 'audio', label: 'Audio' },
+  { id: '3d', label: '3D' },
+  { id: 'world', label: 'World' },
 ];
 
 export function PlaygroundModelSelector({
@@ -209,7 +211,13 @@ export function PlaygroundModelSelector({
           <ProviderIcon providerId={selectedProviderId} size={21} />
         </span>
         <span className={styles.triggerLabel}>{selectedModel.name}</span>
-        <span className={styles.kind}>{selectedModel.modality}</span>
+        <span className={styles.kind}>
+          {selectedModel.modality === '3d'
+            ? '3D'
+            : selectedModel.modality === 'world'
+              ? 'World'
+              : selectedModel.modality}
+        </span>
         <span className={styles.triggerChevron} aria-hidden="true">
           <Icon name="chevron" size={12} />
         </span>

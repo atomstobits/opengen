@@ -97,10 +97,15 @@ export {
 };
 export { getRoutePrivacyDisclosure, withRoutePrivacyDisclosure, validatePrivacyDisclosures };
 export {
+  GENIE_MAX_STEERING_INPUT_TOKENS,
+  GENIE_MAX_STEERING_MESSAGE_BYTES,
+  GENIE_MAX_USER_ACTION_EVENTS,
+  GENIE_USER_ACTION_MAX_TOKENS,
   atlasCloudSeedanceTokenRateNano,
   boundedTokenEstimate,
   boundedVideoInputSeconds,
   estimateAwaitsFirstBill,
+  maxTextTokens,
   resolveAtlasCloudGptImageSize,
   resolveAtlasCloudMiniMaxImageSize,
   type AtlasCloudGptImageResolvedSize,
@@ -333,7 +338,7 @@ function profileAcceptsRole(profile: GenerationDefinition, role: string) {
     return false;
   if (field === 'references')
     return profile.capabilities.references.types.includes(
-      type as 'image' | 'video' | 'audio' | 'document',
+      type as 'image' | 'video' | 'audio' | 'document' | 'mesh',
     );
   if (field === 'keyframes') return profile.capabilities.frames.keyframesMaximum > 0;
   if (field === 'firstFrame') return profile.capabilities.frames.first;
@@ -647,6 +652,9 @@ const MANAGED_CHECK_VIDEO_ASSET = {
 const MANAGED_CHECK_AUDIO_ASSET = {
   assetKey: 'inputs/catalog-check/00000000-0000-4000-8000-000000000003.mp3',
 } as const;
+const MANAGED_CHECK_MESH_ASSET = {
+  assetKey: 'inputs/catalog-check/00000000-0000-4000-8000-000000000004.glb',
+} as const;
 
 function buildCanonicalManagedCheckRequest(
   route: Route,
@@ -660,6 +668,7 @@ function buildCanonicalManagedCheckRequest(
     useImageReference?: boolean;
     useAutoDuration?: boolean;
     includeMask?: boolean;
+    extraInput?: Record<string, unknown>;
   } = {},
 ): GenerateInput {
   const allowed = new Set<string>([
@@ -681,7 +690,8 @@ function buildCanonicalManagedCheckRequest(
     operation === 'image-edit' ||
     operation === 'image-upscale' ||
     operation === 'background-remove' ||
-    operation === 'reference-to-video'
+    operation === 'reference-to-video' ||
+    operation === 'image-to-3d'
   ) {
     if (allowed.has('references') && definition.capabilities.references.types.length > 0) {
       const refType =
@@ -695,11 +705,41 @@ function buildCanonicalManagedCheckRequest(
           ? MANAGED_CHECK_VIDEO_ASSET
           : refType === 'audio'
             ? MANAGED_CHECK_AUDIO_ASSET
-            : MANAGED_CHECK_IMAGE_ASSET;
+            : refType === 'mesh'
+              ? MANAGED_CHECK_MESH_ASSET
+              : MANAGED_CHECK_IMAGE_ASSET;
       input.references = [{ type: refType, asset }];
     }
     if (options.includeMask && allowed.has('mask')) {
       input.mask = MANAGED_CHECK_IMAGE_ASSET;
+    }
+  } else if (operation === '3d-retexture') {
+    if (allowed.has('sourceMesh')) {
+      input.sourceMesh = MANAGED_CHECK_MESH_ASSET;
+    }
+    if (
+      allowed.has('references') &&
+      definition.capabilities.references.types.includes('image') &&
+      (!allowed.has('prompt') || options.useImageReference)
+    ) {
+      input.references = [{ type: 'image', asset: MANAGED_CHECK_IMAGE_ASSET }];
+    }
+  } else if (operation === '3d-rig') {
+    if (allowed.has('sourceMesh')) {
+      input.sourceMesh = MANAGED_CHECK_MESH_ASSET;
+    }
+  } else if (operation === 'world-session') {
+    if (allowed.has('maxDurationSeconds') && definition.capabilities.session) {
+      input.maxDurationSeconds =
+        definition.defaults.maxDurationSeconds ??
+        definition.capabilities.session.defaultMaxDurationSeconds;
+    }
+    if (
+      options.useImageReference &&
+      allowed.has('firstFrame') &&
+      definition.capabilities.frames.first
+    ) {
+      input.firstFrame = MANAGED_CHECK_IMAGE_ASSET;
     }
   } else if (operation === 'video-edit' || operation === 'video-extend') {
     if (allowed.has('sourceVideo')) {
@@ -750,6 +790,9 @@ function buildCanonicalManagedCheckRequest(
   if (allowed.has('audio') && definition.defaults.audio !== undefined) {
     input.audio = definition.defaults.audio;
   }
+  if (options.extraInput) {
+    Object.assign(input, options.extraInput);
+  }
 
   return {
     modelId: route.modelId,
@@ -764,7 +807,8 @@ function buildCanonicalManagedCheckRequest(
  * Enforces the platform invariant that EVERY active catalog route backed by an execution
  * adapter supports `billing: "managed"` across every registered generation operation,
  * supported resolution, and key variable-billing modes (video references, auto duration,
- * inpainting masks) — never silently degrading an executable API/MCP operation to BYOK-only.
+ * inpainting masks, 3D option tiers, and world session duration/seed modes) — never silently
+ * degrading an executable API/MCP operation to BYOK-only.
  */
 export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog): string[] {
   const errors: string[] = [];
@@ -782,6 +826,7 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
       useImageReference?: boolean;
       useAutoDuration?: boolean;
       includeMask?: boolean;
+      extraInput?: Record<string, unknown>;
     },
   ): { status: 'valid' | 'invalid-input' | 'failed'; issues?: RouteCandidate['issues'] } => {
     const rawRequest = buildCanonicalManagedCheckRequest(route, operation, definition, opts);
@@ -1018,6 +1063,56 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
           }
         }
       }
+      if (model.modality === '3d') {
+        const optionChecks: Array<[string, Record<string, unknown>]> = [];
+        if (allowed.has('pbr') && definition.capabilities.pbr) {
+          optionChecks.push(['pbr=true', { pbr: true }]);
+        }
+        if (allowed.has('texture') && definition.capabilities.texture) {
+          optionChecks.push([
+            'texture=false',
+            { texture: false, ...(allowed.has('pbr') ? { pbr: false } : {}) },
+          ]);
+        }
+        for (const gq of definition.capabilities.geometryQuality ?? []) {
+          optionChecks.push([`geometryQuality=${gq}`, { geometryQuality: gq }]);
+        }
+        for (const tr of definition.capabilities.textureResolution ?? []) {
+          optionChecks.push([`textureResolution=${tr}`, { textureResolution: tr }]);
+        }
+        if (
+          operation === 'image-to-3d' &&
+          (definition.capabilities.references.maximum.image ?? 1) > 1
+        ) {
+          optionChecks.push([
+            'multi-view',
+            {
+              references: [
+                { type: 'image', asset: MANAGED_CHECK_IMAGE_ASSET },
+                { type: 'image', asset: MANAGED_CHECK_IMAGE_ASSET },
+              ],
+            },
+          ]);
+        }
+        for (const [optLabel, extraInput] of optionChecks) {
+          checkManagedVariant(route, operation, definition, `${operation}, ${optLabel}`, {
+            resolution: firstValid.resolution,
+            extraInput,
+          });
+        }
+      }
+      if (operation === 'world-session' && definition.capabilities.session) {
+        checkManagedVariant(route, operation, definition, `${operation}, maxDuration`, {
+          resolution: firstValid.resolution,
+          extraInput: { maxDurationSeconds: definition.capabilities.session.maxDurationSeconds },
+        });
+        if (definition.capabilities.frames.first) {
+          checkManagedVariant(route, operation, definition, `${operation}, seedImage`, {
+            resolution: firstValid.resolution,
+            useImageReference: true,
+          });
+        }
+      }
     }
   }
 
@@ -1195,10 +1290,38 @@ export function planGeneration(
           route.modelId === 'qwen/qwen3-tts') &&
         args.references?.length === 1 &&
         args.references[0]?.type === 'audio';
+      const is3dOp =
+        input.operation === 'text-to-3d' ||
+        input.operation === 'image-to-3d' ||
+        input.operation === '3d-retexture' ||
+        input.operation === '3d-rig';
+      const isOptionTiered3dRoute =
+        is3dOp &&
+        (route.modelId === 'tripo/tripo-h3.5' ||
+          route.modelId === 'tripo/tripo-h3.1' ||
+          route.modelId === 'meshy/meshy-7.5' ||
+          route.modelId === 'meshy/meshy-7-retexture' ||
+          route.modelId === 'bytedance/seed3d-3.0' ||
+          route.modelId === 'tencent/hunyuan-3d-3.6' ||
+          route.modelId === 'tencent/hunyuan-3d-3.1-pro' ||
+          route.modelId === 'tencent/hunyuan-3d-3.1-rapid' ||
+          route.modelId === 'hyper3d/rodin-2.5' ||
+          route.modelId === 'hyper3d/rodin-2' ||
+          route.modelId === 'speridlabs/idol-max');
+      const standard3dInput =
+        is3dOp &&
+        !isOptionTiered3dRoute &&
+        (input.operation === 'image-to-3d' ||
+          input.operation === '3d-retexture' ||
+          input.operation === '3d-rig');
       // Reference media can incur additional input billing. No partial output-only estimate is used for admission.
       const extraInputs = Boolean(
-        (args.references?.length && !singleUtilityImageInput && !freeVoiceCloneAudioInput) ||
+        (args.references?.length &&
+          !singleUtilityImageInput &&
+          !freeVoiceCloneAudioInput &&
+          !standard3dInput) ||
         args.sourceVideo ||
+        (args.sourceMesh && !standard3dInput) ||
         args.mask ||
         args.elements?.length ||
         args.keyframes?.length ||
@@ -1207,6 +1330,7 @@ export function planGeneration(
       const count = args.count ?? 1;
       // Only complete, fixed-quantity tariffs qualify. Auto duration, exact sizes and special model modes need a qualified price first.
       const modelExtras = Boolean(
+        isOptionTiered3dRoute ||
         args.draft ||
         args.draftJobId ||
         args.targetAudio ||
@@ -1266,13 +1390,15 @@ export function planGeneration(
           ? typeof args.duration === 'number'
             ? args.duration
             : null
-          : rate?.unit === 'character-1k'
-            ? characterEstimate !== null
-              ? 1
-              : null
-            : rate?.unit === 'megapixel'
-              ? null
-              : count;
+          : rate?.unit === 'session-second'
+            ? null
+            : rate?.unit === 'character-1k'
+              ? characterEstimate !== null
+                ? 1
+                : null
+              : rate?.unit === 'megapixel'
+                ? null
+                : count;
       const canPrice =
         rate &&
         !inputIssues.length &&

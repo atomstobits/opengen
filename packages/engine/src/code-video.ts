@@ -267,8 +267,8 @@ export function createCodeVideoAdapter(
           }),
         };
       const cost = costOf(context, run);
-      if (run.status === 'cancelled')
-        return { status: 'cancelled', error: 'The job was cancelled.', ...cost };
+      // An error here would tell the customer that the outcome is unknown.
+      if (run.status === 'cancelled') return { status: 'cancelled', ...cost };
       if (run.status === 'failed') {
         if (run.fault !== 'script')
           return {

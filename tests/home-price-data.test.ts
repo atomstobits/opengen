@@ -115,6 +115,8 @@ it('searches the exact catalog across modalities, ranking exact variants and ali
   expect(searchModels(directory, 'h3 max').map((item) => item.id)).toEqual([
     'minimax/h3-max',
     'fal/h3-max-turbo',
+    'minimax/h3-max-director',
+    'minimax/h3-max-reference-director',
   ]);
   expect(first('fal/h3-max-turbo')).toBe('fal/h3-max-turbo');
   expect(first('gpt4o mini tts')).toBe('openai/gpt-4o-mini-tts');

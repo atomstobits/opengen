@@ -116,6 +116,9 @@ export async function verifyC2pa(
     tool: 'c2patool' as const,
     validationCodes: [],
   };
+  if (mediaType === 'model/gltf-binary') {
+    return { ...base, status: 'unavailable', reason: 'unsupported_media_type' };
+  }
   const toolPath = options.toolPath ?? process.env.C2PA_TOOL_PATH;
   const isolated = options.networkIsolated ?? process.env.C2PA_TOOL_NETWORK_ISOLATED === 'true';
   if (!toolPath) return { ...base, status: 'unavailable', reason: 'tool_not_configured' };

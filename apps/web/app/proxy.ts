@@ -356,6 +356,7 @@ const MEDIA_TASK_SUBMIT_PATHS = new Set([
   '/v1/media/diff',
 ]);
 const MCP_PATHS = new Set(['/mcp', '/mcp/readonly', '/mpc']);
+const WORLD_SESSION_SIGNAL_PATH_RE = /^\/v1\/world-sessions\/[a-f0-9-]{36}\/signal$/i;
 
 export function proxyUpstreamTimeoutMs(
   request: Pick<Request, 'method' | 'headers'>,
@@ -369,9 +370,13 @@ export function proxyUpstreamTimeoutMs(
   const isGenerationPost = normalizedPath === '/v1/generations' && request.method === 'POST';
   const isMediaSubmitPost =
     MEDIA_TASK_SUBMIT_PATHS.has(normalizedPath) && request.method === 'POST';
+  const isWorldSessionPost = normalizedPath === '/v1/world-sessions' && request.method === 'POST';
+  const isWorldSessionSignal =
+    WORLD_SESSION_SIGNAL_PATH_RE.test(normalizedPath) && request.method === 'POST';
   if (
     COMPACT_STATUS_PATH_RE.test(normalizedPath) ||
     MEDIA_TASK_STATUS_PATH_RE.test(normalizedPath) ||
+    isWorldSessionSignal ||
     (isGenerationPost && request.headers.has('prefer')) ||
     (isMediaSubmitPost && request.headers.has('prefer')) ||
     (normalizedPath === '/v1/assets' && request.method === 'POST') ||
@@ -379,7 +384,7 @@ export function proxyUpstreamTimeoutMs(
   ) {
     return 52_000;
   }
-  if (isGenerationPost || isMediaSubmitPost) return 30_000;
+  if (isGenerationPost || isMediaSubmitPost || isWorldSessionPost) return 30_000;
   return 15_000;
 }
 

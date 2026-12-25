@@ -278,6 +278,14 @@
   background: var(--panel-agent);
 }
 
+.modality3d {
+  background: var(--panel-3d);
+}
+
+.modalityWorld {
+  background: var(--panel-world);
+}
+
 .modelRowText {
   display: grid;
   gap: 2px;
@@ -481,10 +489,12 @@
 }
 .modalityPills {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 4px;
 }
 .modalityPill {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 33px;
   border-radius: 7px;
 }

@@ -90,8 +90,25 @@ function request(value: GenerateInput): GenerateInput {
     'scale',
     'voice',
     'speed',
+    'geometryQuality',
+    'topology',
+    'faceCount',
+    'texture',
+    'pbr',
+    'textureResolution',
+    'symmetry',
+    'pose',
+    'maxDurationSeconds',
+    'worldPreset',
   ]);
-  for (const field of ['firstFrame', 'lastFrame', 'sourceVideo', 'mask', 'targetAudio'] as const)
+  for (const field of [
+    'firstFrame',
+    'lastFrame',
+    'sourceVideo',
+    'sourceMesh',
+    'mask',
+    'targetAudio',
+  ] as const)
     if (value.input[field]) input[field] = asset(value.input[field]!);
   if (value.input.size) input.size = pick(value.input.size, ['width', 'height']);
   if (value.input.references)

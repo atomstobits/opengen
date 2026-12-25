@@ -107,11 +107,15 @@ export const generationArgumentSchema = z
     firstFrame: assetRefSchema.optional(),
     lastFrame: assetRefSchema.optional(),
     sourceVideo: assetRefSchema.optional(),
+    sourceMesh: assetRefSchema.optional(),
     mask: assetRefSchema.optional(),
     references: z
       .array(
         z
-          .object({ type: z.enum(['image', 'video', 'audio', 'document']), asset: assetRefSchema })
+          .object({
+            type: z.enum(['image', 'video', 'audio', 'document', 'mesh']),
+            asset: assetRefSchema,
+          })
           .strict(),
       )
       .max(70)
@@ -131,7 +135,7 @@ export const generationArgumentSchema = z
       .optional(),
     count: z.number().int().min(1).max(15).optional(),
     quality: z.string().min(1).max(30).optional(),
-    outputFormat: z.enum(['png', 'jpeg', 'webp', 'mp4', 'mp3', 'wav']).optional(),
+    outputFormat: z.enum(['png', 'jpeg', 'webp', 'mp4', 'mp3', 'wav', 'glb']).optional(),
     outputCompression: z.number().int().min(0).max(100).optional(),
     background: z.enum(['auto', 'opaque', 'transparent']).optional(),
     complexity: z.enum(['low', 'medium', 'high']).optional(),
@@ -181,6 +185,16 @@ export const generationArgumentSchema = z
     scale: z.number().min(1).max(8).optional(),
     voice: z.string().min(1).max(120).optional(),
     speed: z.number().min(0.25).max(4).optional(),
+    geometryQuality: z.enum(['draft', 'standard', 'high', 'ultra']).optional(),
+    topology: z.enum(['triangle', 'quad']).optional(),
+    faceCount: z.number().int().min(100).max(5_000_000).optional(),
+    texture: z.boolean().optional(),
+    pbr: z.boolean().optional(),
+    textureResolution: z.enum(['512', '1024', '2048', '4096', '8192']).optional(),
+    symmetry: z.enum(['off', 'auto', 'on']).optional(),
+    pose: z.enum(['default', 'a-pose', 't-pose']).optional(),
+    maxDurationSeconds: z.number().int().min(1).max(3600).optional(),
+    worldPreset: z.string().min(1).max(100).optional(),
   })
   .strict();
 const reuseKeys = z.array(z.string().min(1).max(300)).max(100);
@@ -226,6 +240,11 @@ const envelopeSchema = z
       'video-translation',
       'audio-separation',
       'text-to-dialogue',
+      'text-to-3d',
+      'image-to-3d',
+      '3d-retexture',
+      '3d-rig',
+      'world-session',
       ...unreleasedOperations,
     ]),
     reverseVideo: reverseVideoSchema.optional(),
@@ -284,6 +303,14 @@ const envelopeSchema = z
   .strict();
 
 export const generationOperations = envelopeSchema.shape.operation.options;
+export const threeDOperations = ['text-to-3d', 'image-to-3d', '3d-retexture', '3d-rig'] as const;
+export const worldSessionOperations = ['world-session'] as const;
+export function isThreeDOperation(operation: Operation): boolean {
+  return (threeDOperations as readonly string[]).includes(operation);
+}
+export function isWorldSessionOperation(operation: Operation): boolean {
+  return operation === 'world-session';
+}
 
 export function getGenerationDefinition(
   modelId: string,
@@ -536,24 +563,70 @@ function operationDefinition(
     capabilities.references = { types: ['image'], maximum: { image: 1 }, totalMaximum: 1 };
     capabilities.countMaximum = 1;
   }
+  if (modelId === 'microsoft/trellis-2' && operation === '3d-retexture') {
+    capabilities.resolutions = ['512', '1024'];
+  }
   const forbidden = new Set<string>(
     operation === 'text-to-image' || operation === 'text-to-video'
-      ? ['firstFrame', 'lastFrame', 'references', 'sourceVideo', 'mask']
+      ? ['firstFrame', 'lastFrame', 'references', 'sourceVideo', 'sourceMesh', 'mask']
       : operation === 'text-to-speech' || operation === 'text-to-audio'
-        ? ['firstFrame', 'lastFrame', 'sourceVideo', 'mask']
+        ? ['firstFrame', 'lastFrame', 'sourceVideo', 'sourceMesh', 'mask']
         : operation === 'image-to-video'
-          ? ['sourceVideo', 'mask', ...(capabilities.frameReferenceMix ? [] : ['references'])]
+          ? [
+              'sourceVideo',
+              'sourceMesh',
+              'mask',
+              ...(capabilities.frameReferenceMix ? [] : ['references']),
+            ]
           : operation === 'reference-to-video'
             ? [
                 'sourceVideo',
+                'sourceMesh',
                 'mask',
                 ...(capabilities.frameReferenceMix ? [] : ['firstFrame', 'lastFrame']),
               ]
             : operation === 'image-edit'
-              ? ['firstFrame', 'lastFrame', 'sourceVideo']
+              ? ['firstFrame', 'lastFrame', 'sourceVideo', 'sourceMesh']
               : operation === 'image-upscale' || operation === 'background-remove'
-                ? ['firstFrame', 'lastFrame', 'sourceVideo', 'mask']
-                : ['firstFrame', 'lastFrame', 'mask'],
+                ? ['firstFrame', 'lastFrame', 'sourceVideo', 'sourceMesh', 'mask']
+                : operation === 'text-to-3d'
+                  ? ['firstFrame', 'lastFrame', 'references', 'sourceVideo', 'sourceMesh', 'mask']
+                  : operation === 'image-to-3d'
+                    ? ['firstFrame', 'lastFrame', 'sourceVideo', 'sourceMesh', 'mask']
+                    : operation === '3d-retexture'
+                      ? [
+                          'firstFrame',
+                          'lastFrame',
+                          'sourceVideo',
+                          'mask',
+                          'geometryQuality',
+                          'topology',
+                          'faceCount',
+                          'texture',
+                          'symmetry',
+                          'pose',
+                        ]
+                      : operation === '3d-rig'
+                        ? [
+                            'firstFrame',
+                            'lastFrame',
+                            'sourceVideo',
+                            'mask',
+                            'references',
+                            'prompt',
+                            'negativePrompt',
+                            'geometryQuality',
+                            'topology',
+                            'faceCount',
+                            'texture',
+                            'pbr',
+                            'textureResolution',
+                            'symmetry',
+                            'pose',
+                          ]
+                        : operation === 'world-session'
+                          ? ['lastFrame', 'sourceVideo', 'sourceMesh', 'mask']
+                          : ['firstFrame', 'lastFrame', 'sourceMesh', 'mask'],
   );
   if (!capabilities.references.types.length) forbidden.add('references');
   if (!capabilities.frames.first) forbidden.add('firstFrame');
@@ -583,25 +656,34 @@ function operationDefinition(
     forbidden.add('count');
     forbidden.add('seed');
   }
+  if (
+    operation === 'image-to-3d' &&
+    (modelId.startsWith('tripo/') ||
+      modelId.startsWith('meshy/') ||
+      modelId.startsWith('tencent/hunyuan-3d-'))
+  )
+    forbidden.add('prompt');
   const commonArguments = model.commonArguments.filter((field) => !forbidden.has(field));
   const modelSpecificArguments = isNanoBanana3Upscale
     ? []
     : model.modelSpecificArguments.filter((field) =>
-        field === 'keyframes'
-          ? operation === 'image-to-video'
-          : field === 'elements'
-            ? operation === 'reference-to-video' || operation === 'video-edit'
-            : field === 'shots'
-              ? operation !== 'video-edit' && operation !== 'video-extend'
-              : field === 'watermark' && modelId === 'minimax/h3'
+        forbidden.has(field)
+          ? false
+          : field === 'keyframes'
+            ? operation === 'image-to-video'
+            : field === 'elements'
+              ? operation === 'reference-to-video' || operation === 'video-edit'
+              : field === 'shots'
                 ? operation !== 'video-edit' && operation !== 'video-extend'
-                : field === 'promptExpansion' && modelId.startsWith('minimax/h3-image')
-                  ? operation === 'text-to-image'
-                  : field === 'targetAudio'
-                    ? modelId === 'minimax/h3' || operation !== 'reference-to-video'
-                    : field === 'codec'
-                      ? !isSeedance25(modelId) || !videoTransform
-                      : true,
+                : field === 'watermark' && modelId === 'minimax/h3'
+                  ? operation !== 'video-edit' && operation !== 'video-extend'
+                  : field === 'promptExpansion' && modelId.startsWith('minimax/h3-image')
+                    ? operation === 'text-to-image'
+                    : field === 'targetAudio'
+                      ? modelId === 'minimax/h3' || operation !== 'reference-to-video'
+                      : field === 'codec'
+                        ? !isSeedance25(modelId) || !videoTransform
+                        : true,
       );
   const omniVideoEdit = isGoogleOmni(modelId) && operation === 'video-edit';
   const xaiVideoEdit = modelId === 'xai/grok-imagine-video' && operation === 'video-edit';
@@ -611,7 +693,22 @@ function operationDefinition(
     operation === 'text-to-audio' ||
     operation === 'text-to-speech' ||
     operation === 'image-upscale' ||
-    operation === 'background-remove';
+    operation === 'background-remove' ||
+    isThreeDOperation(operation) ||
+    operation === 'world-session';
+  const specializedDefaults = structuredClone(model.defaults);
+  if (specializedOp) {
+    for (const field of forbidden) {
+      delete specializedDefaults[field as keyof GenerationArguments];
+    }
+    if (
+      operation === 'world-session' &&
+      capabilities.session &&
+      specializedDefaults.maxDurationSeconds === undefined
+    ) {
+      specializedDefaults.maxDurationSeconds = capabilities.session.defaultMaxDurationSeconds;
+    }
+  }
   return {
     ...structuredClone(model),
     modelId,
@@ -620,9 +717,15 @@ function operationDefinition(
     commonArguments,
     modelSpecificArguments,
     promptRequired:
-      ['text-to-image', 'text-to-video', 'image-edit', 'text-to-audio', 'text-to-speech'].includes(
-        operation,
-      ) ||
+      [
+        'text-to-image',
+        'text-to-video',
+        'image-edit',
+        'text-to-audio',
+        'text-to-speech',
+        'text-to-3d',
+      ].includes(operation) ||
+      (operation === 'world-session' && model.promptRequired) ||
       (operation === 'video-edit' &&
         (modelId === 'bfl/flux-3-video' || modelId.startsWith('kling/kling-4.0'))) ||
       (isSeedance25Or26(modelId) && (operation === 'video-edit' || operation === 'video-extend')) ||
@@ -631,7 +734,7 @@ function operationDefinition(
     defaults: isNanoBanana3Upscale
       ? { resolution: '2K' }
       : specializedOp
-        ? structuredClone(model.defaults)
+        ? specializedDefaults
         : {
             ...(forbidden.has('resolution') ||
             xaiVideoEdit ||
@@ -987,7 +1090,7 @@ function inputIssues(
       'references',
       'Frame mode and reference mode cannot be combined for this model.',
     );
-  for (const type of ['image', 'video', 'audio', 'document'] as const) {
+  for (const type of ['image', 'video', 'audio', 'document', 'mesh'] as const) {
     const count = refs.filter((ref) => ref.type === type).length;
     if (!count) continue;
     if (!caps.references.types.includes(type))
@@ -1016,18 +1119,169 @@ function inputIssues(
     issue('unsupported_argument', 'audio', 'Native audio control is not qualified for this model.');
   if (caps.audio === 'always-on' && args.audio === false)
     issue('invalid_value', 'audio', 'This model requires native audio enabled.');
+  if (
+    args.geometryQuality &&
+    caps.geometryQuality &&
+    !caps.geometryQuality.includes(args.geometryQuality)
+  )
+    issue(
+      'invalid_value',
+      'geometryQuality',
+      'Unsupported 3D geometryQuality tier for this exact model.',
+      caps.geometryQuality.join(','),
+      args.geometryQuality,
+    );
+  if (args.topology && caps.topology && !caps.topology.includes(args.topology))
+    issue(
+      'invalid_value',
+      'topology',
+      'Unsupported 3D mesh topology for this exact model.',
+      caps.topology.join(','),
+      args.topology,
+    );
+  if (
+    args.faceCount !== undefined &&
+    caps.faceCount &&
+    (args.faceCount < caps.faceCount.minimum || args.faceCount > caps.faceCount.maximum)
+  )
+    issue(
+      'invalid_value',
+      'faceCount',
+      'Target faceCount is outside this model capability.',
+      `${caps.faceCount.minimum}–${caps.faceCount.maximum}`,
+      args.faceCount,
+    );
+  if (
+    args.textureResolution &&
+    caps.textureResolution &&
+    !caps.textureResolution.includes(args.textureResolution)
+  )
+    issue(
+      'invalid_value',
+      'textureResolution',
+      'Unsupported 3D textureResolution for this exact model.',
+      caps.textureResolution.join(','),
+      args.textureResolution,
+    );
+  if (args.symmetry && caps.symmetry && !caps.symmetry.includes(args.symmetry))
+    issue(
+      'invalid_value',
+      'symmetry',
+      'Unsupported symmetry mode for this exact model.',
+      caps.symmetry.join(','),
+      args.symmetry,
+    );
+  if (args.pose && caps.pose && !caps.pose.includes(args.pose))
+    issue(
+      'invalid_value',
+      'pose',
+      'Unsupported character pose mode for this exact model.',
+      caps.pose.join(','),
+      args.pose,
+    );
+  if (args.pbr === true && args.texture === false)
+    issue(
+      'incompatible_combination',
+      'pbr',
+      'PBR material generation requires texture generation to remain enabled.',
+    );
+  if (args.maxDurationSeconds !== undefined && caps.session) {
+    if (
+      args.maxDurationSeconds < caps.session.minBillableSeconds ||
+      args.maxDurationSeconds > caps.session.maxDurationSeconds
+    ) {
+      issue(
+        'unsupported_duration',
+        'maxDurationSeconds',
+        `maxDurationSeconds must be between ${caps.session.minBillableSeconds} and ${caps.session.maxDurationSeconds} seconds for this world model.`,
+        `${caps.session.minBillableSeconds}–${caps.session.maxDurationSeconds}`,
+        args.maxDurationSeconds,
+      );
+    }
+  }
   const hasFrames = Boolean(args.firstFrame || args.lastFrame || args.keyframes?.length);
   if (isAudioTask(request.operation)) {
     // Task-specific fields and required media are checked above.
   } else if (request.operation === 'text-to-image' || request.operation === 'text-to-video') {
-    if (refs.length || hasFrames || args.sourceVideo || args.mask)
+    if (refs.length || hasFrames || args.sourceVideo || args.sourceMesh || args.mask)
       issue(
         'incompatible_combination',
         'references',
         'Text-only generation does not accept source media; select the corresponding media operation.',
       );
+  } else if (request.operation === 'text-to-3d') {
+    if (refs.length || hasFrames || args.sourceVideo || args.sourceMesh || args.mask)
+      issue(
+        'incompatible_combination',
+        'references',
+        'Text-to-3D does not accept source media; select image-to-3d, 3d-retexture, or 3d-rig.',
+      );
+  } else if (request.operation === 'image-to-3d') {
+    if (!refs.some((ref) => ref.type === 'image'))
+      issue(
+        'required_argument',
+        'references',
+        'Image-to-3D requires at least one source image reference.',
+      );
+    if (args.sourceVideo || args.sourceMesh || hasFrames || args.mask)
+      issue(
+        'incompatible_combination',
+        'references',
+        'Image-to-3D uses image references rather than video frames, masks, or source meshes.',
+      );
+  } else if (request.operation === '3d-retexture') {
+    if (!args.sourceMesh)
+      issue(
+        'required_argument',
+        'sourceMesh',
+        '3D retexturing requires a source .glb mesh asset in input.sourceMesh.',
+      );
+    if (args.sourceVideo || hasFrames || args.mask)
+      issue(
+        'incompatible_combination',
+        'sourceMesh',
+        '3D retexturing does not accept video frames, sourceVideo, or masks.',
+      );
+    const hasPrompt = Boolean(args.prompt?.trim());
+    const hasImageRef = refs.some((ref) => ref.type === 'image');
+    if (allowed.has('prompt') && allowed.has('references')) {
+      if (!hasPrompt && !hasImageRef)
+        issue(
+          'required_argument',
+          'prompt',
+          '3D retexturing requires a text style prompt or at least one image reference.',
+        );
+    } else if (allowed.has('references') && !hasImageRef) {
+      issue(
+        'required_argument',
+        'references',
+        'This 3D retexturing model requires at least one reference image alongside sourceMesh.',
+      );
+    }
+  } else if (request.operation === '3d-rig') {
+    if (!args.sourceMesh)
+      issue(
+        'required_argument',
+        'sourceMesh',
+        '3D rigging requires a source .glb mesh asset in input.sourceMesh.',
+      );
+    if (refs.length || args.sourceVideo || hasFrames || args.mask)
+      issue('incompatible_combination', 'sourceMesh', '3D rigging accepts input.sourceMesh only.');
+  } else if (request.operation === 'world-session') {
+    if (
+      args.sourceVideo ||
+      args.sourceMesh ||
+      args.mask ||
+      args.lastFrame ||
+      args.keyframes?.length
+    )
+      issue(
+        'incompatible_combination',
+        'firstFrame',
+        'World sessions accept optional seed image/references rather than source videos, meshes, masks, or keyframes.',
+      );
   } else if (request.operation === 'text-to-speech' || request.operation === 'text-to-audio') {
-    if (hasFrames || args.sourceVideo || args.mask)
+    if (hasFrames || args.sourceVideo || args.sourceMesh || args.mask)
       issue(
         'incompatible_combination',
         'references',
@@ -1377,6 +1631,14 @@ function inputIssues(
       'mp3,wav',
       args.outputFormat,
     );
+  if (definition.modality === '3d' && args.outputFormat && args.outputFormat !== 'glb')
+    issue(
+      'invalid_value',
+      'outputFormat',
+      '3D model operations output glTF 2.0 binary (.glb) format.',
+      'glb',
+      args.outputFormat,
+    );
   if (
     (request.modelId === 'bytedance/seed-tts-3.0' || request.modelId.startsWith('elevenlabs/')) &&
     args.outputFormat &&
@@ -1635,8 +1897,9 @@ const argumentDescriptions: Partial<Record<keyof GenerationArguments, string>> =
   firstFrame: 'Initial frame image conditioning the start of the video.',
   lastFrame: 'Ending frame image conditioning the final frame of the video.',
   sourceVideo: 'Source video asset for editing or extension.',
+  sourceMesh: 'Source glTF 2.0 binary (.glb) 3D mesh asset for retexturing or rigging.',
   mask: 'PNG alpha mask image where transparent regions indicate areas to edit.',
-  references: 'Ordered reference images, videos, audio clips, or PDF documents.',
+  references: 'Ordered reference images, videos, audio clips, PDF documents, or 3D meshes.',
   duration: 'Target output clip duration in seconds, or auto where supported.',
   resolution: 'Output resolution tier (for example 720p, 1080p, 1K, or 2K).',
   size: 'Exact output pixel dimensions (width × height), mutually exclusive with resolution and aspectRatio.',
@@ -1670,6 +1933,17 @@ const argumentDescriptions: Partial<Record<keyof GenerationArguments, string>> =
   scale: 'Upscaling multiplier applied to the source image dimensions.',
   voice: 'Speaker voice preset or custom voice ID for text-to-speech.',
   speed: 'Speaking rate multiplier for text-to-speech.',
+  geometryQuality: '3D geometry fidelity tier (draft, standard, high, or ultra where supported).',
+  topology: '3D mesh polygon topology (triangle or quad where supported for .glb output).',
+  faceCount: 'Target polygon face budget for 3D mesh generation.',
+  texture: 'Generate surface textures (set false for untextured white-mesh geometry only).',
+  pbr: 'Generate PBR metallic, roughness, and normal material maps.',
+  textureResolution: 'Texture atlas resolution for 3D generation or retexturing (512–8192).',
+  symmetry: 'Mesh symmetry enforcement mode (off, auto, or on).',
+  pose: 'Character rest pose hint (default, a-pose, or t-pose) for rig-ready humanoids.',
+  maxDurationSeconds:
+    'Hard server-enforced active duration ceiling in seconds for interactive world sessions (bounds wallet hold; unused time is refunded on stop).',
+  worldPreset: 'Optional built-in world environment or game preset identifier.',
 };
 
 /** Only these have a supplier with levels of prompt expansion. The others can turn it on or off. */
@@ -1859,11 +2133,38 @@ export function getGenerationSchema(
       properties.outputFormat = { ...properties.outputFormat, enum: ['mp3'] };
     else if (definition.modality === 'audio')
       properties.outputFormat = { ...properties.outputFormat, enum: ['mp3', 'wav'] };
+    else if (definition.modality === '3d')
+      properties.outputFormat = { ...properties.outputFormat, enum: ['glb'] };
     else if (operation === 'background-remove')
       properties.outputFormat = { ...properties.outputFormat, enum: ['png', 'webp'] };
     else if (definition.modality === 'image')
       properties.outputFormat = { ...properties.outputFormat, enum: ['png', 'jpeg', 'webp'] };
   }
+  if (properties.geometryQuality && caps.geometryQuality?.length)
+    properties.geometryQuality = { ...properties.geometryQuality, enum: caps.geometryQuality };
+  if (properties.topology && caps.topology?.length)
+    properties.topology = { ...properties.topology, enum: caps.topology };
+  if (properties.faceCount && caps.faceCount)
+    properties.faceCount = {
+      ...properties.faceCount,
+      minimum: caps.faceCount.minimum,
+      maximum: caps.faceCount.maximum,
+    };
+  if (properties.textureResolution && caps.textureResolution?.length)
+    properties.textureResolution = {
+      ...properties.textureResolution,
+      enum: caps.textureResolution,
+    };
+  if (properties.symmetry && caps.symmetry?.length)
+    properties.symmetry = { ...properties.symmetry, enum: caps.symmetry };
+  if (properties.pose && caps.pose?.length)
+    properties.pose = { ...properties.pose, enum: caps.pose };
+  if (properties.maxDurationSeconds && caps.session)
+    properties.maxDurationSeconds = {
+      ...properties.maxDurationSeconds,
+      minimum: caps.session.minBillableSeconds,
+      maximum: caps.session.maxDurationSeconds,
+    };
   if (properties.references) {
     const reference = properties.references.items as Record<string, unknown>;
     const fields = reference.properties as Record<string, unknown>;
@@ -1985,7 +2286,8 @@ export function getGenerationSchema(
   if (
     operation === 'image-edit' ||
     operation === 'image-upscale' ||
-    operation === 'background-remove'
+    operation === 'background-remove' ||
+    operation === 'image-to-3d'
   ) {
     required.push('references');
     properties.references = { ...properties.references, minItems: 1 };
@@ -1993,6 +2295,26 @@ export function getGenerationSchema(
   if (['voice-cloning', 'image-to-audio', 'audio-separation'].includes(operation)) {
     required.push('references');
     properties.references = { ...properties.references, minItems: 1 };
+  }
+  if (operation === '3d-retexture') {
+    required.push('sourceMesh');
+    if (keys.has('prompt') && keys.has('references')) {
+      allOf.push({
+        anyOf: [
+          {
+            required: ['prompt'],
+            properties: { prompt: { minLength: 1, pattern: /\S/.source } },
+          },
+          nonempty('references'),
+        ],
+      });
+    } else if (keys.has('references')) {
+      required.push('references');
+      properties.references = { ...properties.references, minItems: 1 };
+    }
+  }
+  if (operation === '3d-rig') {
+    required.push('sourceMesh');
   }
   if (operation === 'reference-to-video')
     allOf.push({

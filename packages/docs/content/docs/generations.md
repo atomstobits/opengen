@@ -27,13 +27,13 @@ keywords:
   - still queued
   - stuck
 schemaType: TechArticle
-reviewedAt: 2026-12-15
+reviewedAt: 2026-12-16
 mcpTopic: generation
 ---
 
 ## All 8 generation endpoints
 
-Every endpoint under the `generations` OpenAPI tag is strictly workspace-private and served with `Cache-Control: no-store`:
+Every endpoint under the `generations` OpenAPI tag is strictly workspace-private and served with `Cache-Control: no-store`. These 8 endpoints execute all 22 async generation operations across image, video, audio, and `.glb` 3D models (`text-to-3d`, `image-to-3d`, `3d-retexture`, `3d-rig`). Real-time interactive `operation: "world-session"` requests are rejected by `POST /v1/generations` with `400 operation_requires_world_session` — use [Real-Time World Sessions](/docs/world-sessions) (`POST /v1/world-sessions`) instead:
 
 | Method & Path                         | Operation ID        | Scope      | Purpose                                                                                                                                                                                                                                                  |
 | ------------------------------------- | ------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -234,8 +234,8 @@ opengen job recover --idempotency-key "$OPENGEN_IDEMPOTENCY_KEY"
 
 ## Private media delivery, cancellation, and output purging
 
-- **First-party `/media` URLs**: First-party `/media/v1.<payload>.<hmac>.<ext>` capability links remain valid for 24 hours by default (configurable up to 7 days via `OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS`, and immediately invalidated on `DELETE /v1/generations/{id}/outputs`). Images `<= 3.5 MiB` stream directly (`200 OK`) from the OpenGen origin; larger images, videos, and HTTP `Range` requests return `302 Found` to a short-lived private storage URL (`<= 300` seconds) stripped of any caller tracking query parameters (such as `?utm_source=...`). Re-read `GET /v1/generations/{id}` (or MCP `job_get`) to refresh an expired (`410 Gone`) URL while outputs remain retained.
-- **Reusing an output**: Pass `output.outputIndex` (the stable receipt slot, independent of array position) to `POST /v1/assets` with `{ "source": "job_output", "sourceJobId": "<jobId>", "outputIndex": 0 }` to feed a generated image or video into a downstream edit or video model.
+- **First-party `/media` URLs**: First-party `/media/v1.<payload>.<hmac>.<ext>` capability links remain valid for 24 hours by default (configurable up to 7 days via `OPENGEN_MEDIA_CAPABILITY_TTL_SECONDS`, and immediately invalidated on `DELETE /v1/generations/{id}/outputs`). Images and `.glb` 3D meshes (`model/gltf-binary`) `<= 3.5 MiB` stream directly (`200 OK`) from the OpenGen origin; larger images, `.glb` files, videos, and HTTP `Range` requests return `302 Found` to a short-lived private storage URL (`<= 300` seconds) stripped of any caller tracking query parameters (such as `?utm_source=...`). Re-read `GET /v1/generations/{id}` (or MCP `job_get`) to refresh an expired (`410 Gone`) URL while outputs remain retained.
+- **Reusing an output**: Pass `output.outputIndex` (the stable receipt slot, independent of array position) to `POST /v1/assets` with `{ "source": "job_output", "sourceJobId": "<jobId>", "outputIndex": 0 }` to feed a generated image, video, or `.glb` 3D mesh into a downstream edit, video, `3d-retexture`, or `3d-rig` model.
 - **Cancelling and purging outputs**:
 
 ```bash tab="cURL"

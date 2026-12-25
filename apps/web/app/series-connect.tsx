@@ -203,7 +203,9 @@ function GenerationRequests({
                   <code>{snippets[preview]}</code>
                 </pre>
                 <p>
-                  Reuse the same request ID for retries. Save the returned job ID to check progress.
+                  {guide.operation === 'world-session'
+                    ? 'Reuse the same request ID for retries. Save the returned session ID and open playgroundUrl to start the live session, or call world_session_end to stop billing immediately.'
+                    : 'Reuse the same request ID for retries. Save the returned job ID to check progress.'}
                 </p>
               </>
             )}
@@ -216,7 +218,9 @@ function GenerationRequests({
             Spending limit <strong>{formatUsdMicros(limit)}</strong> ·{' '}
           </>
         )}
-        Copying is free. Running a generation uses workspace credits.
+        {guide.operation === 'world-session'
+          ? 'Copying is free. Creating a world session reserves workspace credit until the session ends.'
+          : 'Copying is free. Running a generation uses workspace credits.'}
       </p>
     </>
   );
@@ -492,6 +496,7 @@ export function SeriesConnectSection({
               estimate?.preset.resolution,
               estimate?.preset.quality,
               estimate?.preset.duration,
+              estimate?.preset.maxDurationSeconds,
               estimate?.preset.characters,
             ])}
             guide={activeGuide}

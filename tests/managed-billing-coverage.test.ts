@@ -19,6 +19,7 @@ import {
   type Operation,
   type PricingEstimateResponse,
   type Route,
+  type WorldSessionView,
 } from '@media-router/contracts';
 import {
   getGenerationDefinition,
@@ -43,6 +44,9 @@ const VIDEO_ASSET = {
 } as const;
 const AUDIO_ASSET = {
   assetKey: 'inputs/ws-managed/00000000-0000-4000-8000-000000000003.mp3',
+} as const;
+const MESH_ASSET = {
+  assetKey: 'inputs/ws-managed/00000000-0000-4000-8000-000000000004.glb',
 } as const;
 
 function buildCanonicalRequest(
@@ -77,7 +81,8 @@ function buildCanonicalRequest(
     operation === 'image-edit' ||
     operation === 'image-upscale' ||
     operation === 'background-remove' ||
-    operation === 'reference-to-video'
+    operation === 'reference-to-video' ||
+    operation === 'image-to-3d'
   ) {
     if (allowed.has('references') && definition.capabilities.references.types.length > 0) {
       const refType =
@@ -92,6 +97,28 @@ function buildCanonicalRequest(
     }
     if (opts.includeMask && allowed.has('mask')) {
       input.mask = IMAGE_ASSET;
+    }
+  } else if (operation === '3d-retexture') {
+    if (allowed.has('sourceMesh')) {
+      input.sourceMesh = MESH_ASSET;
+    }
+    if (
+      !input.prompt &&
+      allowed.has('references') &&
+      definition.capabilities.references.types.includes('image')
+    ) {
+      input.references = [{ type: 'image', asset: IMAGE_ASSET }];
+    }
+  } else if (operation === '3d-rig') {
+    if (allowed.has('sourceMesh')) {
+      input.sourceMesh = MESH_ASSET;
+    }
+  } else if (operation === 'world-session') {
+    if (allowed.has('maxDurationSeconds')) {
+      input.maxDurationSeconds =
+        definition.defaults.maxDurationSeconds ??
+        definition.capabilities.session?.defaultMaxDurationSeconds ??
+        60;
     }
   } else if (operation === 'video-edit' || operation === 'video-extend') {
     if (!opts.previousJobId && allowed.has('sourceVideo')) {
@@ -651,6 +678,42 @@ describe('managed billing platform invariant across all executable routes, REST,
     });
     // Alibaba Singapore HappyWan 720p is $0.10/s -> 5s = 500,000 micros
     expect(publishedTariffQuote(happyWanRoute, happyWanT2v)?.amountMicros).toBe(500_000);
+
+    // World sessions (unit: 'session-second') must NEVER over-floor short sessions to maxDurationSeconds
+    // when observed active seconds are absent, and must settle exact observed seconds when present.
+    const abotWorldRoute = catalog.routes.find((r) => r.modelId === 'alibaba/abot-world-0')!;
+    const abotWorldReq = parseGenerationRequest({
+      modelId: 'alibaba/abot-world-0',
+      operation: 'world-session',
+      routeId: abotWorldRoute.id,
+      billing: 'managed',
+      input: {
+        prompt: 'Explore an alpine village at sunrise',
+        resolution: '704p',
+        maxDurationSeconds: 60,
+      },
+    });
+    expect(publishedTariffQuote(abotWorldRoute, abotWorldReq)).toBeNull();
+    const observedWorldQuote = publishedTariffQuote(abotWorldRoute, abotWorldReq, {
+      observedQuantity: 10,
+    });
+    expect(observedWorldQuote?.unit).toBe('session-second');
+    expect(observedWorldQuote?.quantity).toBe(10);
+    expect(observedWorldQuote?.amountMicros).toBe(abotWorldRoute.rates[0]!.usdMicros * 10);
+
+    // Fixed-tariff non-option-tiered 3D routes (unit: 'model') retain their exact per-model tariff.
+    const meshyRigRoute = catalog.routes.find((r) => r.modelId === 'meshy/meshy-rigging')!;
+    const meshyRigReq = parseGenerationRequest({
+      modelId: 'meshy/meshy-rigging',
+      operation: '3d-rig',
+      routeId: meshyRigRoute.id,
+      billing: 'managed',
+      input: { sourceMesh: MESH_ASSET },
+    });
+    const rigQuote = publishedTariffQuote(meshyRigRoute, meshyRigReq);
+    expect(rigQuote?.unit).toBe('model');
+    expect(rigQuote?.quantity).toBe(1);
+    expect(rigQuote?.amountMicros).toBe(meshyRigRoute.rates[0]!.usdMicros);
   });
 
   it('fixes the reported alibaba/happy-wan video-edit managed request, tightens with sourceVideo duration, and settles exact DashScope usage', async () => {
@@ -1209,7 +1272,7 @@ describe('managed billing platform invariant across all executable routes, REST,
     expect(inspectInputVideoDurationSeconds(mp4v0, 'image/png')).toBeNull();
   });
 
-  it('executes managed billing over REST (/v1/pricing/estimate, /v1/generations) and MCP (estimate_cost, generate) for every executable (modelId, operation, resolution)', async () => {
+  it('executes managed billing over REST (/v1/pricing/estimate, /v1/generations, /v1/world-sessions) and MCP (estimate_cost, generate, world_session_create) for every executable (modelId, operation, resolution)', async () => {
     const activeRouteIds = catalog.routes
       .filter((r) => r.status !== 'retired' && r.adapter !== null)
       .map((r) => r.id);
@@ -1251,6 +1314,7 @@ describe('managed billing platform invariant across all executable routes, REST,
     } as unknown as AccountStore;
 
     let jobCounter = 0;
+    let worldSessionCounter = 0;
     const engine: EngineLike = {
       accounts,
       getExecutableRouteIds: () => activeRouteIds,
@@ -1294,6 +1358,62 @@ describe('managed billing platform invariant across all executable routes, REST,
         };
         return job;
       },
+      createWorldSession: async ({ workspaceId, input: rawInput }) => {
+        const parsed = parseGenerationRequest({ ...rawInput, operation: 'world-session' });
+        const plan = planGeneration(parsed, { executableRouteIds: activeRouteIds });
+        if (!plan.selectedRouteId || typeof plan.reservationMicros !== 'number') {
+          throw new Error(
+            `Managed world session rejected for ${parsed.modelId}: ${plan.candidates[0]?.reason}`,
+          );
+        }
+        const selected = catalog.routes.find((r) => r.id === plan.selectedRouteId)!;
+        const def = getGenerationDefinition(parsed.modelId, 'world-session')!;
+        const sessionCaps = def.capabilities.session!;
+        const session: WorldSessionView = {
+          id: `00000000-0000-4000-9000-${String(++worldSessionCounter).padStart(12, '0')}`,
+          workspaceId,
+          modelId: parsed.modelId,
+          operation: 'world-session',
+          routeId: selected.id,
+          deploymentId: selected.deploymentId,
+          status: 'creating',
+          protocol:
+            selected.adapter === 'google' ? 'google-interactions-webrtc' : 'fal-wma-webrtc-proxy',
+          maxDurationSeconds:
+            parsed.input.maxDurationSeconds ?? sessionCaps.defaultMaxDurationSeconds,
+          minBillableSeconds: sessionCaps.minBillableSeconds,
+          heartbeatTimeoutSeconds:
+            rawInput.heartbeatTimeoutSeconds ?? sessionCaps.defaultHeartbeatTimeoutSeconds,
+          creatingExpiresAt: '2026-12-08T19:05:00.000Z',
+          activatedAt: null,
+          deadlineAt: null,
+          lastHeartbeatAt: null,
+          endedAt: null,
+          closedAt: null,
+          settledAt: null,
+          endReason: null,
+          reservedMicros: plan.reservationMicros,
+          settledMicros: null,
+          capabilities: sessionCaps,
+          input: parsed.input,
+          error: null,
+          createdAt: '2026-12-08T19:00:00.000Z',
+          updatedAt: '2026-12-08T19:00:00.000Z',
+        };
+        return session;
+      },
+      signalWorldSession: async () => {
+        throw new Error('signalWorldSession not used');
+      },
+      heartbeatWorldSession: async () => {
+        throw new Error('heartbeatWorldSession not used');
+      },
+      endWorldSession: async () => {
+        throw new Error('endWorldSession not used');
+      },
+      getWorldSession: async () => null,
+      lookupWorldSession: async () => null,
+      listWorldSessions: async () => ({ items: [], nextCursor: null }),
     };
 
     const app = await buildApp({ engine, env: { NODE_ENV: 'test' } });
@@ -1364,19 +1484,50 @@ describe('managed billing platform invariant across all executable routes, REST,
         expect(estBody.recommendedMaxCostMicros!).toBeGreaterThan(0);
         expect(estBody.lowestEstimatedCostMicros!).toBeGreaterThan(0);
 
-        // 2. REST POST /v1/generations
-        const genRes = await app.inject({
-          method: 'POST',
-          url: '/v1/generations',
-          headers: {
-            Authorization: 'Bearer managed-test-token',
-            'Idempotency-Key': `rest-managed-${targetCount}-${route.modelId.replace(/\//g, '-')}-${operation}`,
-          },
-          payload: unpinnedReq,
-        });
-        expect(genRes.statusCode, `REST generate failed for ${label}: ${genRes.body}`).toBe(202);
-        const genJob = genRes.json() as Job;
-        expect(genJob.reservedMicros).toBe(estBody.recommendedMaxCostMicros);
+        // 2. REST execution: POST /v1/world-sessions for world-session (rejecting /v1/generations), POST /v1/generations otherwise
+        if (operation === 'world-session') {
+          const rejectedGenRes = await app.inject({
+            method: 'POST',
+            url: '/v1/generations',
+            headers: {
+              Authorization: 'Bearer managed-test-token',
+              'Idempotency-Key': `rest-reject-${targetCount}-${route.modelId.replace(/\//g, '-')}`,
+            },
+            payload: unpinnedReq,
+          });
+          expect(
+            rejectedGenRes.statusCode,
+            `REST /v1/generations must reject world-session for ${label}`,
+          ).toBe(400);
+
+          const wsRes = await app.inject({
+            method: 'POST',
+            url: '/v1/world-sessions',
+            headers: {
+              Authorization: 'Bearer managed-test-token',
+              'Idempotency-Key': `rest-managed-${targetCount}-${route.modelId.replace(/\//g, '-')}-${operation}`,
+            },
+            payload: unpinnedReq,
+          });
+          expect(wsRes.statusCode, `REST world-session failed for ${label}: ${wsRes.body}`).toBe(
+            201,
+          );
+          const wsSession = wsRes.json() as WorldSessionView;
+          expect(wsSession.reservedMicros).toBe(estBody.recommendedMaxCostMicros);
+        } else {
+          const genRes = await app.inject({
+            method: 'POST',
+            url: '/v1/generations',
+            headers: {
+              Authorization: 'Bearer managed-test-token',
+              'Idempotency-Key': `rest-managed-${targetCount}-${route.modelId.replace(/\//g, '-')}-${operation}`,
+            },
+            payload: unpinnedReq,
+          });
+          expect(genRes.statusCode, `REST generate failed for ${label}: ${genRes.body}`).toBe(202);
+          const genJob = genRes.json() as Job;
+          expect(genJob.reservedMicros).toBe(estBody.recommendedMaxCostMicros);
+        }
 
         // 3. MCP estimate_cost
         const mcpEst = await mcpClient.callTool({
@@ -1392,20 +1543,37 @@ describe('managed billing platform invariant across all executable routes, REST,
         expect(mcpEstBody).not.toHaveProperty('reservationMicros');
         expect(mcpEstBody.recommendedMaxCostMicros).toBe(estBody.recommendedMaxCostMicros);
 
-        // 4. MCP generate
-        const mcpGen = await mcpClient.callTool({
-          name: 'generate',
-          arguments: {
-            ...(unpinnedReq as unknown as Record<string, unknown>),
-            idempotencyKey: `mcp-managed-${targetCount}-${route.modelId.replace(/\//g, '-')}-${operation}`,
-          },
-        });
-        expect(
-          mcpGen.isError,
-          `MCP generate errored for ${label}: ${JSON.stringify(mcpGen)}`,
-        ).not.toBe(true);
-        const mcpGenJob = mcpGen.structuredContent as Job;
-        expect(mcpGenJob.reservedMicros).toBe(estBody.recommendedMaxCostMicros);
+        // 4. MCP execution: world_session_create for world-session, generate otherwise
+        if (operation === 'world-session') {
+          const { operation: _opOmitted, ...wsArgs } = unpinnedReq;
+          const mcpWs = await mcpClient.callTool({
+            name: 'world_session_create',
+            arguments: {
+              ...(wsArgs as unknown as Record<string, unknown>),
+              idempotencyKey: `mcp-managed-${targetCount}-${route.modelId.replace(/\//g, '-')}-${operation}`,
+            },
+          });
+          expect(
+            mcpWs.isError,
+            `MCP world_session_create errored for ${label}: ${JSON.stringify(mcpWs)}`,
+          ).not.toBe(true);
+          const mcpWsSession = mcpWs.structuredContent as WorldSessionView;
+          expect(mcpWsSession.reservedMicros).toBe(estBody.recommendedMaxCostMicros);
+        } else {
+          const mcpGen = await mcpClient.callTool({
+            name: 'generate',
+            arguments: {
+              ...(unpinnedReq as unknown as Record<string, unknown>),
+              idempotencyKey: `mcp-managed-${targetCount}-${route.modelId.replace(/\//g, '-')}-${operation}`,
+            },
+          });
+          expect(
+            mcpGen.isError,
+            `MCP generate errored for ${label}: ${JSON.stringify(mcpGen)}`,
+          ).not.toBe(true);
+          const mcpGenJob = mcpGen.structuredContent as Job;
+          expect(mcpGenJob.reservedMicros).toBe(estBody.recommendedMaxCostMicros);
+        }
 
         validTargets++;
         targetCount++;
@@ -1419,15 +1587,19 @@ describe('managed billing platform invariant across all executable routes, REST,
       pairCount++;
     }
 
-    // Confirm all executable operations across the catalog were tested over both REST and MCP.
+    // Confirm all 23 executable operations across the catalog were tested over both REST and MCP.
     expect([...coveredOps].sort()).toEqual([
+      '3d-retexture',
+      '3d-rig',
       'audio-separation',
       'background-remove',
       'image-edit',
+      'image-to-3d',
       'image-to-audio',
       'image-to-video',
       'image-upscale',
       'reference-to-video',
+      'text-to-3d',
       'text-to-audio',
       'text-to-dialogue',
       'text-to-image',
@@ -1439,8 +1611,9 @@ describe('managed billing platform invariant across all executable routes, REST,
       'video-translation',
       'voice-cloning',
       'voice-design',
+      'world-session',
     ]);
-    expect(pairCount).toBeGreaterThanOrEqual(90);
-    expect(targetCount).toBeGreaterThanOrEqual(200);
+    expect(pairCount).toBeGreaterThanOrEqual(120);
+    expect(targetCount).toBeGreaterThanOrEqual(220);
   }, 120_000);
 });

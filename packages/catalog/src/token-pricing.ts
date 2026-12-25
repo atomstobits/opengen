@@ -2380,6 +2380,105 @@ function openAITtsBoundedQuote(route: Route, input: GenerateInput): BoundedToken
   };
 }
 
+function seed3dTokenBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
+  if (route.modelId !== 'bytedance/seed3d-3.0' || route.adapter !== 'fal') return null;
+  if (input.operation !== 'image-to-3d' && input.operation !== '3d-retexture') return null;
+  const args = input.input;
+  const count = args.count ?? 1;
+  const is8k = args.textureResolution === '8192';
+  // Published fal Seed3D 3.0 token tariff ($0.012 / 1K tokens = 12 micro-USD/token).
+  const microPerToken = 12;
+  let expectedTokens: number;
+  let tierLabel: string;
+  if (input.operation === '3d-retexture') {
+    expectedTokens = is8k ? 36_000 : 24_000;
+    tierLabel = `3d-retexture (${is8k ? '8K' : '4K'})`;
+  } else {
+    const quality = args.geometryQuality ?? 'standard';
+    const geoTokens =
+      quality === 'draft'
+        ? 14_000
+        : quality === 'high'
+          ? 34_000
+          : quality === 'ultra'
+            ? 182_000
+            : 18_000;
+    const texTokens = args.texture === false ? 0 : is8k ? 36_000 : 24_000;
+    expectedTokens = geoTokens + texTokens;
+    tierLabel = `${quality} geometry${args.texture === false ? ' (untextured)' : ` + ${is8k ? '8K' : '4K'} texture`}`;
+  }
+  const estimatedCostMicros = expectedTokens * microPerToken * count;
+  const reservationMicros = Math.ceil(estimatedCostMicros * 1.15);
+  const upstream = resolveRouteUpstreamModelId(route, input.operation);
+  return {
+    estimatedCostMicros,
+    reservationMicros,
+    source: {
+      url: `https://fal.ai/models/${upstream}`,
+      checkedAt: '2026-12-16',
+      note: 'Token-billed fal ByteDance Seed3D 3.0 ($0.012 / 1K tokens; 15% conservative hold settled via FAL_BILLING_KEY).',
+    },
+    notices: [
+      `Estimated fal Seed3D 3.0 token cost (~${(expectedTokens / 1_000).toFixed(0)}K tokens for ${tierLabel} at $0.012/1K tokens); holds 15% variance buffer and settles against FAL_BILLING_KEY actual usage.`,
+    ],
+  };
+}
+
+/**
+ * Server-enforced cumulative steering & action limits for managed Google Genie 4 sessions.
+ * The managed server WebSocket relay enforces these exact bounds before forwarding client events,
+ * and `googleGenie4BoundedQuote` derives its reservation upper bound directly from them so no
+ * client can incur input-token charges beyond the held reservation.
+ */
+export const GENIE_MAX_STEERING_INPUT_TOKENS = 2_048;
+export const GENIE_MAX_STEERING_MESSAGE_BYTES = 400;
+export const GENIE_MAX_USER_ACTION_EVENTS = 1_200;
+// Longest canonical user_action JSON payload is 71 ASCII bytes; 80 tokens/action covers 1 tok/byte.
+export const GENIE_USER_ACTION_MAX_TOKENS = 80;
+
+function googleGenie4BoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
+  if (
+    route.modelId !== 'google/genie-4' ||
+    route.adapter !== 'google' ||
+    input.operation !== 'world-session'
+  ) {
+    return null;
+  }
+  const args = input.input;
+  const effectiveMaxSeconds = Math.max(1, Math.min(120, args.maxDurationSeconds ?? 60));
+  const prompt = args.prompt ?? '';
+  const seedImageTokens = args.firstFrame ? 1_120n : 0n;
+  const typicalInput = BigInt(typicalTextTokens(prompt)) + seedImageTokens;
+  const enforcedRelayInputBudget =
+    BigInt(GENIE_MAX_STEERING_INPUT_TOKENS) +
+    BigInt(GENIE_MAX_USER_ACTION_EVENTS) * BigInt(GENIE_USER_ACTION_MAX_TOKENS);
+  const maxInput = BigInt(maxTextTokens(prompt)) + seedImageTokens + enforcedRelayInputBudget;
+  // Published Genie 4 rates (2026-12-16): $1.50/1M input (1,500 nano/tok), $9.00/1M text out (9,000 nano/tok),
+  // $17.50/1M video+audio output (17,500 nano/tok) at 240 tok/frame * 24 fps = 5,760 tok/s ($0.1008/s).
+  const expectedVideoTokens = BigInt(effectiveMaxSeconds) * 5_760n;
+  const reserveVideoTokens = BigInt(effectiveMaxSeconds + 2) * 5_760n;
+  const estimatedCostMicros = nanoToMicrosCeil(
+    expectedVideoTokens * 17_500n + typicalInput * 1_500n,
+  );
+  const reservationRaw = nanoToMicrosCeil(
+    reserveVideoTokens * 17_500n + maxInput * 1_500n + 1_024n * 9_000n,
+  );
+  if (estimatedCostMicros === null || reservationRaw === null) return null;
+  const reservationMicros = Math.max(estimatedCostMicros, reservationRaw);
+  return {
+    estimatedCostMicros,
+    reservationMicros,
+    source: {
+      url: 'https://ai.google.dev/gemini-api/docs/pricing.md.txt',
+      checkedAt: '2026-12-16',
+      note: 'Token-billed Google DeepMind Genie 4 ($1.50/1M input, $9.00/1M text output, $17.50/1M video output @ 5,760 tok/s = $0.1008/s; hard 120s cap; server-metered steering budget).',
+    },
+    notices: [
+      `Maximum Genie 4 session cost for up to ${effectiveMaxSeconds}s (5,760 video output tok/s at $17.50/1M ≈ $0.1008/s, plus 2s teardown & server-enforced steering/action input cap of ${GENIE_MAX_STEERING_INPUT_TOKENS} text tokens and ${GENIE_MAX_USER_ACTION_EVENTS} key actions); settled against reported Interactions API usage and unused hold is released on stop.`,
+    ],
+  };
+}
+
 /**
  * Deterministic conservative token ceilings for token-priced routes.
  * Flat per-output `route.rates` remain empty on token-billed routes so public tables never
@@ -2400,6 +2499,8 @@ export function boundedTokenEstimate(
     falGoogleOmni12BoundedQuote(route, input, options) ??
     minimaxImageBoundedQuote(route, input) ??
     atlasCloudMiniMaxImageBoundedQuote(route, input) ??
-    seedanceVideoBoundedQuote(route, input, options)
+    seedanceVideoBoundedQuote(route, input, options) ??
+    seed3dTokenBoundedQuote(route, input) ??
+    googleGenie4BoundedQuote(route, input)
   );
 }

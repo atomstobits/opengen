@@ -25,17 +25,33 @@ import styles from './private-playground.module.css';
 
 type Destination = {
   operation: Operation;
-  field: 'firstFrame' | 'lastFrame' | 'sourceVideo' | 'mask' | 'references' | 'targetAudio';
+  field:
+    | 'firstFrame'
+    | 'lastFrame'
+    | 'sourceVideo'
+    | 'sourceMesh'
+    | 'mask'
+    | 'references'
+    | 'targetAudio';
   label: string;
-  type: 'image' | 'video' | 'audio';
+  type: 'image' | 'video' | 'audio' | 'mesh';
 };
 
 export type QuickChainAction = {
-  id: 'edit-image' | 'animate-video' | 'upscale' | 'remove-bg' | 'extend-video' | 'edit-video';
+  id:
+    | 'edit-image'
+    | 'animate-video'
+    | 'image-to-3d'
+    | 'upscale'
+    | 'remove-bg'
+    | 'extend-video'
+    | 'edit-video'
+    | 'retexture-3d'
+    | 'rig-3d';
   label: string;
   operation: Operation;
-  field: 'firstFrame' | 'sourceVideo' | 'references';
-  mediaType: 'image' | 'video';
+  field: 'firstFrame' | 'sourceVideo' | 'sourceMesh' | 'references';
+  mediaType: 'image' | 'video' | 'mesh';
   targetModelId: string;
 };
 
@@ -50,7 +66,9 @@ export function reuseDestinations(
       ? 'video'
       : mediaType.startsWith('audio/')
         ? 'audio'
-        : undefined;
+        : mediaType === 'model/gltf-binary'
+          ? 'mesh'
+          : undefined;
   if (!type) return [];
   return [...new Set(routes.flatMap((route) => route.operations))].flatMap((operation) => {
     const definition = getGenerationDefinition(modelId, operation);
@@ -82,6 +100,13 @@ export function reuseDestinations(
         label: `${operation} · source video`,
         type,
       });
+    if (type === 'mesh' && fields.has('sourceMesh'))
+      destinations.push({
+        operation,
+        field: 'sourceMesh',
+        label: `${operation} · source .glb mesh`,
+        type,
+      });
     if (type === 'audio' && fields.has('targetAudio'))
       destinations.push({
         operation,
@@ -104,8 +129,8 @@ function findQuickChainModel(
   catalog: Catalog,
   preferredModelId: string,
   operation: Operation,
-  requiredField: 'firstFrame' | 'sourceVideo' | 'references',
-  mediaType: 'image' | 'video',
+  requiredField: 'firstFrame' | 'sourceVideo' | 'sourceMesh' | 'references',
+  mediaType: 'image' | 'video' | 'mesh',
   explicitDefaultModelId?: string,
 ): string | null {
   const supports = (modelId: string) => {
@@ -205,6 +230,24 @@ export function quickChainActionsForOutput(
         targetModelId: removeBgModel,
       });
     }
+    const imageTo3dModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'image-to-3d',
+      'references',
+      'image',
+      'tripo/tripo-h3.5',
+    );
+    if (imageTo3dModel) {
+      actions.push({
+        id: 'image-to-3d',
+        label: 'Convert to 3D',
+        operation: 'image-to-3d',
+        field: 'references',
+        mediaType: 'image',
+        targetModelId: imageTo3dModel,
+      });
+    }
   } else if (outputMediaType.startsWith('video/')) {
     const extendModel = findQuickChainModel(
       catalog,
@@ -242,6 +285,43 @@ export function quickChainActionsForOutput(
         targetModelId: editVideoModel,
       });
     }
+  } else if (outputMediaType === 'model/gltf-binary') {
+    const retextureModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      '3d-retexture',
+      'sourceMesh',
+      'mesh',
+      'meshy/meshy-7-retexture',
+    );
+    if (retextureModel) {
+      actions.push({
+        id: 'retexture-3d',
+        label: 'Retexture 3D',
+        operation: '3d-retexture',
+        field: 'sourceMesh',
+        mediaType: 'mesh',
+        targetModelId: retextureModel,
+      });
+    }
+    const rigModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      '3d-rig',
+      'sourceMesh',
+      'mesh',
+      'meshy/meshy-rigging',
+    );
+    if (rigModel) {
+      actions.push({
+        id: 'rig-3d',
+        label: 'Auto-rig 3D',
+        operation: '3d-rig',
+        field: 'sourceMesh',
+        mediaType: 'mesh',
+        targetModelId: rigModel,
+      });
+    }
   }
   return actions;
 }
@@ -256,7 +336,7 @@ export async function registerJobOutputAsOwnedAsset({
 }: {
   sourceJobId: string;
   outputIndex: number;
-  expectedMediaPrefix: 'image/' | 'video/' | 'audio/';
+  expectedMediaPrefix: 'image/' | 'video/' | 'audio/' | 'model/gltf-binary';
   recoveryNamespace: string;
   expectedHeaders: Record<string, string>;
   fetchFn?: typeof fetch;
@@ -334,6 +414,7 @@ const CROSS_OPERATION_RESET_KEYS = new Set<string>([
   'firstFrame',
   'lastFrame',
   'sourceVideo',
+  'sourceMesh',
   'references',
   'mask',
   'targetAudio',
@@ -537,6 +618,13 @@ export function buildQuickChainDraft({
       delete targetInput.references;
       delete targetInput.mask;
       targetInput.sourceVideo = { assetKey };
+    } else if (action.field === 'sourceMesh') {
+      delete targetInput.firstFrame;
+      delete targetInput.lastFrame;
+      delete targetInput.sourceVideo;
+      delete targetInput.references;
+      delete targetInput.mask;
+      targetInput.sourceMesh = { assetKey };
     }
   };
   let baseInput: GenerationArguments;
@@ -550,7 +638,16 @@ export function buildQuickChainDraft({
     });
   } else {
     baseInput = { ...base.input };
-    if (action.operation === 'background-remove') {
+    const destDef = getGenerationDefinition(model.id, action.operation);
+    const supportsPrompt = destDef
+      ? destDef.commonArguments.includes('prompt') ||
+        destDef.modelSpecificArguments.includes('prompt')
+      : true;
+    if (
+      !supportsPrompt ||
+      action.operation === 'background-remove' ||
+      action.operation === '3d-rig'
+    ) {
       delete baseInput.prompt;
     } else if (draft.input.prompt !== undefined) {
       baseInput.prompt = draft.input.prompt;
@@ -917,7 +1014,7 @@ function ReuseAction({
       const asset = await registerJobOutputAsOwnedAsset({
         sourceJobId,
         outputIndex,
-        expectedMediaPrefix: `${target.type}/`,
+        expectedMediaPrefix: target.type === 'mesh' ? 'model/gltf-binary' : `${target.type}/`,
         recoveryNamespace,
         expectedHeaders,
       });

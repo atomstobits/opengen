@@ -14,7 +14,7 @@ import styles from './playground-result.module.css';
 const DEFAULT_BAR_COUNT = 48;
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
 const FIRST_PARTY_MEDIA_PATH_RE =
-  /^\/media\/v1\.[A-Za-z0-9_-]{50}\.[A-Za-z0-9_-]{43}\.(png|jpg|webp|mp4|mp3|wav)$/;
+  /^\/media\/v1\.[A-Za-z0-9_-]{50}\.[A-Za-z0-9_-]{43}\.(png|jpg|webp|mp4|mp3|wav|glb|py|blend)$/;
 
 /**
  * Derive the first-party `/media/:token/download` attachment endpoint for a canonical

@@ -31,6 +31,7 @@ const pricingAuditDate = '2026-12-22';
 const kling45CheckedAt = '2026-12-15';
 const kling45VerifiedAt = '2026-12-16';
 const museVideoCheckedAt = '2026-12-16';
+const threeDWorldCheckedAt = '2026-12-16';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -78,6 +79,14 @@ const modelAuthors = {
   'BRIA AI': [],
   ElevenLabs: ['elevenlabs'],
   Meta: ['meta'],
+  Tripo: [],
+  Meshy: [],
+  Tencent: [],
+  Hyper3D: [],
+  Microsoft: [],
+  'Sperid Labs': [],
+  VAST: [],
+  Robbyant: [],
 } as const;
 
 const wanGuide = 'https://help.aliyun.com/en/model-studio/wan3-video-generation-api-reference';
@@ -1174,6 +1183,383 @@ const models: Model[] = [
     {
       aliases: ['eleven_flash_v2_5', 'ElevenLabs Flash v2.5'],
       source: source('https://elevenlabs.io/docs/overview/models', undefined, elevenLabsCheckedAt),
+    },
+  ),
+  // === 3D Generation & Post-Processing Models (modality: '3d') ===
+  model(
+    'tripo/tripo-h3.5',
+    'Tripo H3.5',
+    'Tripo',
+    'tripo',
+    '3d',
+    'https://fal.ai/models/tripo3d/h3.5/text-to-3d',
+    'Flagship Tripo H3.5 3D mesh generator supporting text-to-3D and 1–4 view image-to-3D up to 5M faces and 8K textures.',
+    {
+      aliases: ['tripo3d/tripo-h3.5', 'tripo3d/h3.5', 'Tripo H3.5'],
+      source: source(
+        'https://fal.ai/models/tripo3d/h3.5/text-to-3d',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'tripo/tripo-h3.1',
+    'Tripo H3.1',
+    'Tripo',
+    'tripo',
+    '3d',
+    'https://fal.ai/models/tripo3d/h3.1/text-to-3d',
+    'Tripo H3.1 3D mesh generator supporting text-to-3D and 1–4 view image-to-3D across fal and Runway.',
+    {
+      aliases: ['tripo3d/tripo-h3.1', 'tripo3d/h3.1', 'tripo3d_h3_1'],
+      source: source(
+        'https://fal.ai/models/tripo3d/h3.1/text-to-3d',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'meshy/meshy-7.5',
+    'Meshy 7.5',
+    'Meshy',
+    'meshy',
+    '3d',
+    'https://fal.ai/models/meshy/v7.5/text-to-3d',
+    'Flagship Meshy 7.5 3D mesh generator supporting text-to-3D, 1–4 view image-to-3D, triangle/quad topology, and 2K–8K PBR textures.',
+    {
+      aliases: ['meshy/v7.5', 'Meshy 7.5'],
+      source: source(
+        'https://fal.ai/models/meshy/v7.5/text-to-3d',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'meshy/meshy-7-retexture',
+    'Meshy 7 Retexture',
+    'Meshy',
+    'meshy',
+    '3d',
+    'https://fal.ai/models/meshy/v7/retexture',
+    'Dedicated 3D-to-3D mesh retexturing model applying text style prompts or image references with 2K–8K PBR materials.',
+    {
+      aliases: ['meshy/v7/retexture'],
+      source: source('https://fal.ai/models/meshy/v7/retexture', undefined, threeDWorldCheckedAt),
+    },
+  ),
+  model(
+    'meshy/meshy-rigging',
+    'Meshy Rigging',
+    'Meshy',
+    'meshy',
+    '3d',
+    'https://fal.ai/models/meshy/rigging',
+    'Automated humanoid 3D mesh rigging outputting a skinned glTF 2.0 binary (.glb) character.',
+    {
+      aliases: ['meshy/rigging'],
+      source: source('https://fal.ai/models/meshy/rigging', undefined, threeDWorldCheckedAt),
+    },
+  ),
+  model(
+    'bytedance/seed3d-3.0',
+    'Seed3D 3.0',
+    'ByteDance',
+    'seed3d',
+    '3d',
+    'https://fal.ai/models/bytedance/seed3d/v3',
+    'ByteDance Seed3D 3.0 multi-view image-to-3D (1–6 views) and 3D retexturing model with 4K/8K textures.',
+    {
+      aliases: ['bytedance/seed3d/v3', 'Seed3D 3.0'],
+      source: source('https://fal.ai/models/bytedance/seed3d/v3', undefined, threeDWorldCheckedAt),
+    },
+  ),
+  model(
+    'tencent/hunyuan-3d-3.6',
+    'Hunyuan 3D 3.6',
+    'Tencent',
+    'hunyuan-3d',
+    '3d',
+    'https://fal.ai/models/hunyuan-3d/v3.6/text-to-3d',
+    'Tencent Hunyuan 3D 3.6 flagship text-to-3D and image-to-3D model across fal (up to 8 views and 2M faces) and Replicate.',
+    {
+      aliases: ['hunyuan-3d/v3.6', 'Hunyuan 3D 3.6'],
+      source: source(
+        'https://fal.ai/models/hunyuan-3d/v3.6/text-to-3d',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'tencent/hunyuan-3d-3.1-pro',
+    'Hunyuan 3D 3.1 Pro',
+    'Tencent',
+    'hunyuan-3d',
+    '3d',
+    'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d',
+    'Tencent Hunyuan 3D 3.1 Pro text-to-3D and up to 8-view image-to-3D model across fal, Runway, and Replicate.',
+    {
+      aliases: ['hunyuan-3d/v3.1/pro', 'hunyuan_3d_3_1_pro', 'tencent/hunyuan-3d-3.1'],
+      source: source(
+        'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'tencent/hunyuan-3d-3.1-rapid',
+    'Hunyuan 3D 3.1 Rapid',
+    'Tencent',
+    'hunyuan-3d',
+    '3d',
+    'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
+    'Fast Tencent Hunyuan 3D 3.1 Rapid variant for text-to-3D and single-image-to-3D mesh generation.',
+    {
+      aliases: ['hunyuan-3d/v3.1/rapid'],
+      source: source(
+        'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'hyper3d/rodin-2.5',
+    'Rodin V2.5',
+    'Hyper3D',
+    'rodin',
+    '3d',
+    'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d',
+    'Hyper3D Rodin V2.5 text-to-3D and 1–5 view image-to-3D mesh generator up to 2M triangles with optional HighPack tier.',
+    {
+      aliases: ['hyper3d/rodin/v2.5', 'Rodin V2.5'],
+      source: source(
+        'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'hyper3d/rodin-2.5-fast',
+    'Rodin V2.5 Fast',
+    'Hyper3D',
+    'rodin',
+    '3d',
+    'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d/fast',
+    'Fast low-cost Hyper3D Rodin V2.5 prototyping variant capped at 20K faces for rapid 3D iteration.',
+    {
+      aliases: ['hyper3d/rodin/v2.5/fast'],
+      source: source(
+        'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d/fast',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'hyper3d/rodin-2',
+    'Rodin Gen-2',
+    'Hyper3D',
+    'rodin',
+    '3d',
+    'https://fal.ai/models/fal-ai/hyper3d/rodin/v2',
+    'Hyper3D Rodin Gen-2 text-to-3D and multi-view image-to-3D model across fal, Replicate, and BytePlus ModelArk Singapore.',
+    {
+      aliases: ['hyper3d/rodin-2.0', 'hyper3d/rodin', 'hyper3d-gen2-260112'],
+      source: source(
+        'https://fal.ai/models/fal-ai/hyper3d/rodin/v2',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'hyper3d/rigging',
+    'Hyper3D Rigging',
+    'Hyper3D',
+    'hyper3d-rigging',
+    '3d',
+    'https://fal.ai/models/hyper3d/rigging',
+    'Hyper3D multi-species automated 3D mesh rigging (humanoid, quadruped, bird, dragon, kaiju) outputting rigged .glb.',
+    {
+      aliases: ['Hyper3D Rigging'],
+      source: source('https://fal.ai/models/hyper3d/rigging', undefined, threeDWorldCheckedAt),
+    },
+  ),
+  model(
+    'microsoft/trellis-2',
+    'TRELLIS 2',
+    'Microsoft',
+    'trellis',
+    '3d',
+    'https://github.com/microsoft/TRELLIS.2',
+    'Open-weights MIT-licensed Microsoft TRELLIS 2 image-to-3D and 3D retexturing model served across fal and Runway.',
+    {
+      aliases: ['trellis_2', 'fal-ai/trellis-2', 'TRELLIS.2-4B'],
+      openness: 'open-weights',
+      license: 'MIT',
+      source: source('https://github.com/microsoft/TRELLIS.2', undefined, threeDWorldCheckedAt),
+    },
+  ),
+  model(
+    'speridlabs/idol',
+    'Sperid Labs Idol',
+    'Sperid Labs',
+    'idol',
+    '3d',
+    'https://fal.ai/models/speridlabs/idol',
+    'Open-weights Apache-2.0 single-image 3D Gaussian splat and .glb generator on fal.',
+    {
+      aliases: ['Idol'],
+      openness: 'open-weights',
+      license: 'Apache-2.0 (incorporates Meta DINOv3 encoder terms)',
+      source: source('https://fal.ai/models/speridlabs/idol', undefined, threeDWorldCheckedAt),
+    },
+  ),
+  model(
+    'speridlabs/idol-max',
+    'Sperid Labs Idol Max',
+    'Sperid Labs',
+    'idol',
+    '3d',
+    'https://fal.ai/models/speridlabs/idol/max',
+    'Sperid Labs Idol Max single-image splat-fused game-ready .glb generator with optional PBR material synthesis.',
+    {
+      aliases: ['speridlabs/idol/max', 'Idol Max'],
+      source: source('https://fal.ai/models/speridlabs/idol/max', undefined, threeDWorldCheckedAt),
+    },
+  ),
+  // === Real-Time Interactive World Models (modality: 'world') ===
+  model(
+    'google/genie-4',
+    'Genie 4',
+    'Google',
+    'genie',
+    'world',
+    'https://ai.google.dev/gemini-api/docs/models/genie-4.md.txt',
+    'Google DeepMind Genie 4 real-time interactive 720p@24fps world model with synchronized 48 kHz stereo audio (120s hard cap, Gemini Interactions API).',
+    {
+      aliases: ['genie-4', 'Google Genie 4'],
+      source: source(
+        'https://ai.google.dev/gemini-api/docs/models/genie-4.md.txt',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'alibaba/abot-world-0',
+    'ABot-World-0',
+    'Alibaba',
+    'abot-world',
+    'world',
+    'https://fal.ai/models/alibaba/abot-world-0/llms.txt',
+    'Open-weights Apache-2.0 walkable 1280×704@16fps interactive world simulator from Alibaba AMAP CV Lab, served via fal Worlds WMA.',
+    {
+      aliases: ['ABot-World-0'],
+      openness: 'open-weights',
+      license: 'Apache-2.0',
+      source: source(
+        'https://fal.ai/models/alibaba/abot-world-0/llms.txt',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'vast/eden-live-14b-game',
+    'Eden Live 14B Game',
+    'VAST',
+    'eden-live',
+    'world',
+    'https://fal.ai/models/vast/eden-live-14b-game/llms.txt',
+    'VAST Eden Live 14B real-time playable game world simulator (832×480@16fps, 12 built-in games or custom image/prompt) via fal Worlds WMA.',
+    {
+      aliases: ['Eden Live 14B Game'],
+      openness: 'open-weights',
+      license: 'edenlive-mixed (Apache-2.0 core DiT/VAE; commercial hosted service on fal)',
+      source: source(
+        'https://fal.ai/models/vast/eden-live-14b-game/llms.txt',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'vast/eden-live-5b-game',
+    'Eden Live 5B Game',
+    'VAST',
+    'eden-live',
+    'world',
+    'https://fal.ai/models/vast/eden-live-5b-game/llms.txt',
+    'VAST Eden Live 5B fast 1280×704@24fps playable game world simulator via fal Worlds WMA.',
+    {
+      aliases: ['Eden Live 5B Game'],
+      openness: 'open-weights',
+      license: 'edenlive-mixed (Apache-2.0 core DiT/VAE; commercial hosted service on fal)',
+      source: source(
+        'https://fal.ai/models/vast/eden-live-5b-game/llms.txt',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'minimax/h3-max-director',
+    'MiniMax H3 Max Director',
+    'MiniMax',
+    'minimax-director',
+    'world',
+    'https://fal.ai/models/minimax/h3-max/director/llms.txt',
+    'Real-time continuous 24fps + 48 kHz audio directable narrative world simulator served via fal Worlds WMA (480p/768p/1080p, 60s min).',
+    {
+      aliases: ['minimax/h3-max/director', 'H3 Max Director'],
+      source: source(
+        'https://fal.ai/models/minimax/h3-max/director/llms.txt',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'minimax/h3-max-reference-director',
+    'MiniMax H3 Max Reference Director',
+    'MiniMax',
+    'minimax-director',
+    'world',
+    'https://fal.ai/models/minimax/h3-max/reference-director/llms.txt',
+    'Reference-conditioned real-time continuous 24fps + audio world simulator supporting up to 9 image and 3 audio references via fal Worlds WMA.',
+    {
+      aliases: ['minimax/h3-max/reference-director', 'H3 Max Reference Director'],
+      source: source(
+        'https://fal.ai/models/minimax/h3-max/reference-director/llms.txt',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'robbyant/lingbot-world-2',
+    'LingBot World 2',
+    'Robbyant',
+    'lingbot-world',
+    'world',
+    'https://fal.ai/models/robbyant/lingbot-world-2/llms.txt',
+    'Robbyant 1664×960@48fps interactive world simulator with 9 programmable quick-action hotkeys via fal Worlds WMA (non-commercial research license).',
+    {
+      aliases: ['LingBot World 2', 'LingBot-World-Infinity'],
+      openness: 'open-weights',
+      license: 'CC BY-NC-SA 4.0 — non-commercial research only',
+      source: source(
+        'https://fal.ai/models/robbyant/lingbot-world-2/llms.txt',
+        undefined,
+        threeDWorldCheckedAt,
+      ),
     },
   ),
 ];
@@ -6044,6 +6430,1162 @@ for (const [operation, suffix] of [
     ),
   });
 }
+
+// === 3D Generation & Post-Processing Routes (verified 2026-12-16) ===
+route(
+  'tripo/tripo-h3.5',
+  'fal-undisclosed',
+  'tripo3d/h3.5',
+  'https://fal.ai/models/tripo3d/h3.5/text-to-3d',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Tripo H3.5',
+    upstreamEndpoints: {
+      'text-to-3d': 'tripo3d/h3.5/text-to-3d',
+      'image-to-3d': 'tripo3d/h3.5/image-to-3d',
+    },
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 400_000,
+        note: 'Published fal Tripo H3.5 standard textured default ($0.40 / model; $0.30 untextured, $0.50 detailed 2K, $0.60 extreme 8K, +$0.15 detailed geometry).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/tripo3d/h3.5/text-to-3d',
+      'Documented fal Tripo H3.5 endpoints (text-to-3d, image-to-3d, and 2–4 view multiview-to-3d). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/tripo3d/h3.5/llms.txt',
+      'Published fal Tripo H3.5 additive tariff ($0.30–$0.75 / model; $0.40 standard textured default).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'tripo/tripo-h3.1',
+  'fal-undisclosed',
+  'tripo3d/h3.1',
+  'https://fal.ai/models/tripo3d/h3.1/text-to-3d',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Tripo H3.1',
+    upstreamEndpoints: {
+      'text-to-3d': 'tripo3d/h3.1/text-to-3d',
+      'image-to-3d': 'tripo3d/h3.1/image-to-3d',
+    },
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-3d',
+        unit: 'model',
+        usdMicros: 200_000,
+        note: 'Published fal Tripo H3.1 text-to-3d standard textured default ($0.20 / model; $0.10 untextured, $0.30 HD, +$0.20 detailed geometry).',
+      },
+      {
+        resolution: '',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 300_000,
+        note: 'Published fal Tripo H3.1 image-to-3d / multiview standard textured default ($0.30 / model; $0.20 untextured, $0.40 HD, +$0.20 detailed geometry).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/tripo3d/h3.1/text-to-3d',
+      'Documented fal Tripo H3.1 endpoints (text-to-3d, image-to-3d, and 2–4 view multiview-to-3d; quad gated off so output remains .glb). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/tripo3d/h3.1/text-to-3d/llms.txt',
+      'Published fal Tripo H3.1 tariff ($0.10–$0.50 text-to-3d; $0.20–$0.60 image-to-3d without FBX quad).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'tripo/tripo-h3.1',
+  'runway-undisclosed',
+  'tripo3d_h3_1',
+  runwayModelsUrl,
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'runway',
+    status: 'documented',
+    providerModelName: 'Tripo H3.1',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-3d',
+        unit: 'model',
+        usdMicros: 200_000,
+        note: 'Published Runway Dev tripo3d_h3_1 text-to-3d standard default: 20 credits ($0.20; 10 cr untextured, 30 cr HD, +20 cr detailed geometry).',
+      },
+      {
+        resolution: '',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 300_000,
+        note: 'Published Runway Dev tripo3d_h3_1 image-to-3d / multiview standard default: 30 credits ($0.30; 20 cr untextured, 40 cr HD, +20 cr detailed geometry).',
+      },
+    ],
+    source: source(
+      runwayModelsUrl,
+      'Documented Runway Dev POST /v1/text_to_mesh and POST /v1/image_to_mesh tripo3d_h3_1 route (1–4 views, direct .glb output). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      runwayPricingUrl,
+      'Published Runway Dev 3D Mesh Pricing: $0.01/credit (10–50 credits text-to-3d; 20–60 credits image-to-3d).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'meshy/meshy-7.5',
+  'fal-undisclosed',
+  'meshy/v7.5',
+  'https://fal.ai/models/meshy/v7.5/text-to-3d',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Meshy 7.5',
+    upstreamEndpoints: {
+      'text-to-3d': 'meshy/v7.5/text-to-3d',
+      'image-to-3d': 'meshy/v7.5/image-to-3d',
+    },
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 1_200_000,
+        note: 'Published fal Meshy 7.5 textured 2K/4K default ($1.20 / model; $0.80 untextured, $1.40 8K, +$0.20 high geometry; PBR included).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/meshy/v7.5/text-to-3d',
+      'Documented fal Meshy 7.5 endpoints (text-to-3d, image-to-3d, and 2–4 view multi-image-to-3d). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/meshy/v7.5/text-to-3d/llms.txt',
+      'Published fal Meshy 7.5 tariff ($0.80 untextured, $1.20 textured 2K/4K, $1.40 8K, +$0.20 Ultra geometry).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'meshy/meshy-7-retexture',
+  'fal-undisclosed',
+  'meshy/v7/retexture',
+  'https://fal.ai/models/meshy/v7/retexture',
+  ['3d-retexture'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Meshy 7 Retexture',
+    rates: [
+      {
+        resolution: '',
+        operation: '3d-retexture',
+        unit: 'model',
+        usdMicros: 300_000,
+        note: 'Published fal Meshy 7 Retexture 2K/4K default ($0.30 / model; $0.45 at 8K; PBR included).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/meshy/v7/retexture',
+      'Documented fal Meshy 7 Retexture 3D-to-3D endpoint. Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/meshy/v7/retexture/llms.txt',
+      'Published fal Meshy 7 Retexture tariff: $0.30 (2K/4K) or $0.45 (8K) per model.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'meshy/meshy-rigging',
+  'fal-undisclosed',
+  'meshy/rigging',
+  'https://fal.ai/models/meshy/rigging',
+  ['3d-rig'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Meshy Rigging',
+    rates: [
+      {
+        resolution: '',
+        operation: '3d-rig',
+        unit: 'model',
+        usdMicros: 200_000,
+        note: 'Published fal Meshy Rigging tariff ($0.20 / rigged .glb model).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/meshy/rigging',
+      'Documented fal Meshy Rigging 3D-to-3D endpoint. Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/meshy/rigging/llms.txt',
+      'Published fal Meshy Rigging tariff: $0.20 flat per rigged model.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'bytedance/seed3d-3.0',
+  'fal-undisclosed',
+  'bytedance/seed3d/v3',
+  'https://fal.ai/models/bytedance/seed3d/v3',
+  ['image-to-3d', '3d-retexture'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Seed3D 3.0',
+    upstreamEndpoints: {
+      'image-to-3d': 'bytedance/seed3d/v3',
+      '3d-retexture': 'bytedance/seed3d/v3/texture',
+    },
+    rates: [],
+    source: source(
+      'https://fal.ai/models/bytedance/seed3d/v3',
+      'Documented fal ByteDance Seed3D 3.0 image-to-3d (1–6 views) and 3d-retexture (bytedance/seed3d/v3/texture) endpoints. Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/bytedance/seed3d/v3/llms.txt',
+      'Published fal Seed3D 3.0 token tariff: $0.012 / 1K tokens (~$0.504 standard+4K image-to-3d; ~$0.288 4K / ~$0.432 8K retexture; 15% conservative hold settled via FAL_BILLING_KEY).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'tencent/hunyuan-3d-3.6',
+  'fal-undisclosed',
+  'hunyuan-3d/v3.6',
+  'https://fal.ai/models/hunyuan-3d/v3.6/text-to-3d',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Hunyuan 3D 3.6',
+    upstreamEndpoints: {
+      'text-to-3d': 'hunyuan-3d/v3.6/text-to-3d',
+      'image-to-3d': 'hunyuan-3d/v3.6/image-to-3d',
+    },
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-3d',
+        unit: 'model',
+        usdMicros: 2_000_000,
+        note: 'Published fal Hunyuan 3D 3.6 text-to-3d Normal default ($2.00 / model; $0.80 Geometry untextured).',
+      },
+      {
+        resolution: '',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 1_400_000,
+        note: 'Published fal Hunyuan 3D 3.6 single-view image-to-3d Normal default ($1.40 / model; $0.60 Geometry; multi-view $2.00 Normal / $0.80 Geometry).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/hunyuan-3d/v3.6/text-to-3d',
+      'Documented fal Hunyuan 3D 3.6 endpoints (text-to-3d and 1–8 view image-to-3d up to 2M faces / 8K textures). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/hunyuan-3d/v3.6/text-to-3d/llms.txt',
+      'Published fal Hunyuan 3D 3.6 tariff ($0.60–$2.00 / model).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'tencent/hunyuan-3d-3.6',
+  'replicate-undisclosed',
+  'tencent/hunyuan-3d-3.6',
+  'https://replicate.com/tencent/hunyuan-3d-3.6',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'replicate',
+    status: 'documented',
+    providerModelName: 'Hunyuan 3D 3.6',
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 500_000,
+        note: 'Published official Replicate Hunyuan 3D 3.6 Normal default ($0.50 / model; $0.30 Geometry; +$0.20 PBR; +$0.20 custom faceCount).',
+      },
+    ],
+    source: source(
+      'https://replicate.com/tencent/hunyuan-3d-3.6',
+      'Documented official Replicate tencent/hunyuan-3d-3.6 route (text-to-3d or single-image image-to-3d, 40K–1.5M faces, ~70 MB default .glb). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://replicate.com/tencent/hunyuan-3d-3.6',
+      'Published official Replicate Hunyuan 3D 3.6 tiered tariff ($0.30–$0.90 / model).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'tencent/hunyuan-3d-3.1-pro',
+  'fal-undisclosed',
+  'fal-ai/hunyuan-3d/v3.1/pro',
+  'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Hunyuan 3D 3.1 Pro',
+    upstreamEndpoints: {
+      'text-to-3d': 'fal-ai/hunyuan-3d/v3.1/pro/text-to-3d',
+      'image-to-3d': 'fal-ai/hunyuan-3d/v3.1/pro/image-to-3d',
+    },
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 375_000,
+        note: 'Published fal Hunyuan 3D 3.1 Pro base ($0.375 / model; +$0.15 PBR, +$0.15 multi-view, +$0.15 custom faceCount).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d',
+      'Documented fal Hunyuan 3D 3.1 Pro endpoints (text-to-3d and 1–8 view image-to-3d). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d/llms.txt',
+      'Published fal Hunyuan 3D 3.1 Pro additive tariff ($0.375–$0.825 / model).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'tencent/hunyuan-3d-3.1-pro',
+  'runway-undisclosed',
+  'hunyuan_3d_3_1_pro',
+  runwayModelsUrl,
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'runway',
+    status: 'documented',
+    providerModelName: 'Hunyuan 3D 3.1 Pro',
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 380_000,
+        note: 'Published Runway Dev hunyuan_3d_3_1_pro base: 38 credits ($0.38; +15 cr each for PBR, multi-view, custom faceCount, rounded up once to 38/53/68/83 cr).',
+      },
+    ],
+    source: source(
+      runwayModelsUrl,
+      'Documented Runway Dev POST /v1/text_to_mesh and POST /v1/image_to_mesh hunyuan_3d_3_1_pro route (1–8 views, direct .glb). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      runwayPricingUrl,
+      'Published Runway Dev 3D Mesh Pricing: 38–83 credits ($0.38–$0.83 / model).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'tencent/hunyuan-3d-3.1-pro',
+  'replicate-undisclosed',
+  'tencent/hunyuan-3d-3.1',
+  'https://replicate.com/tencent/hunyuan-3d-3.1',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'replicate',
+    status: 'documented',
+    providerModelName: 'Hunyuan 3D 3.1',
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 500_000,
+        note: 'Published official Replicate Hunyuan 3D 3.1 base tariff ($0.50 / model; PBR and custom faceCount gated pending multiplier documentation).',
+      },
+    ],
+    source: source(
+      'https://replicate.com/tencent/hunyuan-3d-3.1',
+      'Documented official Replicate tencent/hunyuan-3d-3.1 route (text-to-3d or single-image image-to-3d; PBR/custom faceCount gated). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://replicate.com/tencent/hunyuan-3d-3.1',
+      'Published official Replicate Hunyuan 3D 3.1 base unit tariff ($0.50 / model).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'tencent/hunyuan-3d-3.1-rapid',
+  'fal-undisclosed',
+  'fal-ai/hunyuan-3d/v3.1/rapid',
+  'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Hunyuan 3D 3.1 Rapid',
+    upstreamEndpoints: {
+      'text-to-3d': 'fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
+      'image-to-3d': 'fal-ai/hunyuan-3d/v3.1/rapid/image-to-3d',
+    },
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 225_000,
+        note: 'Published fal Hunyuan 3D 3.1 Rapid base ($0.225 / model; +$0.15 for PBR = $0.375).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
+      'Documented fal Hunyuan 3D 3.1 Rapid endpoints (text-to-3d returns model_urls.glb; image-to-3d returns model_glb). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d/llms.txt',
+      'Published fal Hunyuan 3D 3.1 Rapid tariff ($0.225 base / $0.375 with PBR).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'hyper3d/rodin-2.5',
+  'fal-undisclosed',
+  'fal-ai/hyper3d/rodin/v2.5',
+  'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Rodin V2.5',
+    upstreamEndpoints: {
+      'text-to-3d': 'fal-ai/hyper3d/rodin/v2.5/text-to-3d',
+      'image-to-3d': 'fal-ai/hyper3d/rodin/v2.5',
+    },
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 400_000,
+        note: 'Published fal Rodin V2.5 base ($0.40 / model; $1.20 with geometryQuality "ultra" / HighPack).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d',
+      'Documented fal Hyper3D Rodin V2.5 endpoints (text-to-3d and 1–5 view image-to-3d). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/llms.txt',
+      'Published fal Rodin V2.5 tariff: $0.40 base or $1.20 with HighPack.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'hyper3d/rodin-2.5-fast',
+  'fal-undisclosed',
+  'fal-ai/hyper3d/rodin/v2.5/fast',
+  'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d/fast',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Rodin V2.5 Fast',
+    upstreamEndpoints: {
+      'text-to-3d': 'fal-ai/hyper3d/rodin/v2.5/text-to-3d/fast',
+      'image-to-3d': 'fal-ai/hyper3d/rodin/v2.5/fast',
+    },
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 100_000,
+        note: 'Published fal Rodin V2.5 Fast flat tariff ($0.10 / model; capped at 20K faces).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d/fast',
+      'Documented fal Hyper3D Rodin V2.5 Fast endpoints (text-to-3d and 1–5 view image-to-3d). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/fast/llms.txt',
+      'Published fal Rodin V2.5 Fast flat tariff: $0.10 per model.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'hyper3d/rodin-2',
+  'fal-undisclosed',
+  'fal-ai/hyper3d/rodin/v2',
+  'https://fal.ai/models/fal-ai/hyper3d/rodin/v2',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Rodin Gen-2',
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 400_000,
+        note: 'Published fal Rodin Gen-2 base ($0.40 / model; $1.20 with geometryQuality "ultra" / HighPack).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/fal-ai/hyper3d/rodin/v2',
+      'Documented fal Hyper3D Rodin Gen-2 endpoint (text-to-3d and 1–5 view image-to-3d). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/fal-ai/hyper3d/rodin/v2/llms.txt',
+      'Published fal Rodin Gen-2 tariff: $0.40 base or $1.20 HighPack.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'hyper3d/rodin-2',
+  'replicate-undisclosed',
+  'hyper3d/rodin',
+  'https://replicate.com/hyper3d/rodin',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'replicate',
+    status: 'documented',
+    providerModelName: 'Rodin Gen-2',
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 400_000,
+        note: 'Published official Replicate hyper3d/rodin tariff ($0.40 / output; HighPack gated).',
+      },
+    ],
+    source: source(
+      'https://replicate.com/hyper3d/rodin',
+      'Documented official Replicate hyper3d/rodin route (Gen-2, text-to-3d and 1–5 view image-to-3d). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://replicate.com/hyper3d/rodin',
+      'Published official Replicate hyper3d/rodin tariff: $0.40 per output.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'hyper3d/rodin-2',
+  'byteplus-modelark-ap-southeast-1',
+  'hyper3d-gen2-260112',
+  'https://docs.byteplus.com/en/docs/modelark/shadoweye-create-3d-generation-task-api',
+  ['text-to-3d', 'image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'byteplus',
+    status: 'documented',
+    providerModelName: 'Hyper3D Rodin Gen-2',
+    rates: [
+      {
+        resolution: '',
+        unit: 'model',
+        usdMicros: 399_000,
+        note: 'Published BytePlus ModelArk hyper3d-gen2-260112 tariff: 30,000 completion tokens × $0.0133 / 1K = $0.399 / model (HighPack reserves 3x = $1.197).',
+      },
+    ],
+    source: source(
+      'https://docs.byteplus.com/en/docs/modelark/shadoweye-create-3d-generation-task-api',
+      'Documented BytePlus ModelArk Singapore POST /api/v3/contents/generations/tasks hyper3d-gen2-260112 route (unpacks .zip archive to verified .glb). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      byteplusModelArkPricingUrl,
+      'Published BytePlus ModelArk 3D tariff: $0.0133 / 1K completion tokens (30,000 tokens = $0.399 flat per generation).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'hyper3d/rigging',
+  'fal-undisclosed',
+  'hyper3d/rigging',
+  'https://fal.ai/models/hyper3d/rigging',
+  ['3d-rig'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Hyper3D Rigging',
+    rates: [
+      {
+        resolution: '',
+        operation: '3d-rig',
+        unit: 'model',
+        usdMicros: 200_000,
+        note: 'Published fal Hyper3D Rigging flat tariff ($0.20 / rigged .glb model).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/hyper3d/rigging',
+      'Documented fal Hyper3D Rigging 3D-to-3D endpoint (requesting glb output). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/hyper3d/rigging/llms.txt',
+      'Published fal Hyper3D Rigging flat tariff: $0.20 per request.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'microsoft/trellis-2',
+  'fal-undisclosed',
+  'fal-ai/trellis-2',
+  'https://fal.ai/models/fal-ai/trellis-2',
+  ['image-to-3d', '3d-retexture'],
+  ['512', '1024', '1536'],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'TRELLIS 2',
+    upstreamEndpoints: {
+      'image-to-3d': 'fal-ai/trellis-2',
+      '3d-retexture': 'fal-ai/trellis-2/retexture',
+    },
+    operationCapabilities: {
+      '3d-retexture': { resolutions: ['512', '1024'] },
+    },
+    rates: [
+      {
+        resolution: '512',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 250_000,
+        note: 'Published fal TRELLIS 2 image-to-3d at 512 resolution ($0.25 / model).',
+      },
+      {
+        resolution: '1024',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 300_000,
+        note: 'Published fal TRELLIS 2 image-to-3d at 1024 resolution ($0.30 / model).',
+      },
+      {
+        resolution: '1536',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 350_000,
+        note: 'Published fal TRELLIS 2 image-to-3d at 1536 resolution ($0.35 / model).',
+      },
+      {
+        resolution: '512',
+        operation: '3d-retexture',
+        unit: 'model',
+        usdMicros: 200_000,
+        note: 'Published fal TRELLIS 2 retexture at 512 resolution ($0.20 / model).',
+      },
+      {
+        resolution: '1024',
+        operation: '3d-retexture',
+        unit: 'model',
+        usdMicros: 240_000,
+        note: 'Published fal TRELLIS 2 retexture at 1024 resolution ($0.24 / model).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/fal-ai/trellis-2',
+      'Documented fal open-weights (MIT) Microsoft TRELLIS 2 image-to-3d and 3d-retexture endpoints. Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/fal-ai/trellis-2/llms.txt',
+      'Published fal TRELLIS 2 resolution tariff: image-to-3d $0.25/$0.30/$0.35 (512/1024/1536); retexture $0.20/$0.24 (512/1024).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'microsoft/trellis-2',
+  'runway-undisclosed',
+  'trellis_2',
+  runwayModelsUrl,
+  ['image-to-3d'],
+  ['512', '1024', '1536'],
+  [],
+  {
+    adapter: 'runway',
+    status: 'documented',
+    providerModelName: 'TRELLIS 2',
+    rates: [
+      {
+        resolution: '512',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 250_000,
+        note: 'Published Runway Dev trellis_2 at 512 resolution: 25 credits ($0.25 / model).',
+      },
+      {
+        resolution: '1024',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 300_000,
+        note: 'Published Runway Dev trellis_2 at 1024 resolution: 30 credits ($0.30 / model).',
+      },
+      {
+        resolution: '1536',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 350_000,
+        note: 'Published Runway Dev trellis_2 at 1536 resolution: 35 credits ($0.35 / model).',
+      },
+    ],
+    source: source(
+      runwayModelsUrl,
+      'Documented Runway Dev POST /v1/image_to_mesh trellis_2 route (open-weights MIT, direct .glb). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      runwayPricingUrl,
+      'Published Runway Dev 3D Mesh Pricing: 25/30/35 credits ($0.25/$0.30/$0.35) for 512/1024/1536.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'speridlabs/idol',
+  'fal-undisclosed',
+  'speridlabs/idol',
+  'https://fal.ai/models/speridlabs/idol',
+  ['image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Idol',
+    rates: [
+      {
+        resolution: '',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 100_000,
+        note: 'Published fal Sperid Labs Idol flat tariff ($0.10 / generation).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/speridlabs/idol',
+      'Documented fal Apache-2.0 Sperid Labs Idol Gaussian splat / .glb endpoint. Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/speridlabs/idol/llms.txt',
+      'Published fal Sperid Labs Idol flat tariff: $0.10 per generation.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'speridlabs/idol-max',
+  'fal-undisclosed',
+  'speridlabs/idol/max',
+  'https://fal.ai/models/speridlabs/idol/max',
+  ['image-to-3d'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Idol Max',
+    rates: [
+      {
+        resolution: '',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 200_000,
+        note: 'Published fal Sperid Labs Idol Max base ($0.20 / model; +$0.10 with PBR).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/speridlabs/idol/max',
+      'Documented fal Sperid Labs Idol Max game-ready .glb endpoint. Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/speridlabs/idol/max/llms.txt',
+      'Published fal Sperid Labs Idol Max tariff: $0.20 base, +$0.10 PBR.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+// === Real-Time Interactive World Model Routes (verified 2026-12-16) ===
+route(
+  'google/genie-4',
+  'google-undisclosed',
+  'genie-4',
+  'https://ai.google.dev/gemini-api/docs/genie.md.txt',
+  ['world-session'],
+  ['720p'],
+  [],
+  {
+    adapter: 'google',
+    status: 'documented',
+    providerModelName: 'Genie 4',
+    rates: [],
+    source: source(
+      'https://ai.google.dev/gemini-api/docs/genie.md.txt',
+      'Documented official Google Gemini Interactions API Genie 4 world-session route (720p@24fps + 48 kHz stereo audio, 120s hard cap, Paid Tier; served in US, Western Europe, and Japan; endpoint remains global). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://ai.google.dev/gemini-api/docs/pricing.md.txt',
+      'Published Google Gemini API Genie 4 token rates: $1.50/1M input, $9.00/1M text output, $17.50/1M video output (5,760 tok/s ≈ $0.1008/s; 120s max ≈ $12.10).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'alibaba/abot-world-0',
+  'fal-undisclosed',
+  'alibaba/abot-world-0',
+  'https://fal.ai/models/alibaba/abot-world-0/llms.txt',
+  ['world-session'],
+  ['704p'],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'ABot-World-0',
+    rates: [
+      {
+        resolution: '704p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 1_250,
+        note: 'Published fal Worlds WMA ABot-World-0 tariff ($0.00125 / session-second = $0.075 / min at 1280×704@16fps).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/alibaba/abot-world-0/llms.txt',
+      'Documented fal Worlds WMA WebRTC endpoint for Apache-2.0 Alibaba ABot-World-0. Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/alibaba/abot-world-0/llms.txt',
+      'Published fal Worlds WMA tariff: $0.00125 / second ($0.075 / min).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'vast/eden-live-14b-game',
+  'fal-undisclosed',
+  'vast/eden-live-14b-game',
+  'https://fal.ai/models/vast/eden-live-14b-game/llms.txt',
+  ['world-session'],
+  ['480p'],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Eden Live 14B Game',
+    rates: [
+      {
+        resolution: '480p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 10_000,
+        note: 'Published fal Worlds WMA Eden Live 14B Game tariff ($0.01 / session-second; 10s minimum = $0.10).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/vast/eden-live-14b-game/llms.txt',
+      'Documented fal Worlds WMA WebRTC endpoint for VAST Eden Live 14B Game (832×480@16fps). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/vast/eden-live-14b-game/llms.txt',
+      'Published fal Worlds WMA tariff: $0.01 / second (10s minimum = $0.10).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'vast/eden-live-5b-game',
+  'fal-undisclosed',
+  'vast/eden-live-5b-game',
+  'https://fal.ai/models/vast/eden-live-5b-game/llms.txt',
+  ['world-session'],
+  ['704p'],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Eden Live 5B Game',
+    rates: [
+      {
+        resolution: '704p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 3_500,
+        note: 'Published fal Worlds WMA Eden Live 5B Game tariff ($0.0035 / session-second; 10s minimum = $0.035).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/vast/eden-live-5b-game/llms.txt',
+      'Documented fal Worlds WMA WebRTC endpoint for VAST Eden Live 5B Game (1280×704@24fps). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/vast/eden-live-5b-game/llms.txt',
+      'Published fal Worlds WMA tariff: $0.0035 / second (10s minimum = $0.035).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'minimax/h3-max-director',
+  'fal-undisclosed',
+  'minimax/h3-max/director',
+  'https://fal.ai/models/minimax/h3-max/director/llms.txt',
+  ['world-session'],
+  ['480p', '768p', '1080p'],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'H3 Max Director',
+    rates: [
+      {
+        resolution: '480p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 80_000,
+        note: 'Published fal Worlds WMA H3 Max Director 480p tariff ($0.08 / session-second; 60s min = $4.80; managed hold reserves worst-case 1080p $0.16/s).',
+      },
+      {
+        resolution: '768p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 80_000,
+        note: 'Published fal Worlds WMA H3 Max Director 768p tariff ($0.08 / session-second; 60s min = $4.80; managed hold reserves worst-case 1080p $0.16/s).',
+      },
+      {
+        resolution: '1080p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 160_000,
+        note: 'Published fal Worlds WMA H3 Max Director 1080p tariff ($0.16 / session-second; 60s min = $9.60).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/minimax/h3-max/director/llms.txt',
+      'Documented fal Worlds WMA WebRTC endpoint for MiniMax H3 Max Director (24fps + 48 kHz Opus audio, 60s min, 900s max). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/minimax/h3-max/director/llms.txt',
+      'Published fal Worlds WMA tariff: $0.08/s (480p/768p) or $0.16/s (1080p), 60s minimum; managed hold reserves at 1080p ceiling.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'minimax/h3-max-reference-director',
+  'fal-undisclosed',
+  'minimax/h3-max/reference-director',
+  'https://fal.ai/models/minimax/h3-max/reference-director/llms.txt',
+  ['world-session'],
+  ['480p', '544p', '640p', '704p', '768p', '1080p', '1440p'],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'H3 Max Reference Director',
+    rates: [
+      {
+        resolution: '480p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 50_000,
+        note: 'Published fal provisional-experiment rate ($0.05/s × 1.0x at 480p; managed hold reserves worst-case 1.2x = $0.06/s).',
+      },
+      {
+        resolution: '544p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 52_000,
+        note: 'Published fal provisional-experiment rate ($0.05/s × 1.04x at 544p; managed hold reserves worst-case 1.2x = $0.06/s).',
+      },
+      {
+        resolution: '640p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 55_000,
+        note: 'Published fal provisional-experiment rate ($0.05/s × 1.1x at 640p; managed hold reserves worst-case 1.2x = $0.06/s).',
+      },
+      {
+        resolution: '704p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 57_500,
+        note: 'Published fal provisional-experiment rate ($0.05/s × 1.15x at 704p; managed hold reserves worst-case 1.2x = $0.06/s).',
+      },
+      {
+        resolution: '768p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 60_000,
+        note: 'Published fal provisional-experiment rate ($0.05/s × 1.2x at 768p).',
+      },
+      {
+        resolution: '1080p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 60_000,
+        note: 'Published fal provisional-experiment rate ($0.05/s × 1.2x at 1080p).',
+      },
+      {
+        resolution: '1440p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 60_000,
+        note: 'Published fal provisional-experiment rate ($0.05/s × 1.2x at 1440p).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/minimax/h3-max/reference-director/llms.txt',
+      'Documented fal Worlds WMA WebRTC endpoint for MiniMax H3 Max Reference Director (up to 9 image + 3 audio references). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/minimax/h3-max/reference-director/llms.txt',
+      'Published fal provisional-experiment tariff: $0.05/s headline with 1.0x–1.2x resolution multiplier ($0.05–$0.06/s); managed hold reserves worst-case 1.2x + reference headroom.',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
+
+route(
+  'robbyant/lingbot-world-2',
+  'fal-undisclosed',
+  'robbyant/lingbot-world-2',
+  'https://fal.ai/models/robbyant/lingbot-world-2/llms.txt',
+  ['world-session'],
+  ['960p'],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'LingBot World 2',
+    rates: [
+      {
+        resolution: '960p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 1_250,
+        note: 'Published fal Worlds WMA LingBot World 2 tariff ($0.00125 / session-second = $0.075 / min at 1664×960@48fps; CC BY-NC-SA 4.0 non-commercial research license).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/robbyant/lingbot-world-2/llms.txt',
+      'Documented fal Worlds WMA WebRTC endpoint for Robbyant LingBot World 2 (licenseType: research / CC BY-NC-SA 4.0 non-commercial only). Live execution remains unverified.',
+      threeDWorldCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/robbyant/lingbot-world-2/llms.txt',
+      'Published fal Worlds WMA tariff: $0.00125 / second ($0.075 / min).',
+      threeDWorldCheckedAt,
+    ),
+  },
+);
 
 for (const route of routes) {
   if (route.pricingSource.checkedAt < pricingAuditDate) {

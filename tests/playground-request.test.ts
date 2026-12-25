@@ -90,6 +90,20 @@ describe('canonical playground requests', () => {
   it('ignores malformed stored draft shapes without requiring completed model inputs', () => {
     const value = initialPlaygroundRequest(model, routes);
     expect(isPlaygroundDraft(value)).toBe(true);
+    expect(
+      isPlaygroundDraft({
+        modelId: 'tripo/tripo-h3.5',
+        operation: 'text-to-3d',
+        input: { prompt: 'Ceramic mug' },
+      }),
+    ).toBe(true);
+    expect(
+      isPlaygroundDraft({
+        modelId: 'google/genie-4',
+        operation: 'world-session',
+        input: { prompt: 'Coastal village', maxDurationSeconds: 60 },
+      }),
+    ).toBe(true);
     expect(isPlaygroundDraft({ ...value, input: { references: {} } })).toBe(false);
     expect(isPlaygroundDraft({ ...value, input: { duration: Infinity } })).toBe(false);
     expect(isPlaygroundDraft({ ...value, routing: { fallback: 'yes' } })).toBe(false);

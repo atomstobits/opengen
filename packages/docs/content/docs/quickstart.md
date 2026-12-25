@@ -3,10 +3,10 @@ slug: quickstart
 path: /docs/quickstart
 section: getting-started
 order: 1
-title: Quickstart for Image, Video & Audio API | OpenGen
+title: Quickstart for Image, Video, 3D & World API | OpenGen
 h1: Quickstart
-description: Run your first private image, video, or audio generation on OpenGen in five minutes using raw HTTP, Streamable HTTP MCP, or the portable OpenGen CLI.
-summary: OpenGen is a purely pay-as-you-go (no subscription, 0% direct markup) image, video, and audio API gateway for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, and more that helps you compare available published prices to find the cheapest provider for supported exact models through one canonical JSON contract. Check gateway liveness, compare exact model variants and published pricing (with unknown or usage-dependent rates kept explicit), run a stateless dry-run cost estimate, check your credit if the price is above $0, and submit once with a persisted Idempotency-Key to receive private signed media delivery.
+description: Run your first private image, video, audio, 3D, or interactive world session on OpenGen in five minutes using raw HTTP, Streamable HTTP MCP, or the portable OpenGen CLI.
+summary: OpenGen is a purely pay-as-you-go (no subscription, 0% direct markup) image, video, audio, 3D, and interactive world API gateway for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Tripo, Meshy, Hunyuan 3D, Genie 4, and more that helps you compare available published prices to find the cheapest provider for supported exact models through one canonical JSON contract. Check gateway liveness, compare exact model variants and published pricing (with unknown or usage-dependent rates kept explicit), run a stateless dry-run cost estimate, check your credit if the price is above $0, and submit once with a persisted Idempotency-Key to receive private signed media delivery (or start a bounded interactive world session via /v1/world-sessions).
 agentPrompt: |
   Follow {{ORIGIN}}/docs/quickstart to run a safe, budget-checked OpenGen generation:
   1. Check gateway health at GET {{ORIGIN}}/health and discover models via GET {{ORIGIN}}/v1/models (or MCP find_models on {{ORIGIN}}/mcp/readonly with zero auth).
@@ -77,7 +77,7 @@ Reach for OpenGen when an agent or developer needs to:
 
 - **Compare published prices to find the cheapest provider for supported exact models before spending:** compare Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and other exact variants side by side across official and partner regional providers — with source-linked published rates (leaving unknown or usage-dependent tariffs explicit), endpoint regions, inference scopes, and privacy disclosures — without merging derivatives by name.
 - **Pay strictly as you go — no subscription or seat fees:** run zero-auth discovery and `$0`-spend dry-run estimates via [`/mcp/readonly`]({{ORIGIN}}/mcp/readonly) (`find_models`, `get_model`, `estimate_cost`, `search_docs`) or unauthenticated REST ([`GET /v1/models`]({{ORIGIN}}/v1/models), `GET /v1/models/{provider}/{model}`, POST {{ORIGIN}}/v1/pricing/estimate), then fund prepaid USD credit (upfront Stripe card processing fees disclosed before checkout) or use BYOK at 0% markup on direct routes.
-- **Execute durable multi-provider generations with one canonical schema:** submit `{ modelId, operation, input, billing, maxCostMicros }` via authenticated Streamable HTTP MCP ([`/mcp`]({{ORIGIN}}/mcp) with OAuth 2.1 DCR + PKCE), REST (POST {{ORIGIN}}/v1/generations), or `@opengen-dev/cli` with a persisted `Idempotency-Key`, Ed25519-signed webhooks, and read-only recovery.
+- **Execute durable multi-provider generations and bounded real-time world sessions with one canonical schema:** submit `{ modelId, operation, input, billing, maxCostMicros }` via authenticated Streamable HTTP MCP ([`/mcp`]({{ORIGIN}}/mcp) with OAuth 2.1 DCR + PKCE), REST (POST {{ORIGIN}}/v1/generations for image/video/audio/3D `.glb` or POST {{ORIGIN}}/v1/world-sessions for real-time interactive worlds), or `@opengen-dev/cli` with a persisted `Idempotency-Key`, Ed25519-signed webhooks, and read-only recovery.
 - **Manage workspace-private assets and outputs:** upload, import, reuse, list, and delete workspace-private media ([`POST /v1/assets`]({{ORIGIN}}/v1/assets), [`GET /v1/assets`]({{ORIGIN}}/v1/assets), `DELETE /v1/assets?key=`, and MCP `upload_asset` / `delete_asset` / `purge_job_outputs`); all user generations stay private to the owning workspace.
 - **Audit workspace spend, reliability, and latency:** inspect settled/held micro-USD spend and observed latency cohorts via MCP `analytics` or [`GET /v1/analytics`]({{ORIGIN}}/v1/analytics).
 
@@ -587,5 +587,6 @@ opengen job get "$JOB_ID"
 
 - Configure workspace API keys, OAuth 2.1 grants, and least-privilege scopes in [Authentication & Scopes](/docs/authentication).
 - Connect ChatGPT, Claude, Codex, Claude Code, Cursor, or Grok Bot via [MCP Server & Tools](/docs/mcp) and [Agent Clients](/docs/clients).
-- Upload private images, videos, or audio for editing and video conditioning in [Private Assets](/docs/assets) and [Image-to-Video Guide](/docs/guides/image-to-video).
-- Explore all 31 public OpenAPI 3.1 endpoints interactively in the [API Reference](/docs/api).
+- Upload private images, videos, audio, or `.glb` 3D meshes in [Private Assets](/docs/assets), [Image-to-Video Guide](/docs/guides/image-to-video), and [Text-to-3D Guide](/docs/guides/text-to-3d).
+- Launch real-time interactive WebRTC world sessions on Google Genie 4 and fal Worlds in [Real-Time World Sessions](/docs/world-sessions) and [Interactive World Sessions Guide](/docs/guides/world-session).
+- Explore all 38 public OpenAPI 3.1 endpoints interactively in the [API Reference](/docs/api).

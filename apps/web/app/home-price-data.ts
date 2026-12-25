@@ -10,7 +10,7 @@ import {
   getGenerationDefinition,
 } from '@media-router/contracts/generation';
 import { homePriceInput, priceSampleId, type SampleSettings } from './home-price-input';
-import type { GenerateInput, Operation } from '@media-router/contracts';
+import type { GenerateInput, Model, Operation } from '@media-router/contracts';
 import type { PlaygroundPromptPrefill } from './playground-prefill';
 import { formatDeploymentLabel, formatDisclosedRegion } from './route-identity';
 import { withExpectedCosts } from '@media-router/catalog/expected-costs';
@@ -49,6 +49,17 @@ const featured = [
   'bfl/flux-3-image',
   // Lead with a model offered by multiple providers, then include every speech variant.
   'elevenlabs/eleven-v4',
+  // Multi-provider & flagship text-to-3D variants.
+  'tencent/hunyuan-3d-3.1-pro',
+  'hyper3d/rodin-2',
+  'tripo/tripo-h3.1',
+  'tripo/tripo-h3.5',
+  'meshy/meshy-7.5',
+  'tencent/hunyuan-3d-3.6',
+  // Interactive streaming world models.
+  'google/genie-4',
+  'alibaba/abot-world-0',
+  'minimax/h3-max-director',
 ];
 
 const routes = new Map(catalog.routes.map((r) => [r.id, r]));
@@ -60,7 +71,7 @@ export interface SearchModel {
   name: string;
   creator: string;
   aliases: readonly string[];
-  modality: 'video' | 'image' | 'audio';
+  modality: Model['modality'];
   href: string;
 }
 
@@ -86,8 +97,14 @@ export interface HomeModel {
   id: string;
   name: string;
   href: string;
-  operation: 'text-to-image' | 'text-to-video' | 'text-to-speech' | 'text-to-audio';
-  unit: 'character-1k' | 'output-second' | 'image';
+  operation:
+    | 'text-to-image'
+    | 'text-to-video'
+    | 'text-to-speech'
+    | 'text-to-audio'
+    | 'text-to-3d'
+    | 'world-session';
+  unit: 'character-1k' | 'output-second' | 'image' | 'model' | 'session-second';
   sample: GenerateInput['input'] & { prompt: string };
   rates: HomeRate[];
   presets: HomePreset[];
@@ -166,6 +183,7 @@ export function resolvePriceSample(
       routeId,
       resolution: input.resolution,
       duration: preset.duration,
+      maxDurationSeconds: preset.maxDurationSeconds,
       audio: input.audio,
       quality: input.quality,
     },
@@ -193,13 +211,19 @@ function buildSampleModels(
     if (!model || !href) continue;
     const video = model.modality === 'video';
     const audio = model.modality === 'audio';
-    const operation = audio
+    const threeD = model.modality === '3d';
+    const world = model.modality === 'world';
+    const operation: HomeModel['operation'] = audio
       ? requestedOperation === 'text-to-audio' && getGenerationDefinition(id, 'text-to-audio')
         ? 'text-to-audio'
         : 'text-to-speech'
       : video
         ? 'text-to-video'
-        : 'text-to-image';
+        : threeD
+          ? 'text-to-3d'
+          : world
+            ? 'world-session'
+            : 'text-to-image';
     const definition = getGenerationDefinition(id, operation);
     if (!definition) continue;
     const { defaults, capabilities } = definition;
@@ -211,11 +235,15 @@ function buildSampleModels(
           route.status !== 'retired' &&
           resolveDisplayedRouteRate(route, '', 'audio', operation)?.rate.unit === 'character-1k',
       );
-    const unit = byCharacter
+    const unit: HomeModel['unit'] = byCharacter
       ? 'character-1k'
       : model.modality === 'image'
         ? 'image'
-        : 'output-second';
+        : threeD
+          ? 'model'
+          : world
+            ? 'session-second'
+            : 'output-second';
     const sample = {
       ...generationRequestDefaults(definition),
       ...(id === 'bytedance/seedance-2.5' || id === 'bytedance/seedance-2.6'
@@ -228,7 +256,11 @@ function buildSampleModels(
             ? 'A warm, clear voice welcomes travelers aboard the morning ferry.'
             : video
               ? 'A blue ceramic mug turns slowly on a wooden table. Soft window light and quiet room tone.'
-              : 'A blue ceramic mug on a wooden table.',
+              : threeD
+                ? 'A blue ceramic mug with a curved handle, clean studio product asset.'
+                : world
+                  ? 'An open coastal village with stone paths, gentle ocean breeze, and warm afternoon sun.'
+                  : 'A blue ceramic mug on a wooden table.',
     };
     const settings: SampleSettings[] = [];
     if (audio) {
@@ -239,6 +271,35 @@ function buildSampleModels(
       } else {
         // The output length of generated speech is not an input parameter.
         settings.push({});
+      }
+    } else if (threeD) {
+      const resolutions = [...new Set(capabilities.resolutions)];
+      if (resolutions.length > 0) {
+        for (const resolution of resolutions) settings.push({ resolution });
+      } else {
+        settings.push({});
+      }
+    } else if (world) {
+      const sessionCaps = capabilities.session;
+      const minSec = sessionCaps?.minBillableSeconds ?? 1;
+      const maxSec = sessionCaps?.maxDurationSeconds ?? 120;
+      const defSec = defaults.maxDurationSeconds ?? sessionCaps?.defaultMaxDurationSeconds ?? 60;
+      const durations = [...new Set([minSec, 30, defSec, 60, 120])]
+        .filter((d) => typeof d === 'number' && d >= minSec && d <= maxSec)
+        .sort((a, b) => a - b);
+      const resolutions = capabilities.resolutions.length
+        ? [
+            ...new Set(
+              series
+                ? capabilities.resolutions
+                : [defaults.resolution, ...capabilities.resolutions],
+            ),
+          ].filter((r): r is string => Boolean(r))
+        : [undefined];
+      for (const resolution of resolutions) {
+        for (const maxDurationSeconds of durations.length ? durations : [defSec]) {
+          settings.push({ ...(resolution ? { resolution } : {}), maxDurationSeconds });
+        }
       }
     } else {
       const durations = new Set([defaults.duration, 5, 10, 15, capabilities.duration?.minimum]);
@@ -367,7 +428,9 @@ function buildSampleModels(
     if (series)
       presets.sort(
         (a, b) =>
-          (a.duration ?? 0) - (b.duration ?? 0) || (a.characters ?? 0) - (b.characters ?? 0),
+          (a.duration ?? 0) - (b.duration ?? 0) ||
+          (a.maxDurationSeconds ?? 0) - (b.maxDurationSeconds ?? 0) ||
+          (a.characters ?? 0) - (b.characters ?? 0),
       );
     // Give distinct deployments of the same provider distinct labels, without
     // turning a processing region into an inferred endpoint location.

@@ -54,6 +54,16 @@ function formatOperation(op: Operation): string {
       return 'Text → Audio';
     case 'text-to-speech':
       return 'Text → Speech';
+    case 'text-to-3d':
+      return 'Text → 3D';
+    case 'image-to-3d':
+      return 'Image → 3D';
+    case '3d-retexture':
+      return '3D Retexture';
+    case '3d-rig':
+      return '3D Rig';
+    case 'world-session':
+      return 'World Session';
   }
 }
 

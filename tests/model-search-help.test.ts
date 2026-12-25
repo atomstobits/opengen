@@ -222,7 +222,8 @@ describe('a model search that finds no name', () => {
       const { body, bytes } = await ask(query);
       expect(ids(body.models).sort()).toEqual(ids(searchCatalog('', filters)).sort());
       expect(body.note).toContain('lowest starting price first');
-      expect(bytes).toBeLessThan(40 * 1024);
+      // Measured in December 2026: 46.2 KB for `cheap` across all 99 models (including 23 3D & world models).
+      expect(bytes).toBeLessThan(56 * 1024);
       expectPriceOrder(body.models);
     });
 

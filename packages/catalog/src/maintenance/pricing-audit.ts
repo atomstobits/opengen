@@ -3914,8 +3914,10 @@ function isPikaUnitCompatibleWithCatalog(
   catalogUnit: string,
 ): boolean {
   if (!pikaUnit) return false;
-  if (catalogUnit === 'output-second') return pikaUnit === 'output-second';
-  if (catalogUnit === 'image') return pikaUnit === 'image' || pikaUnit === 'request';
+  if (catalogUnit === 'output-second' || catalogUnit === 'session-second')
+    return pikaUnit === 'output-second';
+  if (catalogUnit === 'image' || catalogUnit === 'model')
+    return pikaUnit === 'image' || pikaUnit === 'request';
   if (catalogUnit === 'character-1k') return pikaUnit === 'character-1k';
   return false;
 }
@@ -3951,11 +3953,13 @@ function isReplicateFlatMetricCompatible(
   if (!m || /input|token/.test(m)) return false;
   const units = new Set(expectedRates.map((r) => r.unit));
   for (const unit of units) {
-    if (unit === 'output-second') {
+    if (unit === 'output-second' || unit === 'session-second') {
       if (!/(?:second|duration)/.test(m) || /(?:image|megapixel|char|token)/.test(m)) return false;
-    } else if (unit === 'image') {
+    } else if (unit === 'image' || unit === 'model') {
       if (
-        !/(?:image|output_count|prediction|request|generation|run|unspecified)/.test(m) ||
+        !/(?:image|output_count|prediction|request|generation|run|unspecified|model|mesh)/.test(
+          m,
+        ) ||
         /(?:second|duration|minute|megapixel|char|token)/.test(m)
       ) {
         return false;
@@ -4008,7 +4012,20 @@ function resolveFalFlatRateMicros(
     return buOk || overrideOk ? usdToMicros(unitPriceUsd) : null;
   }
 
-  if (unit === 'output-second') {
+  if (unit === 'model') {
+    const buOk = /^(?:models?|meshes?|generations?|requests?|outputs?|units?)$/.test(bu);
+    const overrideOk =
+      !bu &&
+      /(?:per\s+(?:3d\s+)?(?:model|mesh|generation|request|output)\b|\/\s*(?:model|generation)\b)/i.test(
+        override,
+      ) &&
+      !/(?:per\s+(?:second|minute|megapixel|1,?000\s*char|token)|\/\s*(?:s(?:ec)?|min|mp)\b)/i.test(
+        override,
+      );
+    return buOk || overrideOk ? usdToMicros(unitPriceUsd) : null;
+  }
+
+  if (unit === 'output-second' || unit === 'session-second') {
     const isPerMinute =
       /^minutes?$/.test(bu) ||
       (!bu && /(?:per\s+(?:output\s+)?minute|\/\s*min(?:ute)?\b)/i.test(override));

@@ -242,6 +242,155 @@ export class KeyBudgetStore {
     return reservation(updated);
   }
 
+  /**
+   * Reserves managed monthly key budget for an interactive world session inside the caller's
+   * workspace-locked admission transaction, sharing `mr_key_months` with batch generations.
+   */
+  async reserveWorldSessionInTransaction(
+    client: PoolClient,
+    input: {
+      workspaceId: string;
+      worldSessionId: string;
+      keyId: string | null;
+      billing: 'managed' | 'byok';
+      reservedMicros: number;
+    },
+  ): Promise<KeyBudgetReservation | null> {
+    const amount = money(input.reservedMicros);
+    await lockWorkspace(client, input.workspaceId);
+    const previous = (
+      await client.query<ReservationRow>(
+        `SELECT ${reservationColumns} FROM mr_world_session_key_reservations
+         WHERE workspace_id=$1 AND world_session_id=$2 FOR UPDATE`,
+        [input.workspaceId, input.worldSessionId],
+      )
+    ).rows[0];
+    if (previous) {
+      if (
+        input.billing !== 'managed' ||
+        previous.key_id !== input.keyId ||
+        money(previous.reserved_micros) !== amount
+      )
+        throw new KeyBudgetError(
+          'budget_reservation_conflict',
+          'World session already has a different key exposure.',
+          409,
+        );
+      return reservation(previous);
+    }
+    if (input.billing === 'byok' || !input.keyId) return null;
+    if (
+      !(
+        await client.query('SELECT id FROM mr_world_sessions WHERE workspace_id=$1 AND id=$2', [
+          input.workspaceId,
+          input.worldSessionId,
+        ])
+      ).rowCount
+    )
+      throw new KeyBudgetError(
+        'world_session_unavailable',
+        'World session unavailable in this workspace.',
+        404,
+      );
+    const key = (
+      await client.query(
+        `SELECT monthly_cap_micros,cap_coverage_started_at FROM mr_api_keys
+         WHERE workspace_id=$1 AND id=$2 AND key_kind='api' FOR UPDATE`,
+        [input.workspaceId, input.keyId],
+      )
+    ).rows[0];
+    if (!key) throw new KeyBudgetError('key_unavailable', 'Managed budget key unavailable.', 403);
+    const at = this.clock
+      ? this.clock()
+      : ((await client.query('SELECT clock_timestamp() AS at')).rows[0].at as Date);
+    if (at < key.cap_coverage_started_at)
+      throw new KeyBudgetError(
+        'budget_coverage_unknown',
+        'Admission predates tracked key coverage.',
+        409,
+      );
+    const month = utcAdmissionMonth(at);
+    await client.query(
+      `INSERT INTO mr_key_months(workspace_id,key_id,admission_month) VALUES($1,$2,$3)
+       ON CONFLICT(workspace_id,key_id,admission_month) DO NOTHING`,
+      [input.workspaceId, input.keyId, month],
+    );
+    const bucket = (
+      await client.query(
+        `SELECT gross_debit_micros,held_micros FROM mr_key_months
+         WHERE workspace_id=$1 AND key_id=$2 AND admission_month=$3 FOR UPDATE`,
+        [input.workspaceId, input.keyId, month],
+      )
+    ).rows[0];
+    const exposure = money(money(bucket.gross_debit_micros) + money(bucket.held_micros) + amount);
+    if (key.monthly_cap_micros !== null && exposure > money(key.monthly_cap_micros))
+      throw new KeyBudgetError(
+        'key_monthly_cap_exceeded',
+        'Managed monthly key debit and held exposure exceed the cap.',
+        402,
+      );
+    await client.query(
+      `UPDATE mr_key_months SET held_micros=held_micros+$4
+       WHERE workspace_id=$1 AND key_id=$2 AND admission_month=$3`,
+      [input.workspaceId, input.keyId, month, amount],
+    );
+    const inserted = (
+      await client.query<ReservationRow>(
+        `INSERT INTO mr_world_session_key_reservations(world_session_id,workspace_id,key_id,admission_month,reserved_micros,admitted_at)
+         VALUES($1,$2,$3,$4,$5,$6) RETURNING ${reservationColumns}`,
+        [input.worldSessionId, input.workspaceId, input.keyId, month, amount, at],
+      )
+    ).rows[0]!;
+    return reservation(inserted);
+  }
+
+  /** Settles held monthly key exposure for a world session inside the caller's workspace-locked transaction. */
+  async settleWorldSessionInTransaction(
+    client: PoolClient,
+    workspaceId: string,
+    worldSessionId: string,
+    chargedMicros: number,
+  ): Promise<KeyBudgetReservation | null> {
+    const charge = money(chargedMicros);
+    await lockWorkspace(client, workspaceId);
+    const row = (
+      await client.query<ReservationRow>(
+        `SELECT ${reservationColumns} FROM mr_world_session_key_reservations
+         WHERE workspace_id=$1 AND world_session_id=$2 FOR UPDATE`,
+        [workspaceId, worldSessionId],
+      )
+    ).rows[0];
+    if (!row) return null;
+    if (row.settled_micros !== null) {
+      if (money(row.settled_micros) !== charge)
+        throw new KeyBudgetError(
+          'budget_settlement_conflict',
+          'Key exposure was settled for another debit.',
+          409,
+        );
+      return reservation(row);
+    }
+    if (charge > money(row.reserved_micros))
+      throw new KeyBudgetError(
+        'budget_charge_exceeds_reserve',
+        'Customer debit exceeds the held reservation.',
+        409,
+      );
+    await client.query(
+      `UPDATE mr_key_months SET held_micros=held_micros-$4,gross_debit_micros=gross_debit_micros+$5
+       WHERE workspace_id=$1 AND key_id=$2 AND admission_month=$3`,
+      [workspaceId, row.key_id, row.admission_month, money(row.reserved_micros), charge],
+    );
+    const updated = (
+      await client.query<ReservationRow>(
+        `UPDATE mr_world_session_key_reservations SET settled_micros=$3,settled_at=clock_timestamp()
+         WHERE workspace_id=$1 AND world_session_id=$2 RETURNING ${reservationColumns}`,
+        [workspaceId, worldSessionId, charge],
+      )
+    ).rows[0]!;
+    return reservation(updated);
+  }
+
   /** Internal write: adapter must revalidate keys:write/admin in this transaction.
    * Lowering below exposure is allowed and blocks subsequent admissions. */
   async setCapInTransaction(

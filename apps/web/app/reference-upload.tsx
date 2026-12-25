@@ -6,7 +6,7 @@ import { pageError, RequestError } from './sign-in-expired';
 import controlStyles from './playground-controls.module.css';
 import mediaStyles from './media-widgets.module.css';
 
-export type ReferenceMediaKind = 'image' | 'video' | 'audio' | 'document';
+export type ReferenceMediaKind = 'image' | 'video' | 'audio' | 'document' | 'mesh';
 
 export type UploadedReference = {
   key: string;
@@ -26,6 +26,7 @@ export const ACCEPT_BY_MEDIA_KIND: Record<ReferenceMediaKind, string> = {
   video: 'video/mp4,video/webm',
   audio: 'audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/webm,audio/ogg,audio/flac',
   document: 'application/pdf,.pdf',
+  mesh: 'model/gltf-binary,.glb',
 };
 
 const normalizedAllowedByKind: Record<ReferenceMediaKind, readonly string[]> = {
@@ -33,6 +34,7 @@ const normalizedAllowedByKind: Record<ReferenceMediaKind, readonly string[]> = {
   video: ['video/mp4', 'video/webm'],
   audio: ['audio/mpeg', 'audio/wav', 'audio/mp4', 'audio/webm', 'audio/ogg', 'audio/flac'],
   document: ['application/pdf'],
+  mesh: ['model/gltf-binary'],
 };
 
 const allSupportedMediaTypes = new Set<string>(Object.values(normalizedAllowedByKind).flat());
@@ -42,9 +44,23 @@ export function normalizeUploadMediaType(
   expectedMedia?: ReferenceMediaKind,
 ): string {
   const base = (file.type || '').split(';')[0]?.trim().toLowerCase() ?? '';
-  if (base === 'audio/x-wav' || base === 'audio/wave') return 'audio/wav';
-  if (base) return base;
   const lowerName = (file.name || '').toLowerCase();
+  if (base === 'audio/x-wav' || base === 'audio/wave') return 'audio/wav';
+  if (
+    base === 'model/gltf-binary' ||
+    base === 'model/gltf+binary' ||
+    base === 'application/gltf-binary'
+  ) {
+    return 'model/gltf-binary';
+  }
+  if (
+    (!base || base === 'application/octet-stream') &&
+    (expectedMedia === 'mesh' || !expectedMedia) &&
+    lowerName.endsWith('.glb')
+  ) {
+    return 'model/gltf-binary';
+  }
+  if (base) return base;
   if ((expectedMedia === 'document' || !expectedMedia) && lowerName.endsWith('.pdf')) {
     return 'application/pdf';
   }
@@ -78,6 +94,7 @@ export function revokeLocalPreviewUrl(url: string | undefined): void {
 }
 
 function fallbackFilename(mediaType: string, expectedMedia?: ReferenceMediaKind): string {
+  if (mediaType === 'model/gltf-binary' || expectedMedia === 'mesh') return 'model.glb';
   if (mediaType === 'application/pdf' || expectedMedia === 'document') return 'document.pdf';
   if (mediaType.startsWith('image/')) return `upload.${mediaType.split('/')[1] ?? 'png'}`;
   if (mediaType.startsWith('video/')) return `upload.${mediaType.split('/')[1] ?? 'mp4'}`;
@@ -124,7 +141,7 @@ export async function uploadFileToWorkspaceAssets(
   if (!allowed || !file.size) {
     throw new Error(
       expectedMedia
-        ? `Choose a supported, nonempty ${expectedMedia === 'document' ? 'PDF' : expectedMedia} file.`
+        ? `Choose a supported, nonempty ${expectedMedia === 'document' ? 'PDF' : expectedMedia === 'mesh' ? '.glb 3D mesh' : expectedMedia} file.`
         : 'Choose a supported, nonempty media file.',
     );
   }
@@ -301,7 +318,7 @@ export function ReferenceUpload({
     }
   }
 
-  const mediaTitle = media === 'document' ? 'PDF' : media;
+  const mediaTitle = media === 'document' ? 'PDF' : media === 'mesh' ? '.glb mesh' : media;
   const pickerLabel = busy ? 'Uploading…' : (dropZoneLabel ?? `Upload ${mediaTitle}`);
 
   return (

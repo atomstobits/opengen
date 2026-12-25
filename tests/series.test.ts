@@ -30,7 +30,7 @@ describe('public provider and model-series identity', () => {
     const memberships = modelSeries.flatMap((series) => series.modelIds);
     expect(memberships).toHaveLength(catalog.models.length);
     expect(new Set(memberships)).toEqual(new Set(catalog.models.map((model) => model.id)));
-    expect(modelProviders).toHaveLength(13);
+    expect(modelProviders).toHaveLength(21);
   });
 
   it('groups complete versions without merging different Seedance releases', () => {
@@ -48,7 +48,7 @@ describe('public provider and model-series identity', () => {
       'bytedance/seedance-1.0-pro',
       'bytedance/seedance-1.0-pro-fast',
     ]);
-    expect(getModelProviderModels('bytedance')).toHaveLength(16);
+    expect(getModelProviderModels('bytedance')).toHaveLength(17);
   });
 
   it('combines the two H3 Max provider labels and preserves Turbo/Pika identities', () => {
@@ -80,11 +80,13 @@ describe('public provider and model-series identity', () => {
     const h3Image = getSeries('minimax/h3-image')!;
     const speech = getSeries('minimax/speech-02-hd')!;
     const speech28 = getSeries('minimax/speech-2.8')!;
+    const director = getSeries('minimax/h3-max-director')!;
     expect(getModelProviderModels('minimax').map((model) => model.id)).toEqual([
       ...h3.modelIds,
       ...h3Image.modelIds,
       ...speech.modelIds,
       ...speech28.modelIds,
+      ...director.modelIds,
     ]);
   });
 
@@ -113,8 +115,9 @@ describe('public provider and model-series identity', () => {
       'qwen/image-3.0-pro',
       'alibaba/cosyvoice-v3',
       'qwen/qwen3-tts',
+      'alibaba/abot-world-0',
     ]);
-    expect(getModelProviderModels('alibaba')).toHaveLength(14);
+    expect(getModelProviderModels('alibaba')).toHaveLength(15);
     expect(seriesHref('alibaba/qwen-image-3.0-pro')).toBe(
       '/qwen/image-3.0-pro?variant=alibaba%2Fqwen-image-3.0-pro',
     );

@@ -17,6 +17,7 @@ import {
 } from '@media-router/contracts';
 import {
   generationArgumentSchema,
+  generationOperations,
   routingSchema,
   generationRequestDefaults,
   getGenerationDefinition,
@@ -142,7 +143,11 @@ export function initialPlaygroundRequest(
       ? 'text-to-image'
       : model.modality === 'audio'
         ? 'text-to-speech'
-        : 'text-to-video')) as Operation;
+        : model.modality === '3d'
+          ? 'text-to-3d'
+          : model.modality === 'world'
+            ? 'world-session'
+            : 'text-to-video')) as Operation;
   const definition = getGenerationDefinition(model.id, operation);
   const input = generationRequestDefaults(definition);
   const pinnedResolutions = pinned ? routeResolutionsForOperation(pinned, operation) : [];
@@ -463,27 +468,7 @@ export function isPlaygroundDraft(value: unknown): value is GenerateInput {
   return (
     Object.keys(candidate).every((key) => allowed.has(key)) &&
     typeof candidate.modelId === 'string' &&
-    [
-      'text-to-image',
-      'image-edit',
-      'image-upscale',
-      'background-remove',
-      'text-to-video',
-      'image-to-video',
-      'reference-to-video',
-      'video-edit',
-      'video-extend',
-      'text-to-audio',
-      'text-to-speech',
-      'voice-cloning',
-      'voice-design',
-      'image-to-audio',
-      'video-dubbing',
-      'video-translation',
-      'audio-separation',
-      'text-to-dialogue',
-      ...unreleasedOperations,
-    ].includes(candidate.operation ?? '') &&
+    (generationOperations as readonly string[]).includes(candidate.operation ?? '') &&
     generationArgumentSchema.safeParse(candidate.input).success &&
     (candidate.routing === undefined || routingSchema.safeParse(candidate.routing).success) &&
     (candidate.routeId === undefined || typeof candidate.routeId === 'string') &&

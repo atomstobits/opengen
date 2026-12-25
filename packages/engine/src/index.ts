@@ -121,6 +121,13 @@ import {
   type RouteMetrics,
   type RoutingPolicy,
   type WorkspaceEstimateEligibility,
+  type WorldSessionEndResponse,
+  type WorldSessionHeartbeatResponse,
+  type WorldSessionListPage,
+  type WorldSessionListQuery,
+  type WorldSessionSignalRequest,
+  type WorldSessionSignalResponse,
+  type WorldSessionView,
 } from '@media-router/contracts';
 import {
   createAlibabaAdapter,
@@ -140,6 +147,7 @@ import { inputMediaIssue, type MeasuredInput } from './input-media-rules.js';
 import { generationReuseIssue } from './reverse-video.js';
 import {
   GenerationValidationError,
+  isWorldSessionOperation,
   mapGenerationAssets,
   parseGenerationRequest,
   routeInputRuleIssues,
@@ -163,6 +171,11 @@ import { EventStore } from './events.js';
 import { resolvePublicTarget, type PublicResolver, type WebhookSender } from './public-network.js';
 import { loadWebhookKeyRingFromEnv, type WebhookKeyRing } from './webhook-jwks.js';
 import { McpOAuthStore } from './mcp-oauth.js';
+import {
+  createDefaultWorldSessionAdapters,
+  type WorldSessionAdapter,
+} from './world-session-adapters.js';
+import { WorldSessionController, type CreateWorldSessionArgs } from './world-sessions.js';
 
 import { ProviderPollHttpError } from './provider-http.js';
 export {
@@ -228,6 +241,11 @@ export * from './inspection.js';
 export * from './media-capability.js';
 export * from './output-evidence.js';
 export * from './attempt-credentials.js';
+export * from './world-session-adapters.js';
+export * from './world-session-fal.js';
+export * from './world-session-google.js';
+export * from './world-sessions.js';
+export { observedGoogleWorldCostMicros } from './google-usage.js';
 
 export class EngineError extends Error {
   constructor(
@@ -659,6 +677,16 @@ export interface EngineOptions {
   };
   /** Trusted transport injection for deterministic, unpaid provider fixtures. */
   providerFetch?: typeof fetch;
+  /** Optional custom world-session adapters (e.g., deterministic fixtures). */
+  worldSessionAdapters?: WorldSessionAdapter[];
+  /** Optional clock override for deterministic world-session deadline/reaper tests. */
+  worldSessionClock?: () => Date;
+  /** Unclaimed creating TTL before world sessions auto-expire and release 100% hold (default 5 min). */
+  worldSessionCreatingTtlMs?: number;
+  /** Maximum concurrent active world sessions per workspace (default 2). */
+  worldSessionWorkspaceMaxActive?: number;
+  /** Maximum concurrent active world sessions per provider supply pool (default 8; Genie 4 defaults to 2). */
+  worldSessionProviderMaxActive?: number;
   statusPoolSize?: number;
   webhookKeyRing?: WebhookKeyRing;
   webhookResolve?: PublicResolver;
@@ -1174,6 +1202,8 @@ export class Engine {
   readonly jobStatus: JobStatusStore;
   readonly catalog: Catalog;
   readonly adapters: ProviderAdapter[];
+  readonly worldSessionAdapters: WorldSessionAdapter[];
+  private readonly worldSessions: WorldSessionController;
   readonly accounts: AccountStore;
   readonly mcpOAuth: McpOAuthStore;
   readonly storage?: AssetStore;
@@ -1397,6 +1427,12 @@ export class Engine {
         storeOutput: this.storage ? (input) => this.storage!.putOutput(input) : undefined,
         captureOutputs: this.captureProviderOutputs,
       });
+    this.worldSessionAdapters =
+      options.worldSessionAdapters ??
+      createDefaultWorldSessionAdapters({
+        env: this.providerEnv,
+        fetch: this.providerFetch,
+      });
     this.planRequest = options.planGeneration ?? defaultPlanGeneration;
     this.customPlan = Boolean(options.planGeneration);
     const configuredPollIntervalMs =
@@ -1556,6 +1592,34 @@ export class Engine {
       options.deprioritizedDeploymentIds ??
         parseOptionalCsvEnv(this.providerEnv, 'OPENGEN_DEPRIORITIZED_DEPLOYMENTS'),
     );
+    this.worldSessions = new WorldSessionController({
+      pool: this.pool,
+      catalog: this.catalog,
+      adapters: this.worldSessionAdapters,
+      injectedAdapters: Boolean(
+        options.worldSessionAdapters !== undefined || this.injectedAdapters,
+      ),
+      adapterCredentialIdentity: options.adapterCredentialIdentity,
+      vaultKey: this.vaultKey,
+      providerEnv: this.providerEnv,
+      providerFetch: this.providerFetch,
+      publicOrigin: this.publicOrigin,
+      providerExecutionEnabled: this.providerExecutionEnabled,
+      executionScope: this.executionScope,
+      commercialHooks: this.commercialHooks,
+      events: this.events,
+      storage: this.storage,
+      readPublicInput: options.inputDownloader,
+      accounts: this.accounts,
+      planGeneration: (input, opts) => this.generationPlan(input, opts),
+      clock: options.worldSessionClock,
+      creatingTtlMs: options.worldSessionCreatingTtlMs,
+      byokUnknownSubmissionTimeoutMs: this.byokUnknownSubmissionTimeoutMs,
+      deferredBillingFallbackMs: this.deferredBillingFallbackMs,
+      workspaceMaxActive: options.worldSessionWorkspaceMaxActive,
+      providerMaxActive: options.worldSessionProviderMaxActive,
+      supplyId: this.execution.supplyId,
+    });
   }
 
   private buildTerminalFailureObservation(
@@ -2759,7 +2823,10 @@ export class Engine {
     if (!this.injectedAdapters && !/^[a-f0-9]{64}$/i.test(this.vaultKey ?? '')) return [];
     if (scopeInput && this.executionScope.profile !== 'unrestricted')
       scopeInput = this.normalizeInput(scopeInput);
-    return this.catalog.routes
+    if (input && isWorldSessionOperation(input.operation)) {
+      return this.worldSessions.getConfiguredWorldRouteIds(input);
+    }
+    const mediaRouteIds = this.catalog.routes
       .filter((route) => {
         if (
           !executionScopeAllows(this.executionScope, route, scopeInput) ||
@@ -2790,6 +2857,10 @@ export class Engine {
         return refusal === null;
       })
       .map((route) => route.id);
+    if (!input) {
+      return [...new Set([...mediaRouteIds, ...this.worldSessions.getConfiguredWorldRouteIds()])];
+    }
+    return mediaRouteIds;
   }
 
   private async deploymentAdapters(
@@ -2824,6 +2895,9 @@ export class Engine {
       )
     )
       return [];
+    if (isWorldSessionOperation(input.operation)) {
+      return this.worldSessions.getExecutableWorldRouteIdsForWorkspace(workspaceId, input);
+    }
     const firstFrameVerified = await this.qualificationFrameMatches(workspaceId, scopeInput);
     let previousUpstreamId: string | undefined;
     let draftPinnedRouteId: string | undefined;
@@ -3119,7 +3193,9 @@ export class Engine {
       const matches =
         role.type === 'document'
           ? owned.mediaType.startsWith('application/') || owned.mediaType.startsWith('text/')
-          : owned.mediaType.startsWith(`${role.type}/`);
+          : role.type === 'mesh'
+            ? owned.mediaType === 'model/gltf-binary'
+            : owned.mediaType.startsWith(`${role.type}/`);
       if (!matches)
         throw new EngineError(
           'invalid_reference_type',
@@ -3906,6 +3982,13 @@ export class Engine {
   }
 
   async submit(options: Submission): Promise<Job> {
+    if (isWorldSessionOperation(options.input.operation)) {
+      throw new EngineError(
+        'operation_requires_world_session',
+        'Real-time world-session routes must be created via POST /v1/world-sessions.',
+        400,
+      );
+    }
     const { workspaceId, idempotencyKey } = options;
     this.assertSubmissionAuthority(options);
     const identity = this.submissionIdentity(options.input);
@@ -5145,6 +5228,70 @@ export class Engine {
     return (await this.listJobsPage(workspaceId, filters)).items;
   }
 
+  async createWorldSession(args: CreateWorldSessionArgs): Promise<WorldSessionView> {
+    return this.worldSessions.createWorldSession(args);
+  }
+
+  async signalWorldSession(
+    workspaceId: string,
+    id: string,
+    signal: WorldSessionSignalRequest,
+  ): Promise<WorldSessionSignalResponse> {
+    return this.worldSessions.signalWorldSession(workspaceId, id, signal);
+  }
+
+  async heartbeatWorldSession(
+    workspaceId: string,
+    id: string,
+  ): Promise<WorldSessionHeartbeatResponse> {
+    return this.worldSessions.heartbeatWorldSession(workspaceId, id);
+  }
+
+  async endWorldSession(workspaceId: string, id: string): Promise<WorldSessionEndResponse> {
+    return this.worldSessions.endWorldSession(workspaceId, id);
+  }
+
+  async getWorldSession(workspaceId: string, id: string): Promise<WorldSessionView | null> {
+    return this.worldSessions.getWorldSession(workspaceId, id);
+  }
+
+  async lookupWorldSession(
+    workspaceId: string,
+    idempotencyKey: string,
+  ): Promise<WorldSessionView | null> {
+    return this.worldSessions.lookupWorldSession(workspaceId, idempotencyKey);
+  }
+
+  async listWorldSessions(
+    workspaceId: string,
+    query?: WorldSessionListQuery,
+  ): Promise<WorldSessionListPage> {
+    return this.worldSessions.listWorldSessions(workspaceId, query);
+  }
+
+  async workWorldSessionsOnce(): Promise<boolean> {
+    return this.worldSessions.workWorldSessionsOnce();
+  }
+
+  async reapWorldSessionDeadlinesOnce(options?: {
+    dispatchTeardown?: (task: Promise<void>) => void;
+    maxConcurrentTeardowns?: number;
+    activeTeardowns?: number;
+  }): Promise<boolean> {
+    return this.worldSessions.reapWorldSessionDeadlinesOnce(options);
+  }
+
+  async workWorldSessionSettlementsOnce(): Promise<boolean> {
+    return this.worldSessions.workWorldSessionSettlementsOnce();
+  }
+
+  async claimManagedGoogleRelay(
+    sessionId: string,
+    relayToken: string,
+  ): Promise<import('./world-sessions.js').ManagedGoogleRelayClaim | null> {
+    return this.worldSessions.claimManagedGoogleRelay(sessionId, relayToken);
+  }
+
   async ledger(
     workspaceId: string,
     options: { after?: string; limit?: number } = {},
@@ -5154,7 +5301,7 @@ export class Engine {
     if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
       throw new EngineError('invalid_limit', 'Ledger page size must be 1–1000.');
     const { rows } = await this.pool.query(
-      `SELECT id,job_id,kind,amount_micros,available_delta_micros,reserved_delta_micros,details,created_at FROM mr_ledger
+      `SELECT id,job_id,world_session_id,kind,amount_micros,available_delta_micros,reserved_delta_micros,details,created_at FROM mr_ledger
       WHERE workspace_id=$1 AND ($2::uuid IS NULL OR (created_at,id)<(SELECT created_at,id FROM mr_ledger WHERE id=$2 AND workspace_id=$1))
       ORDER BY created_at DESC,id DESC LIMIT $3`,
       [workspaceId, options.after ?? null, limit],

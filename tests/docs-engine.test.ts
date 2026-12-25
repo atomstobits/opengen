@@ -446,8 +446,8 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
     expect(slugifyHeading('`POST /v1/assets` & Options')).toBe('post-v1-assets-options');
   });
 
-  it('returns live sorted catalog models for all 18 operations with valid links and honest pricing', () => {
-    expect(generationOperations).toHaveLength(18);
+  it('returns live sorted catalog models for all 23 operations with valid links and honest pricing', () => {
+    expect(generationOperations).toHaveLength(23);
     expect(getSupportedModelsForOperation('text-to-audio').map((model) => model.modelId)).toEqual([
       'bytedance/seed-audio-1.5',
     ]);
@@ -482,6 +482,21 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
     );
     expect(getSupportedModelsForOperation('text-to-speech').map((m) => m.modelId)).toEqual(
       expect.arrayContaining(['openai/gpt-4o-mini-tts', 'minimax/speech-02-hd']),
+    );
+    expect(getSupportedModelsForOperation('text-to-3d').map((m) => m.modelId)).toEqual(
+      expect.arrayContaining(['tripo/tripo-h3.5', 'meshy/meshy-7.5']),
+    );
+    expect(getSupportedModelsForOperation('image-to-3d').map((m) => m.modelId)).toEqual(
+      expect.arrayContaining(['tripo/tripo-h3.5', 'meshy/meshy-7.5']),
+    );
+    expect(getSupportedModelsForOperation('3d-retexture').map((m) => m.modelId)).toContain(
+      'meshy/meshy-7-retexture',
+    );
+    expect(getSupportedModelsForOperation('3d-rig').map((m) => m.modelId)).toEqual(
+      expect.arrayContaining(['meshy/meshy-rigging', 'hyper3d/rigging']),
+    );
+    expect(getSupportedModelsForOperation('world-session').map((m) => m.modelId)).toEqual(
+      expect.arrayContaining(['google/genie-4', 'alibaba/abot-world-0']),
     );
   });
 
@@ -601,7 +616,7 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
     expect(staticEntries.some((entry) => entry.path === '/docs/clients')).toBe(true);
   });
 
-  it('validates content, retired paths, migration notes, links, and 18-operation coverage in scripts/build-docs.mjs', async () => {
+  it('validates content, retired paths, migration notes, links, and 23-operation coverage in scripts/build-docs.mjs', async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), 'opengen-docs-build-'));
     try {
       // Copy minimal metadata sources so build-docs reads real repo contracts/catalog
@@ -630,7 +645,7 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
       });
       expect(requiredEmpty.errors.length).toBeGreaterThan(0);
 
-      // Populate a valid doc + all 18 operation guides
+      // Populate a valid doc + all 23 operation guides
       await mkdir(join(tempRoot, 'packages/docs/content/docs'), { recursive: true });
       await mkdir(join(tempRoot, 'packages/docs/content/guides'), { recursive: true });
 
@@ -683,7 +698,7 @@ Legacy \`/v1/companies\` and \`/v1/quotes\` endpoints were removed; use \`/v1/mo
         buildDocs({ rootDir: tempRoot, check: true, requireContent: true }),
       ).rejects.toThrow(/stale/i);
 
-      // Missing one of the 18 operations fails validation
+      // Missing one of the 23 operations fails validation
       await rm(join(tempRoot, 'packages/docs/content/guides/text-to-speech.md'));
       const missingOp = await collectAndValidateDocs({ rootDir: tempRoot, requireContent: true });
       expect(

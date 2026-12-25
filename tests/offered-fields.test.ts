@@ -14,7 +14,11 @@ import { liveRoutes, refusals } from './helpers/route-refusals';
 
 type Field = keyof GenerationArguments;
 const asset = { url: 'https://example.com/file' };
-const reference = (type: 'image' | 'video' | 'audio' | 'document') => ({ type, asset });
+const meshAsset = { url: 'https://example.com/mesh.glb' };
+const reference = (type: 'image' | 'video' | 'audio' | 'document' | 'mesh') => ({
+  type,
+  asset: type === 'mesh' ? meshAsset : asset,
+});
 const draftJobId = '6d0ab1c0-5b8f-4c55-9d43-0c1f4be0a001';
 
 /** Small requests to add a field to. They differ in the media that the operation starts from. */
@@ -44,6 +48,20 @@ function starts({ operation, ...definition }: GenerationDefinition): GenerationA
         return [{ references: [reference('audio')] }];
       case 'voice-design':
         return [{ prompt, systemPrompt: 'A warm voice.' }];
+      case 'image-to-3d':
+        return [{ references: [reference('image')] }];
+      case '3d-retexture':
+        return [
+          { sourceMesh: meshAsset, references: [reference('image')] },
+          { sourceMesh: meshAsset, prompt },
+        ];
+      case '3d-rig':
+        return [{ sourceMesh: meshAsset }];
+      case 'world-session':
+        return [
+          { prompt, maxDurationSeconds: 60 },
+          { firstFrame: asset, maxDurationSeconds: 60 },
+        ];
       default:
         return [{ prompt }];
     }
@@ -71,7 +89,7 @@ function settings({ capabilities }: GenerationDefinition): GenerationArguments[]
 const element = { id: 'hero', images: [asset, asset] };
 /** What to send for a field without a list of values, with what it needs beside it. */
 const samples: Partial<Record<Field, GenerationArguments[]>> = {
-  prompt: [{}],
+  prompt: [{ prompt: 'A calm sea.' }, { prompt: 'George: Hello.\nBella: Hi.' }],
   negativePrompt: [{ negativePrompt: 'blur' }],
   systemPrompt: [{ systemPrompt: 'Speak slowly.' }],
   firstFrame: [{ firstFrame: asset }],
@@ -105,6 +123,26 @@ const samples: Partial<Record<Field, GenerationArguments[]>> = {
   grounding: [{ grounding: true }],
   promptExtend: [{ promptExtend: true }],
   thinking: [{ thinking: true }, { thinking: true, promptExtend: true }],
+  sourceMesh: [{ sourceMesh: meshAsset }],
+  faceCount: [{ faceCount: 20_000 }, { faceCount: 100_000 }, { faceCount: 500_000 }],
+  texture: [{ texture: true }, { texture: false, pbr: false }],
+  pbr: [{ pbr: true }, { pbr: false }],
+  symmetry: [{ symmetry: 'auto' }, { symmetry: 'on' }, { symmetry: 'off' }],
+  pose: [{ pose: 'a-pose' }, { pose: 't-pose' }, { pose: 'default' }],
+  topology: [{ topology: 'triangle' }, { topology: 'quad' }],
+  geometryQuality: [
+    { geometryQuality: 'draft' },
+    { geometryQuality: 'standard' },
+    { geometryQuality: 'high' },
+    { geometryQuality: 'ultra' },
+  ],
+  textureResolution: [
+    { textureResolution: '1024' },
+    { textureResolution: '2048' },
+    { textureResolution: '4096' },
+  ],
+  maxDurationSeconds: [{ maxDurationSeconds: 60 }],
+  worldPreset: [{ worldPreset: 'default' }],
 };
 
 /** What a field offers. A route has to take each entry, in one of the ways that the entry lists. */

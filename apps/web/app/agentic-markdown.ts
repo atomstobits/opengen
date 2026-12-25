@@ -225,6 +225,7 @@ const API_TAG_ORDER = [
   'models',
   'pricing',
   'generations',
+  'world-sessions',
   'assets',
   'media',
   'webhooks',
@@ -235,6 +236,7 @@ const API_TAG_LABELS: Record<string, string> = {
   models: 'Models & Catalog',
   pricing: 'Pricing & Cost Estimation',
   generations: 'Generations & Jobs',
+  'world-sessions': 'Interactive World Sessions',
   assets: 'Private Workspace Assets',
   media: 'Media Processing',
   webhooks: 'Per-Request Ed25519 Webhooks',
@@ -773,6 +775,29 @@ export function resolveMarkdownRoute(
     }
   }
 
+  if (segments.length >= 3) {
+    const id = segments.join('/');
+    const exact = getModel(id);
+    if (exact && seriesHref(exact.id)) {
+      const parentSeries = getSeriesForModel(exact.id);
+      if (parentSeries) {
+        const rawOperation = parseOptionalOperation(searchParams?.get('operation'));
+        return {
+          explicitMd,
+          canonicalPath: `/${parentSeries.id}`,
+          render: () =>
+            renderSeriesMarkdown(
+              parentSeries,
+              siteOrigin(),
+              exact.id,
+              id !== exact.id ? id : undefined,
+              rawOperation,
+            ),
+        };
+      }
+    }
+  }
+
   return null;
 }
 
@@ -955,25 +980,26 @@ Use OpenGen at ${base} (AI index: ${base}/llms.txt, Docs index: ${base}/docs/llm
       ? 'then fund prepaid USD credit (upfront card processing fees shown before checkout) or use BYOK at 0% direct markup.'
       : 'then connect your own provider keys (BYOK) on your self-hosted gateway at 0% direct markup.'
   }
-- **Run exact image, video, and audio variants across providers with one schema:** call different serving providers using one canonical \`{ modelId, operation, input }\` contract, durable job IDs, and idempotent resume.
+- **Run exact image, video, audio, 3D, and world variants across providers with one schema:** call different serving providers using one canonical \`{ modelId, operation, input }\` contract, durable job IDs, and idempotent resume.
 - **Manage private workspace inputs and outputs:** upload, import, reuse, list, and delete workspace-private assets (\`/v1/assets\`) and retrieve outputs via first-party expiring \`/media\` capability URLs (all user generations stay private; there is no public gallery).
 - **Track workspace spend and latency:** query spend, job counts, and observed latency cohorts with \`GET /v1/analytics\` or MCP \`analytics\`.
 
-## Public Developer REST API (31 endpoints across 7 tags)
+## Public Developer REST API (38 endpoints across 8 tags)
 
 Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · Markdown Reference: [${base}/docs/api.md](${base}/docs/api.md) · Health check: [${base}/health](${base}/health)
 
 - **Models:** \`GET /v1/models\` (slim catalog by default; pass \`?expand=schemas\` for full input schemas), \`GET /v1/models/{provider}/{model}\` (single-call schemas, series, regional routes, privacy disclosures, and pricing), \`GET /v1/models/schema\`, \`GET /v1/collections\`, \`GET /v1/collections/{slug}\`, \`GET /v1/routes\`
 - **Pricing:** \`GET /v1/pricing\`, \`POST /v1/pricing/estimate\`, \`POST /v1/pricing/estimate/batch\`
 - **Generations:** \`POST /v1/generations\` (requires \`Idempotency-Key\`; supports \`Prefer: wait\`), \`GET /v1/generations\`, \`GET /v1/generations/lookup\`, \`GET /v1/generations/{id}\`, \`GET /v1/generations/{id}/status\`, \`GET /v1/generations/{id}/events\` (SSE), \`POST /v1/generations/{id}/cancel\`, \`DELETE /v1/generations/{id}/outputs\`
-- **Assets:** \`POST /v1/assets\` (multipart, base64, HTTPS import, owned output reuse, or presigned PUT <= 100 MiB), \`POST /v1/assets/complete\`, \`GET /v1/assets\` (\`?key=\` to inspect one), \`DELETE /v1/assets?key=\`
+- **World Sessions:** \`POST /v1/world-sessions\` (requires \`Idempotency-Key\`; deferred upstream start), \`GET /v1/world-sessions\`, \`GET /v1/world-sessions/lookup\`, \`GET /v1/world-sessions/{id}\`, \`POST /v1/world-sessions/{id}/signal\`, \`POST /v1/world-sessions/{id}/heartbeat\`, \`POST /v1/world-sessions/{id}/end\`
+- **Assets:** \`POST /v1/assets\` (multipart, base64, HTTPS import, owned output reuse, or presigned PUT <= 100 MiB, including \`.glb\` \`model/gltf-binary\`), \`POST /v1/assets/complete\`, \`GET /v1/assets\` (\`?key=\` to inspect one), \`DELETE /v1/assets?key=\`
 - **Media Processing:** \`POST /v1/media/inspect\`, \`POST /v1/media/prepare-clip\`, \`POST /v1/media/render\`, \`POST /v1/media/diff\`, \`GET /v1/media/tasks/{id}\`
 - **Webhooks:** per-request \`webhookUrl\` and \`webhookEvents\` on \`POST /v1/generations\`, verified with Ed25519 keys from \`GET /.well-known/webhook-jwks.json\`
 - **Account:** \`GET /v1/balance\`, \`GET /v1/analytics\`, \`GET /health\` (plus internal \`GET /v1/doctor\` for workspace readiness)
 
 ## MCP Servers & CLI
 
-- **Zero-auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) — try read-only model/pricing discovery with zero login (4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`, plus public \`opengen://\` resources); supply a \`read\` token or OAuth grant to unlock all 11 read-only tools (\`balance\`, \`analytics\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`, \`media_task_get\`; unauthenticated calls to workspace-private tools return HTTP \`401\` with RFC 9728 \`WWW-Authenticate\` metadata).
+- **Zero-auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) — try read-only model/pricing discovery with zero login (4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`, plus public \`opengen://\` resources); supply a \`read\` token or OAuth grant to unlock all 13 read-only tools (\`balance\`, \`analytics\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`, \`media_task_get\`, \`world_session_get\`, \`world_session_list\`; unauthenticated calls to workspace-private tools return HTTP \`401\` with RFC 9728 \`WWW-Authenticate\` metadata).
 - **Full MCP (OAuth 2.1 DCR + PKCE or Bearer key):** [${base}/mcp](${base}/mcp) — ${mcpTools().length} focused typed tools adding ${mcpTools()
     .filter((tool) => !tool.endpoints.includes('/mcp/readonly'))
     .map((tool) => `\`${tool.name}\``)
@@ -1033,7 +1059,7 @@ export function renderDocsHubMarkdown(origin?: string): string {
 
   return `# OpenGen Documentation
 
-> Single-source developer documentation for OpenGen’s 31-endpoint Public Developer REST API, MCP server (plus zero-auth \`/mcp/readonly\`), all ${generationOperations.length} catalog media operations, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
+> Single-source developer documentation for OpenGen’s 38-endpoint Public Developer REST API, MCP server (plus zero-auth \`/mcp/readonly\`), all ${generationOperations.length} catalog media operations, interactive world sessions, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
 
 ## Agent Prompt
 
@@ -1077,7 +1103,7 @@ ${agentClients.map((client) => `- [${client.name}](${base}/docs/clients/${client
 
 ## Reference
 
-- [Public Developer API Reference (31 endpoints)](${base}/docs/api.md) ([Interactive HTML](${base}/docs/api)): All 31 OpenAPI 3.1 endpoints across 7 tags with auth, idempotency, rate-limit, and raw-HTTP guidance.
+- [Public Developer API Reference (38 endpoints)](${base}/docs/api.md) ([Interactive HTML](${base}/docs/api)): All 38 OpenAPI 3.1 endpoints across 8 tags with auth, idempotency, rate-limit, and raw-HTTP guidance.
 ${formatDocList(reference)}
 `;
 }
@@ -2343,8 +2369,8 @@ The requested path \`${safePath}\` was not found on OpenGen.
 - [Documentation Index (docs/llms.txt)](${canonicalUrl('/docs/llms.txt')}) — Markdown links for every guide, concept, API reference, and client setup page
 - [Full Documentation Corpus (llms-full.txt)](${canonicalUrl('/llms-full.txt')}) — complete single-file developer documentation
 - [Documentation Hub](${canonicalUrl('/docs')}) — quickstart, REST/MCP guides, client setup, and workflows
-- [OpenAPI 3.1 Specification](${canonicalUrl('/openapi.json')}) — 31 public Developer API endpoints across 7 tags
-- [Model Catalog](${canonicalUrl('/models')}) — browse all ${catalog.models.length} exact image, video, and audio variants
+- [OpenAPI 3.1 Specification](${canonicalUrl('/openapi.json')}) — 38 public Developer API endpoints across 8 tags
+- [Model Catalog](${canonicalUrl('/models')}) — browse all ${catalog.models.length} exact image, video, audio, 3D, and world variants
 - [Sitemap](${canonicalUrl('/sitemap.xml')}) — canonical list of all public pages
 `;
 }

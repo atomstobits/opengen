@@ -150,8 +150,11 @@ export function formatCompactUnitPrice(
   if (unit === 'megapixel') {
     return `${formatCompactUsdMicros(usdMicros, true)}/img`;
   }
-  if (unit === 'output-second') {
+  if (unit === 'output-second' || unit === 'session-second') {
     return `${formatCompactUsdMicros(usdMicros, approximate)}/s`;
+  }
+  if (unit === 'model') {
+    return `${formatCompactUsdMicros(usdMicros, approximate)}/model`;
   }
   return `${formatCompactUsdMicros(usdMicros, approximate)}/1k chars`;
 }
@@ -159,6 +162,8 @@ export function formatCompactUnitPrice(
 function costPer1kHeaderForUnit(unit: Rate['unit'] | null): string {
   if (unit === 'image') return 'Cost per 1,000 images';
   if (unit === 'output-second') return 'Cost per 1,000 sec';
+  if (unit === 'session-second') return 'Cost per 1,000 session-sec';
+  if (unit === 'model') return 'Cost per 1,000 models';
   if (unit === 'megapixel') return 'Cost per 1,000 MP';
   if (unit === 'character-1k') return 'Cost per 1,000 (1M chars)';
   return 'Cost per 1,000';
@@ -167,6 +172,8 @@ function costPer1kHeaderForUnit(unit: Rate['unit'] | null): string {
 function costPer1kProseUnitForUnit(unit: Rate['unit'] | null): string {
   if (unit === 'image') return 'per 1,000 images';
   if (unit === 'output-second') return 'per 1,000 sec';
+  if (unit === 'session-second') return 'per 1,000 session-sec';
+  if (unit === 'model') return 'per 1,000 models';
   if (unit === 'megapixel') return 'per 1,000 MP';
   if (unit === 'character-1k') return 'per 1M chars';
   return 'per 1,000 units';
@@ -992,7 +999,9 @@ function formatSeriesDescriptionSubject(
   const hasModality =
     (modality === 'video' && /\bvideo\b/.test(nameLower)) ||
     (modality === 'image' && /\b(image|upscal|rmbg|background)\b/.test(nameLower)) ||
-    (modality === 'audio' && /\b(audio|tts|speech|voice)\b/.test(nameLower));
+    (modality === 'audio' && /\b(audio|tts|speech|voice)\b/.test(nameLower)) ||
+    (modality === '3d' && /\b(3d|mesh|rig)\b/.test(nameLower)) ||
+    (modality === 'world' && /\b(world|genie|game|director)\b/.test(nameLower));
   const modalityLabel = hasModality
     ? ''
     : modality === 'video'
@@ -1001,7 +1010,11 @@ function formatSeriesDescriptionSubject(
         ? ' image'
         : modality === 'audio'
           ? ' TTS'
-          : '';
+          : modality === '3d'
+            ? ' 3D'
+            : modality === 'world'
+              ? ' world'
+              : '';
 
   const prefix = hasCreator ? '' : `${creatorName} `;
   const parentheticalCreator = isElevenPrefixed ? ' (ElevenLabs)' : '';

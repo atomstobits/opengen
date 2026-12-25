@@ -22,6 +22,8 @@ import {
   modelGetQuerySchema,
   pricingQuerySchema,
   routesListQuerySchema,
+  worldSessionCreateRequestSchema,
+  worldSessionListQuerySchema,
   type OperationId,
 } from '@media-router/contracts';
 import { catalogSearchQuerySchema } from '@media-router/catalog';
@@ -31,6 +33,7 @@ import { notificationPreferencesSchema } from './notifications.js';
 import { alertSettingsSchema } from './events.js';
 import { ledgerQuerySchema, reconciliationSchema } from './operator.js';
 import { comparisonCreateRequestSchema, comparisonLookupQuerySchema } from './comparison.js';
+import { worldSessionLookupQuerySchema } from './world-sessions.js';
 import {
   enabledExtensionOperations,
   type ServerExtension,
@@ -79,6 +82,32 @@ const body = <const T extends string, S extends z.ZodType>(operationId: T, input
   z.object({ operationId: z.literal(operationId), input });
 const empty = z.object({}).strict();
 const namedId = z.object({ id: keyId }).strict();
+const worldSessionSignalSdpSchema = z
+  .string()
+  .min(8)
+  .max(65_536)
+  .refine(
+    (sdp) => sdp.startsWith('v=0') && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(sdp),
+    'SDP must begin with v=0 and contain no control characters.',
+  );
+const worldSessionSignalCallSchema = z.discriminatedUnion('action', [
+  z.object({ id: keyId, action: z.literal('ice') }).strict(),
+  z
+    .object({
+      id: keyId,
+      action: z.literal('offer'),
+      sdp: worldSessionSignalSdpSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: keyId,
+      action: z.literal('activate'),
+      transport: z.enum(['webrtc', 'websocket']).optional(),
+    })
+    .strict(),
+  z.object({ id: keyId, action: z.literal('refresh-token') }).strict(),
+]);
 const paid = <const T extends string, S extends z.ZodType>(operationId: T, input: S) =>
   z.object({
     operationId: z.literal(operationId),
@@ -152,6 +181,13 @@ const coreCallOptions = [
   body('jobs.lookup', z.object({ idempotencyKey: z.string().min(1).max(200) }).strict()),
   body('jobs.cancel', namedId),
   body('jobs.purgeOutputs', namedId),
+  paid('worldSessions.create', worldSessionCreateRequestSchema),
+  body('worldSessions.list', worldSessionListQuerySchema),
+  body('worldSessions.lookup', worldSessionLookupQuerySchema),
+  body('worldSessions.get', namedId),
+  body('worldSessions.signal', worldSessionSignalCallSchema),
+  body('worldSessions.heartbeat', namedId),
+  body('worldSessions.end', namedId),
   body('comparisons.list', empty),
   paid('comparisons.create', comparisonCreateRequestSchema),
   body('comparisons.lookup', comparisonLookupQuerySchema),
@@ -349,6 +385,7 @@ export const idempotentOperationIds = new Set<string>([
   'media.prepareClip',
   'media.render',
   'media.diff',
+  'worldSessions.create',
   'comparisons.create',
   'assets.create',
 ]);

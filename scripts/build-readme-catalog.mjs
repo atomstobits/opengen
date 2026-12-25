@@ -17,6 +17,8 @@ const MODALITY_GROUPS = [
   { modality: 'video', label: 'Video' },
   { modality: 'image', label: 'Image' },
   { modality: 'audio', label: 'Audio & Speech' },
+  { modality: '3d', label: '3D' },
+  { modality: 'world', label: 'Interactive Worlds' },
 ];
 
 export async function loadLiveCatalog(rootDir = defaultRoot) {

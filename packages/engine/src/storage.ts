@@ -78,11 +78,11 @@ const googleStorageEndpoint = 'https://storage.googleapis.com';
 const googleCreateOnlyHeader = 'x-goog-if-generation-match';
 const googleSha256Header = 'x-goog-meta-sha256';
 const inputKeyPattern =
-  /^inputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|pdf|bin)$/;
+  /^inputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|pdf|glb|bin)$/;
 const outputKeyPattern =
-  /^outputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|py|blend)$/;
+  /^outputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|glb|py|blend)$/;
 const outputFilePattern =
-  /^[a-f0-9-]{36}\.(png|jpg|jpeg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|py|blend)$/;
+  /^[a-f0-9-]{36}\.(png|jpg|jpeg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|glb|py|blend)$/;
 function bad(message: string) {
   return Object.assign(new Error(message), { statusCode: 400 });
 }
@@ -106,7 +106,9 @@ function validateWorkspaceId(workspaceId: string) {
 function validateMediaSize(mediaType: string, size: number) {
   const extension = inputMediaExtension(mediaType);
   if (!extension || !Number.isSafeInteger(size) || size < 1 || size > maxInputBytes)
-    throw bad('Upload must be a supported image, video, audio, or PDF file up to 100 MiB.');
+    throw bad(
+      'Upload must be a supported image, video, audio, PDF, or 3D (.glb) file up to 100 MiB.',
+    );
   return extension;
 }
 async function boundedBytes(body: unknown, signal: AbortSignal): Promise<Buffer> {

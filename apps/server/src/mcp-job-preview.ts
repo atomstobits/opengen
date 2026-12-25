@@ -49,7 +49,7 @@ export const jobResultHtml = String.raw`<!doctype html>
     padding: max(3px, var(--inset-top, 0px)) max(3px, var(--inset-right, 0px)) max(3px, var(--inset-bottom, 0px)) max(3px, var(--inset-left, 0px));
   }
   .stage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: var(--box); aspect-ratio: var(--ratio); min-height: 96px; padding: 16px; border-radius: var(--round); background: var(--color-background-secondary, var(--wait)); text-align: center; }
-  main[data-kind="audio"] .stage, main:is([data-state="failed"], [data-state="cancelled"], [data-state="unknown"], [data-state="unavailable"]) .stage { width: 100%; aspect-ratio: auto; }
+  main:is([data-kind="audio"], [data-kind="3d"], [data-state="failed"], [data-state="cancelled"], [data-state="unknown"], [data-state="unavailable"]) .stage { width: 100%; aspect-ratio: auto; }
   .stage[data-view="hidden"] { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
   .status { max-width: 36em; text-wrap: balance; }
   .elapsed, .details, .note { color: var(--color-text-secondary, var(--muted)); font-size: 13px; }
@@ -58,11 +58,16 @@ export const jobResultHtml = String.raw`<!doctype html>
   .note:empty, .model:empty, .details:empty, .media:empty { display: none; }
   video, img { display: block; width: var(--box); aspect-ratio: var(--ratio); object-fit: contain; border-radius: var(--round); background: var(--color-background-secondary, var(--wait)); }
   audio { display: block; width: 100%; }
+  .model-card { display: flex; align-items: center; gap: 14px; padding: 16px; border: 1px solid var(--color-border-primary, var(--line)); border-radius: var(--round); background: var(--color-background-secondary, var(--wait)); }
+  .model-icon { width: 44px; height: 44px; border-radius: var(--border-radius-md, 8px); border: 1px solid var(--color-border-primary, var(--line)); background: transparent; color: var(--accent); display: grid; place-items: center; flex-shrink: 0; font: 700 12px/1 ui-monospace, Menlo, monospace; }
+  .model-info { min-width: 0; display: grid; gap: 3px; }
+  .model-title { font-weight: var(--font-weight-medium, 600); color: var(--color-text-primary, var(--ink)); font-size: 14px; }
+  .model-meta { color: var(--color-text-secondary, var(--muted)); font: 12px/1.35 ui-monospace, Menlo, monospace; }
   .media[data-many="true"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 12px; }
   .media[data-many="true"] :is(video, img) { width: 100%; }
   .media[data-many="true"] .button { margin-top: 8px; }
   .foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; width: max(var(--box), min(100%, 240px)); margin-top: 10px; }
-  main:is([data-many="true"], [data-kind="audio"], [data-state="failed"], [data-state="cancelled"], [data-state="unknown"], [data-state="unavailable"]) .foot { width: 100%; }
+  main:is([data-many="true"], [data-kind="audio"], [data-kind="3d"], [data-state="failed"], [data-state="cancelled"], [data-state="unknown"], [data-state="unavailable"]) .foot { width: 100%; }
   .about { min-width: 0; }
   .model { font-weight: var(--font-weight-medium, 500); overflow-wrap: anywhere; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -113,6 +118,7 @@ export const jobResultHtml = String.raw`<!doctype html>
     const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
     const videoTypes = new Set(['video/mp4', 'video/webm']);
     const audioTypes = new Set(['audio/mpeg', 'audio/wav']);
+    const modelTypes = new Set(['model/gltf-binary']);
     const activeStatuses = new Set(['pending', 'queued', 'submitting', 'running']);
     const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
     // Each check reads the current status and never waits for a change. Cards that held a 25 s check
@@ -235,7 +241,7 @@ export const jobResultHtml = String.raw`<!doctype html>
         : ' You were charged ' + price(currentCharge.finalMicros) + '.';
     }
     function noun() {
-      return currentKind ?? 'result';
+      return currentKind === '3d' ? '3D model' : (currentKind ?? 'result');
     }
     function setRatio(width, height) {
       if (!(width > 0 && height > 0)) return;
@@ -250,6 +256,55 @@ export const jobResultHtml = String.raw`<!doctype html>
       if (shape) setRatio(Number(shape[1]), Number(shape[2]));
       else if (currentKind === 'image') setRatio(1, 1);
       else setRatio(16, 9);
+    }
+    function formatBytes(bytes) {
+      if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+    function formatRemaining(ms) {
+      const secs = Math.max(0, Math.floor(ms / 1000));
+      if (secs < 60) return secs + 's';
+      const mins = Math.floor(secs / 60);
+      if (mins < 60) return mins + 'm ' + String(secs % 60).padStart(2, '0') + 's';
+      const hrs = Math.floor(mins / 60);
+      return hrs + 'h ' + String(mins % 60).padStart(2, '0') + 'm';
+    }
+    function buildCubeIcon() {
+      const wrap = document.createElement('div');
+      wrap.className = 'model-icon';
+      wrap.setAttribute('aria-hidden', 'true');
+      if (typeof document.createElementNS === 'function') {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('width', '24');
+        svg.setAttribute('height', '24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '1.75');
+        svg.setAttribute('stroke-linejoin', 'round');
+        const p1 = document.createElementNS(ns, 'path');
+        p1.setAttribute('d', 'M12 2.5L20.5 7.25V16.75L12 21.5L3.5 16.75V7.25L12 2.5Z');
+        const p2 = document.createElementNS(ns, 'path');
+        p2.setAttribute('d', 'M12 12L20.5 7.25M12 12L3.5 7.25M12 12V21.5');
+        svg.append(p1, p2);
+        wrap.append(svg);
+      } else {
+        wrap.textContent = '3D';
+      }
+      return wrap;
+    }
+    function parseSafeHttpsUrl(raw) {
+      if (typeof raw !== 'string') return null;
+      try {
+        const parsed = new URL(raw);
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+        return parsed;
+      } catch {
+        return null;
+      }
     }
     function formatElapsed(ms) {
       const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -407,49 +462,102 @@ export const jobResultHtml = String.raw`<!doctype html>
       try { url = new URL(value); } catch { return null; }
       return url.protocol === 'https:' && !url.username && !url.password ? url : null;
     }
-    function showMedia(items) {
+    function showMedia(items, playgroundUrl) {
       const many = items.length > 1;
       preview.dataset.many = String(many);
       media.dataset.many = String(many);
       items.forEach((item, index) => {
-        const { url, downloadUrl, kind, expiresAt } = item;
+        const { url, downloadUrl, kind, expiresAt, byteLength } = item;
+        const isModel = kind === '3d';
         const figure = document.createElement('figure');
-        const asset = document.createElement(kind === 'image' ? 'img' : kind);
         const link = document.createElement('a');
-        if (kind === 'image') {
-          asset.alt = 'Generated image';
-          asset.loading = 'lazy';
+        let asset;
+        let playgroundLink;
+        let expiryInterval;
+        if (isModel) {
+          const card = document.createElement('div');
+          card.className = 'model-card';
+          card.setAttribute('role', 'group');
+          card.setAttribute('aria-label', 'Generated 3D model');
+          const icon = buildCubeIcon();
+          const info = document.createElement('div');
+          info.className = 'model-info';
+          const title = document.createElement('span');
+          title.className = 'model-title';
+          title.textContent = '3D model (.glb)';
+          const meta = document.createElement('span');
+          meta.className = 'model-meta';
+          const sizeLabel = formatBytes(byteLength);
+          const updateModelMeta = () => {
+            const parts = ['glTF 2.0 binary'];
+            if (sizeLabel) parts.push(sizeLabel);
+            parts.push('expires in ' + formatRemaining(expiresAt - Date.now()));
+            meta.textContent = parts.join(' · ');
+          };
+          updateModelMeta();
+          expiryInterval = setInterval(updateModelMeta, 15000);
+          info.append(title, meta);
+          card.append(icon, info);
+          asset = card;
         } else {
-          asset.controls = true;
-          asset.preload = 'metadata';
-          asset.setAttribute('aria-label', 'Generated ' + kind);
-          if (kind === 'video') asset.playsInline = true;
+          asset = document.createElement(kind === 'image' ? 'img' : kind);
+          if (kind === 'image') {
+            asset.alt = 'Generated image';
+            asset.loading = 'lazy';
+          } else {
+            asset.controls = true;
+            asset.preload = 'metadata';
+            asset.setAttribute('aria-label', 'Generated ' + kind);
+            if (kind === 'video') asset.playsInline = true;
+          }
+          function useRealShape(width, height) {
+            if (index !== 0 || !(width > 0 && height > 0)) return;
+            mediaRatio = width / height;
+            setRatio(width, height);
+          }
+          asset.addEventListener('loadedmetadata', () => useRealShape(asset.videoWidth, asset.videoHeight));
+          asset.addEventListener('load', () => useRealShape(asset.naturalWidth, asset.naturalHeight));
+          asset.addEventListener('error', () => {
+            if (figure.isConnected) note.textContent = 'The preview didn’t load. Use the button to get the file.';
+          });
         }
-        function useRealShape(width, height) {
-          if (index !== 0 || !(width > 0 && height > 0)) return;
-          mediaRatio = width / height;
-          setRatio(width, height);
-        }
-        asset.addEventListener('loadedmetadata', () => useRealShape(asset.videoWidth, asset.videoHeight));
-        asset.addEventListener('load', () => useRealShape(asset.naturalWidth, asset.naturalHeight));
-        asset.addEventListener('error', () => {
-          if (figure.isConnected) note.textContent = 'The preview didn’t load. Use the button to get the file.';
-        });
         link.className = many ? 'button' : 'button primary';
         link.href = (downloadUrl ?? url).href;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.textContent = downloadUrl ? 'Download' : 'Open ' + kind;
+        link.textContent = isModel ? 'Download .glb' : downloadUrl ? 'Download' : 'Open ' + kind;
         if (many) link.setAttribute('aria-label', link.textContent + ' ' + (index + 1));
+        if (isModel && playgroundUrl && (many || index === 0)) {
+          playgroundLink = document.createElement('a');
+          playgroundLink.className = 'button';
+          playgroundLink.href = playgroundUrl.href;
+          playgroundLink.target = '_blank';
+          playgroundLink.rel = 'noopener noreferrer';
+          playgroundLink.textContent = 'Open in Playground';
+          playgroundLink.addEventListener('click', (event) => {
+            if (openLinks) {
+              event.preventDefault();
+              openLinkId = ++nextId;
+              post({ id: openLinkId, method: 'ui/open-link', params: { url: playgroundUrl.href } });
+            }
+          });
+        }
 
         function dispose() {
           clearTimeout(expiry);
+          if (expiryInterval !== undefined) clearInterval(expiryInterval);
           cleanup.delete(dispose);
           figure.remove();
           link.remove();
           link.removeAttribute('href');
-          asset.removeAttribute('src');
-          if (kind !== 'image') asset.load();
+          if (playgroundLink) {
+            playgroundLink.remove();
+            playgroundLink.removeAttribute('href');
+          }
+          if (!isModel) {
+            asset.removeAttribute('src');
+            if (kind !== 'image') asset.load();
+          }
         }
         function expire() {
           dispose();
@@ -478,9 +586,11 @@ export const jobResultHtml = String.raw`<!doctype html>
         const expiry = setTimeout(expire, Math.min(expiresAt - Date.now(), 2147483647));
         cleanup.add(dispose);
         figure.append(asset);
-        (many ? figure : actions).append(link);
+        const target = many ? figure : actions;
+        target.append(link);
+        if (playgroundLink) target.append(playgroundLink);
         media.append(figure);
-        asset.src = url.href;
+        if (!isModel) asset.src = url.href;
       });
     }
     function render(result, fromPoll) {
@@ -518,7 +628,7 @@ export const jobResultHtml = String.raw`<!doctype html>
       if (label) currentModelLabel = label.trim();
       if (data.settings && typeof data.settings === 'object') currentSettings = data.settings;
       if (data.charge && typeof data.charge === 'object') currentCharge = data.charge;
-      if (['video', 'image', 'audio'].includes(data.modality)) currentKind = data.modality;
+      if (['video', 'image', 'audio', '3d'].includes(data.modality)) currentKind = data.modality;
       setExpectedShape();
 
       if (activeStatuses.has(data.status)) {
@@ -558,20 +668,29 @@ export const jobResultHtml = String.raw`<!doctype html>
       }
 
       const delivered = ['available', 'ready', 'succeeded', 'partial'].includes(data.status);
+      const playgroundUrl = safeUrl(data.playgroundUrl);
       const items = [];
       for (const item of delivered ? data.media.slice(0, 20) : []) {
         const kind = videoTypes.has(item?.mediaType)
           ? 'video'
           : audioTypes.has(item?.mediaType)
             ? 'audio'
-            : imageTypes.has(item?.mediaType)
-              ? 'image'
-              : undefined;
+            : modelTypes.has(item?.mediaType)
+              ? '3d'
+              : imageTypes.has(item?.mediaType)
+                ? 'image'
+                : undefined;
         const url = safeUrl(item?.url);
         const expiresAt = Date.parse(item?.expiresAt);
         if (!kind || !url || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) continue;
         const saveUrl = safeUrl(item.downloadUrl);
-        items.push({ url, downloadUrl: saveUrl?.origin === url.origin ? saveUrl : undefined, kind, expiresAt });
+        items.push({
+          url,
+          downloadUrl: saveUrl?.origin === url.origin ? saveUrl : undefined,
+          kind,
+          expiresAt,
+          byteLength: item.byteLength,
+        });
       }
       if (items.length === 0) {
         show('unavailable', 'There is no ' + noun() + ' to show here. The chat has the details.', { refresh: true });
@@ -579,8 +698,8 @@ export const jobResultHtml = String.raw`<!doctype html>
       }
       currentKind = items[0].kind;
       setExpectedShape();
-      showMedia(items);
-      const plural = currentKind === 'audio' ? 'audio files' : currentKind + 's';
+      showMedia(items, playgroundUrl);
+      const plural = currentKind === 'audio' ? 'audio files' : currentKind === '3d' ? '3D models' : currentKind + 's';
       show('ready', items.length > 1 ? 'Your ' + plural + ' are ready.' : 'Your ' + noun() + ' is ready.');
       if (data.status === 'partial') note.textContent = 'Only some of the results are available.';
     }
@@ -657,9 +776,11 @@ export const jobResultHtml = String.raw`<!doctype html>
             ? 'video'
             : target.includes('image')
               ? 'image'
-              : /audio|speech|dialogue|music/.test(target)
-                ? 'audio'
-                : undefined;
+              : target.includes('3d')
+                ? '3d'
+                : /audio|speech|dialogue|music/.test(target)
+                  ? 'audio'
+                  : undefined;
           currentSettings = {
             duration: input.duration,
             resolution: input.resolution,

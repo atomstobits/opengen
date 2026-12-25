@@ -114,6 +114,11 @@ export const operationLabels: Record<Operation, string> = {
   ...audioTaskLabels,
   'text-to-audio': 'Text to audio',
   'text-to-speech': 'Text to speech',
+  'text-to-3d': 'Text to 3D',
+  'image-to-3d': 'Image to 3D',
+  '3d-retexture': '3D retexturing',
+  '3d-rig': '3D rigging',
+  'world-session': 'Interactive world session',
 };
 
 export const operationOrder: readonly Operation[] = [
@@ -135,6 +140,11 @@ export const operationOrder: readonly Operation[] = [
   'video-translation',
   'audio-separation',
   'text-to-dialogue',
+  'text-to-3d',
+  'image-to-3d',
+  '3d-retexture',
+  '3d-rig',
+  'world-session',
   ...unreleasedOperations,
 ];
 

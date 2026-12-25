@@ -29,4 +29,37 @@ export const byteplusInputRules: readonly RouteInputRule[] = [
           }
         : undefined,
   },
+  {
+    modelIds: ['hyper3d/rodin-2'],
+    source: {
+      url: `${docs}/3d-generation-api`,
+      checkedAt,
+      note: 'BytePlus ModelArk Rodin Gen-2 accepts seed 0..65535 (-1 random), prompt up to 2,048 chars without inline --flag directives, and faceCount 500..1,000,000 (1,000..200,000 quad).',
+    },
+    prompt: { max: 2_048 },
+    seed: { min: -1, max: 65_535 },
+    check: ({ prompt, topology, faceCount }) => {
+      if (prompt && /(?:^|\s)--[a-zA-Z0-9_-]+/.test(prompt)) {
+        return {
+          code: 'invalid_value',
+          field: 'input.prompt',
+          message:
+            'BytePlus ModelArk Rodin Gen-2 rejects inline --flag directives in prompt. Remove --flags and use structured 3D fields (geometryQuality, topology, faceCount, pbr, pose).',
+        };
+      }
+      if (faceCount !== undefined) {
+        const [minFaces, maxFaces] = topology === 'quad' ? [1_000, 200_000] : [500, 1_000_000];
+        if (faceCount < minFaces || faceCount > maxFaces) {
+          return {
+            code: 'invalid_value',
+            field: 'input.faceCount',
+            message: `BytePlus ModelArk Rodin Gen-2 supports faceCount from ${minFaces.toLocaleString('en-US')} to ${maxFaces.toLocaleString('en-US')}${topology === 'quad' ? ' for quad meshes' : ''}. Adjust faceCount or choose another route.`,
+            limit: `${minFaces}..${maxFaces}`,
+            received: faceCount,
+          };
+        }
+      }
+      return undefined;
+    },
+  },
 ];

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { outputLimitBytes } from './output-limits.js';
+import { isValidGlb } from './glb.js';
 
 /** Storage acceptance is deliberately independent of any model's media capabilities. */
 export const maxInputBytes = 100 * 1024 * 1024;
@@ -23,6 +24,7 @@ const extensions = new Map([
   ['audio/mp4', 'm4a'],
   ['audio/webm', 'weba'],
   ['application/pdf', 'pdf'],
+  ['model/gltf-binary', 'glb'],
 ]);
 export function inputMediaExtension(mediaType: string): string | undefined {
   return extensions.get(mediaType);
@@ -320,6 +322,7 @@ export function detectInputMediaType(value: Uint8Array): string | null {
   if (ogg(bytes)) return 'audio/ogg';
   if (flac(bytes)) return 'audio/flac';
   if (pdf(bytes)) return 'application/pdf';
+  if (isValidGlb(bytes)) return 'model/gltf-binary';
   return mp4(bytes) ?? webm(bytes);
 }
 export function isCompatibleStoredMediaType(detected: string, declared: string): boolean {

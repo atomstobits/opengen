@@ -9,7 +9,7 @@ export const modelProviders: ModelProvider[] = [
     name: 'ByteDance',
     website: 'https://www.bytedance.com/',
     description:
-      'The original provider of the Seedance video, Seedream image, and Seed TTS speech model series.',
+      'The original provider of the Seedance video, Seedream image, Seed3D 3D, and Seed TTS speech model series.',
   },
   {
     id: 'kling',
@@ -22,20 +22,21 @@ export const modelProviders: ModelProvider[] = [
     name: 'Alibaba',
     website: 'https://www.alibabacloud.com/',
     description:
-      'Wan, HappyWan and HappyHorse video models, CosyVoice speech models, and the Qwen image and speech model brand, with separately documented regional offerings.',
+      'Wan, HappyWan and HappyHorse video models, ABot-World interactive world models, CosyVoice speech models, and the Qwen image and speech model brand, with separately documented regional offerings.',
   },
   {
     id: 'minimax',
     name: 'MiniMax',
     website: 'https://www.minimax.io/',
     description:
-      'The original provider of H3 video/image and Speech text-to-speech models. Its H3 series also includes separately attributed derivatives from other teams.',
+      'The original provider of H3 video/image, H3 Max Director interactive world, and Speech text-to-speech models. Its H3 series also includes separately attributed derivatives from other teams.',
   },
   {
     id: 'google',
     name: 'Google',
     website: 'https://ai.google.dev/',
-    description: 'Gemini Omni video and Nano Banana image models.',
+    description:
+      'Gemini Omni video, Nano Banana image, and DeepMind Genie interactive world models.',
   },
   {
     id: 'xai',
@@ -90,6 +91,56 @@ export const modelProviders: ModelProvider[] = [
     website: 'https://dev.meta.ai/',
     description:
       'Muse Video generative media models served directly via Meta Model API and documented partner APIs.',
+  },
+  {
+    id: 'tripo',
+    name: 'Tripo',
+    website: 'https://www.tripo3d.ai/',
+    description: 'High-detail 3D mesh generation models from Tripo (VAST) across partner APIs.',
+  },
+  {
+    id: 'meshy',
+    name: 'Meshy',
+    website: 'https://www.meshy.ai/',
+    description:
+      'Production 3D mesh generation, retexturing, and character rigging models from Meshy.',
+  },
+  {
+    id: 'tencent',
+    name: 'Tencent',
+    website: 'https://3d.hunyuan.tencent.com/',
+    description: 'Hunyuan 3D text-to-3D and multi-view image-to-3D generation model series.',
+  },
+  {
+    id: 'hyper3d',
+    name: 'Hyper3D',
+    website: 'https://hyper3d.ai/',
+    description: 'Rodin 3D mesh generation and multi-species rigging models from Hyper3D (Deemos).',
+  },
+  {
+    id: 'microsoft',
+    name: 'Microsoft',
+    website: 'https://github.com/microsoft/TRELLIS.2',
+    description: 'Open-weights MIT-licensed TRELLIS 2 image-to-3D and retexturing models.',
+  },
+  {
+    id: 'speridlabs',
+    name: 'Sperid Labs',
+    website: 'https://fal.ai/models/speridlabs/idol',
+    description: 'Idol Gaussian-splat and game-ready 3D asset generation models from Sperid Labs.',
+  },
+  {
+    id: 'vast',
+    name: 'VAST',
+    website: 'https://huggingface.co/VAST-AI/EdenLive',
+    description: 'Real-time interactive Eden Live playable world models from VAST.',
+  },
+  {
+    id: 'robbyant',
+    name: 'Robbyant',
+    website: 'https://github.com/robbyant/lingbot-world-v2',
+    description:
+      'LingBot World interactive world simulator series (non-commercial research license on v2).',
   },
 ];
 
@@ -527,6 +578,151 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     description:
       'Meta’s 720p 4–30s native-audio video generation, multimodal referencing, editing, and continuation model across official Meta Model API and fal.',
     modelIds: ['meta/muse-video-2'],
+  },
+  // === 3D Generation & Post-Processing Series ===
+  {
+    id: 'tripo/tripo-h3.5',
+    providerId: 'tripo',
+    name: 'Tripo H3.5',
+    description:
+      'Tripo H3.5 flagship 3D mesh generator (text-to-3d and 1–4 view image-to-3d, up to 5M faces and 8K textures) on fal.',
+    modelIds: ['tripo/tripo-h3.5'],
+  },
+  {
+    id: 'tripo/tripo-h3.1',
+    providerId: 'tripo',
+    name: 'Tripo H3.1',
+    description:
+      'Tripo H3.1 text-to-3D and multi-view image-to-3D mesh generator across fal and Runway.',
+    modelIds: ['tripo/tripo-h3.1'],
+  },
+  {
+    id: 'meshy/meshy-7.5',
+    providerId: 'meshy',
+    name: 'Meshy 7.5',
+    description:
+      'Meshy 7.5 flagship text-to-3D and multi-view image-to-3D mesh generator with 2K–8K PBR textures on fal.',
+    modelIds: ['meshy/meshy-7.5'],
+  },
+  {
+    id: 'meshy/meshy-7-retexture',
+    providerId: 'meshy',
+    name: 'Meshy 7 Retexture',
+    description:
+      'Meshy 7 dedicated 3D-to-3D mesh retexturing via text style prompt or reference image on fal.',
+    modelIds: ['meshy/meshy-7-retexture'],
+  },
+  {
+    id: 'meshy/meshy-rigging',
+    providerId: 'meshy',
+    name: 'Meshy Rigging',
+    description: 'Meshy dedicated automated humanoid 3D mesh rigging producing rigged .glb on fal.',
+    modelIds: ['meshy/meshy-rigging'],
+  },
+  {
+    id: 'bytedance/seed3d-3.0',
+    providerId: 'bytedance',
+    name: 'Seed3D 3.0',
+    description:
+      'ByteDance’s Seed3D 3.0 multi-view image-to-3D (1–6 views) and 3D retexturing release on fal.',
+    modelIds: ['bytedance/seed3d-3.0'],
+  },
+  {
+    id: 'tencent/hunyuan-3d-3.6',
+    providerId: 'tencent',
+    name: 'Hunyuan 3D 3.6',
+    description:
+      'Tencent’s Hunyuan 3D 3.6 text-to-3D and image-to-3D generator across fal (up to 8 views / 2M faces) and Replicate.',
+    modelIds: ['tencent/hunyuan-3d-3.6'],
+  },
+  {
+    id: 'tencent/hunyuan-3d-3.1',
+    providerId: 'tencent',
+    name: 'Hunyuan 3D 3.1',
+    description:
+      'Tencent’s Hunyuan 3D 3.1 Pro (fal, Runway, Replicate) and Rapid (fal) variants retain separate execution identities.',
+    modelIds: ['tencent/hunyuan-3d-3.1-pro', 'tencent/hunyuan-3d-3.1-rapid'],
+  },
+  {
+    id: 'hyper3d/rodin-2.5',
+    providerId: 'hyper3d',
+    name: 'Rodin 2.5',
+    description:
+      'Hyper3D’s Rodin V2.5 and V2.5 Fast text-to-3D and multi-view image-to-3D generation variants on fal.',
+    modelIds: ['hyper3d/rodin-2.5', 'hyper3d/rodin-2.5-fast'],
+  },
+  {
+    id: 'hyper3d/rodin-2',
+    providerId: 'hyper3d',
+    name: 'Rodin Gen-2',
+    description:
+      'Hyper3D’s Rodin Gen-2 text-to-3D and multi-view image-to-3D across fal, Replicate, and BytePlus ModelArk Singapore.',
+    modelIds: ['hyper3d/rodin-2'],
+  },
+  {
+    id: 'hyper3d/rigging',
+    providerId: 'hyper3d',
+    name: 'Hyper3D Rigging',
+    description:
+      'Hyper3D multi-species automated 3D mesh rigging (humanoid, quadruped, bird, dragon, kaiju) on fal.',
+    modelIds: ['hyper3d/rigging'],
+  },
+  {
+    id: 'microsoft/trellis-2',
+    providerId: 'microsoft',
+    name: 'TRELLIS 2',
+    description:
+      'Microsoft’s MIT-licensed open-weights TRELLIS 2 image-to-3D and retexturing release across fal and Runway.',
+    modelIds: ['microsoft/trellis-2'],
+  },
+  {
+    id: 'speridlabs/idol',
+    providerId: 'speridlabs',
+    name: 'Sperid Labs Idol',
+    description:
+      'Sperid Labs’ Apache-2.0 Idol Gaussian-splat .glb and Idol Max game-ready 3D asset variants on fal.',
+    modelIds: ['speridlabs/idol', 'speridlabs/idol-max'],
+  },
+  // === Real-Time Interactive World Series ===
+  {
+    id: 'google/genie-4',
+    providerId: 'google',
+    name: 'Genie 4',
+    description:
+      'Google DeepMind’s Genie 4 real-time interactive 720p@24fps world simulator with native 48 kHz stereo audio via Gemini Interactions API.',
+    modelIds: ['google/genie-4'],
+  },
+  {
+    id: 'alibaba/abot-world-0',
+    providerId: 'alibaba',
+    name: 'ABot-World-0',
+    description:
+      'Alibaba AMAP CV Lab’s Apache-2.0 open-weights walkable interactive world simulator served via fal Worlds WMA.',
+    modelIds: ['alibaba/abot-world-0'],
+  },
+  {
+    id: 'vast/eden-live',
+    providerId: 'vast',
+    name: 'Eden Live',
+    description:
+      'VAST’s Eden Live 14B and 5B real-time playable game world simulators served via fal Worlds WMA.',
+    modelIds: ['vast/eden-live-14b-game', 'vast/eden-live-5b-game'],
+  },
+  {
+    id: 'minimax/h3-max-director',
+    providerId: 'minimax',
+    name: 'MiniMax H3 Max Director',
+    description:
+      'MiniMax H3 Max Director and Reference Director real-time continuous interactive video+audio world sessions served via fal Worlds WMA.',
+    modelIds: ['minimax/h3-max-director', 'minimax/h3-max-reference-director'],
+  },
+  {
+    id: 'robbyant/lingbot-world-2',
+    providerId: 'robbyant',
+    name: 'LingBot World 2',
+    description:
+      'Robbyant’s 48fps interactive world simulator served via fal Worlds WMA under a CC BY-NC-SA 4.0 non-commercial research license.',
+    modelIds: ['robbyant/lingbot-world-2'],
   },
 ];
 

@@ -149,6 +149,7 @@ function minimalValidInput(
 ): GenerateInput['input'] {
   const def = getGenerationDefinition(modelId, operation)!;
   if (isAudioTask(operation)) return audioTaskExample(operation);
+  const allowed = new Set([...def.commonArguments, ...def.modelSpecificArguments]);
   const input: Record<string, unknown> = {};
   if (def.promptRequired || (options.includeOptionalPrompt && operation !== 'text-to-speech')) {
     input.prompt = 'A serene alpine valley at sunrise.';
@@ -156,7 +157,8 @@ function minimalValidInput(
   if (
     operation === 'image-edit' ||
     operation === 'image-upscale' ||
-    operation === 'background-remove'
+    operation === 'background-remove' ||
+    operation === 'image-to-3d'
   ) {
     input.references = [{ type: 'image', asset: { url: 'https://example.com/input.png' } }];
   } else if (operation === 'image-to-video') {
@@ -165,13 +167,29 @@ function minimalValidInput(
     input.references = [{ type: 'image', asset: { url: 'https://example.com/ref.png' } }];
   } else if (operation === 'video-edit' || operation === 'video-extend') {
     input.sourceVideo = { url: 'https://example.com/source.mp4' };
+  } else if (operation === '3d-retexture') {
+    input.sourceMesh = { url: 'https://example.com/source.glb' };
+    if (allowed.has('prompt')) {
+      if (!input.prompt) input.prompt = 'Weathered brushed bronze PBR finish.';
+    } else if (allowed.has('references')) {
+      input.references = [{ type: 'image', asset: { url: 'https://example.com/style.png' } }];
+    }
+  } else if (operation === '3d-rig') {
+    input.sourceMesh = { url: 'https://example.com/source.glb' };
+  } else if (operation === 'world-session') {
+    input.maxDurationSeconds = def.capabilities.session?.defaultMaxDurationSeconds ?? 60;
+    if (!def.promptRequired && allowed.has('firstFrame')) {
+      input.firstFrame = { url: 'https://example.com/seed.png' };
+    } else if (!def.promptRequired && allowed.has('references')) {
+      input.references = [{ type: 'image', asset: { url: 'https://example.com/seed.png' } }];
+    }
   }
   return input as GenerateInput['input'];
 }
 
-describe('1. Exhaustive 76-model / 194-pair schema, UI field, duration, source, promptExpansion & compatibility sweep', () => {
-  it('validates all 76 models and all 194 (modelId, operation) pairs across schema, parser, UI fields, and route compatibility', () => {
-    expect(generationModelIds).toHaveLength(76);
+describe('1. Exhaustive 99-model / 228-pair schema, UI field, duration, source, promptExpansion & compatibility sweep', () => {
+  it('validates all 99 models and all 228 (modelId, operation) pairs across schema, parser, UI fields, and route compatibility', () => {
+    expect(generationModelIds).toHaveLength(99);
 
     let pairCount = 0;
     let textOnlyCount = 0;
@@ -296,7 +314,7 @@ describe('1. Exhaustive 76-model / 194-pair schema, UI field, duration, source, 
       }
     }
 
-    expect(pairCount).toBe(194);
+    expect(pairCount).toBe(228);
     expect(textOnlyCount).toBe(57);
     expect(activeVideoDurationPairs).toBe(96);
     expect(promptExpansionPairs).toBe(25);

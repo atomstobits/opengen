@@ -185,4 +185,51 @@ export const runwayInputRules: readonly RouteInputRule[] = [
           }
         : undefined,
   },
+  {
+    modelIds: ['tripo/tripo-h3.1'],
+    source: {
+      url: schema,
+      checkedAt,
+      note: 'Runway Tripo H3.1 supports standard geometry up to 1,500,000 faces and high geometry up to 2,000,000 faces, triangle topology only.',
+    },
+    check: ({ faceCount, geometryQuality }) => {
+      const maxFaces = geometryQuality === 'high' ? 2_000_000 : 1_500_000;
+      if (faceCount !== undefined && (faceCount < 1_000 || faceCount > maxFaces)) {
+        return {
+          ...issue(
+            'invalid_value',
+            'faceCount',
+            `Runway Tripo H3.1 ${geometryQuality === 'high' ? 'high' : 'standard'} geometry supports faceCount from 1,000 to ${maxFaces.toLocaleString('en-US')}. Lower faceCount${geometryQuality === 'high' ? '' : ' or set geometryQuality to high'}.`,
+            faceCount,
+          ),
+          limit: `1000..${maxFaces}`,
+        };
+      }
+      return undefined;
+    },
+  },
+  {
+    modelIds: ['microsoft/trellis-2'],
+    operations: ['image-to-3d'],
+    source: {
+      url: schema,
+      checkedAt,
+      note: 'Runway TRELLIS 2 decimationTarget accepts 5,000 to 2,000,000 faces and does not accept seed.',
+    },
+    refuse: {
+      seed: 'Runway TRELLIS 2 does not accept seed. Leave seed out, or route via fal.',
+    },
+    check: ({ faceCount }) =>
+      faceCount !== undefined && (faceCount < 5_000 || faceCount > 2_000_000)
+        ? {
+            ...issue(
+              'invalid_value',
+              'faceCount',
+              'Runway TRELLIS 2 supports faceCount from 5,000 to 2,000,000. Adjust faceCount within that range.',
+              faceCount,
+            ),
+            limit: '5000..2000000',
+          }
+        : undefined,
+  },
 ];

@@ -24,6 +24,7 @@ const MEDIA_PREFIX_BY_KIND: Record<ReferenceMediaKind, WorkspaceAssetMediaPrefix
   video: 'video/',
   audio: 'audio/',
   document: 'application/pdf',
+  mesh: 'model/gltf-binary',
 };
 
 function previewUrlForAsset(
@@ -70,6 +71,7 @@ export function assetDisplayIdentity(
 
 function mediaBadgeLabel(media: ReferenceMediaKind): string {
   if (media === 'document') return 'PDF';
+  if (media === 'mesh') return '3D';
   if (media === 'video') return 'VID';
   if (media === 'audio') return 'AUD';
   return 'IMG';
@@ -177,7 +179,9 @@ export function MediaAssetSlot({
       ? 'audio'
       : resolvedMediaType === 'application/pdf'
         ? 'document'
-        : media;
+        : resolvedMediaType === 'model/gltf-binary'
+          ? 'mesh'
+          : media;
 
   return (
     <div className={styles.assetBox}>

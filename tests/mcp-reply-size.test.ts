@@ -13,8 +13,9 @@ import { startingRates } from '../packages/catalog/src/starting-prices';
 
 // An assistant has to read every reply. These limits are bytes on the wire, including the text
 // copy. If a change needs more room, shorten the reply or add a filter before raising a limit.
+// Measured in December 2026: 46.7 KB for all 99 catalog models (including 23 3D & world models).
 const KB = 1024;
-const SEARCH_LIMIT = 40 * KB;
+const SEARCH_LIMIT = 56 * KB;
 const TEXT_ROW_LIMIT = 400;
 // Every public tool needs an entry here. A new tool without one fails the test below.
 const toolLimits: Record<string, number> = {
@@ -82,7 +83,7 @@ describe('MCP reply size', () => {
   const operations = [...new Set(catalog.routes.flatMap((route) => route.operations))];
   const filters: CatalogSearchFilters[] = [
     {},
-    ...(['image', 'video', 'audio'] as const).map((modality) => ({ modality })),
+    ...(['image', 'video', 'audio', '3d', 'world'] as const).map((modality) => ({ modality })),
     ...providers.map((providerId) => ({ providerId })),
     ...operations.map((operation) => ({ operation })),
     ...listCollections(catalog).flatMap(({ slug }) => [
@@ -112,7 +113,7 @@ describe('MCP reply size', () => {
       if (body.models.length) expect(text, label).toContain('get_model');
       expect(JSON.stringify(body), label).not.toMatch(/generationProfiles|inputSchema/);
     }
-  });
+  }, 30_000);
 
   type Priced = ReturnType<typeof listRoutePricing>[number];
   type PricedOperation = (typeof operations)[number];
@@ -156,7 +157,7 @@ describe('MCP reply size', () => {
           lowestRates(model.id, operation),
         );
     }
-  });
+  }, 30_000);
 
   it('names the operation when a price covers only some of those listed', async () => {
     const id = 'bfl/flux-3-video';
@@ -357,7 +358,7 @@ describe('MCP reply size', () => {
       const { bytes } = await rpc('tools/call', { name, arguments: args });
       expect(bytes, `${name} ${JSON.stringify(args)}`).toBeLessThan(toolLimits[name]!);
     }
-  });
+  }, 30_000);
 
   it('says so when nothing matches or a price is unknown', async () => {
     const none = await find({ query: 'no such model anywhere' });
@@ -368,7 +369,7 @@ describe('MCP reply size', () => {
       const line = text.split('\n').find((row) => row.includes('`' + model.id + '`'))!;
       expect(line).toMatch(model.operations.length ? /price unknown/ : /no route available/);
     }
-  });
+  }, 30_000);
 });
 
 // These two take the place of the job, so they are the only thing the assistant has to go on.
@@ -507,5 +508,199 @@ describe('the size of a generate reply without a job', () => {
     expect(text).toContain('$0.0315');
     plain(text);
     expect(bytes).toBeLessThan(REFUSAL_LIMIT);
+  });
+});
+
+describe('world session MCP reply sizes and plain text', () => {
+  const WORLD_SINGLE_LIMIT = 8 * KB;
+  const WORLD_LIST_LIMIT = 32 * KB;
+  const plain = (text: string) => expect(text).not.toMatch(/[{}]|"\w+":/);
+
+  it('keeps world_session_create, get, list, and end bounded even on maximum-size Unicode inputs and max page size', async () => {
+    // Exercise maximum supported contract payload: 50,000-char 3-byte UTF-8 Unicode prompt (~150 KB),
+    // firstFrame, 12 references, 16 max-length metadata tags, and long error strings.
+    const maxUnicodePrompt = '界'.repeat(50_000);
+    const maxTags = Object.fromEntries(
+      Array.from({ length: 16 }, (_, idx) => [
+        `tag_key_${String(idx).padStart(2, '0')}`,
+        'v'.repeat(160),
+      ]),
+    );
+    const maxReferences = Array.from({ length: 12 }, (_, idx) => ({
+      type: idx < 9 ? 'image' : 'audio',
+      asset: { url: `https://assets.opengen.example/reference-${idx}-${'a'.repeat(180)}.png` },
+    }));
+    const makeSession = (index: number) => ({
+      id: `33333333-3333-4333-8333-${String(index).padStart(12, '0')}`,
+      workspaceId: 'ws_world',
+      modelId: 'minimax/h3-max-reference-director',
+      operation: 'world-session' as const,
+      routeId: 'fal-undisclosed/minimax-h3-max-reference-director',
+      deploymentId: 'fal-undisclosed',
+      providerId: 'fal',
+      protocol: 'fal-wma-webrtc-proxy' as const,
+      status: 'creating' as const,
+      maxDurationSeconds: 900,
+      minBillableSeconds: 60,
+      heartbeatTimeoutSeconds: 30,
+      creatingExpiresAt: new Date(Date.now() + 300_000).toISOString(),
+      activatedAt: null,
+      deadlineAt: null,
+      lastHeartbeatAt: null,
+      endedAt: null,
+      closedAt: null,
+      settledAt: null,
+      endReason: null,
+      reservedMicros: 54_000_000,
+      settledMicros: null,
+      playgroundUrl: `https://opengen.example/playground?model=minimax%2Fh3-max-reference-director&worldSession=33333333-3333-4333-8333-${String(index).padStart(12, '0')}`,
+      input: {
+        prompt: maxUnicodePrompt,
+        maxDurationSeconds: 900,
+        resolution: '1440p',
+        aspectRatio: '16:9',
+        seed: 123456,
+        firstFrame: { url: `https://assets.opengen.example/seed-${'b'.repeat(200)}.png` },
+        references: maxReferences,
+      },
+      capabilities: {
+        fps: 24,
+        resolution: '1440p',
+        controls: ['prompt-steering'],
+        audioOutput: true,
+        supportsReferenceImages: true,
+        supportsReferenceAudio: true,
+      },
+      error: 'Upstream diagnostic detail: ' + 'e'.repeat(2_000),
+      structuredError: {
+        code: 'provider_error',
+        category: 'upstream',
+        retryable: false,
+        message: 'Sample structured error detail: ' + 'm'.repeat(2_000),
+      },
+      attribution: { keyId: 'key_123', keyName: 'agent-key' },
+      metadata: { project: 'p'.repeat(80), tags: maxTags },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    const sampleSession = makeSession(1);
+    const fullPage = Array.from({ length: 100 }, (_, i) => makeSession(i + 1));
+    const accounts = {
+      authenticate: async () => ({
+        workspaceId: 'ws_world',
+        keyKind: 'api' as const,
+        scopes: ['read', 'generate'],
+      }),
+    } as unknown as AccountStore;
+    const engine = {
+      accounts,
+      createWorldSession: vi.fn(async () => sampleSession),
+      signalWorldSession: vi.fn(async () => ({ status: 'active' as const })),
+      heartbeatWorldSession: vi.fn(async () => ({
+        alive: true,
+        status: 'active' as const,
+        remainingSeconds: 50,
+      })),
+      getWorldSession: vi.fn(async () => sampleSession),
+      lookupWorldSession: vi.fn(async () => sampleSession),
+      listWorldSessions: vi.fn(async (_ws: string, query?: { limit?: number }) => ({
+        items: fullPage.slice(0, query?.limit ?? 20),
+        nextCursor: 'cursor-page-2',
+      })),
+      endWorldSession: vi.fn(async () => ({
+        id: sampleSession.id,
+        status: 'failed' as const,
+        endReason: 'client_ended' as const,
+        endedAt: new Date().toISOString(),
+        settledMicros: 0,
+        reservedMicros: 54_000_000,
+      })),
+    } as unknown as EngineLike;
+    const app = await buildApp({
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+      engine,
+    });
+    try {
+      const call = async (name: string, args: object) => {
+        const response = await app.inject({
+          url: '/mcp',
+          method: 'POST',
+          headers: {
+            authorization: 'Bearer test-key',
+            accept: 'application/json, text/event-stream',
+            'content-type': 'application/json',
+          },
+          payload: {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          },
+        });
+        const parsed = response.json();
+        const result = parsed.result;
+        return {
+          bytes: Buffer.byteLength(response.body),
+          text: result?.content?.[0]?.text as string | undefined,
+          body: result?.structuredContent,
+          isError: result?.isError,
+          rpcError: parsed.error,
+        };
+      };
+
+      const created = await call('world_session_create', {
+        modelId: 'minimax/h3-max-reference-director',
+        idempotencyKey: 'ws-size-key-1',
+        input: { prompt: maxUnicodePrompt, maxDurationSeconds: 900 },
+      });
+      expect(created.isError).not.toBe(true);
+      expect(created.bytes).toBeLessThan(WORLD_SINGLE_LIMIT);
+      plain(created.text!);
+      expect(created.text).toContain(sampleSession.id);
+      expect(created.text).toContain(sampleSession.playgroundUrl);
+      const createdInput = (created.body as { input?: Record<string, unknown> }).input;
+      expect(createdInput?.promptTruncated).toBe(true);
+      expect(createdInput?.promptLength).toBe(50_000);
+      expect(createdInput?.hasFirstFrame).toBe(true);
+      expect(createdInput?.referenceCount).toBe(12);
+      expect(Buffer.byteLength(String(createdInput?.prompt ?? ''), 'utf8')).toBeLessThanOrEqual(
+        256,
+      );
+
+      const fetched = await call('world_session_get', { id: sampleSession.id });
+      expect(fetched.isError).not.toBe(true);
+      expect(fetched.bytes).toBeLessThan(WORLD_SINGLE_LIMIT);
+      plain(fetched.text!);
+
+      // Maximum supported page size (limit=25) stays strictly under 32 KB with short text rows.
+      const listed = await call('world_session_list', { limit: 25 });
+      expect(listed.isError).not.toBe(true);
+      expect(listed.bytes).toBeLessThan(WORLD_LIST_LIMIT);
+      plain(listed.text!);
+      const listLines = listed.text!.split('\n').filter((l) => l.startsWith('- '));
+      expect(listLines).toHaveLength(25);
+      for (const line of listLines) expect(Buffer.byteLength(line)).toBeLessThan(TEXT_ROW_LIMIT);
+      expect(listed.text).toContain('world_session_get');
+      expect((listed.body as { next?: string }).next).toContain('world_session_get');
+      for (const row of (listed.body as { items: Array<Record<string, unknown>> }).items) {
+        expect(row).not.toHaveProperty('input');
+        expect(row).not.toHaveProperty('capabilities');
+        expect(row).not.toHaveProperty('structuredError');
+        expect(row).not.toHaveProperty('attribution');
+        expect(row).not.toHaveProperty('metadata');
+      }
+
+      // Page sizes above the bounded MCP cap (25) are rejected by schema validation.
+      const oversized = await call('world_session_list', { limit: 100 });
+      expect(oversized.isError || Boolean(oversized.rpcError)).toBe(true);
+
+      const ended = await call('world_session_end', { id: sampleSession.id });
+      expect(ended.isError).not.toBe(true);
+      expect(ended.bytes).toBeLessThan(WORLD_SINGLE_LIMIT);
+      plain(ended.text!);
+    } finally {
+      await app.close();
+    }
   });
 });

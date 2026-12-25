@@ -427,4 +427,102 @@ export const falInputRules: readonly RouteInputRule[] = [
       hint: 'You can also send an ElevenLabs voice ID.',
     },
   },
+  {
+    modelIds: ['tripo/tripo-h3.5'],
+    source: schema(
+      'tripo3d/h3.5/text-to-3d',
+      'Standard geometry caps faceCount at 2,000,000; high geometry allows up to 5,000,000.',
+    ),
+    seed,
+    check: ({ faceCount, geometryQuality }) => {
+      const maxFaces = geometryQuality === 'high' ? 5_000_000 : 2_000_000;
+      if (faceCount !== undefined && (faceCount < 1_000 || faceCount > maxFaces)) {
+        return {
+          code: 'invalid_value',
+          field: 'input.faceCount',
+          message: `fal Tripo H3.5 ${geometryQuality === 'high' ? 'high' : 'standard'} geometry supports faceCount from 1,000 to ${maxFaces.toLocaleString('en-US')}. Lower faceCount${geometryQuality === 'high' ? '' : ' or set geometryQuality to high'}.`,
+          limit: `1000..${maxFaces}`,
+          received: faceCount,
+        };
+      }
+      return undefined;
+    },
+  },
+  {
+    modelIds: ['tripo/tripo-h3.1'],
+    source: schema(
+      'tripo3d/h3.1/text-to-3d',
+      'Standard geometry caps faceCount at 1,500,000; high geometry allows up to 2,000,000.',
+    ),
+    seed,
+    check: ({ faceCount, geometryQuality }) => {
+      const maxFaces = geometryQuality === 'high' ? 2_000_000 : 1_500_000;
+      if (faceCount !== undefined && (faceCount < 1_000 || faceCount > maxFaces)) {
+        return {
+          code: 'invalid_value',
+          field: 'input.faceCount',
+          message: `fal Tripo H3.1 ${geometryQuality === 'high' ? 'high' : 'standard'} geometry supports faceCount from 1,000 to ${maxFaces.toLocaleString('en-US')}. Lower faceCount${geometryQuality === 'high' ? '' : ' or set geometryQuality to high'}.`,
+          limit: `1000..${maxFaces}`,
+          received: faceCount,
+        };
+      }
+      return undefined;
+    },
+  },
+  {
+    modelIds: ['hyper3d/rodin-2.5-fast'],
+    source: schema(
+      'fal-ai/hyper3d/rodin/v2.5/text-to-3d/fast',
+      'Fast prototyping tier caps faceCount at 20,000 faces.',
+    ),
+    seed,
+    check: ({ faceCount }) =>
+      faceCount !== undefined && (faceCount < 2_000 || faceCount > 20_000)
+        ? {
+            code: 'invalid_value',
+            field: 'input.faceCount',
+            message:
+              'fal Rodin V2.5 Fast supports faceCount from 2,000 to 20,000. Lower faceCount or switch to hyper3d/rodin-2.5.',
+            limit: '2000..20000',
+            received: faceCount,
+          }
+        : undefined,
+  },
+  {
+    modelIds: ['microsoft/trellis-2'],
+    source: schema(
+      'fal-ai/trellis-2',
+      'decimation_target accepts 5,000 to 2,000,000 faces; seed accepts 0 to 2,147,483,647 across image-to-3d and 3d-retexture.',
+    ),
+    seed,
+    check: ({ faceCount }) =>
+      faceCount !== undefined && (faceCount < 5_000 || faceCount > 2_000_000)
+        ? {
+            code: 'invalid_value',
+            field: 'input.faceCount',
+            message:
+              'fal TRELLIS 2 supports faceCount from 5,000 to 2,000,000. Adjust faceCount within that range.',
+            limit: '5000..2000000',
+            received: faceCount,
+          }
+        : undefined,
+  },
+  {
+    modelIds: [
+      'tencent/hunyuan-3d-3.1-pro',
+      'hyper3d/rodin-2.5',
+      'hyper3d/rodin-2',
+      'speridlabs/idol',
+      'speridlabs/idol-max',
+      'vast/eden-live-14b-game',
+      'vast/eden-live-5b-game',
+      'minimax/h3-max-director',
+      'minimax/h3-max-reference-director',
+    ],
+    source: schema(
+      'fal-ai/hunyuan-3d/v3.1/pro',
+      'fal 3D and interactive world endpoints accept signed 32-bit integer seeds up to 2,147,483,647 (-1 omits seed for random).',
+    ),
+    seed,
+  },
 ];

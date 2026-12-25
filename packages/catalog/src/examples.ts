@@ -66,6 +66,8 @@ export function generationExamples(definition: GenerationDefinition) {
   // The arguments-only schema cannot express this full-request continuation requirement.
   if (['video-edit', 'video-extend'].includes(definition.operation))
     input.sourceVideo = { assetKey: 'REPLACE_WITH_OWNED_ASSET_KEY' };
+  if (['3d-retexture', '3d-rig'].includes(definition.operation) && !input.sourceMesh)
+    input.sourceMesh = { assetKey: 'REPLACE_WITH_OWNED_ASSET_KEY' };
   const request = parseGenerationRequest({
     modelId: definition.modelId,
     operation: definition.operation,

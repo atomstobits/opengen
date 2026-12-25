@@ -348,9 +348,9 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
         endpoints.push({ method, path, tags: opTags });
       }
     }
-    expect(endpoints).toHaveLength(31);
-    expect(tags.size).toBe(7);
-    expect(DOC_PAGES.length).toBeGreaterThanOrEqual(24);
+    expect(endpoints).toHaveLength(38);
+    expect(tags.size).toBe(8);
+    expect(DOC_PAGES.length).toBeGreaterThanOrEqual(35);
 
     const corpus = DOC_PAGES.map((page) => renderDocPageMarkdown(page, canonicalOrigin)).join(
       '\n\n',
@@ -363,7 +363,7 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
     }
   });
 
-  it('documents 100% of live /mcp (16) and /mcp/readonly (4 public unauth / 10 read-auth) tools in /docs/mcp and docs/agent/SKILL.md', async () => {
+  it('documents 100% of live /mcp (25) and /mcp/readonly (4 public unauth / 13 read-auth) tools in /docs/mcp and docs/agent/SKILL.md', async () => {
     const app = await buildApp({
       publicUrl: canonicalOrigin,
       apiToken: 'conformance-read-token',
@@ -430,14 +430,25 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
       const fullTools = await listTools('/mcp');
       const unauthReadonlyTools = await listTools('/mcp/readonly');
       const authReadonlyTools = await listTools('/mcp/readonly', 'Bearer conformance-read-token');
-      expect(fullTools).toHaveLength(21);
+      expect(fullTools).toHaveLength(25);
+      expect(fullTools).toEqual(
+        expect.arrayContaining([
+          'world_session_create',
+          'world_session_get',
+          'world_session_list',
+          'world_session_end',
+        ]),
+      );
       expect(unauthReadonlyTools.sort()).toEqual([
         'estimate_cost',
         'find_models',
         'get_model',
         'search_docs',
       ]);
-      expect(authReadonlyTools).toHaveLength(11);
+      expect(authReadonlyTools).toHaveLength(13);
+      expect(authReadonlyTools).toEqual(
+        expect.arrayContaining(['world_session_get', 'world_session_list']),
+      );
       for (const roTool of authReadonlyTools) {
         expect(fullTools).toContain(roTool);
       }
@@ -466,7 +477,7 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
   });
 
   it('provides a /docs/guides/<operation> guide with live @media-router/catalog Supported Models links for every generationOperation', () => {
-    expect(generationOperations).toHaveLength(18);
+    expect(generationOperations).toHaveLength(23);
     const catalogById = new Map(catalog.models.map((model) => [model.id, model]));
 
     for (const operation of generationOperations) {
@@ -1816,6 +1827,10 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
       documentedOperation('/v1/generations', 'post').requestBody.content['application/json']!
         .schema,
     );
+    const validateWorldSessionCreate = compile(
+      documentedOperation('/v1/world-sessions', 'post').requestBody.content['application/json']!
+        .schema,
+    );
     const validateEstimate = compile(
       documentedOperation('/v1/pricing/estimate', 'post').requestBody.content['application/json']!
         .schema,
@@ -1825,7 +1840,7 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
     const registeredMcpTools = new Set<string>(
       [...mcpSource.matchAll(/server\.registerTool\(\s*'([^']+)'/g)].map((match) => match[1]!),
     );
-    expect(registeredMcpTools.size).toBeGreaterThanOrEqual(15);
+    expect(registeredMcpTools.size).toBeGreaterThanOrEqual(20);
 
     const tsSamplesByOp = new Map<Operation, string>();
     const pySamplesByOp = new Map<Operation, string>();
@@ -1865,18 +1880,26 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
         expect(guide.guidePath).toBe(`/docs/guides/${operation}`);
 
         // Real schema + planner validation of sampleRequest
+        const isWorldSession = operation === 'world-session';
         expect(
           callSchema.safeParse({
-            operationId: 'media.generate',
+            operationId: isWorldSession ? 'worldSessions.create' : 'media.generate',
             input: guide.sampleRequest,
             idempotencyKey: 'conformance-model-connect-key',
           }).success,
           `${model.id} (${operation}) sampleRequest must satisfy callSchema`,
         ).toBe(true);
-        expect(
-          validateGenerate(guide.sampleRequest),
-          `${model.id} (${operation}) sampleRequest must satisfy OpenAPI POST /v1/generations: ${JSON.stringify(validateGenerate.errors)}`,
-        ).toBe(true);
+        if (isWorldSession) {
+          expect(
+            validateWorldSessionCreate(guide.sampleRequest),
+            `${model.id} (${operation}) sampleRequest must satisfy OpenAPI POST /v1/world-sessions: ${JSON.stringify(validateWorldSessionCreate.errors)}`,
+          ).toBe(true);
+        } else {
+          expect(
+            validateGenerate(guide.sampleRequest),
+            `${model.id} (${operation}) sampleRequest must satisfy OpenAPI POST /v1/generations: ${JSON.stringify(validateGenerate.errors)}`,
+          ).toBe(true);
+        }
         expect(
           validateEstimate(guide.sampleRequest),
           `${model.id} (${operation}) sampleRequest must satisfy OpenAPI POST /v1/pricing/estimate: ${JSON.stringify(validateEstimate.errors)}`,
@@ -1955,6 +1978,10 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
         } else {
           expect(guide.agentPrompt).not.toContain('REPLACE_WITH_OWNED_ASSET_KEY');
         }
+        if (isWorldSession) {
+          expect(guide.agentPrompt).toContain(`${canonicalOrigin}/v1/world-sessions`);
+          expect(guide.agentPrompt).toContain('world_session_create');
+        }
 
         // 5 code tabs: cURL, TypeScript, Python, MCP, CLI
         expect(guide.codeTabs.map((tab) => tab.label)).toEqual([
@@ -1976,7 +2003,7 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
           const normalizedCode = tab.code
             .replace(/\$\{encodeURIComponent\([^)]+\)\}/g, 'sample-id')
             .replace(/\$\{[^\n{}]+\}/g, 'sample-id')
-            .replace(/\{job\['id'\]\}/g, 'sample-id');
+            .replace(/\{(?:job|session)\['id'\]\}/g, 'sample-id');
           const extractedPaths = [...normalizedCode.matchAll(/\/v1\/[a-zA-Z0-9._/%-]+/g)].map(
             (match) => match[0]!,
           );
@@ -1987,14 +2014,29 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
           for (const extracted of extractedPaths) {
             assertOpenApiPath(extracted, `${model.id} (${operation}) ${tab.label}`);
           }
-          expect(
-            extractedPaths,
-            `${model.id} (${operation}) ${tab.label} must cite /v1/generations/{id}/status`,
-          ).toContain('/v1/generations/sample-id/status');
-          expect(
-            extractedPaths,
-            `${model.id} (${operation}) ${tab.label} must cite /v1/generations/{id}`,
-          ).toContain('/v1/generations/sample-id');
+          if (isWorldSession) {
+            expect(
+              extractedPaths,
+              `${model.id} (${operation}) ${tab.label} must cite /v1/world-sessions`,
+            ).toContain('/v1/world-sessions');
+            expect(
+              extractedPaths,
+              `${model.id} (${operation}) ${tab.label} must cite /v1/world-sessions/{id}`,
+            ).toContain('/v1/world-sessions/sample-id');
+            expect(
+              extractedPaths,
+              `${model.id} (${operation}) ${tab.label} must cite /v1/world-sessions/{id}/end`,
+            ).toContain('/v1/world-sessions/sample-id/end');
+          } else {
+            expect(
+              extractedPaths,
+              `${model.id} (${operation}) ${tab.label} must cite /v1/generations/{id}/status`,
+            ).toContain('/v1/generations/sample-id/status');
+            expect(
+              extractedPaths,
+              `${model.id} (${operation}) ${tab.label} must cite /v1/generations/{id}`,
+            ).toContain('/v1/generations/sample-id');
+          }
         }
 
         // Validate MCP JSON workflow against real apps/server/src/mcp.ts registered tools
@@ -2005,8 +2047,11 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
           upload?: { tool: string; arguments: Record<string, unknown> };
           uploadPut?: { method: string; url: string; note: string };
           uploadComplete?: { tool: string; arguments: Record<string, unknown> };
-          generate: { tool: string; arguments: Record<string, unknown> };
-          poll: { tool: string; arguments: Record<string, unknown> };
+          generate?: { tool: string; arguments: Record<string, unknown> };
+          poll?: { tool: string; arguments: Record<string, unknown> };
+          createSession?: { tool: string; arguments: Record<string, unknown> };
+          inspect?: { tool: string; arguments: Record<string, unknown> };
+          end?: { tool: string; arguments: Record<string, unknown> };
         };
         expect(mcpWorkflow.endpoints.readonly).toBe(`${canonicalOrigin}/mcp/readonly`);
         expect(mcpWorkflow.endpoints.authenticated).toBe(`${canonicalOrigin}/mcp`);
@@ -2014,8 +2059,17 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
         expect(mcpWorkflow.discover.arguments).toEqual({ id: model.id, operation, detail: 'full' });
         expect(mcpWorkflow.discover.arguments).not.toHaveProperty('modelId');
         expect(mcpWorkflow.estimate.tool).toBe('estimate_cost');
-        expect(mcpWorkflow.generate.tool).toBe('generate');
-        expect(mcpWorkflow.poll.tool).toBe('job_get');
+        if (isWorldSession) {
+          expect(mcpWorkflow.createSession?.tool).toBe('world_session_create');
+          expect(mcpWorkflow.inspect?.tool).toBe('world_session_get');
+          expect(mcpWorkflow.end?.tool).toBe('world_session_end');
+          expect(mcpWorkflow.generate).toBeUndefined();
+          expect(mcpWorkflow.poll).toBeUndefined();
+        } else {
+          expect(mcpWorkflow.generate?.tool).toBe('generate');
+          expect(mcpWorkflow.poll?.tool).toBe('job_get');
+          expect(mcpWorkflow.createSession).toBeUndefined();
+        }
         for (const step of [
           mcpWorkflow.discover,
           mcpWorkflow.estimate,
@@ -2023,6 +2077,9 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
           mcpWorkflow.uploadComplete,
           mcpWorkflow.generate,
           mcpWorkflow.poll,
+          mcpWorkflow.createSession,
+          mcpWorkflow.inspect,
+          mcpWorkflow.end,
         ]) {
           if (!step) continue;
           expect(
@@ -2067,7 +2124,7 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
       }
     }
 
-    expect(checkedPairs).toBeGreaterThanOrEqual(130);
+    expect(checkedPairs).toBeGreaterThanOrEqual(190);
     expect(tsSamplesByOp.size).toBe(generationOperations.length);
     expect(pySamplesByOp.size).toBe(generationOperations.length);
 
@@ -2084,12 +2141,19 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
         transpiled.diagnostics ?? [],
         `Model-connect TypeScript snippet for ${op} must transpile cleanly`,
       ).toEqual([]);
-      expect(code, `TS snippet for ${op} must wait for private delivery readiness`).toContain(
-        "current.status === 'succeeded' && current.deliveryStatus === 'pending'",
-      );
-      expect(code, `TS snippet for ${op} must read JobStatusWaitResult.job`).toContain(
-        'poll.job ?? poll',
-      );
+      if (op === 'world-session') {
+        expect(code, `TS snippet for ${op} must create via /v1/world-sessions`).toContain(
+          '/v1/world-sessions',
+        );
+        expect(code, `TS snippet for ${op} must stop session via /end`).toContain('/end');
+      } else {
+        expect(code, `TS snippet for ${op} must wait for private delivery readiness`).toContain(
+          "current.status === 'succeeded' && current.deliveryStatus === 'pending'",
+        );
+        expect(code, `TS snippet for ${op} must read JobStatusWaitResult.job`).toContain(
+          'poll.job ?? poll',
+        );
+      }
       expect(
         code,
         `TS snippet for ${op} must not read nonexistent estimate.estimatedCostMicros`,
@@ -2116,12 +2180,19 @@ for op, code in samples.items():
       child.stdin?.end(JSON.stringify(Object.fromEntries(pySamplesByOp)));
     });
     for (const [op, code] of pySamplesByOp) {
-      expect(code, `Python snippet for ${op} must wait for private delivery readiness`).toContain(
-        'current.get("status") == "succeeded" and current.get("deliveryStatus") == "pending"',
-      );
-      expect(code, `Python snippet for ${op} must read JobStatusWaitResult.job`).toContain(
-        'snap.get("job", snap)',
-      );
+      if (op === 'world-session') {
+        expect(code, `Python snippet for ${op} must create via /v1/world-sessions`).toContain(
+          '/v1/world-sessions',
+        );
+        expect(code, `Python snippet for ${op} must stop session via /end`).toContain('/end');
+      } else {
+        expect(code, `Python snippet for ${op} must wait for private delivery readiness`).toContain(
+          'current.get("status") == "succeeded" and current.get("deliveryStatus") == "pending"',
+        );
+        expect(code, `Python snippet for ${op} must read JobStatusWaitResult.job`).toContain(
+          'snap.get("job", snap)',
+        );
+      }
       expect(
         code,
         `Python snippet for ${op} must not read nonexistent estimate.get("estimatedCostMicros")`,

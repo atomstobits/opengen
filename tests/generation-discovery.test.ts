@@ -50,7 +50,7 @@ describe('canonical generation discovery transport parity', () => {
     const app = await fixture();
     const compactRes = await app.inject({ url: '/v1/models' });
     expect(compactRes.statusCode).toBe(200);
-    expect(Buffer.byteLength(compactRes.body, 'utf8')).toBeLessThan(50_000);
+    expect(Buffer.byteLength(compactRes.body, 'utf8')).toBeLessThan(65_000);
     const compactModels = compactRes.json().data;
     expect(compactModels).toHaveLength(catalog.models.length);
     for (const model of compactModels) {

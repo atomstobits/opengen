@@ -27,6 +27,7 @@ import {
   hasNonEmptyOrMalformedArray,
   preflightRejected,
 } from './failure-classification.js';
+import { isRunway3dModel, runway3dFields, runway3dInput } from './runway-3d.js';
 
 const ratios: Record<string, Record<string, string>> = {
   '720p': {
@@ -225,6 +226,9 @@ export function createRunwayAdapter(
     if (isRunwayImageModel(context.route.upstreamModelId)) {
       return runwayImageFields(context);
     }
+    if (isRunway3dModel(context.route.upstreamModelId)) {
+      return runway3dFields(context);
+    }
     if (isRunwayExtendedVideoModel(context.route.upstreamModelId)) {
       return runwayExtendedVideoFields(context);
     }
@@ -307,6 +311,8 @@ export function createRunwayAdapter(
     }
     const imageRes = runwayImageInput({ input, route, deployment });
     if (imageRes) return 'error' in imageRes ? imageRes.error : null;
+    const threeDRes = runway3dInput({ input, route, deployment });
+    if (threeDRes) return 'error' in threeDRes ? threeDRes.error : null;
     const extVideoRes = runwayExtendedVideoInput({ input, route, deployment });
     if (extVideoRes) return 'error' in extVideoRes ? extVideoRes.error : null;
     if (route.upstreamModelId === RUNWAY_KLING45_MODEL) {
@@ -598,6 +604,8 @@ export function createRunwayAdapter(
       'video-edit',
       'video-extend',
       'text-to-speech',
+      'text-to-3d',
+      'image-to-3d',
     ],
     preflight,
     inputFields: fields,
@@ -609,6 +617,7 @@ export function createRunwayAdapter(
         RUNWAY_SEEDANCE25_MODELS.has(route.upstreamModelId) ||
         RUNWAY_TTS_MODELS.has(route.upstreamModelId) ||
         isRunwayImageModel(route.upstreamModelId) ||
+        isRunway3dModel(route.upstreamModelId) ||
         isRunwayExtendedVideoModel(route.upstreamModelId)) &&
       deployment.providerId === 'runway' &&
       Boolean(env.RUNWAYML_API_SECRET),
@@ -632,6 +641,18 @@ export function createRunwayAdapter(
         const body = await submitRunway(
           'https://api.dev.runwayml.com/v1/text_to_image',
           imageRes.body,
+        );
+        if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+        return { upstreamId: body.id };
+      }
+      const threeDRes = runway3dInput(context);
+      if (threeDRes && 'body' in threeDRes) {
+        const body = await submitProviderJson(
+          request,
+          'Runway',
+          `https://api.dev.runwayml.com/v1/${threeDRes.endpoint}`,
+          auth(),
+          threeDRes.body,
         );
         if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
         return { upstreamId: body.id };
@@ -891,6 +912,7 @@ export function createRunwayAdapter(
         };
       }
       const isTts = RUNWAY_TTS_MODELS.has(context.route.upstreamModelId);
+      const is3d = isRunway3dModel(context.route.upstreamModelId);
       const isImage = isRunwayImageModel(context.route.upstreamModelId);
       const expectedCount = isImage ? (context.input.input.count ?? 1) : 1;
       if (body.status !== 'SUCCEEDED') {
@@ -936,7 +958,13 @@ export function createRunwayAdapter(
         ...(providerDraftId ? { providerDraftId } : {}),
         outputs: (body.output as string[]).map((url) => ({
           url,
-          mediaType: isTts ? 'audio/mpeg' : isImage ? imageMediaType(url) : 'video/mp4',
+          mediaType: isTts
+            ? 'audio/mpeg'
+            : is3d
+              ? 'model/gltf-binary'
+              : isImage
+                ? imageMediaType(url)
+                : 'video/mp4',
           fidelity: 'unverified' as const,
         })),
       };

@@ -26,6 +26,8 @@ const modes = [
   ['text-to-video', 'Video', 'play', 'bytedance/seedance-2.5'],
   ['text-to-audio', 'Audio', 'activity', 'bytedance/seed-audio-1.5'],
   ['text-to-speech', 'Speech', 'activity', 'elevenlabs/eleven-v4'],
+  ['text-to-3d', '3D', 'box', 'tencent/hunyuan-3d-3.1-pro'],
+  ['world-session', 'World', 'globe', 'google/genie-4'],
 ] as const;
 const panels = ['MCP prompt', 'API request', 'Response'] as const;
 type Panel = (typeof panels)[number];

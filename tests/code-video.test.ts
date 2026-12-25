@@ -472,10 +472,10 @@ describe('the adapter', () => {
   });
   it('charges what was used until a job was stopped', async () => {
     const { adapter } = setup(() => json(run({ status: 'cancelled', outputs: [] })));
-    expect(await adapter.poll(context() as never)).toMatchObject({
-      status: 'cancelled',
-      billedCostMicros: 200_512,
-    });
+    const result = await adapter.poll(context() as never);
+    expect(result).toMatchObject({ status: 'cancelled', billedCostMicros: 200_512 });
+    // With an error the engine would call the outcome unknown.
+    expect(result).not.toHaveProperty('error');
   });
   it('waits for a run that is not known yet, and ends one that never arrived', async () => {
     const { adapter } = setup(() => json({ error: { code: 'not_found' } }, 404));

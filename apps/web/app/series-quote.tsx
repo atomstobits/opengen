@@ -348,11 +348,13 @@ export function QuickEstimate() {
   }
   const secondary = preset.duration
     ? 'duration'
-    : preset.quality
-      ? 'quality'
-      : preset.characters
-        ? 'characters'
-        : undefined;
+    : preset.maxDurationSeconds
+      ? 'maxDurationSeconds'
+      : preset.quality
+        ? 'quality'
+        : preset.characters
+          ? 'characters'
+          : undefined;
   return (
     <section id="estimate" className={styles.card} aria-labelledby="estimate-title">
       <div className={styles.row}>
@@ -401,7 +403,10 @@ export function QuickEstimate() {
             onChange={(v) => {
               const options = model.presets.filter((p) => p.resolution === v);
               const same = options.find(
-                (p) => p.duration === preset.duration && p.quality === preset.quality,
+                (p) =>
+                  p.duration === preset.duration &&
+                  p.maxDurationSeconds === preset.maxDurationSeconds &&
+                  p.quality === preset.quality,
               );
               select(cheapest(model, same ? [same] : options)!);
             }}
@@ -414,9 +419,11 @@ export function QuickEstimate() {
                 ? 'Quality'
                 : secondary === 'characters'
                   ? 'Text length'
-                  : 'Duration'
+                  : secondary === 'maxDurationSeconds'
+                    ? 'Max duration'
+                    : 'Duration'
             }
-            options={sameSize.map((p) => String(p[secondary]))}
+            options={[...new Set(sameSize.map((p) => String(p[secondary])))]}
             value={String(preset[secondary])}
             onChange={(v) =>
               select(

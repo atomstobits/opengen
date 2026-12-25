@@ -17,8 +17,10 @@ import { expectedRateUnitsForModality } from './rate-units';
 import { estimateAwaitsFirstBill } from './token-pricing';
 
 const CLIP_SECONDS = 5;
+const WORLD_SESSION_SECONDS = 60;
 const IMAGE = { url: 'https://media.example.com/reference.png' };
 const VIDEO = { url: 'https://media.example.com/source.mp4' };
+const MESH = { url: 'https://media.example.com/source.glb' };
 const models = new Map(catalog.models.map((model) => [model.id, model]));
 
 /**
@@ -54,7 +56,15 @@ export function standardRequest(
   if (operation === 'code-to-video') {
     if (!definition.promptRequired) input.script = 'import bpy';
   } else if (operation === 'video-edit' || operation === 'video-extend') input.sourceVideo = VIDEO;
-  else if (operation === 'image-to-video' && capabilities.frames.first) input.firstFrame = IMAGE;
+  else if (operation === '3d-retexture') {
+    input.sourceMesh = MESH;
+    if (!accepts.has('prompt') && accepts.has('references'))
+      input.references = [{ type: 'image', asset: IMAGE }];
+  } else if (operation === '3d-rig') input.sourceMesh = MESH;
+  else if (operation === 'world-session') {
+    if (accepts.has('maxDurationSeconds') && typeof input.maxDurationSeconds !== 'number')
+      input.maxDurationSeconds = WORLD_SESSION_SECONDS;
+  } else if (operation === 'image-to-video' && capabilities.frames.first) input.firstFrame = IMAGE;
   else if (!operation.startsWith('text-to-')) input.references = [{ type: 'image', asset: IMAGE }];
   return {
     modelId: route.modelId,
@@ -82,9 +92,19 @@ export function standardUnitCost(
         inputMedia: { sourceVideoDurationSeconds: CLIP_SECONDS },
       }).candidates.find(({ routeId }) => routeId === route.id)?.estimatedCostMicros;
       if (!cost) continue;
-      const { duration } = request.input as { duration?: unknown };
-      const seconds = typeof duration === 'number' ? duration : CLIP_SECONDS;
-      return models.get(route.modelId)?.modality === 'video' ? Math.round(cost / seconds) : cost;
+      const modality = models.get(route.modelId)?.modality;
+      if (modality === 'video') {
+        const { duration } = request.input as { duration?: unknown };
+        const seconds = typeof duration === 'number' ? duration : CLIP_SECONDS;
+        return Math.round(cost / seconds);
+      }
+      if (modality === 'world') {
+        const { maxDurationSeconds } = request.input as { maxDurationSeconds?: unknown };
+        const seconds =
+          typeof maxDurationSeconds === 'number' ? maxDurationSeconds : WORLD_SESSION_SECONDS;
+        return Math.round(cost / seconds);
+      }
+      return cost;
     } catch {
       // The route does not run this shape.
     }

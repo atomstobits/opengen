@@ -19,6 +19,13 @@ it('has a supplier for every example of the Playground', () => {
     if (operation === 'image-to-video' && !input.keyframes) input.firstFrame ??= asset;
     if (operation === 'reference-to-video' && !input.elements)
       input.references ??= [{ type: 'image', asset }];
+    if (operation === 'image-to-3d') input.references ??= [{ type: 'image', asset }];
+    if (operation === '3d-retexture' || operation === '3d-rig') input.sourceMesh ??= asset;
+    if (
+      operation === '3d-retexture' &&
+      (modelId === 'bytedance/seed3d-3.0' || modelId === 'microsoft/trellis-2')
+    )
+      input.references ??= [{ type: 'image', asset }];
     const found = refusals({ modelId, operation, input });
     // A model without routes is there for people who host it themselves.
     if (found.length) expect(found, key).toContain(null);

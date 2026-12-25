@@ -186,12 +186,19 @@ const primary = new Set<ArgumentName>([
   'firstFrame',
   'lastFrame',
   'sourceVideo',
+  'sourceMesh',
   'references',
   'quality',
   'resolution',
   'duration',
+  'maxDurationSeconds',
+  'worldPreset',
   'aspectRatio',
   'audio',
+  'geometryQuality',
+  'topology',
+  'texture',
+  'pbr',
 ]);
 
 /** Resolves duration constraints and discrete/continuous quick-pills for either a pinned route or Smart Routing. */
@@ -900,6 +907,20 @@ export function getPlaygroundFields(
       field.choices = aspectChoices;
     }
     if (name === 'quality' && caps.quality) field.choices = caps.quality;
+    if (name === 'geometryQuality' && caps.geometryQuality) field.choices = caps.geometryQuality;
+    if (name === 'topology' && caps.topology) field.choices = caps.topology;
+    if (name === 'textureResolution' && caps.textureResolution)
+      field.choices = caps.textureResolution;
+    if (name === 'symmetry' && caps.symmetry) field.choices = caps.symmetry;
+    if (name === 'pose' && caps.pose) field.choices = caps.pose;
+    if (name === 'faceCount' && caps.faceCount) {
+      field.minimum = caps.faceCount.minimum;
+      field.maximum = caps.faceCount.maximum;
+    }
+    if (name === 'maxDurationSeconds' && caps.session) {
+      field.minimum = caps.session.minBillableSeconds;
+      field.maximum = caps.session.maxDurationSeconds;
+    }
     if (name === 'complexity' && canonical === 'fal/flux-3-max-video')
       field.choices = ['low', 'high'];
     if (name === 'thinkingLevel') {
@@ -1101,6 +1122,7 @@ const referenceTypeTitles: Record<MediaReference['type'], string> = {
   video: 'Video',
   audio: 'Audio',
   document: 'Document',
+  mesh: '3D Mesh',
 };
 
 const referenceTagOrder: readonly MediaReference['type'][] = [
@@ -1108,6 +1130,7 @@ const referenceTagOrder: readonly MediaReference['type'][] = [
   'video',
   'audio',
   'document',
+  'mesh',
 ];
 
 /**

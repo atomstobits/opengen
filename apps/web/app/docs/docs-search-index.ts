@@ -68,7 +68,19 @@ export const MCP_TOOLS: readonly {
     name: 'job_preview',
     summary:
       'Render or refresh the interactive inline MCP App preview card once for an existing generation job ID.',
-    keywords: ['mcp', 'job', 'preview', 'card', 'video', 'image', 'audio', 'play', 'readonly'],
+    keywords: [
+      'mcp',
+      'job',
+      'preview',
+      'card',
+      'video',
+      'image',
+      'audio',
+      '3d',
+      'glb',
+      'play',
+      'readonly',
+    ],
     access: 'MCP Tool · Read-Only',
   },
   {
@@ -94,8 +106,44 @@ export const MCP_TOOLS: readonly {
   {
     name: 'generate',
     summary:
-      'Submit one billable image, video, or audio generation with an explicit idempotencyKey and spend cap.',
-    keywords: ['mcp', 'generate', 'create', 'image', 'video', 'audio', 'idempotency', 'billable'],
+      'Submit one billable image, video, audio, or 3D generation with an explicit idempotencyKey and spend cap.',
+    keywords: [
+      'mcp',
+      'generate',
+      'create',
+      'image',
+      'video',
+      'audio',
+      '3d',
+      'glb',
+      'idempotency',
+      'billable',
+    ],
+    access: 'MCP Tool · Write',
+  },
+  {
+    name: 'world_session_create',
+    summary:
+      'Create a bounded real-time interactive world session with deferred upstream start and a Playground handoff link.',
+    keywords: ['mcp', 'world', 'session', 'genie', 'webrtc', 'interactive', 'create', 'billable'],
+    access: 'MCP Tool · Write',
+  },
+  {
+    name: 'world_session_get',
+    summary: 'Inspect one private world session by ID or recover it by idempotencyKey.',
+    keywords: ['mcp', 'world', 'session', 'status', 'recover', 'idempotency', 'readonly'],
+    access: 'MCP Tool · Read-Only',
+  },
+  {
+    name: 'world_session_list',
+    summary: 'List recent private workspace world sessions with cursor pagination and filters.',
+    keywords: ['mcp', 'world', 'sessions', 'history', 'list', 'readonly'],
+    access: 'MCP Tool · Read-Only',
+  },
+  {
+    name: 'world_session_end',
+    summary: 'End an active or creating world session immediately to stop billing.',
+    keywords: ['mcp', 'world', 'session', 'end', 'stop', 'cancel', 'billing'],
     access: 'MCP Tool · Write',
   },
   {
@@ -178,7 +226,7 @@ export function buildDocsSearchIndex(): DocsSearchItem[] {
       path: '/docs/api',
       section: 'Reference',
       summary:
-        'Browse all 31 public REST API endpoints across 7 groups with schemas, parameters, and cURL, TypeScript, and Python examples.',
+        'Browse all 38 public REST API endpoints across 8 groups with schemas, parameters, and cURL, TypeScript, and Python examples.',
       keywords: ['openapi', 'swagger', 'rest', 'api', 'endpoints', 'reference', 'http'],
     },
     {

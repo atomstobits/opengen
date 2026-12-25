@@ -1632,6 +1632,238 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       notes:
         'Live-verified official ElevenLabs Flash v2.5 preset ($0.04/1k; up to 40,000 characters per request).',
     },
+    // === 3D Generation Models ===
+    'tripo/tripo-h3.5:text-to-3d': {
+      title: 'Ceramic stoneware mug (.glb)',
+      settings: 'GLB · Textured · PBR enabled · Default topology',
+      input: {
+        prompt:
+          'Hand-crafted matte blue stoneware ceramic mug with a curved handle, clean studio game asset.',
+        outputFormat: 'glb',
+      },
+      notes:
+        'Original OpenGen starter prompt for Tripo H3.5 text-to-3D. No preview file is fabricated.',
+    },
+    'tripo/tripo-h3.1:text-to-3d': {
+      title: 'Weathered brass lantern (.glb)',
+      settings: 'GLB · Triangle mesh · Textured',
+      input: {
+        prompt: 'Vintage weathered brass camp lantern with clear glass panes and carry handle.',
+        outputFormat: 'glb',
+      },
+      notes: 'Original OpenGen starter prompt for Tripo H3.1 text-to-3D.',
+    },
+    'meshy/meshy-7.5:text-to-3d': {
+      title: 'Friendly utility robot (.glb)',
+      settings: 'GLB · Textured · PBR materials',
+      input: {
+        prompt:
+          'Compact friendly utility robot standing in neutral rest pose, smooth enamel panels and dark matte joints.',
+        outputFormat: 'glb',
+      },
+      notes: 'Original OpenGen starter prompt for Meshy 7.5 text-to-3D.',
+    },
+    'meshy/meshy-7-retexture:3d-retexture': {
+      title: 'Brushed bronze retexture (.glb)',
+      settings: 'GLB · Source .glb mesh + material prompt',
+      input: {
+        prompt:
+          'Weathered brushed bronze metal with subtle patina and realistic PBR roughness maps.',
+        outputFormat: 'glb',
+      },
+      notes: 'Attach a workspace .glb mesh in Playground before running Meshy 7 Retexture.',
+    },
+    'meshy/meshy-rigging:3d-rig': {
+      title: 'Humanoid character auto-rig (.glb)',
+      settings: 'GLB · Source .glb mesh',
+      input: {
+        outputFormat: 'glb',
+      },
+      notes: 'Upload a humanoid .glb character mesh in Playground to generate a skeletal rig.',
+    },
+    'bytedance/seed3d-3.0:image-to-3d': {
+      title: 'Product reference to 3D (.glb)',
+      settings: 'GLB · Single or multi-view reference images',
+      input: {
+        outputFormat: 'glb',
+      },
+      notes: 'Upload reference images in Playground before generating with ByteDance Seed3D 3.0.',
+    },
+    'tencent/hunyuan-3d-3.6:text-to-3d': {
+      title: 'Carved wooden stool (.glb)',
+      settings: 'GLB · Textured PBR mesh',
+      input: {
+        prompt:
+          'Minimalist hand-turned walnut wood three-legged studio stool with warm matte grain.',
+        outputFormat: 'glb',
+      },
+      notes: 'Original OpenGen starter prompt for Tencent Hunyuan 3D 3.6.',
+    },
+    'tencent/hunyuan-3d-3.1-pro:text-to-3d': {
+      title: 'Stone garden lantern (.glb)',
+      settings: 'GLB · Pro geometry · Textured',
+      input: {
+        prompt: 'Traditional carved granite garden lantern with subtle moss detail, clean 3D prop.',
+        outputFormat: 'glb',
+      },
+      notes: 'Original OpenGen starter prompt for Hunyuan 3D 3.1 Pro.',
+    },
+    'tencent/hunyuan-3d-3.1-rapid:text-to-3d': {
+      title: 'Rapid stylized backpack (.glb)',
+      settings: 'GLB · Rapid generation',
+      input: {
+        prompt: 'Canvas trail backpack with leather straps and brass buckles, stylized game asset.',
+        outputFormat: 'glb',
+      },
+      notes: 'Original OpenGen starter prompt for Hunyuan 3D 3.1 Rapid.',
+    },
+    'hyper3d/rodin-2.5:text-to-3d': {
+      title: 'Mid-century table lamp (.glb)',
+      settings: 'GLB · Rodin 2.5 geometry & PBR',
+      input: {
+        prompt: 'Mid-century ceramic table lamp with pleated linen shade and brushed brass neck.',
+        outputFormat: 'glb',
+      },
+      notes: 'Original OpenGen starter prompt for Hyper3D Rodin 2.5.',
+    },
+    'hyper3d/rodin-2.5-fast:text-to-3d': {
+      title: 'Fast stylized coffee grinder (.glb)',
+      settings: 'GLB · Fast geometry mode',
+      input: {
+        prompt: 'Compact hand-crank burr coffee grinder in matte emerald steel and walnut knob.',
+        outputFormat: 'glb',
+      },
+      notes: 'Original OpenGen starter prompt for Hyper3D Rodin 2.5 Fast.',
+    },
+    'hyper3d/rodin-2:text-to-3d': {
+      title: 'Mechanical compass prop (.glb)',
+      settings: 'GLB · Multi-provider Rodin 2',
+      input: {
+        prompt:
+          'Antique pocket brass compass with hinged lid and engraved dial, detailed game asset.',
+        outputFormat: 'glb',
+      },
+      notes:
+        'Original OpenGen starter prompt for Hyper3D Rodin 2 across fal, Replicate, and BytePlus.',
+    },
+    'hyper3d/rigging:3d-rig': {
+      title: 'Character mesh auto-rig (.glb)',
+      settings: 'GLB · Source .glb mesh',
+      input: {
+        outputFormat: 'glb',
+      },
+      notes: 'Attach a character .glb mesh in Playground before running Hyper3D Rigging.',
+    },
+    'microsoft/trellis-2:image-to-3d': {
+      title: 'Open-weights MIT image-to-3D (.glb)',
+      settings: 'GLB · 1024 resolution · MIT open weights',
+      input: {
+        outputFormat: 'glb',
+      },
+      notes:
+        'Upload a clean object photo in Playground to reconstruct a .glb mesh with Microsoft TRELLIS 2.',
+    },
+    'speridlabs/idol:image-to-3d': {
+      title: 'Stylized character from photo (.glb)',
+      settings: 'GLB · Apache-2.0 open weights',
+      input: {
+        outputFormat: 'glb',
+      },
+      notes:
+        'Attach a character reference image in Playground to generate a 3D mesh with Sperid Labs Idol.',
+    },
+    'speridlabs/idol-max:image-to-3d': {
+      title: 'High-detail character from photo (.glb)',
+      settings: 'GLB · High-detail image-to-3D',
+      input: {
+        outputFormat: 'glb',
+      },
+      notes:
+        'Attach a character reference image in Playground to generate a detailed 3D mesh with Sperid Labs Idol Max.',
+    },
+    // === Interactive World Models ===
+    'google/genie-4:world-session': {
+      title: 'Sunlit coastal village interactive world',
+      settings: '720p · 24 fps · 60s default cap (120s max)',
+      input: {
+        prompt:
+          'Open Mediterranean coastal village with cobblestone alleys, sunlit limestone steps, gentle ocean breeze, and warm afternoon light.',
+        resolution: '720p',
+        maxDurationSeconds: 60,
+      },
+      notes:
+        'Interactive Google Genie 4 world session starter. Requires explicit click to reserve hold and start.',
+    },
+    'alibaba/abot-world-0:world-session': {
+      title: 'Botanical glasshouse exploration',
+      settings: '704p · Apache-2.0 · 60s default cap',
+      input: {
+        prompt:
+          'Grand glass botanical conservatory filled with ferns, stone walkways, misted skylights, and dappled morning sunbeams.',
+        resolution: '704p',
+        maxDurationSeconds: 60,
+      },
+      notes: 'Interactive Alibaba ABot World 0 world session starter.',
+    },
+    'vast/eden-live-14b-game:world-session': {
+      title: 'Alpine station live game world (14B)',
+      settings: '480p · 10s minimum · 60s default cap',
+      input: {
+        prompt:
+          'Quiet snow-dusted timber alpine train station overlooking a pine valley at twilight with warm lantern glow.',
+        resolution: '480p',
+        maxDurationSeconds: 60,
+      },
+      notes: 'Interactive VAST Eden Live 14B world session starter.',
+    },
+    'vast/eden-live-5b-game:world-session': {
+      title: 'Sunlit courtyard live game world (5B)',
+      settings: '704p · 10s minimum · 60s default cap',
+      input: {
+        prompt:
+          'Sunlit sandstone courtyard with shallow reflecting pools, archways, and olive trees.',
+        resolution: '704p',
+        maxDurationSeconds: 60,
+      },
+      notes: 'Interactive VAST Eden Live 5B world session starter.',
+    },
+    'minimax/h3-max-director:world-session': {
+      title: 'Cinematic director world session',
+      settings: '768p · 16:9 · 60s minimum',
+      input: {
+        prompt:
+          'Rain-washed neon night market with glowing lanterns, puddles reflecting warm amber light, and narrow covered passages.',
+        resolution: '768p',
+        aspectRatio: '16:9',
+        maxDurationSeconds: 60,
+      },
+      notes: 'Interactive MiniMax H3 Max Director world session with live prompt steering.',
+    },
+    'minimax/h3-max-reference-director:world-session': {
+      title: 'Reference-guided director world session',
+      settings: '480p · 16:9 · 60s minimum',
+      input: {
+        prompt:
+          'Explore the referenced architectural hall with smooth forward tracking and warm afternoon light through clerestory windows.',
+        resolution: '480p',
+        aspectRatio: '16:9',
+        maxDurationSeconds: 60,
+      },
+      notes:
+        'Interactive MiniMax H3 Max Reference Director world session supporting seed/reference imagery.',
+    },
+    'robbyant/lingbot-world-2:world-session': {
+      title: 'Research sandbox interactive world (CC BY-NC-SA 4.0)',
+      settings: '960p · Non-commercial research only · 60s default cap',
+      input: {
+        prompt:
+          'Quiet stone temple garden with stepping stones over clear water and soft morning mist.',
+        resolution: '960p',
+        maxDurationSeconds: 60,
+      },
+      notes:
+        'Non-commercial research-only license (CC BY-NC-SA 4.0). Verify upstream terms before use.',
+    },
   };
 
 export function adaptExampleInputForOperation(

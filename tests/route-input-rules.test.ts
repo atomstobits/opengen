@@ -66,6 +66,61 @@ describe('Rules for what a supplier accepts', () => {
     expect(refused.reason).toMatch(/2 to 4 pictures/);
   });
 
+  it('refuses seed on Runway TRELLIS 2 during planning while enforcing fal 3D/world seed caps', () => {
+    const runwayTrellis = route('runway', 'microsoft/trellis-2', 'image-to-3d');
+    const falTrellisRetexture = route('fal', 'microsoft/trellis-2', '3d-retexture');
+    const falDirector = route('fal', 'minimax/h3-max-director', 'world-session');
+
+    const withSeed: GenerateInput = {
+      modelId: 'microsoft/trellis-2',
+      operation: 'image-to-3d',
+      billing: 'managed',
+      input: { references: [{ type: 'image', asset: picture }], seed: 42 },
+    };
+    const [runwayIssue] = validateRouteInput(withSeed, runwayTrellis);
+    expect(runwayIssue).toMatchObject({
+      code: 'unsupported_argument',
+      field: 'input.seed',
+    });
+    expect(runwayIssue!.message).toContain('Leave seed out, or route via fal');
+
+    const plan = planGeneration(withSeed, {
+      executableRouteIds: catalog.routes.map(({ id }) => id),
+    });
+    const runwayCandidate = plan.candidates.find(({ routeId }) => routeId === runwayTrellis.id)!;
+    expect(runwayCandidate).toMatchObject({ executable: false });
+    expect(runwayCandidate.reason).toContain('Leave seed out, or route via fal');
+    expect(plan.selectedRouteId).toBe('fal-undisclosed/microsoft-trellis-2');
+
+    // fal TRELLIS 2 3d-retexture & fal world routes enforce 32-bit signed seed max
+    expect(
+      validateRouteInput(
+        {
+          modelId: 'microsoft/trellis-2',
+          operation: '3d-retexture',
+          billing: 'managed',
+          input: {
+            sourceMesh: { url: 'https://example.com/mesh.glb' },
+            references: [{ type: 'image', asset: picture }],
+            seed: 2_147_483_648,
+          },
+        },
+        falTrellisRetexture,
+      )[0],
+    ).toMatchObject({ field: 'input.seed' });
+    expect(
+      validateRouteInput(
+        {
+          modelId: 'minimax/h3-max-director',
+          operation: 'world-session',
+          billing: 'managed',
+          input: { prompt: 'Rainy street', maxDurationSeconds: 60, seed: 2_147_483_648 },
+        },
+        falDirector,
+      )[0],
+    ).toMatchObject({ field: 'input.seed' });
+  });
+
   const request = (input: Record<string, unknown>, operation = 'text-to-video'): GenerateInput =>
     ({ modelId: 'maker/model', operation, billing: 'managed', input }) as GenerateInput;
   const rule = (value: Partial<RouteInputRule>): RouteInputRule => ({

@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -94,6 +95,10 @@ type PageMetaBundle = {
   playgroundMetadata: Metadata;
   compareMetadata: Metadata;
   ModelSeriesPage: typeof import('../apps/web/app/[provider]/[series]/page').default;
+  providerIconSrc: typeof import('../apps/web/app/brand-icons').providerIconSrc;
+  ProviderIcon: typeof import('../apps/web/app/brand-icons').ProviderIcon;
+  HomePriceComparison: typeof import('../apps/web/app/home-price-comparison').HomePriceComparison;
+  PrivateActivity: typeof import('../apps/web/app/dashboard/activity').PrivateActivity;
   isNonBrowsableEndpointHref: typeof import('../apps/web/app/docs/markdown-article').isNonBrowsableEndpointHref;
   renderInlineMarkdown: typeof import('../apps/web/app/docs/markdown-article').renderInlineMarkdown;
 };
@@ -117,6 +122,9 @@ beforeAll(async () => {
         export { metadata as playgroundMetadata } from './apps/web/app/playground/page';
         export { metadata as compareMetadata } from './apps/web/app/playground/compare/page';
         export { default as ModelSeriesPage } from './apps/web/app/[provider]/[series]/page';
+        export { providerIconSrc, ProviderIcon } from './apps/web/app/brand-icons';
+        export { HomePriceComparison } from './apps/web/app/home-price-comparison';
+        export { PrivateActivity } from './apps/web/app/dashboard/activity';
         export { isNonBrowsableEndpointHref, renderInlineMarkdown } from './apps/web/app/docs/markdown-article';
       `,
       resolveDir: process.cwd(),
@@ -246,7 +254,7 @@ describe('public canonical identity', () => {
     );
     expect(String(pages.contactMetadata.title)).toBe('Contact Support, Legal & Security | OpenGen');
     expect(String(pages.modelsMetadata.title)).toBe(
-      'AI Image, Video & Audio API & MCP Pricing | OpenGen',
+      'Image, Video, Audio, 3D & World API & MCP Pricing | OpenGen',
     );
     expect(String(pages.providersMetadata.title)).toBe(
       'AI Model Providers & Generation API Directory | OpenGen',
@@ -260,7 +268,7 @@ describe('public canonical identity', () => {
       'Video Remix with AI Agents | OpenGen MCP Skills',
     );
     expect(String(pages.playgroundMetadata.title)).toBe(
-      'Image, Video & Audio Playground | OpenGen',
+      'AI Media, 3D & World Playground | OpenGen',
     );
     expect(String(pages.compareMetadata.title)).toBe('Private Model Comparison | OpenGen');
     expect(pages.notFoundMetadata).toMatchObject({
@@ -297,11 +305,14 @@ describe('public canonical identity', () => {
     }
 
     const guidePages = DOC_PAGES.filter((page) => page.frontmatter.section === 'guides');
-    expect(guidePages).toHaveLength(20);
+    expect(guidePages).toHaveLength(25);
     for (const guide of guidePages) {
       const title = guide.frontmatter.title;
       expect(title.length, `${guide.frontmatter.slug} title <= 60c`).toBeLessThanOrEqual(60);
       expect(title.match(/OpenGen/g)?.length, `${guide.frontmatter.slug} single OpenGen`).toBe(1);
+    }
+    for (const slug of ['text-to-3d', 'image-to-3d', '3d-retexture', '3d-rig', 'world-session']) {
+      expect(getGuideBySlug(slug), `Missing guide ${slug}`).toBeDefined();
     }
     expect(getGuideBySlug('self-hosting')?.frontmatter.title).toBe(
       'Self-Host with Docker Compose & PostgreSQL | OpenGen',
@@ -757,7 +768,7 @@ describe('truthful server-rendered evidence', () => {
   it('renders factual overview answers and direct series links without client JavaScript', async () => {
     const overview = renderToStaticMarkup(createElement(HomeOverview));
     expect(overview).toContain('What is OpenGen?');
-    expect(overview).toContain('image, video, and audio generation APIs');
+    expect(overview).toContain('image, video, audio, 3D, and interactive world generation APIs');
     expect(overview).toContain('href="/minimax/h3"');
     expect(overview).toContain('documented provider routes');
 
@@ -775,6 +786,36 @@ describe('truthful server-rendered evidence', () => {
     expect(seriesHtml).toMatch(
       /href="\/v1\/models\/schema\?[^"]+"[^>]*rel="nofollow"|rel="nofollow"[^>]*href="\/v1\/models\/schema\?/,
     );
+
+    // 3D series page renders proper "3D" casing and .glb / multi-view capabilities.
+    const tripoHtml = renderToStaticMarkup(
+      await pages.ModelSeriesPage({
+        params: Promise.resolve({ provider: 'tripo', series: 'tripo-h3.5' }),
+      }),
+    );
+    expect(tripoHtml).toContain('Compare other 3D models');
+    expect(tripoHtml).not.toContain('Compare other 3d models');
+    expect(tripoHtml).toContain('.glb (glTF Binary)');
+
+    // World series page renders Max duration in QuickEstimate, session capabilities, and research-only badge where applicable.
+    const genieHtml = renderToStaticMarkup(
+      await pages.ModelSeriesPage({
+        params: Promise.resolve({ provider: 'google', series: 'genie-4' }),
+      }),
+    );
+    expect(genieHtml).toContain('aria-label="Max duration"');
+    expect(genieHtml).toContain('Session duration');
+    expect(genieHtml).toContain('24 fps');
+    expect(genieHtml).toContain('Interactive controls');
+    expect(genieHtml).not.toContain('research-only-license-badge');
+
+    const lingbotHtml = renderToStaticMarkup(
+      await pages.ModelSeriesPage({
+        params: Promise.resolve({ provider: 'robbyant', series: 'lingbot-world-2' }),
+      }),
+    );
+    expect(lingbotHtml).toContain('data-testid="research-only-license-badge"');
+    expect(lingbotHtml).toContain('Research-only');
   });
 
   it('answers "How much does X cost?" with the starting price in HTML, Markdown and structured data', async () => {
@@ -1053,13 +1094,15 @@ describe('crawler discovery', () => {
       expect(entry.title.length).toBeGreaterThan(0);
       expect(entry.summary.length).toBeGreaterThan(0);
       expect(entry.updated).toMatch(rfc3339Re);
-      expect(entry.categories.some((cat) => ['video', 'image', 'audio'].includes(cat))).toBe(true);
+      expect(
+        entry.categories.some((cat) => ['video', 'image', 'audio', '3d', 'world'].includes(cat)),
+      ).toBe(true);
       if (i > 0) {
         const prev = parsedEntries[i - 1]!;
         expect(prev.updated >= entry.updated).toBe(true);
       }
     }
-    expect(parsedEntries[0]!.id).toBe('https://opengen.dev/alibaba/cosyvoice-v3');
+    expect(parsedEntries[0]!.id).toBe('https://opengen.dev/alibaba/abot-world-0');
 
     // Escapes XML entities, strips invalid XML 1.0 control chars, and merges extra feed items cleanly.
     expect(escapeXml(`A & B <tag> "q" 'a'\u0000`)).toBe(
@@ -1116,18 +1159,65 @@ describe('crawler discovery', () => {
     ]);
   });
 
-  it('dynamically selects newest featured homepage series across all 3 modalities and derives provider chips', () => {
+  it('dynamically selects newest featured homepage series across all 5 modalities and derives provider chips', async () => {
     const featured = selectHomepageFeaturedSeries(modelSeries);
     expect(featured).toHaveLength(6);
     expect(new Set(featured.map((item) => item.id)).size).toBe(6);
 
     const modalities = featured.map((item) => getModel(item.modelIds[0]!)?.modality);
     expect(modalities.filter((m) => m === 'video')).toHaveLength(2);
-    expect(modalities.filter((m) => m === 'image')).toHaveLength(2);
-    expect(modalities.filter((m) => m === 'audio')).toHaveLength(2);
+    expect(modalities.filter((m) => m === 'image')).toHaveLength(1);
+    expect(modalities.filter((m) => m === 'audio')).toHaveLength(1);
+    expect(modalities.filter((m) => m === '3d')).toHaveLength(1);
+    expect(modalities.filter((m) => m === 'world')).toHaveLength(1);
     expect(featured[0]!.id).toBe('bytedance/seedance-2.6');
     expect(featured[1]!.id).toBe('google/nano-banana-3');
     expect(featured[2]!.id).toBe('elevenlabs/eleven-v4');
+
+    // Every model provider has an existing SVG asset wired in brand-icons.
+    for (const provider of modelProviders) {
+      const iconPath = pages.providerIconSrc(provider.id);
+      expect(iconPath, `Missing provider icon for ${provider.id}`).not.toBeNull();
+      expect(
+        existsSync(
+          resolve(import.meta.dirname, '../apps/web/public', iconPath!.replace(/^\//, '')),
+        ),
+        `Missing icon file ${iconPath}`,
+      ).toBe(true);
+    }
+
+    // Fallback provider monogram renders as an aligned square badge.
+    const fallbackBadgeHtml = renderToStaticMarkup(
+      createElement(pages.ProviderIcon, { providerId: 'future-provider', size: 20 }),
+    );
+    expect(fallbackBadgeHtml).toContain('display:inline-grid');
+    expect(fallbackBadgeHtml).toContain('place-items:center');
+    expect(fallbackBadgeHtml).toContain('border-radius:4px');
+    expect(fallbackBadgeHtml).toContain('background:var(--raised)');
+    expect(fallbackBadgeHtml).toContain('>FU</span>');
+
+    // HomePriceComparison treats World sessions like Video for mobile per-second columns.
+    const { comparisonDirectory } = await import('../apps/web/app/home-price-data');
+    const worldDirectory = comparisonDirectory().filter((item) => item.modality === 'world');
+    expect(worldDirectory.length).toBeGreaterThan(0);
+    const worldCompareHtml = renderToStaticMarkup(
+      createElement(pages.HomePriceComparison, { directory: worldDirectory }),
+    );
+    expect(worldCompareHtml).toContain('data-unit-rate="true"');
+    expect(worldCompareHtml).toContain('data-video="true"');
+    expect(worldCompareHtml).toContain('/s</span>');
+
+    // PrivateActivity exposes Generations and World sessions view tabs.
+    const activityHtml = renderToStaticMarkup(
+      createElement(pages.PrivateActivity, {
+        workspaceId: 'ws-test',
+        recoveryScope: 'scope-test',
+        permissions: ['read', 'generate'],
+      }),
+    );
+    expect(activityHtml).toContain('aria-label="Activity view"');
+    expect(activityHtml).toContain('>Generations</button>');
+    expect(activityHtml).toContain('>World sessions</button>');
 
     // Deterministic output on repeated calls and automatic promotion of newer catalog launches.
     expect(selectHomepageFeaturedSeries(modelSeries).map((s) => s.id)).toEqual(

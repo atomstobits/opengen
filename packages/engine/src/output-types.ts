@@ -6,6 +6,7 @@ export const outputExtensions = {
   'video/mp4': 'mp4',
   'audio/mpeg': 'mp3',
   'audio/wav': 'wav',
+  'model/gltf-binary': 'glb',
   'text/x-python': 'py',
   'application/x-blender': 'blend',
 } as const;

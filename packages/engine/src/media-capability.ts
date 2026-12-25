@@ -27,8 +27,9 @@ const EXT_TO_CODE: Record<MediaCapabilityExt, number> = {
   mp4: 3,
   mp3: 4,
   wav: 5,
-  py: 6,
-  blend: 7,
+  glb: 6,
+  py: 7,
+  blend: 8,
 };
 const CODE_TO_EXT = Object.keys(EXT_TO_CODE) as MediaCapabilityExt[];
 const EXT_TO_MEDIA_TYPE: Record<MediaCapabilityExt, string> = outputMediaTypes;

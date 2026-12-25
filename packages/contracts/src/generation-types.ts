@@ -2,7 +2,7 @@ import type { Operation, RoutingPolicy, Source } from './index';
 
 /** An owned upload or one external URL. The union prevents ambiguous precedence. */
 export type AssetRef = { assetKey: string; url?: never } | { url: string; assetKey?: never };
-export type ReferenceType = 'image' | 'video' | 'audio' | 'document';
+export type ReferenceType = 'image' | 'video' | 'audio' | 'document' | 'mesh';
 export interface MediaReference {
   type: ReferenceType;
   asset: AssetRef;
@@ -19,6 +19,26 @@ export type GenerationElement =
   | { id: string; description?: string; images: AssetRef[]; video?: never; voice?: AssetRef }
   | { id: string; description?: string; video: AssetRef; images?: never; voice?: AssetRef };
 
+export interface WorldSessionCapabilities {
+  /** Hard server-enforced ceiling for a single session (e.g., 120 for google/genie-4, 300–900 for fal WMA). */
+  maxDurationSeconds: number;
+  /** Default maxDurationSeconds when omitted by caller (bounds default wallet hold). */
+  defaultMaxDurationSeconds: number;
+  /** Minimum billable seconds floor (e.g., 1, 10 for Eden Live, 60 for MiniMax H3 Max Director). */
+  minBillableSeconds: number;
+  /** Default idle heartbeat teardown window in seconds (e.g., 30). */
+  defaultHeartbeatTimeoutSeconds: number;
+  /** Supported real-time transports. */
+  transports: readonly ('webrtc' | 'websocket')[];
+  /** Interactive controls exposed by the model/runner. */
+  controls: readonly ('keyboard' | 'pointer' | 'prompt-steering' | 'camera' | 'reset')[];
+  /** Whether the world can be initialized from a seed image (`firstFrame` / `references`). */
+  supportsSeedImage: boolean;
+  /** Native audio stream capability. */
+  audio: 'switchable' | 'always-on' | 'unsupported';
+  /** Target video stream frame rate (informational, e.g., 24 for Genie 4). */
+  fps?: number;
+}
 /** Shared names plus typed model extensions. A model's effective schema narrows these fields. */
 export interface GenerationArguments {
   prompt?: string;
@@ -28,6 +48,7 @@ export interface GenerationArguments {
   firstFrame?: AssetRef;
   lastFrame?: AssetRef;
   sourceVideo?: AssetRef;
+  sourceMesh?: AssetRef;
   mask?: AssetRef;
   references?: MediaReference[];
   duration?: number | 'auto';
@@ -36,7 +57,7 @@ export interface GenerationArguments {
   aspectRatio?: string;
   count?: number;
   quality?: string;
-  outputFormat?: 'png' | 'jpeg' | 'webp' | 'mp4' | 'mp3' | 'wav';
+  outputFormat?: 'png' | 'jpeg' | 'webp' | 'mp4' | 'mp3' | 'wav' | 'glb';
   outputCompression?: number;
   background?: 'auto' | 'opaque' | 'transparent';
   complexity?: 'low' | 'medium' | 'high';
@@ -63,7 +84,34 @@ export interface GenerationArguments {
   scale?: number;
   voice?: string;
   speed?: number;
+  /** 3D mesh geometry fidelity tier (maps to provider draft/standard/high/ultra tiers). */
+  geometryQuality?: 'draft' | 'standard' | 'high' | 'ultra';
+  /** 3D mesh polygon topology (triangle or quad where supported for .glb output). */
+  topology?: 'triangle' | 'quad';
+  /** Target polygon/face budget for 3D mesh generation. */
+  faceCount?: number;
+  /** Whether to generate surface textures (false produces untextured geometry-only mesh). */
+  texture?: boolean;
+  /** Whether to generate PBR metallic/roughness/normal material maps. */
+  pbr?: boolean;
+  /** Texture atlas dimension for 3D generation/retexturing. */
+  textureResolution?: '512' | '1024' | '2048' | '4096' | '8192';
+  /** Mesh symmetry constraint for 3D generation. */
+  symmetry?: 'off' | 'auto' | 'on';
+  /** Character rest pose hint for rig-ready 3D humanoid generation. */
+  pose?: 'default' | 'a-pose' | 't-pose';
+  /** Hard maximum active session duration in seconds for real-time world-session routes. */
+  maxDurationSeconds?: number;
+  /** Optional model-defined world/game preset identifier for world-session routes. */
+  worldPreset?: string;
 }
+export const worldSessionWebhookEvents = [
+  'world_session.active',
+  'world_session.ended',
+  'world_session.settled',
+  'world_session.failed',
+] as const;
+export type WorldSessionWebhookEvent = (typeof worldSessionWebhookEvents)[number];
 export const generationWebhookEvents = [
   'generation.started',
   'generation.completed',
@@ -147,11 +195,20 @@ export interface GenerationCapabilities {
   audio: 'switchable' | 'always-on' | 'unsupported' | 'unverified';
   quality?: readonly string[];
   countMaximum: number;
+  geometryQuality?: readonly ('draft' | 'standard' | 'high' | 'ultra')[];
+  topology?: readonly ('triangle' | 'quad')[];
+  faceCount?: { minimum: number; maximum: number };
+  texture?: boolean;
+  pbr?: boolean;
+  textureResolution?: readonly ('512' | '1024' | '2048' | '4096' | '8192')[];
+  symmetry?: readonly ('off' | 'auto' | 'on')[];
+  pose?: readonly ('default' | 'a-pose' | 't-pose')[];
+  session?: WorldSessionCapabilities;
 }
 export interface GenerationDefinition {
   modelId: string;
   operation: Operation;
-  modality: 'image' | 'video' | 'audio';
+  modality: 'image' | 'video' | 'audio' | '3d' | 'world';
   commonArguments: readonly (keyof GenerationArguments)[];
   modelSpecificArguments: readonly (keyof GenerationArguments)[];
   defaults: GenerationArguments;

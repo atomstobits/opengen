@@ -18,6 +18,7 @@ export function PlaygroundApp({
   initialRouteId,
   initialOperation,
   initialRegion,
+  initialWorldSessionId,
   gatewayOrigin,
 }: {
   catalog?: Catalog;
@@ -29,6 +30,7 @@ export function PlaygroundApp({
   initialRouteId?: string;
   initialOperation?: Operation;
   initialRegion?: string;
+  initialWorldSessionId?: string;
   gatewayOrigin: string;
 }) {
   const defaultModel =
@@ -42,6 +44,7 @@ export function PlaygroundApp({
     routeId: initialRouteId,
     operation: initialOperation,
     region: initialRegion,
+    worldSessionId: initialWorldSessionId,
   });
   const [transfer, setTransfer] = useState<PlaygroundDraftTransfer>();
   const model = catalog.models.find((value) => value.id === selection.modelId)!;
@@ -67,6 +70,7 @@ export function PlaygroundApp({
         initialExampleId={selection.modelId === defaultModel.id ? initialExampleId : undefined}
         initialOperation={selection.operation}
         initialRegion={selection.region}
+        initialWorldSessionId={selection.worldSessionId}
         transferredDraft={transfer}
         onDraftTransferConsumed={() => setTransfer(undefined)}
         onSelectModel={(modelId) => {
@@ -77,6 +81,7 @@ export function PlaygroundApp({
             routeId: undefined,
             operation: undefined,
             region: undefined,
+            worldSessionId: undefined,
           });
           setTransfer(undefined);
         }}
@@ -89,6 +94,7 @@ export function PlaygroundApp({
             operation: value.draft.operation,
             routeId: value.draft.routeId,
             region: undefined,
+            worldSessionId: undefined,
           });
         }}
         gatewayOrigin={gatewayOrigin}
