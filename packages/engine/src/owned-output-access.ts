@@ -1,11 +1,12 @@
 import type { Pool } from 'pg';
 import type { DeliveryStatus, JobStatus } from '@media-router/contracts';
 import { outputLimitBytes } from './output-limits.js';
+import { outputExtensions, type OutputMediaType } from './output-types.js';
 
 /** Private storage metadata. Never serialize this descriptor into a customer response. */
 export interface OwnedOutputDescriptor {
   storageKey: string;
-  mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'video/mp4' | 'audio/mpeg' | 'audio/wav';
+  mediaType: OutputMediaType;
   byteLength?: number;
 }
 export interface OwnedOutputJob {
@@ -38,14 +39,6 @@ const deliveryStatuses = new Set<DeliveryStatus>([
   'expired',
   'unverified',
 ]);
-const extensions = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'video/mp4': 'mp4',
-  'audio/mpeg': 'mp3',
-  'audio/wav': 'wav',
-} as const;
 const maximumOutputs = 15;
 const maximumStoredBytes = outputLimitBytes;
 
@@ -54,7 +47,7 @@ function descriptor(value: unknown, jobId: string): OwnedOutputDescriptor | null
   const output = value as Record<string, unknown>;
   if (
     typeof output.mediaType !== 'string' ||
-    !Object.hasOwn(extensions, output.mediaType) ||
+    !Object.hasOwn(outputExtensions, output.mediaType) ||
     typeof output.storageKey !== 'string'
   )
     return null;
@@ -63,8 +56,8 @@ function descriptor(value: unknown, jobId: string): OwnedOutputDescriptor | null
   const basename = key.slice(`outputs/${jobId}/`.length);
   if (
     !key.startsWith(`outputs/${jobId}/`) ||
-    !basename.endsWith(`.${extensions[mediaType]}`) ||
-    !uuid.test(basename.slice(0, -(extensions[mediaType].length + 1)))
+    !basename.endsWith(`.${outputExtensions[mediaType]}`) ||
+    !uuid.test(basename.slice(0, -(outputExtensions[mediaType].length + 1)))
   )
     return null;
   const byteLength = output.byteLength;

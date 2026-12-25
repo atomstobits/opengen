@@ -302,7 +302,7 @@ export interface HttpMediaRunnerOptions {
 const GCP_METADATA_IDENTITY_BASE =
   'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity';
 
-async function fetchGcpIdentityTokenHeader(
+export async function fetchGcpIdentityTokenHeader(
   audience: string,
   signal: AbortSignal,
   fetchFn: typeof fetch,

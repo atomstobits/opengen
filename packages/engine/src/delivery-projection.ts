@@ -1,4 +1,5 @@
 import { normalizeJobError, normalizeJobProgress } from './execution-telemetry.js';
+import { outputExtensionPattern, outputMediaTypes } from './output-types.js';
 import type {
   AssetRef,
   C2paVerification,
@@ -26,15 +27,8 @@ export type CustomerJob = Omit<Job, 'deliveryStatus'> & {
 export type OutputSigner = Pick<AssetStore, 'sign'> &
   Partial<Pick<AssetStore, 'assertOutputAvailable'>>;
 const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
-const keyPattern = new RegExp(`^outputs/(${uuid})/(${uuid})\\.(png|jpg|webp|mp4|mp3|wav)$`);
-const mediaTypes: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  webp: 'image/webp',
-  mp4: 'video/mp4',
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-};
+const keyPattern = new RegExp(`^outputs/(${uuid})/(${uuid})\\.(${outputExtensionPattern})$`);
+const mediaTypes: Record<string, string> = outputMediaTypes;
 const hash = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const text = (value: unknown): value is string =>

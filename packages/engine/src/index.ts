@@ -2141,7 +2141,7 @@ export class Engine {
       });
       return (await readPublicAsset(source.url, capability.readOptions)).bytes;
     }
-    return (await readPublicAsset(source.url)).bytes;
+    return (await readPublicAsset(source.url, { mediaType: source.mediaType })).bytes;
   }
   private async refreshDelivery(
     scope: DeliveryScope,

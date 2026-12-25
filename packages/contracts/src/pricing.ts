@@ -1,4 +1,5 @@
 import { z } from './zod-browser';
+import { unreleasedOperations } from './unreleased';
 import type {
   DeploymentScope,
   GenerationPlan,
@@ -38,6 +39,7 @@ export const pricingQuerySchema = z
         'video-translation',
         'audio-separation',
         'text-to-dialogue',
+        ...unreleasedOperations,
       ])
       .optional(),
   })

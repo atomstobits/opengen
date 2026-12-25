@@ -1,5 +1,6 @@
-import { audioModelInfo, modelLifecycle } from '@media-router/contracts';
+import { audioModelInfo, modelLifecycle, unreleasedOperations } from '@media-router/contracts';
 import { addAudioOperations } from './audio-routes';
+import { codeVideoCatalog } from './code-video';
 import type {
   Catalog,
   Deployment,
@@ -6089,6 +6090,13 @@ for (const route of routes) {
     }
   }
   addAudioOperations(route);
+}
+
+if (unreleasedOperations.includes('code-to-video')) {
+  providers.push(...codeVideoCatalog.providers);
+  deployments.push(...codeVideoCatalog.deployments);
+  models.push(...codeVideoCatalog.models);
+  routes.push(...codeVideoCatalog.routes);
 }
 
 const { routes: unifiedRoutes, routeAliases } = unifyRoutes(routes);

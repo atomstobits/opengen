@@ -5,6 +5,7 @@ import type { AssetStore } from './storage.js';
 import { resolvePublicTarget, type PublicResolver } from './public-network.js';
 import { verifyC2pa, type C2paVerification, type ProvenanceOptions } from './provenance.js';
 import { outputLimitBytes } from './output-limits.js';
+import { isBlenderFile, isSourceText, outputExtensionPattern } from './output-types.js';
 
 export { outputLimitBytes };
 export interface ArchivedOutput extends OutputAsset {
@@ -75,7 +76,20 @@ export function detectedMediaType(bytes: Uint8Array): string | null {
   return null;
 }
 
+/** Whether the bytes are what they are declared to be. */
+export function hasMediaType(bytes: Uint8Array, mediaType: string): boolean {
+  if (mediaType === 'text/x-python') return isSourceText(bytes);
+  if (mediaType === 'application/x-blender') return isBlenderFile(bytes);
+  return detectedMediaType(bytes) === mediaType;
+}
+
+const outputKeyPattern = new RegExp(
+  `^outputs/[a-f0-9-]+/[a-f0-9-]+\\.(${outputExtensionPattern})$`,
+);
+
 export interface ReadAssetOptions {
+  /** Read only this type. Needed for files that are no picture, video or sound. */
+  mediaType?: string;
   headers?: Record<string, string>;
   credentialHosts?: string[];
   maxBytes?: number;
@@ -149,7 +163,8 @@ export async function readPublicAsset(
           callback(null, target.address.address, target.address.family),
         headers: {
           ...headers,
-          Accept: 'image/png,image/jpeg,image/webp,video/mp4,audio/mpeg,audio/wav',
+          Accept:
+            options.mediaType ?? 'image/png,image/jpeg,image/webp,video/mp4,audio/mpeg,audio/wav',
           'User-Agent': 'OpenGen-Outputs/0.1',
         },
       },
@@ -168,6 +183,7 @@ export async function readPublicAsset(
             .replace('audio/x-wav', 'audio/wav');
           if (
             declaredType &&
+            declaredType !== options.mediaType &&
             ![
               'image/png',
               'image/jpeg',
@@ -195,7 +211,10 @@ export async function readPublicAsset(
     });
     incoming.end();
   });
-  const mediaType = detectedMediaType(result.bytes);
+  const mediaType =
+    options.mediaType && hasMediaType(result.bytes, options.mediaType)
+      ? options.mediaType
+      : detectedMediaType(result.bytes);
   if (
     !mediaType ||
     (result.declaredType &&
@@ -210,7 +229,7 @@ export async function downloadOutput(
   mediaType: string,
   resolver?: PublicResolver,
 ): Promise<Buffer> {
-  const result = await readPublicAsset(url, { resolve: resolver });
+  const result = await readPublicAsset(url, { resolve: resolver, mediaType });
   if (result.mediaType !== mediaType)
     throw new Error('Output signature does not match its declared media type.');
   return result.bytes;
@@ -242,7 +261,7 @@ export async function archiveOutputs(
       if (output.storageKey) {
         if (
           !output.storageKey.startsWith(`outputs/${jobId}/`) ||
-          !/^outputs\/[a-f0-9-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mp3|wav)$/.test(output.storageKey)
+          !outputKeyPattern.test(output.storageKey)
         )
           throw new Error('Output key does not belong to the job.');
         const object = await storage.client.send(
@@ -255,12 +274,12 @@ export async function archiveOutputs(
         )
           throw new Error('Stored output is absent or oversized.');
         bytes = await collectOutputBytes(object.Body as AsyncIterable<Uint8Array>);
-        if (detectedMediaType(bytes) !== output.mediaType)
+        if (!hasMediaType(bytes, output.mediaType))
           throw new Error('Stored output media type mismatch.');
         asset = await storage.sign(output.storageKey, output.mediaType);
       } else {
         bytes = await (options.download ?? downloadOutput)(output.url, output.mediaType);
-        if (bytes.byteLength > outputLimitBytes || detectedMediaType(bytes) !== output.mediaType)
+        if (bytes.byteLength > outputLimitBytes || !hasMediaType(bytes, output.mediaType))
           throw new Error('Invalid provider output.');
         asset = await storage.putOutput({ jobId, bytes, mediaType: output.mediaType });
       }

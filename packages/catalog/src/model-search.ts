@@ -58,6 +58,7 @@ const operationWords: Partial<Record<Operation, readonly string[]>> = {
   'text-to-video': ['videos', 'video', 'clips', 'clip', 't2v'],
   'image-to-video': ['photo to video', 'picture to video', 'animate image', 'img to video', 'i2v'],
   'video-edit': ['video to video', 'video editing', 'video editor', 'edit video'],
+  'code-to-video': ['blender', '3d animation', 'motion graphics', 'script to video'],
   'text-to-audio': ['music', 'songs', 'song'],
   'text-to-speech': ['speech', 'voices', 'voice', 'voiceover', 'narration', 'tts'],
 };

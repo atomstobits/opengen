@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef } from 'react';
-import type { Job } from '@media-router/contracts';
+import { codeVideoFiles, type Job } from '@media-router/contracts';
 import { hasPlaceholderRegion } from '../route-identity';
 import { CopyButton, Icon } from '../ui';
 import { moneyMicros } from './activity-view';
@@ -166,6 +166,8 @@ export function JobDetailDrawer({ jobId, job, loading, error, onClose }: JobDeta
                           preload="metadata"
                           aria-label="Generated audio"
                         />
+                      ) : codeVideoFiles[output.mediaType] ? (
+                        <p>{codeVideoFiles[output.mediaType]!.name}</p>
                       ) : (
                         <video src={output.url} controls />
                       )}

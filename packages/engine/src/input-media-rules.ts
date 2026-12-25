@@ -1,9 +1,10 @@
-import type {
-  GenerationArguments,
-  Operation,
-  ReferenceType,
-  Route,
-  Source,
+import {
+  unreleasedOperations,
+  type GenerationArguments,
+  type Operation,
+  type ReferenceType,
+  type Route,
+  type Source,
 } from '@media-router/contracts';
 import { supplierNames } from '@media-router/contracts/generation';
 import { alibabaMediaRules } from './input-media-rules/alibaba.js';
@@ -15,6 +16,7 @@ import { googleMediaRules } from './input-media-rules/google.js';
 import { klingMediaRules } from './input-media-rules/kling.js';
 import { minimaxMediaRules } from './input-media-rules/minimax.js';
 import { openaiMediaRules } from './input-media-rules/openai.js';
+import { opengenMediaRules } from './input-media-rules/opengen.js';
 import { pikaMediaRules } from './input-media-rules/pika.js';
 import { replicateMediaRules } from './input-media-rules/replicate.js';
 import { runwayMediaRules } from './input-media-rules/runway.js';
@@ -86,6 +88,7 @@ export const inputMediaRules: Partial<Record<Adapter, readonly InputMediaRule[]>
   kling: klingMediaRules,
   minimax: minimaxMediaRules,
   openai: openaiMediaRules,
+  opengen: unreleasedOperations.includes('code-to-video') ? opengenMediaRules : [],
   pika: pikaMediaRules,
   replicate: replicateMediaRules,
   runway: runwayMediaRules,

@@ -5,6 +5,7 @@ import {
   routeResolutionsForOperation,
   type AssetRef,
   type Catalog,
+  unreleasedOperations,
   type GenerateInput,
   type GenerationArguments,
   type GenerationElement,
@@ -481,6 +482,7 @@ export function isPlaygroundDraft(value: unknown): value is GenerateInput {
       'video-translation',
       'audio-separation',
       'text-to-dialogue',
+      ...unreleasedOperations,
     ].includes(candidate.operation ?? '') &&
     generationArgumentSchema.safeParse(candidate.input).success &&
     (candidate.routing === undefined || routingSchema.safeParse(candidate.routing).success) &&

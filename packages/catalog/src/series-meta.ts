@@ -1,5 +1,8 @@
 import type { ModelProvider, ModelSeries } from '@media-router/contracts';
 
+/** Code to video is not offered yet. This file loads no other code, so it reads the switch itself. */
+const showsCodeVideo = process.env.NEXT_PUBLIC_OPENGEN_UNRELEASED === '1';
+
 export const modelProviders: ModelProvider[] = [
   {
     id: 'bytedance',
@@ -89,6 +92,22 @@ export const modelProviders: ModelProvider[] = [
       'Muse Video generative media models served directly via Meta Model API and documented partner APIs.',
   },
 ];
+
+if (showsCodeVideo)
+  modelProviders.push(
+    {
+      id: 'anthropic',
+      name: 'Anthropic',
+      website: 'https://www.anthropic.com/',
+      description: 'Claude models that write Blender scenes for code to video.',
+    },
+    {
+      id: 'opengen',
+      name: 'OpenGen',
+      website: 'https://opengen.dev/',
+      description: 'Rendering of Blender scripts on GPUs, billed by the second.',
+    },
+  );
 
 /** @deprecated Use modelProviders. */
 export const companies = modelProviders;
@@ -510,6 +529,34 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     modelIds: ['meta/muse-video-2'],
   },
 ];
+
+if (showsCodeVideo)
+  rawModelSeries.push(
+    {
+      id: 'anthropic/claude-opus',
+      providerId: 'anthropic',
+      name: 'Claude Opus',
+      description:
+        'Describe a 3D scene or a chart. Claude writes it in Blender and OpenGen renders the video on a GPU.',
+      modelIds: ['anthropic/claude-opus-5.6'],
+    },
+    {
+      id: 'openai/gpt-astra',
+      providerId: 'openai',
+      name: 'GPT Astra',
+      description:
+        'Describe a 3D scene or a chart. GPT Astra writes it in Blender and OpenGen renders the video on a GPU.',
+      modelIds: ['openai/gpt-6.3-astra', 'openai/gpt-6.2-astra'],
+    },
+    {
+      id: 'opengen/blender-render',
+      providerId: 'opengen',
+      name: 'Blender Render',
+      description:
+        'Send a Blender Python script that you or your assistant wrote and get the video. You pay for GPU time only.',
+      modelIds: ['opengen/blender-render'],
+    },
+  );
 
 export const modelSeries: ModelSeries[] = rawModelSeries.map((series) => ({
   id: series.id,

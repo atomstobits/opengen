@@ -1,4 +1,5 @@
 import { generationOperations, getGenerationDefinition } from '@media-router/contracts/generation';
+import { unreleasedOperations } from '@media-router/contracts';
 import type {
   Catalog,
   CatalogCollectionDetail,
@@ -108,6 +109,19 @@ const collectionDefinitions: readonly CollectionDefinition[] = [
     matches: (model) => model.modality === 'audio',
     matchesOperation: (def) => def.operation === 'text-to-speech',
   },
+  ...(unreleasedOperations.includes('code-to-video')
+    ? [
+        {
+          slug: 'code-to-video',
+          name: 'Code to Video',
+          description:
+            'Models that write a Blender scene from your description, and your own script, rendered on a GPU.',
+          criteria: 'Documented code-to-video operation in the canonical generation registry.',
+          matches: (model: Model) => model.modality === 'video',
+          matchesOperation: (def: GenerationDefinition) => def.operation === 'code-to-video',
+        },
+      ]
+    : []),
   {
     slug: 'open-weights',
     name: 'Open Weights',

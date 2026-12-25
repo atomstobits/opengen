@@ -3,7 +3,7 @@ import {
   getGenerationSchema,
   parseGenerationRequest,
 } from '@media-router/contracts/generation';
-import { audioTaskExample, isAudioTask } from '@media-router/contracts';
+import { audioTaskExample, CODE_VIDEO_EXAMPLE_SCRIPT, isAudioTask } from '@media-router/contracts';
 import type { GenerationArguments, GenerationDefinition } from '@media-router/contracts';
 
 type Schema = Record<string, unknown>;
@@ -58,6 +58,11 @@ export function generationExamples(definition: GenerationDefinition) {
     input.prompt = sample(properties.prompt, 'prompt') as string;
   if (isAudioTask(definition.operation))
     Object.assign(input, audioTaskExample(definition.operation));
+  if (definition.operation === 'code-to-video') {
+    if (definition.promptRequired)
+      input.prompt = 'A copper logo turns slowly on a dark stage while the camera moves closer.';
+    else input.script = CODE_VIDEO_EXAMPLE_SCRIPT;
+  }
   // The arguments-only schema cannot express this full-request continuation requirement.
   if (['video-edit', 'video-extend'].includes(definition.operation))
     input.sourceVideo = { assetKey: 'REPLACE_WITH_OWNED_ASSET_KEY' };

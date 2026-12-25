@@ -6,6 +6,7 @@ import {
 } from './job-status.js';
 import { buildGenerationValidationHint } from './validation-hints.js';
 import {
+  codeVideoFiles,
   MCP_URL_RESCUE_VARY_HEADER,
   agentEntry,
   agentSkill,
@@ -1112,6 +1113,7 @@ function jobResult(
         'image/webp',
         'audio/mpeg',
         'audio/wav',
+        ...Object.keys(codeVideoFiles),
       ].includes(output.mediaType) ||
       !output.expiresAt ||
       !(Date.parse(output.expiresAt) > Date.now())
@@ -1184,7 +1186,7 @@ function jobResult(
       ...outputs.map(({ url, mediaType }, index) => ({
         type: 'resource_link' as const,
         uri: url,
-        name: `Open private ${mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'audio' : 'image'} ${index + 1}`,
+        name: `Open private ${codeVideoFiles[mediaType]?.name ?? (mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'audio' : 'image')} ${index + 1}`,
         mimeType: mediaType,
       })),
     ],
@@ -1204,7 +1206,8 @@ function jobResult(
         ...(hasUnknownOutcome(job) ? { outcomeUnknown: true } : {}),
         ...(providerPhase ? { providerPhase } : {}),
         ...(percent !== undefined ? { percent } : {}),
-        media: outputs,
+        // The card plays media. Files stay links in the answer.
+        media: outputs.filter(({ mediaType }) => !codeVideoFiles[mediaType]),
       },
     },
   };

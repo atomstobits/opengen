@@ -26,6 +26,8 @@ function formatOperation(op: Operation): string {
       return 'Video Edit';
     case 'video-extend':
       return 'Video Extend';
+    case 'code-to-video':
+      return 'Code → Video';
     case 'voice-design':
       return 'Voice design';
     case 'voice-cloning':

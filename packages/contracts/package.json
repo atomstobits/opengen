@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./generation": "./src/generation.ts",
+    "./code-video": "./src/code-video.ts",
     "./route-helpers": "./src/route-helpers.ts",
     "./zod-browser": "./src/zod-browser.ts"
   },

@@ -45,6 +45,7 @@ import { createBflAdapter } from './bfl.js';
 import { createElevenLabsAdapter, isElevenLabsTtsModel } from './elevenlabs.js';
 import { createAtlasCloudAdapter } from './atlascloud.js';
 import { createMetaAdapter, isMetaVideoModel } from './meta.js';
+import { createCodeVideoAdapter } from './code-video.js';
 
 export {
   alibabaCosyVoiceWebSocketUrl,
@@ -81,6 +82,7 @@ export {
   createAtlasCloudAdapter,
   createMetaAdapter,
   isMetaVideoModel,
+  createCodeVideoAdapter,
 };
 export {
   openAIImageMaxBytes,
@@ -240,5 +242,6 @@ export function createDefaultAdapters(
     createElevenLabsAdapter(options),
     createAtlasCloudAdapter(options),
     createMetaAdapter(options),
+    createCodeVideoAdapter(options),
   ];
 }

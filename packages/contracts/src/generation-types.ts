@@ -22,6 +22,8 @@ export type GenerationElement =
 /** Shared names plus typed model extensions. A model's effective schema narrows these fields. */
 export interface GenerationArguments {
   prompt?: string;
+  /** Python source for Blender. */
+  script?: string;
   negativePrompt?: string;
   firstFrame?: AssetRef;
   lastFrame?: AssetRef;

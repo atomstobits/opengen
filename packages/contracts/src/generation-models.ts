@@ -1,4 +1,6 @@
+import { codeVideoDefinitions } from './code-video-models';
 import type { Operation } from './index';
+import { unreleasedOperations } from './unreleased';
 import type {
   GenerationArguments,
   GenerationCapabilities,
@@ -1735,5 +1737,7 @@ defs['elevenlabs/flash-v2.5'] = {
     'Official ElevenLabs Eleven Flash v2.5 ultra-low-latency text-to-speech route ($0.04/1k; max 40,000 chars; standard preset voices, MP3, speed 0.7–1.2) is live-verified (2026-12-14).',
   ],
 };
+
+if (unreleasedOperations.includes('code-to-video')) Object.assign(defs, codeVideoDefinitions);
 
 export const modelDefinitions: Readonly<Record<string, ModelDefinition>> = defs;

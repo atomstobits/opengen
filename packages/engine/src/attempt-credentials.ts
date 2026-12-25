@@ -45,6 +45,7 @@ const providerFields: Record<string, readonly string[]> = {
   elevenlabs: ['ELEVENLABS_API_KEY'],
   atlascloud: ['ATLASCLOUD_API_KEY'],
   meta: ['META_API_KEY', 'MODEL_API_KEY'],
+  opengen: ['OPENGEN_CODE_VIDEO_TOKEN'],
 };
 /** Only this deployment's configured credentials, never the complete process environment. */
 export function snapshotCredentialEnvironment(

@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { OutputAsset } from '@media-router/contracts';
 import type { OutputSigner } from './delivery-projection.js';
+import { outputExtensionPattern, outputMediaTypes, type OutputExtension } from './output-types.js';
 
 export const MEDIA_CAPABILITY_SECRET_MIN_LENGTH = 32;
 export const MEDIA_CAPABILITY_MIN_ENV_TTL_SECONDS = 60;
@@ -11,11 +12,13 @@ const PAYLOAD_BYTES = 37; // 16B jobUuid + 16B fileUuid + 1B extCode + 4B uint32
 
 const UUID_PATTERN = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
 const OUTPUT_KEY_PATTERN = new RegExp(
-  `^outputs/(${UUID_PATTERN})/(${UUID_PATTERN})\\.(png|jpg|webp|mp4|mp3|wav)$`,
+  `^outputs/(${UUID_PATTERN})/(${UUID_PATTERN})\\.(${outputExtensionPattern})$`,
 );
-const TOKEN_PATTERN = /^v1\.([A-Za-z0-9_-]{50})\.([A-Za-z0-9_-]{43})\.(png|jpg|webp|mp4|mp3|wav)$/;
+const TOKEN_PATTERN = new RegExp(
+  `^v1\\.([A-Za-z0-9_-]{50})\\.([A-Za-z0-9_-]{43})\\.(${outputExtensionPattern})$`,
+);
 
-export type MediaCapabilityExt = 'png' | 'jpg' | 'webp' | 'mp4' | 'mp3' | 'wav';
+export type MediaCapabilityExt = OutputExtension;
 
 const EXT_TO_CODE: Record<MediaCapabilityExt, number> = {
   png: 0,
@@ -24,16 +27,11 @@ const EXT_TO_CODE: Record<MediaCapabilityExt, number> = {
   mp4: 3,
   mp3: 4,
   wav: 5,
+  py: 6,
+  blend: 7,
 };
-const CODE_TO_EXT: readonly MediaCapabilityExt[] = ['png', 'jpg', 'webp', 'mp4', 'mp3', 'wav'];
-const EXT_TO_MEDIA_TYPE: Record<MediaCapabilityExt, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  webp: 'image/webp',
-  mp4: 'video/mp4',
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-};
+const CODE_TO_EXT = Object.keys(EXT_TO_CODE) as MediaCapabilityExt[];
+const EXT_TO_MEDIA_TYPE: Record<MediaCapabilityExt, string> = outputMediaTypes;
 
 export type MediaCapabilityVerification =
   | {

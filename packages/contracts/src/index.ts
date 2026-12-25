@@ -34,6 +34,7 @@ export const keyScopes = [
 ] as const;
 export type KeyScope = (typeof keyScopes)[number];
 export * from './audio';
+export * from './unreleased';
 export * from './lifecycle';
 export type Operation =
   | import('./audio').AudioTask
@@ -46,6 +47,7 @@ export type Operation =
   | 'reference-to-video'
   | 'video-edit'
   | 'video-extend'
+  | 'code-to-video'
   | 'text-to-audio'
   | 'text-to-speech';
 export type Fidelity = 'native' | 'upscaled' | 'unknown';
@@ -189,6 +191,7 @@ export interface Route {
     | 'elevenlabs'
     | 'atlascloud'
     | 'meta'
+    | 'opengen'
     | null;
   status: 'documented' | 'live-verified' | 'retired';
   /** Configuration covered by a live generation and delivery test. */
@@ -433,6 +436,8 @@ export * from './mcp-accept';
 export * from './mcp-connections';
 export * from './device-sign-in';
 export * from './media-tasks';
+export * from './code-video-options';
+export { OWN_SCRIPT_MODEL } from './code-video-models';
 export { reverseVideoInstructions } from './reverse-video';
 
 export type { DoctorReport, DoctorBlocker, WorkspaceReadiness } from './doctor';

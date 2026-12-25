@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  codeVideoFiles,
   resolveCatalogRoute,
   type Catalog,
   type GenerateInput,
@@ -159,7 +160,7 @@ function mediaExtension(mediaType: string): string {
     case 'audio/webm':
       return 'weba';
     default:
-      return 'bin';
+      return codeVideoFiles[normalized]?.extension ?? 'bin';
   }
 }
 
@@ -620,6 +621,11 @@ function OutputPreview({
             job.input.input.background === 'transparent'
           }
         />
+      ) : codeVideoFiles[output.mediaType] ? (
+        <p className={baseStyles.scope}>
+          {codeVideoFiles[output.mediaType]!.name}. Download it to use it in Blender or to change
+          the scene in a new job.
+        </p>
       ) : (
         <div
           className={baseStyles.mediaStage}
@@ -1236,7 +1242,7 @@ export function PlaygroundResult({
                       ) : linkValid && output.mediaType.startsWith('video/') ? (
                         <video src={output.url} muted playsInline preload="metadata" />
                       ) : (
-                        <span>#{index + 1}</span>
+                        <span>.{mediaExtension(output.mediaType)}</span>
                       )}
                     </button>
                   );

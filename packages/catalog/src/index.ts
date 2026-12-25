@@ -79,6 +79,12 @@ import {
 } from './privacy';
 
 export { catalog } from './data';
+export {
+  codeVideoCharge,
+  gpuHourComparison,
+  GPU_HOUR_USD_MICROS,
+  type CodeVideoUsageCounts,
+} from './code-video';
 export { nextScheduledPriceAt, startedScheduledPrices } from './published-pricing';
 export { groupRoutesByProvider } from './route-order';
 export { expectedRateUnitsForModality, listRoutePricing, validateCatalogPricing };
@@ -714,6 +720,7 @@ function buildCanonicalManagedCheckRequest(
   }
 
   if (isAudioTask(operation)) Object.assign(input, audioTaskExample(operation));
+  if (operation === 'code-to-video' && !definition.promptRequired) input.script = 'import bpy';
   if (options.resolution && allowed.has('resolution')) {
     input.resolution = options.resolution;
   }

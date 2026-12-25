@@ -1,10 +1,6 @@
 import { GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import {
-  detectedMediaType,
-  verifyMediaCapabilityToken,
-  type AssetStore,
-} from '@media-router/engine';
+import { hasMediaType, verifyMediaCapabilityToken, type AssetStore } from '@media-router/engine';
 
 /**
  * Maximum image size streamed directly from the OpenGen origin (`200 OK`).
@@ -415,7 +411,7 @@ export async function registerMediaCapabilityRoutes(
           }
           if (collected.status === 'ok') {
             if (
-              detectedMediaType(collected.bytes) !== verified.mediaType ||
+              !hasMediaType(collected.bytes, verified.mediaType) ||
               (object.ContentLength !== undefined &&
                 object.ContentLength !== collected.bytes.length)
             ) {

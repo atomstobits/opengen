@@ -1,3 +1,4 @@
+import { unreleasedOperations } from './unreleased';
 import type { Catalog, Operation, Route, RouteAlias, RoutePublishedPricing, Source } from './index';
 
 /** Resolves the concrete upstream endpoint/model ID for a route and operation. */
@@ -109,6 +110,7 @@ export const operationLabels: Record<Operation, string> = {
   'reference-to-video': 'Reference to video',
   'video-edit': 'Video editing',
   'video-extend': 'Video extension',
+  'code-to-video': 'Code to video',
   ...audioTaskLabels,
   'text-to-audio': 'Text to audio',
   'text-to-speech': 'Text to speech',
@@ -133,6 +135,7 @@ export const operationOrder: readonly Operation[] = [
   'video-translation',
   'audio-separation',
   'text-to-dialogue',
+  ...unreleasedOperations,
 ];
 
 export function operationLabel(operation: Operation): string {

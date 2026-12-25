@@ -61,6 +61,7 @@ import styles from './playground-controls.module.css';
 
 const labels: Record<ArgumentName, string> = {
   prompt: 'Prompt',
+  script: 'Blender script',
   negativePrompt: 'Negative prompt',
   firstFrame: 'First frame',
   lastFrame: 'Last frame',
@@ -913,7 +914,7 @@ export function CanonicalControls({
 
     const defaultLabel =
       field.schema.default !== undefined ? String(field.schema.default) : undefined;
-    const multiline = ['prompt', 'negativePrompt', 'systemPrompt'].includes(name);
+    const multiline = ['prompt', 'script', 'negativePrompt', 'systemPrompt'].includes(name);
     const placeholder =
       field.placeholder ??
       (name === 'prompt'
@@ -1342,7 +1343,8 @@ export function CanonicalControls({
               data-og-private="true"
               aria-label={fieldLabel}
               required={field.required}
-              rows={name === 'prompt' ? 3 : 2}
+              rows={name === 'script' ? 12 : name === 'prompt' ? 3 : 2}
+              spellCheck={name === 'script' ? false : undefined}
               value={(current as string) ?? ''}
               placeholder={placeholder}
               onSelect={
