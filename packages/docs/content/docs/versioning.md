@@ -22,7 +22,7 @@ mcpTopic: quickstart
 
 OpenGen's Public Developer API is URL-versioned under **`/v1`** and documented by an authoritative OpenAPI **`3.1.0`** specification at **`GET /openapi.json`** (current contract version `0.1.6`, Apache-2.0 license).
 
-- **Public surface size**: **30** public endpoints grouped across **7** tags (`models`, `pricing`, `generations`, `assets`, `media`, `webhooks`, `account`). Browse them interactively at [API Reference](/docs/api).
+- **Public surface size**: **31** public endpoints grouped across **7** tags (`models`, `pricing`, `generations`, `assets`, `media`, `webhooks`, `account`). Browse them interactively at [API Reference](/docs/api).
 - **Gateway liveness**: **`GET /health`** is unauthenticated, CORS-enabled, and served with `Cache-Control: no-store`, returning `{ "status": "ok", "database": <boolean>, "version": "0.1.6" }`.
 
 ```bash tab="cURL"
