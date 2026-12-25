@@ -226,6 +226,25 @@ export function buildFalConfigurePayloadFromSession(
   return Object.keys(payload).length > 1 ? payload : undefined;
 }
 
+export const GOOGLE_GENIE_LIVE_WS_URL =
+  'wss://generativelanguage.googleapis.com/v1beta/interactions/live';
+
+export function buildGoogleGenieBrowserWsUrl(ephemeralToken: string): string {
+  const wsUrl = new URL(GOOGLE_GENIE_LIVE_WS_URL);
+  wsUrl.searchParams.set('auth_token', ephemeralToken);
+  return wsUrl.toString();
+}
+
+export function buildGoogleInteractionConnectEvent(interactionId: string): {
+  event_type: 'interaction.connect';
+  id: string;
+} {
+  return {
+    event_type: 'interaction.connect',
+    id: interactionId,
+  };
+}
+
 export function buildGoogleWorldSetupEvent(setupPayload?: {
   worldPrompt?: string;
   referenceImage?: { mimeType: string; data: string };
@@ -250,51 +269,104 @@ export function buildGoogleWorldSetupEvent(setupPayload?: {
 }
 
 export type ParsedGoogleWorldEvent =
-  | { kind: 'video'; data: string }
-  | { kind: 'audio'; data: string }
+  | { kind: 'video'; data: string; mimeType?: string }
+  | { kind: 'audio'; data: string; sampleRate?: number; channels?: number }
   | { kind: 'completed' }
   | { kind: 'error'; message: string; code?: string }
   | { kind: 'other' };
 
-export function parseGoogleWorldEvent(raw: string): ParsedGoogleWorldEvent {
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const eventType = typeof parsed.event_type === 'string' ? parsed.event_type : '';
-    if (eventType === 'step.delta') {
-      const delta = parsed.delta as Record<string, unknown> | undefined;
-      if (delta && typeof delta === 'object') {
-        if (delta.type === 'video' && typeof delta.data === 'string' && delta.data.length > 0) {
-          return { kind: 'video', data: delta.data };
-        }
-        if (delta.type === 'audio' && typeof delta.data === 'string' && delta.data.length > 0) {
-          return { kind: 'audio', data: delta.data };
-        }
+function parseSingleGoogleWorldEventRecord(
+  parsed: Record<string, unknown>,
+): ParsedGoogleWorldEvent {
+  const eventType = typeof parsed.event_type === 'string' ? parsed.event_type : '';
+  if (eventType === 'step.delta') {
+    const delta = parsed.delta as Record<string, unknown> | undefined;
+    if (delta && typeof delta === 'object') {
+      if (delta.type === 'video' && typeof delta.data === 'string' && delta.data.length > 0) {
+        const mimeType =
+          typeof delta.mime_type === 'string' && delta.mime_type.trim()
+            ? delta.mime_type.trim()
+            : undefined;
+        return { kind: 'video', data: delta.data, ...(mimeType ? { mimeType } : {}) };
       }
-      return { kind: 'other' };
+      if (delta.type === 'audio' && typeof delta.data === 'string' && delta.data.length > 0) {
+        const sampleRate =
+          typeof delta.sample_rate === 'number' &&
+          Number.isFinite(delta.sample_rate) &&
+          delta.sample_rate > 0
+            ? delta.sample_rate
+            : undefined;
+        const channels =
+          typeof delta.channels === 'number' &&
+          Number.isInteger(delta.channels) &&
+          delta.channels >= 1 &&
+          delta.channels <= 2
+            ? delta.channels
+            : undefined;
+        return {
+          kind: 'audio',
+          data: delta.data,
+          ...(sampleRate !== undefined ? { sampleRate } : {}),
+          ...(channels !== undefined ? { channels } : {}),
+        };
+      }
     }
-    if (eventType === 'interaction.completed') {
-      return { kind: 'completed' };
-    }
-    if (eventType === 'error') {
-      const errObj = parsed.error as Record<string, unknown> | string | undefined;
-      const code =
-        errObj && typeof errObj === 'object' && typeof errObj.code === 'string'
-          ? errObj.code
-          : undefined;
-      const message =
-        typeof errObj === 'string'
-          ? errObj
-          : typeof errObj?.message === 'string'
-            ? errObj.message
-            : typeof parsed.message === 'string'
-              ? parsed.message
-              : 'Google Genie 4 stream returned an error.';
-      return { kind: 'error', message, ...(code ? { code } : {}) };
-    }
-    return { kind: 'other' };
-  } catch {
     return { kind: 'other' };
   }
+  if (
+    eventType === 'interaction.completed' ||
+    eventType === 'interaction.cancelled' ||
+    eventType === 'interaction.canceled'
+  ) {
+    return { kind: 'completed' };
+  }
+  if (eventType === 'error') {
+    const errObj = parsed.error as Record<string, unknown> | string | undefined;
+    const code =
+      errObj && typeof errObj === 'object' && typeof errObj.code === 'string'
+        ? errObj.code
+        : undefined;
+    const message =
+      typeof errObj === 'string'
+        ? errObj
+        : typeof errObj?.message === 'string'
+          ? errObj.message
+          : typeof parsed.message === 'string'
+            ? parsed.message
+            : 'Google Genie 4 stream returned an error.';
+    return { kind: 'error', message, ...(code ? { code } : {}) };
+  }
+  return { kind: 'other' };
+}
+
+/**
+ * Decodes one Google Live Interactions WebSocket frame (single ServerEvent or batched
+ * `{ events: [...] }` ServerEventBatch) into normalized player events.
+ */
+export function parseGoogleWorldEvents(raw: string): ParsedGoogleWorldEvent[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return [{ kind: 'other' }];
+    }
+    const record = parsed as Record<string, unknown>;
+    if (Array.isArray(record.events)) {
+      const items = record.events
+        .filter(
+          (entry): entry is Record<string, unknown> =>
+            Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry),
+        )
+        .map(parseSingleGoogleWorldEventRecord);
+      return items.length > 0 ? items : [{ kind: 'other' }];
+    }
+    return [parseSingleGoogleWorldEventRecord(record)];
+  } catch {
+    return [{ kind: 'other' }];
+  }
+}
+
+export function parseGoogleWorldEvent(raw: string): ParsedGoogleWorldEvent {
+  return parseGoogleWorldEvents(raw)[0] ?? { kind: 'other' };
 }
 
 const NON_FATAL_RELAY_ERROR_CODES = new Set([
@@ -1023,7 +1095,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       [onSessionStateChange],
     );
 
-    const closeTransport = useCallback(() => {
+    const closeTransport = useCallback((options: { sendComplete?: boolean } = {}) => {
       try {
         dataChannelRef.current?.close();
       } catch {
@@ -1033,6 +1105,9 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
 
       if (wsRef.current) {
         try {
+          if (options.sendComplete && wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ event_type: 'interaction.complete' }));
+          }
           wsRef.current.close(1000, 'session_ended');
         } catch {
           /* ignore */
@@ -1165,7 +1240,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         const current = activeSessionRef.current;
         const currentPhase = phaseRef.current;
         if (current && shouldEndWorldSessionOnUnload(currentPhase, current)) {
-          closeTransport();
+          closeTransport({ sendComplete: true });
           fireKeepaliveEnd(current.id);
         }
       };
@@ -1215,7 +1290,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
 
     const stopSession = useCallback(async () => {
       const current = activeSessionRef.current;
-      closeTransport();
+      closeTransport({ sendComplete: true });
       if (!current) {
         setPhase('idle');
         return;
@@ -1380,7 +1455,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       }
     }, []);
 
-    const renderGoogleVideoFrame = useCallback((base64Jpeg: string) => {
+    const renderGoogleVideoFrame = useCallback((base64Jpeg: string, mimeType = 'image/jpeg') => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const seq = ++googleVideoSeqRef.current;
@@ -1392,7 +1467,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       }
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
-      const blob = new Blob([copy.buffer], { type: 'image/jpeg' });
+      const blob = new Blob([copy.buffer], { type: mimeType || 'image/jpeg' });
       const draw = (source: CanvasImageSource, width: number, height: number) => {
         const target = canvasRef.current;
         if (!target || seq <= googleLatestRenderedSeqRef.current) return;
@@ -1435,41 +1510,62 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       }
     }, []);
 
-    const scheduleGoogleAudioPcm = useCallback((base64Pcm: string) => {
-      if (typeof AudioContext === 'undefined') return;
-      let bytes: Uint8Array;
-      try {
-        bytes = decodeBase64Bytes(base64Pcm);
-      } catch {
-        return;
-      }
-      const { left, right, frameCount } = pcm16StereoToFloat32Channels(bytes);
-      if (frameCount <= 0) return;
+    const scheduleGoogleAudioPcm = useCallback(
+      (base64Pcm: string, sampleRate = 48_000, channels = 2) => {
+        if (typeof AudioContext === 'undefined') return;
+        let bytes: Uint8Array;
+        try {
+          bytes = decodeBase64Bytes(base64Pcm);
+        } catch {
+          return;
+        }
+        const safeRate =
+          Number.isFinite(sampleRate) && sampleRate >= 8_000 && sampleRate <= 96_000
+            ? Math.round(sampleRate)
+            : 48_000;
+        const safeChannels = channels === 1 ? 1 : 2;
+        let left: Float32Array;
+        let right: Float32Array;
+        let frameCount: number;
+        if (safeChannels === 1) {
+          const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+          frameCount = Math.floor(bytes.byteLength / 2);
+          left = new Float32Array(frameCount);
+          for (let i = 0; i < frameCount; i += 1) {
+            left[i] = view.getInt16(i * 2, true) / 32768;
+          }
+          right = left;
+        } else {
+          ({ left, right, frameCount } = pcm16StereoToFloat32Channels(bytes));
+        }
+        if (frameCount <= 0) return;
 
-      if (!googleAudioCtxRef.current) {
-        const ctx = new AudioContext({ sampleRate: 48_000 });
-        const gain = ctx.createGain();
-        gain.gain.value = isMutedRef.current ? 0 : 1;
-        gain.connect(ctx.destination);
-        googleAudioCtxRef.current = ctx;
-        googleGainRef.current = gain;
-      }
-      const ctx = googleAudioCtxRef.current;
-      const gain = googleGainRef.current;
-      if (!ctx || !gain) return;
-      if (ctx.state === 'suspended') {
-        void ctx.resume().catch(() => {});
-      }
-      const buffer = ctx.createBuffer(2, frameCount, 48_000);
-      buffer.copyToChannel(new Float32Array(left), 0);
-      buffer.copyToChannel(new Float32Array(right), 1);
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.connect(gain);
-      const startAt = Math.max(ctx.currentTime + 0.04, googleNextAudioTimeRef.current);
-      source.start(startAt);
-      googleNextAudioTimeRef.current = startAt + buffer.duration;
-    }, []);
+        if (!googleAudioCtxRef.current) {
+          const ctx = new AudioContext({ sampleRate: safeRate });
+          const gain = ctx.createGain();
+          gain.gain.value = isMutedRef.current ? 0 : 1;
+          gain.connect(ctx.destination);
+          googleAudioCtxRef.current = ctx;
+          googleGainRef.current = gain;
+        }
+        const ctx = googleAudioCtxRef.current;
+        const gain = googleGainRef.current;
+        if (!ctx || !gain) return;
+        if (ctx.state === 'suspended') {
+          void ctx.resume().catch(() => {});
+        }
+        const buffer = ctx.createBuffer(2, frameCount, safeRate);
+        buffer.copyToChannel(new Float32Array(left), 0);
+        buffer.copyToChannel(new Float32Array(right), 1);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(gain);
+        const startAt = Math.max(ctx.currentTime + 0.04, googleNextAudioTimeRef.current);
+        source.start(startAt);
+        googleNextAudioTimeRef.current = startAt + buffer.duration;
+      },
+      [],
+    );
 
     const connectFalWma = useCallback(
       async (created: WorldSessionView) => {
@@ -1684,6 +1780,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         }
 
         let ws: WebSocket;
+        let connectEvent: { event_type: 'interaction.connect'; id: string } | null = null;
         let setupEvent: Record<string, unknown> | null = null;
         steeringUsedTokensRef.current = 0;
 
@@ -1691,19 +1788,17 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           steeringBudgetRef.current = signalResp.steeringBudget;
           // Managed sessions connect through OpenGen's single-use server-metered WebSocket relay;
           // the ticket travels in Sec-WebSocket-Protocol (never in query params) and the server
-          // sends world_setup automatically while enforcing the reserved steering token ceiling.
+          // sends interaction.connect + world_setup automatically while enforcing steering ceilings.
           ws = new WebSocket(signalResp.relayUrl, [
             'opengen-relay-v1',
             `opengen-ticket.${signalResp.relayToken}`,
           ]);
         } else {
           steeringBudgetRef.current = DEFAULT_GOOGLE_STEERING_BUDGET;
-          // BYOK sessions connect directly with a single-session ephemeral token kept strictly in memory.
-          const wsUrl = new URL(
-            'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.InteractionService/Connect',
-          );
-          wsUrl.searchParams.set('access_token', signalResp.ephemeralToken);
-          ws = new WebSocket(wsUrl.toString());
+          // BYOK sessions connect directly to Google's official Live Interactions endpoint with
+          // ?auth_token=<ephemeralToken>, then send interaction.connect followed by world_setup.
+          ws = new WebSocket(buildGoogleGenieBrowserWsUrl(signalResp.ephemeralToken));
+          connectEvent = buildGoogleInteractionConnectEvent(signalResp.interactionId);
           setupEvent = buildGoogleWorldSetupEvent(signalResp.worldSetupPayload);
         }
         wsRef.current = ws;
@@ -1728,6 +1823,9 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
 
         ws.addEventListener('open', () => {
           if (wsRef.current !== ws) return;
+          if (connectEvent) {
+            ws.send(JSON.stringify(connectEvent));
+          }
           if (setupEvent) {
             ws.send(JSON.stringify(setupEvent));
           }
@@ -1738,34 +1836,37 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           if (wsRef.current !== ws) return;
           const handleRaw = (raw: string) => {
             if (wsRef.current !== ws) return;
-            const parsed = parseGoogleWorldEvent(raw);
-            if (parsed.kind === 'video') {
-              renderGoogleVideoFrame(parsed.data);
-              return;
-            }
-            if (parsed.kind === 'audio') {
-              scheduleGoogleAudioPcm(parsed.data);
-              return;
-            }
-            if (parsed.kind === 'completed') {
-              closeTransport();
-              setPhase('ended');
-              void pollUntilSettled(created.id);
-              return;
-            }
-            if (parsed.kind === 'error') {
-              if (
-                phaseRef.current === 'live' &&
-                parsed.code &&
-                NON_FATAL_RELAY_ERROR_CODES.has(parsed.code)
-              ) {
-                setSteerStatus(parsed.message);
+            for (const parsed of parseGoogleWorldEvents(raw)) {
+              if (wsRef.current !== ws) return;
+              if (parsed.kind === 'video') {
+                renderGoogleVideoFrame(parsed.data, parsed.mimeType);
+                continue;
+              }
+              if (parsed.kind === 'audio') {
+                scheduleGoogleAudioPcm(parsed.data, parsed.sampleRate, parsed.channels);
+                continue;
+              }
+              if (parsed.kind === 'completed') {
+                closeTransport({ sendComplete: false });
+                setPhase('ended');
+                void pollUntilSettled(created.id);
                 return;
               }
-              finishOpenErr(parsed.message);
-              setError(parsed.message);
-              if (phaseRef.current === 'live') {
-                void stopSession();
+              if (parsed.kind === 'error') {
+                if (
+                  phaseRef.current === 'live' &&
+                  parsed.code &&
+                  NON_FATAL_RELAY_ERROR_CODES.has(parsed.code)
+                ) {
+                  setSteerStatus(parsed.message);
+                  continue;
+                }
+                finishOpenErr(parsed.message);
+                setError(parsed.message);
+                if (phaseRef.current === 'live') {
+                  void stopSession();
+                }
+                return;
               }
             }
           };
@@ -1776,6 +1877,8 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
               .text()
               .then(handleRaw)
               .catch(() => {});
+          } else if (event.data instanceof ArrayBuffer) {
+            handleRaw(new TextDecoder('utf-8').decode(new Uint8Array(event.data)));
           }
         });
 
@@ -2041,12 +2144,14 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         if (!action) return;
         setPressedActions((prev) => (prev.includes(action) ? prev : [...prev, action]));
         const googleKey = GOOGLE_GENIE_KEY_MAP[event.code];
-        if (wsRef.current && googleKey) {
-          sendControlMessage({
-            event_type: 'user_action',
-            action: 'key_down',
-            input: googleKey,
-          });
+        if (wsRef.current) {
+          if (googleKey) {
+            sendControlMessage({
+              event_type: 'user_action',
+              action: 'key_down',
+              input: googleKey,
+            });
+          }
           return;
         }
         sendControlMessage({ type: 'user_action', kind: 'key_down', key: event.code, action });
@@ -2061,12 +2166,14 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         if (!action) return;
         setPressedActions((prev) => prev.filter((item) => item !== action));
         const googleKey = GOOGLE_GENIE_KEY_MAP[event.code];
-        if (wsRef.current && googleKey) {
-          sendControlMessage({
-            event_type: 'user_action',
-            action: 'key_up',
-            input: googleKey,
-          });
+        if (wsRef.current) {
+          if (googleKey) {
+            sendControlMessage({
+              event_type: 'user_action',
+              action: 'key_up',
+              input: googleKey,
+            });
+          }
           return;
         }
         sendControlMessage({ type: 'user_action', kind: 'key_up', key: event.code, action });
@@ -2085,12 +2192,14 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
             : prev.filter((a) => a !== action),
         );
         const googleKey = ACTION_TO_GOOGLE_KEY[action];
-        if (wsRef.current && googleKey) {
-          sendControlMessage({
-            event_type: 'user_action',
-            action: active ? 'key_down' : 'key_up',
-            input: googleKey,
-          });
+        if (wsRef.current) {
+          if (googleKey) {
+            sendControlMessage({
+              event_type: 'user_action',
+              action: active ? 'key_down' : 'key_up',
+              input: googleKey,
+            });
+          }
           return;
         }
         sendControlMessage({
@@ -2407,7 +2516,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
                 const dx = event.clientX - pointerDownRef.current.x;
                 const dy = event.clientY - pointerDownRef.current.y;
                 pointerDownRef.current = { x: event.clientX, y: event.clientY };
-                if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+                if (!wsRef.current && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) {
                   sendControlMessage({ type: 'camera', dx, dy });
                 }
               }}

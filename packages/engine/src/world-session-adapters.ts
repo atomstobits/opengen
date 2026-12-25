@@ -5,6 +5,7 @@ import type {
   WorldSessionIceServer,
   WorldSessionProtocol,
 } from '@media-router/contracts';
+import type { PublicWebSocketConnector } from './public-websocket.js';
 import { createFalWorldSessionAdapter } from './world-session-fal.js';
 import { createGoogleWorldSessionAdapter } from './world-session-google.js';
 
@@ -104,6 +105,7 @@ export function createDefaultWorldSessionAdapters(
   options: {
     env?: NodeJS.ProcessEnv;
     fetch?: typeof fetch;
+    connectWebSocket?: PublicWebSocketConnector;
   } = {},
 ): WorldSessionAdapter[] {
   return [createFalWorldSessionAdapter(options), createGoogleWorldSessionAdapter(options)];

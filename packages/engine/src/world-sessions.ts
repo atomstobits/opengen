@@ -72,6 +72,8 @@ import type { AssetStore } from './storage.js';
 import { openVault, sealVault } from './vault.js';
 import type { WorldSessionAdapter, WorldSessionAdapterContext } from './world-session-adapters.js';
 import { createDefaultWorldSessionAdapters } from './world-session-adapters.js';
+import { GOOGLE_GENIE_API_REVISION, GOOGLE_GENIE_LIVE_WS_URL } from './world-session-google.js';
+import type { PublicWebSocketConnector } from './public-websocket.js';
 import type {
   EngineCommercialHooks,
   EngineFeeAdmission,
@@ -95,7 +97,9 @@ const MAX_PENDING_GOOGLE_SETUPS = 256;
 export interface ManagedGoogleRelayClaim {
   sessionId: string;
   workspaceId: string;
+  upstreamSessionId: string;
   upstreamWsUrl: string;
+  upstreamHeaders: Record<string, string>;
   deadlineAt: Date;
   worldSetupEvent: Record<string, unknown> | null;
   steeringBudget: WorldSessionSteeringBudget;
@@ -117,6 +121,7 @@ export interface WorldSessionEngineOptions {
   vaultKey?: string;
   providerEnv: NodeJS.ProcessEnv;
   providerFetch?: typeof fetch;
+  connectWebSocket?: PublicWebSocketConnector;
   publicOrigin: string | null;
   providerExecutionEnabled: boolean;
   executionScope: ExecutionScope;
@@ -477,6 +482,7 @@ export class WorldSessionController {
       const byokAdapters = createDefaultWorldSessionAdapters({
         env,
         fetch: this.opts.providerFetch,
+        connectWebSocket: this.opts.connectWebSocket,
       });
       return byokAdapters.find(
         (adapter) => adapter.id === route.adapter && adapter.isConfigured(route, deployment, env),
@@ -1200,6 +1206,7 @@ export class WorldSessionController {
       createDefaultWorldSessionAdapters({
         env: this.opts.providerEnv,
         fetch: this.opts.providerFetch,
+        connectWebSocket: this.opts.connectWebSocket,
       }).find((a) => a.id === route.adapter);
     if (!adapter) {
       throw makeError(
@@ -2106,14 +2113,26 @@ export class WorldSessionController {
           data: googleSetup.referenceImage.data,
         };
       }
-      const wsUrl = new URL(
-        'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.InteractionService/Connect',
-      );
-      wsUrl.searchParams.set('access_token', minted.ephemeralToken);
+      const upstreamSessionId = claimed.upstream_session_id?.trim();
+      if (!upstreamSessionId) {
+        throw makeError(
+          'world_session_missing_upstream',
+          'Google Genie 4 interaction ID is missing for managed relay.',
+          409,
+        );
+      }
+      // Match @google/genai@3.12.0 server WebSocket transport:
+      // connect to wss://generativelanguage.googleapis.com/v1beta/interactions/live with no
+      // credentials in the query string, authenticating via x-goog-api-key + api-revision headers.
       return {
         sessionId: claimed.id,
         workspaceId: claimed.workspace_id,
-        upstreamWsUrl: wsUrl.toString(),
+        upstreamSessionId,
+        upstreamWsUrl: GOOGLE_GENIE_LIVE_WS_URL,
+        upstreamHeaders: {
+          'x-goog-api-key': minted.ephemeralToken,
+          'api-revision': GOOGLE_GENIE_API_REVISION,
+        },
         deadlineAt,
         worldSetupEvent: Object.keys(worldSetupEvent).length > 1 ? worldSetupEvent : null,
         steeringBudget: managedGoogleSteeringBudget(),

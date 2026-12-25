@@ -421,10 +421,17 @@ describe('World Sessions SQL Control Plane (PGlite 001..056, zero paid calls)', 
       engine.signalWorldSession('ws-world', created.id, { action: 'refresh-token' }),
     ).rejects.toMatchObject({ code: 'managed_relay_single_session', statusCode: 409 });
 
-    // Single-use relay ticket can be claimed exactly once, mints internal upstream WS URL & world_setup.
+    // Single-use relay ticket can be claimed exactly once, mints internal upstream WS URL, headers & world_setup.
     const claimed = await engine.claimManagedGoogleRelay(created.id, relayToken);
     expect(claimed).not.toBeNull();
-    expect(claimed?.upstreamWsUrl).toContain('access_token=auth_tokens%2Fephem-1');
+    expect(claimed?.upstreamSessionId).toBe('genie-int-7');
+    expect(claimed?.upstreamWsUrl).toBe(
+      'wss://generativelanguage.googleapis.com/v1beta/interactions/live',
+    );
+    expect(claimed?.upstreamHeaders).toEqual({
+      'x-goog-api-key': 'auth_tokens/ephem-1',
+      'api-revision': '2026-05-20',
+    });
     expect(claimed?.worldSetupEvent).toEqual({
       event_type: 'world_setup',
       world_prompt: { text: 'Misty mountain castle' },
@@ -1817,5 +1824,84 @@ describe('World Sessions SQL Control Plane (PGlite 001..056, zero paid calls)', 
       },
     });
     await engine.endWorldSession('ws-world', byokSeeded.id);
+  });
+
+  it('settles $0 and releases 100% hold when an unstarted Genie 4 interaction fails before WS connect and /cancel returns 400', async () => {
+    const { engine, pool } = await setupEngine({
+      openingBalanceMicros: 10_000_000,
+      providerFetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url.endsWith('/v1beta/interactions') && method === 'POST') {
+          return new Response(JSON.stringify({ id: 'genie-unstarted-400' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/cancel') && method === 'POST') {
+          return new Response(
+            JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT' } }),
+            {
+              status: 400,
+              headers: { 'content-type': 'application/json' },
+            },
+          );
+        }
+        if (url.endsWith('/genie-unstarted-400') && method === 'GET') {
+          return new Response(JSON.stringify({ id: 'genie-unstarted-400', status: 'idle' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/genie-unstarted-400') && method === 'DELETE') {
+          return new Response(null, { status: 204 });
+        }
+        throw new Error(`Unexpected upstream call: ${method} ${url}`);
+      }) as typeof fetch,
+    });
+
+    const created = await engine.createWorldSession({
+      workspaceId: 'ws-world',
+      idempotencyKey: 'genie-unstarted-reconcile-1',
+      input: {
+        modelId: 'google/genie-4',
+        input: { prompt: 'Unstarted world connect fail', maxDurationSeconds: 15 },
+      },
+    });
+    expect((await engine.getBalance('ws-world')).reservedMicros).toBeGreaterThan(0);
+
+    await engine.signalWorldSession('ws-world', created.id, {
+      action: 'activate',
+      transport: 'websocket',
+    });
+
+    // Simulate relay upstream handshake failure calling endWorldSession immediately:
+    const ended = await engine.endWorldSession('ws-world', created.id);
+    expect(ended.status).toBe('settled');
+    expect(ended.settledMicros).toBe(0);
+
+    const dbRow = (
+      await pool.query<{
+        status: string;
+        reconciliation_required: boolean;
+        settled_micros: string | number;
+      }>(
+        'SELECT status, reconciliation_required, settled_micros FROM mr_world_sessions WHERE id=$1',
+        [created.id],
+      )
+    ).rows[0]!;
+    expect({
+      status: dbRow.status,
+      reconciliation_required: dbRow.reconciliation_required,
+      settled_micros: Number(dbRow.settled_micros),
+    }).toEqual({
+      status: 'settled',
+      reconciliation_required: false,
+      settled_micros: 0,
+    });
+
+    const balance = await engine.getBalance('ws-world');
+    expect(balance.availableMicros).toBe(10_000_000);
+    expect(balance.reservedMicros).toBe(0);
   });
 });

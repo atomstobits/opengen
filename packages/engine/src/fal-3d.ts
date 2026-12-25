@@ -673,16 +673,25 @@ export function fal3dInput(context: Omit<AdapterContext, 'jobId'>): Fal3dInputRe
   }
 
   if (spec.kind === 'hunyuan-31-rapid') {
-    const textureEnabled = args.texture !== false;
+    // Live fal OpenAPI for fal-ai/hunyuan-3d/v3.1/rapid/{text,image}-to-3d only emits GLB when
+    // enable_geometry: true (texture: false). Textured/PBR modes emit OBJ (model/obj), including
+    // disguising an .obj inside image-to-3d's model_glb field. Fail closed before dispatch so
+    // customers never pay for un-deliverable OBJ outputs.
+    if (args.texture === true || args.pbr === true) {
+      return {
+        error:
+          'fal Hunyuan 3D 3.1 Rapid only emits .glb in geometry-only mode (texture: false); textured and PBR modes return .obj files which OpenGen does not deliver. Set texture: false for rapid geometry-only .glb, or use tencent/hunyuan-3d-3.1-pro for textured .glb.',
+      };
+    }
     const shared: Record<string, unknown> = {
-      enable_geometry: !textureEnabled,
-      enable_pbr: textureEnabled ? (args.pbr ?? false) : false,
+      enable_geometry: true,
+      enable_pbr: false,
     };
     if (op === 'text-to-3d') {
       if (!args.prompt?.trim())
         return { error: 'fal Hunyuan 3D 3.1 Rapid text-to-3d requires a prompt.' };
-      if (args.prompt.length > 1_024)
-        return { error: 'fal Hunyuan 3D 3.1 Rapid prompt exceeds 1,024 characters.' };
+      if (Array.from(args.prompt).length > 200)
+        return { error: 'fal Hunyuan 3D 3.1 Rapid prompt exceeds 200 characters.' };
       return { body: { prompt: args.prompt, ...shared } };
     }
     if (imageRefs.length !== 1) {
@@ -832,39 +841,67 @@ export function fal3dInput(context: Omit<AdapterContext, 'jobId'>): Fal3dInputRe
   };
 }
 
+const ALLOWED_GLB_CONTENT_TYPES = new Set([
+  'model/gltf-binary',
+  'application/octet-stream',
+  'binary/octet-stream',
+]);
+const NON_GLB_EXTENSION_PATTERN = /\.(obj|fbx|usdz|mtl|stl|gltf|zip|png|jpe?g|webp|txt)$/i;
+
+function isGlbCompatibleDescriptor(url: string, contentType: unknown, fileName: unknown): boolean {
+  if (typeof contentType === 'string' && contentType.trim()) {
+    const normalizedType = contentType.split(';', 1)[0]!.trim().toLowerCase();
+    if (normalizedType && !ALLOWED_GLB_CONTENT_TYPES.has(normalizedType)) {
+      return false;
+    }
+  }
+  if (typeof fileName === 'string' && fileName.trim()) {
+    const trimmed = fileName.trim();
+    if (NON_GLB_EXTENSION_PATTERN.test(trimmed)) {
+      return false;
+    }
+  }
+  try {
+    const pathname = new URL(url).pathname;
+    if (NON_GLB_EXTENSION_PATTERN.test(pathname)) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 function assetFromCandidate(value: unknown): Record<string, unknown> | null {
   if (typeof value === 'string' && isPublicHttpsAssetUrl(value)) {
+    if (!isGlbCompatibleDescriptor(value, undefined, undefined)) return null;
     return { url: value, content_type: 'model/gltf-binary' };
   }
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     const obj = providerObject(value);
-    if (typeof obj.url === 'string' && isPublicHttpsAssetUrl(obj.url)) {
+    if (
+      typeof obj.url === 'string' &&
+      isPublicHttpsAssetUrl(obj.url) &&
+      isGlbCompatibleDescriptor(obj.url, obj.content_type, obj.file_name)
+    ) {
       return obj;
     }
   }
   return null;
 }
 
-/** True when a fal queue response payload contains any recognized 3D mesh output field. */
+/** True when a fal queue response payload contains any recognized glTF 2.0 binary (.glb) mesh output field. */
 export function hasFal3dOutput(output: Record<string, unknown>): boolean {
-  const modelUrls = providerObject(output.model_urls);
-  return Boolean(
-    output.model_glb ||
-    output.model_mesh ||
-    output.rigged_character_glb ||
-    output.game_glb ||
-    output.model_splat_glb ||
-    output.glb ||
-    modelUrls.glb,
-  );
+  return extractFal3dAssets(output).length > 0;
 }
 
 /**
  * Extracts the primary glTF 2.0 binary (.glb) asset descriptor from a completed fal 3D payload.
- * Handles endpoint-specific schemas including:
+ * Rejects non-GLB payloads (such as `.obj` / `model/obj` files returned inside `model_glb`) and
+ * handles endpoint-specific schemas including:
  * - rigged endpoints (`rigged_character_glb` / `model_mesh`)
  * - Sperid Labs Idol (`model_splat_glb` / `game_glb`)
- * - Hunyuan 3D v3.1 Rapid text-to-3d (`model_urls.glb`, which omits top-level `model_glb`).
+ * - Hunyuan 3D v3.1 Rapid (`model_urls.glb` preferred over `model_glb`, which may hold an `.obj`).
  */
 export function extractFal3dAssets(
   output: Record<string, unknown>,
@@ -885,15 +922,17 @@ export function extractFal3dAssets(
         ? [output.game_glb, output.model_glb, output.model_mesh, modelUrls.glb, output.glb]
         : spec?.kind === 'idol'
           ? [output.model_splat_glb, output.model_glb, output.model_mesh, modelUrls.glb, output.glb]
-          : [
-              output.model_glb,
-              output.model_mesh,
-              modelUrls.glb,
-              output.glb,
-              output.rigged_character_glb,
-              output.game_glb,
-              output.model_splat_glb,
-            ];
+          : spec?.kind === 'hunyuan-31-rapid'
+            ? [modelUrls.glb, output.model_glb, output.model_mesh, output.glb]
+            : [
+                output.model_glb,
+                output.model_mesh,
+                modelUrls.glb,
+                output.glb,
+                output.rigged_character_glb,
+                output.game_glb,
+                output.model_splat_glb,
+              ];
 
   for (const candidate of candidates) {
     const resolved = assetFromCandidate(candidate);
