@@ -26,7 +26,7 @@ npm run scan:secrets
 
 Git source selection rejects tracked local account bindings, private evidence, backup/database files, and generated bundles even if `.gitignore` would normally exclude them. Secret-scan staging also rejects file and parent symlinks before copying any linked bytes. Ignore rules alone do not protect a force-added file.
 
-Use the official [Gitleaks 8.30.1 release](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1), verify its platform archive against the published checksum, and put the executable on PATH or set `GITLEAKS_BINARY` privately. CI installs that pinned version with a checksum check. The sole exact-value scanner allowlist is a public environment-variable identifier from a regional test fixture, not a credential or a file/path exclusion.
+Use the official [Gitleaks 8.30.1 release](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1), verify its platform archive against the published checksum, and put the executable on PATH or set `GITLEAKS_BINARY` privately. CI installs that pinned version with a checksum check. The scanner allowlist in `.gitleaks.toml` holds only exact values that are not credentials: public environment-variable identifiers, one example profile name, and made-up values in tests. A made-up test value is allowed only in the test file that uses it. Never add a real key, a pattern that could match one, or a whole file or directory.
 
 ## Source, Open Core, and license gates
 
