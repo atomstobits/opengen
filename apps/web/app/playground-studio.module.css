@@ -261,6 +261,26 @@
 .stage:has(audio) .expand > svg {
   inset: 0;
 }
+.stage[data-kind='3d'] {
+  aspect-ratio: auto;
+  max-height: none;
+}
+.stage[data-kind='3d'] .expand {
+  inset: 15px 15px auto auto;
+  width: 38px;
+  height: 38px;
+  cursor: pointer;
+}
+.stage[data-kind='3d'] .expand > svg {
+  inset: 0;
+}
+.stage[data-kind='3d'] .exampleLabel {
+  top: auto;
+  bottom: 58px;
+  left: 12px;
+  z-index: 2;
+  pointer-events: none;
+}
 .ideas {
   min-width: 0;
 }

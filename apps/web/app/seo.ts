@@ -527,9 +527,9 @@ export function providerStructuredData(provider: ModelProvider): JsonLdValue {
 /** @deprecated Use providerStructuredData. */
 export const companyStructuredData = providerStructuredData;
 
-export const EXAMPLES_HUB_TITLE = 'AI Video, Image & Audio Model Examples & Prompts | OpenGen';
+export const EXAMPLES_HUB_TITLE = 'AI Video, Image, Audio & 3D Model Examples & Prompts | OpenGen';
 export const EXAMPLES_HUB_DESCRIPTION =
-  'Curated first-party AI video, image & audio examples with full prompts, exact settings, and direct links to API & MCP pricing across OpenGen models.';
+  'Curated first-party AI video, image, audio & 3D examples with full prompts, exact settings, interactive meshes, and direct links to API & MCP pricing across OpenGen models.';
 
 const ISO_CALENDAR_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_DATETIME_WITH_TZ_RE =
@@ -593,7 +593,7 @@ export function resolveExampleUploadDate(example: GalleryExample): string | unde
   return normalizeIsoUploadDate(example.publishedAt);
 }
 
-const NON_IMAGE_MEDIA_EXT_RE = /\.(?:mp4|webm|mov|m4v|mp3|wav|ogg|m4a)$/i;
+const NON_IMAGE_MEDIA_EXT_RE = /\.(?:mp4|webm|mov|m4v|mp3|wav|ogg|m4a|glb|gltf)$/i;
 
 function resolveValidPublicMediaUrl(
   src: string | undefined,
@@ -645,6 +645,8 @@ function inferMediaEncodingFormat(src: string): string | undefined {
   if (cleanPath.endsWith('.wav')) return 'audio/wav';
   if (cleanPath.endsWith('.ogg')) return 'audio/ogg';
   if (cleanPath.endsWith('.m4a')) return 'audio/mp4';
+  if (cleanPath.endsWith('.glb')) return 'model/gltf-binary';
+  if (cleanPath.endsWith('.gltf')) return 'model/gltf+json';
   return undefined;
 }
 
@@ -773,14 +775,26 @@ export function exampleMediaStructuredData(
       ? 'VideoObject'
       : example.kind === 'audio'
         ? 'AudioObject'
-        : 'ImageObject';
+        : example.kind === '3d'
+          ? '3DModel'
+          : 'ImageObject';
   const description = buildExampleMediaDescription(example, options);
-  const encodingFormat = inferMediaEncodingFormat(example.src);
+  const encodingFormat =
+    inferMediaEncodingFormat(example.src) ??
+    (example.kind === '3d' ? 'model/gltf-binary' : undefined);
   const thumbnailUrl = resolveValidPublicMediaUrl(example.thumbnail, {
     requireHttpsUnlessSameOrigin: true,
     requireImagePath: true,
   });
   const sourceUrl = resolveValidPublicMediaUrl(example.source?.url);
+  const licenseFields = example.license
+    ? {
+        conditionsOfAccess: example.license,
+        ...(/CC\s+BY-NC-SA\s+4\.0/i.test(example.license)
+          ? { license: 'https://creativecommons.org/licenses/by-nc-sa/4.0/' }
+          : {}),
+      }
+    : {};
 
   if (mediaType === 'VideoObject') {
     const uploadDate = resolveExampleUploadDate(example);
@@ -799,6 +813,7 @@ export function exampleMediaStructuredData(
       ...(encodingFormat ? { encodingFormat } : {}),
       about: { '@id': variantId(example.modelId) },
       publisher: { '@id': organizationId() },
+      ...licenseFields,
       ...(example.source && sourceUrl
         ? { creditText: example.source.label, isBasedOn: sourceUrl }
         : {}),
@@ -816,6 +831,7 @@ export function exampleMediaStructuredData(
     ...(encodingFormat ? { encodingFormat } : {}),
     about: { '@id': variantId(example.modelId) },
     publisher: { '@id': organizationId() },
+    ...licenseFields,
     ...(example.source && sourceUrl
       ? { creditText: example.source.label, isBasedOn: sourceUrl }
       : {}),

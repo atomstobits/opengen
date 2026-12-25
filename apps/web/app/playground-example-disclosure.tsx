@@ -35,6 +35,23 @@ function ExampleMediaFigure({
         />
       ) : kind === 'audio' ? (
         <audio src={src} controls preload="metadata" aria-label={alt} />
+      ) : kind === '3d' ? (
+        <div className={styles.meshPreview}>
+          {poster && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={poster}
+              alt={alt}
+              width="800"
+              height="600"
+              loading="lazy"
+              className={styles.meshPoster}
+            />
+          )}
+          <a href={src} download className={styles.meshLink}>
+            Download verified 3D mesh (.glb)
+          </a>
+        </div>
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -128,6 +145,14 @@ export function ExampleDisclosure({
           </div>
           <p className={styles.source}>
             {example.notes}
+            {example.license && (
+              <>
+                {' '}
+                <strong data-testid="example-disclosure-license">
+                  License: {example.license}.
+                </strong>
+              </>
+            )}
             {example.source && (
               <>
                 {' '}

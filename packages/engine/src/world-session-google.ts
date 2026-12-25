@@ -115,13 +115,14 @@ export function createGoogleWorldSessionAdapter(
     interactionId: string,
     headers: Record<string, string>,
   ): Promise<
-    | { kind: 'not_found' }
-    | { kind: 'ok'; status: string; body: Record<string, unknown> }
-    | { kind: 'error'; retryable: boolean }
+    | { kind: 'not_found'; httpStatus: 404 }
+    | { kind: 'ok'; httpStatus: number; status: string; body: Record<string, unknown> }
+    | { kind: 'error'; httpStatus: number | null; retryable: boolean }
   > {
     const url = assertGoogleOrigin(
       `${GOOGLE_API_ORIGIN}/v1beta/interactions/${encodeURIComponent(interactionId)}`,
     );
+    let httpStatus: number | null = null;
     try {
       const response = await request(url, {
         method: 'GET',
@@ -129,19 +130,24 @@ export function createGoogleWorldSessionAdapter(
         headers: { ...headers, Accept: 'application/json' },
         signal: AbortSignal.timeout(10_000),
       });
+      httpStatus = response.status;
       if (response.status === 404) {
         await response.body?.cancel().catch(() => {});
-        return { kind: 'not_found' };
+        return { kind: 'not_found', httpStatus: 404 };
       }
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
-        return { kind: 'error', retryable: response.status >= 500 || response.status === 429 };
+        return {
+          kind: 'error',
+          httpStatus,
+          retryable: response.status >= 500 || response.status === 429,
+        };
       }
       const body = await providerJson(response, 2_000_000);
       const status = typeof body.status === 'string' ? body.status.toLowerCase() : '';
-      return { kind: 'ok', status, body };
+      return { kind: 'ok', httpStatus, status, body };
     } catch {
-      return { kind: 'error', retryable: true };
+      return { kind: 'error', httpStatus, retryable: true };
     }
   }
 
@@ -150,7 +156,9 @@ export function createGoogleWorldSessionAdapter(
     headers: Record<string, string>,
     upstreamModelId: string,
   ): Promise<
-    { kind: 'terminal'; billedCostMicros: number | null } | { kind: 'closed' } | { kind: 'error' }
+    | { kind: 'terminal'; billedCostMicros: number | null; wsEventTypes: string[] }
+    | { kind: 'closed'; wsEventTypes: string[] }
+    | { kind: 'error'; wsEventTypes: string[] }
   > {
     const ackAbort = new AbortController();
     let ws: Awaited<ReturnType<PublicWebSocketConnector>>;
@@ -164,13 +172,16 @@ export function createGoogleWorldSessionAdapter(
       // /v1beta/interactions/live is a shared endpoint (interaction ID travels in interaction.connect),
       // so any handshake failure — including 404 — cannot confirm interaction disappearance; fall back
       // to interaction-specific GET recheck.
-      return { kind: 'error' };
+      return { kind: 'error', wsEventTypes: [] };
     }
 
     let ackTimer: ReturnType<typeof setTimeout> | null = null;
+    const wsEventTypes: string[] = [];
     try {
+      // Wait for Google's `interaction.connected` ack (direct or inside ServerEventBatch `{ events }`)
+      // before sending `interaction.complete`, matching @google/genai live session protocol.
       ws.sendText(JSON.stringify({ event_type: 'interaction.connect', id: interactionId }));
-      ws.sendText(JSON.stringify({ event_type: 'interaction.complete' }));
+      let completeSent = false;
       let cancelFallbackSent = false;
 
       const timeoutPromise = new Promise<'timeout'>((resolve) => {
@@ -187,7 +198,7 @@ export function createGoogleWorldSessionAdapter(
         nextPromise.catch(() => {});
         const next = await Promise.race([nextPromise, timeoutPromise]);
         if (next === 'timeout' || next.done) {
-          return { kind: 'closed' };
+          return { kind: 'closed', wsEventTypes };
         }
         const msg = next.value;
         const rawText =
@@ -202,28 +213,46 @@ export function createGoogleWorldSessionAdapter(
               })();
         if (rawText === null) continue;
         const events = parseLiveFrameEvents(rawText);
+        let sawConnected = false;
         let sawErrorEvent = false;
         for (const event of events) {
           const eventType = typeof event.event_type === 'string' ? event.event_type : '';
+          if (eventType && wsEventTypes.length < 8) {
+            wsEventTypes.push(eventType.slice(0, 48));
+          }
           if (TERMINAL_LIVE_EVENT_TYPES.has(eventType)) {
             const cost = observedGoogleWorldCostMicros(event, upstreamModelId);
-            return { kind: 'terminal', billedCostMicros: cost };
+            return { kind: 'terminal', billedCostMicros: cost, wsEventTypes };
           }
-          if (eventType === 'error') {
+          if (eventType === 'interaction.connected') {
+            sawConnected = true;
+          } else if (eventType === 'error') {
             sawErrorEvent = true;
+          }
+        }
+        if (sawConnected && !completeSent) {
+          completeSent = true;
+          try {
+            ws.sendText(JSON.stringify({ event_type: 'interaction.complete' }));
+          } catch {
+            return { kind: 'closed', wsEventTypes };
           }
         }
         if (sawErrorEvent && !cancelFallbackSent) {
           cancelFallbackSent = true;
+          if (!completeSent) {
+            // Connection itself was rejected before interaction.connected; fall back to GET recheck.
+            return { kind: 'closed', wsEventTypes };
+          }
           try {
             ws.sendText(JSON.stringify({ event_type: 'interaction.cancel' }));
           } catch {
-            return { kind: 'closed' };
+            return { kind: 'closed', wsEventTypes };
           }
         }
       }
     } catch {
-      return { kind: 'closed' };
+      return { kind: 'closed', wsEventTypes };
     } finally {
       if (ackTimer) {
         clearTimeout(ackTimer);
@@ -360,6 +389,7 @@ export function createGoogleWorldSessionAdapter(
         `${GOOGLE_API_ORIGIN}/v1beta/interactions/${encodeURIComponent(interactionId)}/cancel`,
       );
       let cancelRejected4xx = false;
+      let cancelStatus: number | null = null;
       try {
         // Match @google/genai@3.12.0 cancelInteractionById: POST with no body and no Content-Type.
         const response = await request(url, {
@@ -368,6 +398,7 @@ export function createGoogleWorldSessionAdapter(
           headers: { ...headers, Accept: 'application/json' },
           signal: AbortSignal.timeout(10_000),
         });
+        cancelStatus = response.status;
         if (response.status === 404) {
           await response.body?.cancel().catch(() => {});
           return { confirmed: true };
@@ -408,6 +439,17 @@ export function createGoogleWorldSessionAdapter(
         return { confirmed: true };
       }
       if (inspected.kind === 'error') {
+        console.warn(
+          JSON.stringify({
+            event: 'world_session.google_teardown_incomplete',
+            sessionId: context.sessionId,
+            cancelStatus,
+            getStatus: inspected.httpStatus,
+            interactionStatus: null,
+            hasUsage: false,
+            wsOutcome: 'skipped',
+          }),
+        );
         return { confirmed: false, retryable: inspected.retryable };
       }
 
@@ -425,8 +467,9 @@ export function createGoogleWorldSessionAdapter(
       }
 
       // Step 3: Non-terminal interaction (idle/queued/in_progress/active/requires_action):
-      // dial /v1beta/interactions/live, send interaction.connect + interaction.complete (falling back
-      // to interaction.cancel on WS error), wait briefly for terminal ack, and re-verify via GET.
+      // dial /v1beta/interactions/live, send interaction.connect, await interaction.connected,
+      // then send interaction.complete (falling back to interaction.cancel on WS error), wait
+      // briefly for terminal ack, and re-verify via GET.
       // Never call destructive DELETE here so Google's interaction & usage evidence stays intact.
       const wsResult = await completeViaLiveWebSocket(
         interactionId,
@@ -476,6 +519,20 @@ export function createGoogleWorldSessionAdapter(
           };
         }
       }
+      console.warn(
+        JSON.stringify({
+          event: 'world_session.google_teardown_incomplete',
+          sessionId: context.sessionId,
+          cancelStatus,
+          getStatus: inspected.httpStatus,
+          interactionStatus: inspected.status || null,
+          hasUsage: observedCost !== null || isPlainRecord(inspected.body.usage),
+          wsOutcome: wsResult.kind,
+          wsEventTypes: wsResult.wsEventTypes,
+          recheckStatus: recheck.httpStatus,
+          recheckInteractionStatus: recheck.kind === 'ok' ? recheck.status || null : null,
+        }),
+      );
       return { confirmed: false, retryable: true };
     },
 

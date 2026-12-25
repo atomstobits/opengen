@@ -3336,6 +3336,9 @@ export function Playground({
                         authorityHeaders={context ? authorityHeaders(context) : {}}
                         initialWorldSessionId={initialWorldSessionId}
                         embedded
+                        example={exactExample}
+                        suspendPreview={suspendPreview}
+                        onExpandExample={exactExample ? () => openPreview(exactExample) : undefined}
                         onControlStateChange={setWorldState}
                       />
                     </div>

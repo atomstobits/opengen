@@ -82,6 +82,7 @@ await build({
         readPendingWorldCreate,
         reconcilePendingWorldCreateLookup,
         resolveEffectiveWorldModel,
+        resolveGoogleFrameMimeType,
         resolveWorldSessionDurationSeconds,
         shouldCaptureCanvasKeyEvent,
         shouldEndWorldSessionOnUnload,
@@ -1317,5 +1318,138 @@ describe('Catalog modality filtering, 3D Playground controls & reuse chaining', 
         `Missing starter example for ${model.id}`,
       ).toBeDefined();
     }
+  });
+
+  it('supports publicPreview + poster fallback on Model3dViewer and idle verified-session preview on WorldSessionPlayer without auto-starting', () => {
+    expect(web.isAllowedGlbSourceUrl('/curated-examples/mesh.glb')).toBe(true);
+    expect(web.isAllowedGlbSourceUrl('/playground-examples/mesh.glb')).toBe(true);
+
+    // Public curated 3D fallback renders the .webp poster and omits private capture-suppression markers.
+    const publicFallbackHtml = renderToStaticMarkup(
+      createElement(web.Model3dViewer, {
+        src: '/playground-examples/tripo-h3-5-mug.glb',
+        poster: '/playground-examples/tripo-h3-5-mug.webp',
+        title: 'Matte stoneware mug',
+        publicPreview: true,
+        webglAvailable: false,
+      }),
+    );
+    expect(publicFallbackHtml).toContain('src="/playground-examples/tripo-h3-5-mug.webp"');
+    expect(publicFallbackHtml).not.toContain('og-private-content');
+    expect(publicFallbackHtml).not.toContain('ph-no-capture');
+    expect(publicFallbackHtml).not.toContain('data-og-private="true"');
+
+    // Private workspace 3D fallback retains strict privacy markers.
+    const privateFallbackHtml = renderToStaticMarkup(
+      createElement(web.Model3dViewer, {
+        src: '/media/tok-abc/download',
+        title: 'Private mesh',
+        webglAvailable: false,
+      }),
+    );
+    expect(privateFallbackHtml).toContain('og-private-content');
+    expect(privateFallbackHtml).toContain('ph-no-capture');
+    expect(privateFallbackHtml).toContain('data-og-private="true"');
+
+    // WorldSessionPlayer idle pre-start renders verified session preview above disclosure without auto-starting.
+    const genieModel = catalog.models.find((m) => m.id === 'google/genie-4')!;
+    const genieRoutes = getModelRoutes('google/genie-4', catalog);
+    const idleWorldHtml = renderToStaticMarkup(
+      createElement(web.WorldSessionPlayer, {
+        catalog,
+        model: genieModel,
+        routes: genieRoutes,
+        draft: {
+          modelId: 'google/genie-4',
+          operation: 'world-session',
+          input: { prompt: 'Coastal village', resolution: '720p', maxDurationSeconds: 30 },
+        },
+        authenticated: true,
+        canGenerate: true,
+        authorityHeaders: {},
+        embedded: true,
+        example: {
+          id: 'google/genie-4:world-session',
+          modelId: 'google/genie-4',
+          operation: 'world-session',
+          title: 'Sunlit coastal village interactive world',
+          kind: 'video',
+          src: '/playground-examples/google-genie-4-village.mp4',
+          thumbnail: '/playground-examples/google-genie-4-village.webp',
+          publishedAt: '2026-12-25',
+          settings: '720p · 24 fps · 60s default cap (120s max) · Audio on',
+        },
+        onExpandExample: () => {},
+      }),
+    );
+    expect(idleWorldHtml).toContain('data-testid="world-session-example-preview"');
+    expect(idleWorldHtml).toContain(
+      'Verified session preview · 720p · 24 fps · 60s default cap (120s max) · Audio on',
+    );
+    expect(idleWorldHtml).toContain('aria-label="Expand verified session preview"');
+    expect(idleWorldHtml).toContain('data-testid="world-session-disclosure"');
+    expect(idleWorldHtml).toContain('Idle · No hold yet');
+
+    // PrivatePlayground forwards suspendPreview to WorldSessionPlayer so opening the expanded
+    // preview dialog suspends the inline PlaygroundVideo and avoids overlapping audio.
+    const playgroundSrc = readFileSync(
+      resolve(ossDir, 'apps/web/app/private-playground.tsx'),
+      'utf8',
+    );
+    expect(playgroundSrc).toMatch(/<WorldSessionPlayer[\s\S]*suspendPreview=\{suspendPreview\}/);
+    const worldPlayerSrc = readFileSync(
+      resolve(ossDir, 'apps/web/app/world-session-player.tsx'),
+      'utf8',
+    );
+    expect(worldPlayerSrc).toMatch(/<PlaygroundVideo[\s\S]*suspended=\{suspendPreview\}/);
+
+    // Deep-link loading-session and failed error states must NOT render the idle example preview.
+    const loadingWorldHtml = renderToStaticMarkup(
+      createElement(web.WorldSessionPlayer, {
+        catalog,
+        model: genieModel,
+        routes: genieRoutes,
+        draft: {
+          modelId: 'google/genie-4',
+          operation: 'world-session',
+          input: { prompt: 'Coastal village', resolution: '720p', maxDurationSeconds: 30 },
+        },
+        authenticated: true,
+        canGenerate: true,
+        authorityHeaders: {},
+        initialWorldSessionId: 'ws-deep-link-1',
+        embedded: true,
+        example: {
+          id: 'google/genie-4:world-session',
+          modelId: 'google/genie-4',
+          operation: 'world-session',
+          title: 'Sunlit coastal village interactive world',
+          kind: 'video',
+          src: '/playground-examples/google-genie-4-village.mp4',
+          thumbnail: '/playground-examples/google-genie-4-village.webp',
+          publishedAt: '2026-12-25',
+          settings: '720p · 24 fps · 60s default cap (120s max) · Audio on',
+        },
+      }),
+    );
+    expect(loadingWorldHtml).not.toContain('data-testid="world-session-example-preview"');
+
+    // Google Genie 4 frame MIME sniffer overrides mislabeled video/jpeg2000 on real JPEG payloads
+    // and maps genuine JP2/J2K codestreams to image/jp2 with isJpeg2000=true.
+    expect(
+      web.resolveGoogleFrameMimeType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), 'video/jpeg2000'),
+    ).toEqual({ mimeType: 'image/jpeg', isJpeg2000: false });
+    expect(
+      web.resolveGoogleFrameMimeType(
+        new Uint8Array([0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20, 0x0d, 0x0a, 0x87, 0x0a]),
+        'video/jpeg2000',
+      ),
+    ).toEqual({ mimeType: 'image/jp2', isJpeg2000: true });
+    expect(
+      web.resolveGoogleFrameMimeType(new Uint8Array([0xff, 0x4f, 0xff, 0x51]), 'video/jpeg2000'),
+    ).toEqual({ mimeType: 'image/jp2', isJpeg2000: true });
+    expect(
+      web.resolveGoogleFrameMimeType(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'video/jpeg2000'),
+    ).toEqual({ mimeType: 'image/png', isJpeg2000: false });
   });
 });

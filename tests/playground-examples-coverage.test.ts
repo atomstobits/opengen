@@ -146,6 +146,32 @@ describe('99-model starter examples coverage & asset verification', () => {
     expect(playgroundExamples['alibaba/cosyvoice-v3-plus:text-to-speech']?.input.voice).toBe(
       'longanhuan',
     );
+
+    // All 16 3D models and all 7 World models carry live-verified preview assets.
+    const verified3dEntries = Object.entries(playgroundExamples).filter(
+      ([, entry]) => entry?.result?.kind === '3d',
+    );
+    expect(verified3dEntries).toHaveLength(16);
+    for (const [key, entry] of verified3dEntries) {
+      expect(entry!.badgeLabel, key).toBe('Verified preview');
+      expect(entry!.result?.publishedAt, key).toBe('2026-12-25');
+    }
+
+    const rapidEntry = playgroundExamples['tencent/hunyuan-3d-3.1-rapid:text-to-3d'];
+    expect(rapidEntry?.input.texture).toBe(false);
+    expect(String(rapidEntry?.input.prompt ?? '').length).toBeLessThanOrEqual(200);
+
+    const verifiedWorldEntries = Object.entries(playgroundExamples).filter(
+      ([key, entry]) => key.endsWith(':world-session') && entry?.result?.kind === 'video',
+    );
+    expect(verifiedWorldEntries).toHaveLength(7);
+    const genieEntry = playgroundExamples['google/genie-4:world-session'];
+    expect(genieEntry?.result?.src).toBe('/playground-examples/google-genie-4-village.mp4');
+    expect(genieEntry?.result?.thumbnail).toBe('/playground-examples/google-genie-4-village.webp');
+    expect(genieEntry?.badgeLabel).toBe('Verified preview');
+    expect(playgroundExamples['robbyant/lingbot-world-2:world-session']?.license).toBe(
+      'CC BY-NC-SA 4.0 — non-commercial research only',
+    );
   });
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {
@@ -218,6 +244,17 @@ describe('99-model starter examples coverage & asset verification', () => {
           /^\d{4}-\d{2}-\d{2}$/,
         );
       }
+      if (example.result?.kind === '3d') {
+        expect(example.result.src, `3D preview src for ${key} must be a .glb`).toMatch(
+          /^\/playground-examples\/[a-z0-9-]+\.glb$/,
+        );
+        expect(example.result.thumbnail, `Missing poster thumbnail for 3D ${key}`).toMatch(
+          /^\/playground-examples\/[a-z0-9-]+\.webp$/,
+        );
+        expect(example.result.publishedAt, `Missing verified publishedAt for 3D ${key}`).toMatch(
+          /^\d{4}-\d{2}-\d{2}$/,
+        );
+      }
     }
   });
 
@@ -241,6 +278,10 @@ describe('99-model starter examples coverage & asset verification', () => {
     );
     expect(ttsHtml).toContain('Starter example');
     expect(ttsHtml).toContain('Expressive studio briefing voiceover');
+
+    // Non-commercial research-only world model preserves explicit license attribution metadata.
+    const lingbot = getPlaygroundExample('robbyant/lingbot-world-2', 'world-session');
+    expect(lingbot?.license).toBe('CC BY-NC-SA 4.0 — non-commercial research only');
   });
 
   it('adapts fallback examples cleanly across operations without keeping incompatible aspectRatio/resolution/duration or defaults alongside size', () => {

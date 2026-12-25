@@ -33,6 +33,7 @@ export const starterMedia: GalleryExample[] = Object.entries(playgroundExamples)
         src,
         ...(thumbnail ? { thumbnail } : {}),
         ...(publishedAt ? { publishedAt } : {}),
+        ...(item.license ? { license: item.license } : {}),
         settings: item.settings,
         title: item.title,
         prompt: item.input.prompt,

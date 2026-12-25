@@ -761,7 +761,7 @@ describe('Layer 2: /examples hub, /examples/[slug] detail pages, and discovery s
     expect(hubMdRes.headers.get('x-robots-tag')).toBe('noindex, follow');
     expect(hubMdRes.headers.get('link')).toBe('<https://opengen.dev/examples>; rel="canonical"');
     const hubMd = await hubMdRes.text();
-    expect(hubMd).toContain('# AI Video, Image & Audio Model Examples & Prompts');
+    expect(hubMd).toContain('# AI Video, Image, Audio & 3D Model Examples & Prompts');
     expect(hubMd).toContain(`https://opengen.dev/examples/${firstOssSlug}.md`);
     expect(hubMd).not.toMatch(/https?:\/\/[^\s`)]+`/);
 
@@ -1211,5 +1211,94 @@ describe('VideoObject JSON-LD Schema.org & Google Video rich-result contract', (
         publishedAt: '2026-12-19T12:00:00',
       }),
     ).toBeNull();
+  });
+
+  it('supports kind="3d" (3DModel JSON-LD, .glb MIME, zero-WebGL hub thumbnails, vercel.json glb exclusion) and explicit license metadata', async () => {
+    const sample3d: GalleryExample = {
+      id: 'curated-3d-01',
+      modelId: 'tripo/tripo-h3.5',
+      operation: 'text-to-3d',
+      title: 'Matte stoneware espresso mug',
+      kind: '3d',
+      src: '/playground-examples/tripo-h3-5-mug.glb',
+      thumbnail: '/playground-examples/tripo-h3-5-mug.webp',
+      publishedAt: '2026-12-25',
+      settings: 'GLB · PBR 1K',
+      prompt: 'Matte terracotta stoneware espresso mug with clean studio turntable lighting.',
+    };
+    const sampleResearchWorld: GalleryExample = {
+      id: 'curated-world-lingbot-01',
+      modelId: 'robbyant/lingbot-world-2',
+      operation: 'world-session',
+      title: 'Stone temple garden interactive world',
+      kind: 'video',
+      src: '/playground-examples/lingbot-world-2-garden.mp4',
+      thumbnail: '/playground-examples/lingbot-world-2-garden.webp',
+      publishedAt: '2026-12-25',
+      settings: '960p · Non-commercial research only · 10s',
+      license: 'CC BY-NC-SA 4.0 — non-commercial research only',
+      prompt: 'Quiet stone temple garden with stepping stones over clear water.',
+    };
+
+    // 1. 3DModel JSON-LD & MIME inference & NON_IMAGE_MEDIA_EXT_RE guard.
+    const node3d = exampleMediaStructuredData(sample3d) as Record<string, unknown> | null;
+    expect(node3d).not.toBeNull();
+    expect(node3d?.['@type']).toBe('3DModel');
+    expect(node3d?.encodingFormat).toBe('model/gltf-binary');
+    expect(node3d?.contentUrl).toBe('https://opengen.dev/playground-examples/tripo-h3-5-mug.glb');
+    expect(node3d?.thumbnailUrl).toBe(
+      'https://opengen.dev/playground-examples/tripo-h3-5-mug.webp',
+    );
+
+    // A .glb path must never be accepted as an image thumbnailUrl.
+    const badThumbNode = exampleMediaStructuredData({
+      ...sample3d,
+      thumbnail: '/playground-examples/tripo-h3-5-mug.glb',
+    }) as Record<string, unknown> | null;
+    expect(badThumbNode?.thumbnailUrl).toBeUndefined();
+
+    // 2. Research-only license attribution in JSON-LD, Markdown, and detail page.
+    const worldNode = exampleMediaStructuredData(sampleResearchWorld) as Record<
+      string,
+      unknown
+    > | null;
+    expect(worldNode?.['@type']).toBe('VideoObject');
+    expect(worldNode?.conditionsOfAccess).toBe('CC BY-NC-SA 4.0 — non-commercial research only');
+    expect(worldNode?.license).toBe('https://creativecommons.org/licenses/by-nc-sa/4.0/');
+
+    const hubMd = renderExamplesHubMarkdown('https://opengen.dev', [sample3d, sampleResearchWorld]);
+    expect(hubMd).toContain('## 3D Examples (1)');
+    expect(hubMd).toContain('1 3D');
+    const detailMd = renderExampleDetailMarkdown(sampleResearchWorld, 'https://opengen.dev');
+    expect(detailMd).toContain(
+      '- **License / Usage Terms:** CC BY-NC-SA 4.0 — non-commercial research only',
+    );
+
+    // 3. Hub SSR renders 3D stat chip, 3D filter button, and .webp poster (never .glb in <img src>).
+    await withEditionExamplesAsync([sample3d, sampleResearchWorld], async () => {
+      const hubElement = await ui.ExamplesPage();
+      const hubHtml = renderToStaticMarkup(hubElement);
+      expect(hubHtml).toContain('AI Video, Image, Audio &amp; 3D Examples &amp; Prompts');
+      expect(hubHtml).toContain('<span>3D</span>');
+      expect(hubHtml).toContain('src="/playground-examples/tripo-h3-5-mug.webp"');
+      expect(hubHtml).not.toContain('src="/playground-examples/tripo-h3-5-mug.glb"');
+
+      const detailElement = await ui.ExampleDetailPage({
+        params: Promise.resolve({ slug: exampleSlug(sampleResearchWorld) }),
+      });
+      const detailHtml = renderToStaticMarkup(detailElement);
+      expect(detailHtml).toContain('CC BY-NC-SA 4.0 — non-commercial research only');
+    });
+
+    // 4. oss/apps/web/vercel.json excludes .glb/.gltf from the catch-all Vary-Accept route.
+    const vercelConfig = JSON.parse(
+      (await import('node:fs')).readFileSync(
+        resolve(process.cwd(), 'apps/web/vercel.json'),
+        'utf8',
+      ),
+    ) as { routes: Array<{ src: string }> };
+    const catchAll = vercelConfig.routes.at(-1)!;
+    expect(catchAll.src).toContain('glb|gltf');
+    expect(new RegExp(catchAll.src).test('/tripo/preview.glb')).toBe(false);
   });
 });

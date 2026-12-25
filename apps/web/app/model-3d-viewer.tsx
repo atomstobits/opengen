@@ -16,6 +16,10 @@ export interface Model3dStats {
 export interface Model3dViewerProps {
   /** Verified OpenGen private media capability URL (or same-origin `.glb` URL). */
   src: string;
+  /** Optional static `.webp`/image poster shown when WebGL is unavailable or preview errors. */
+  poster?: string;
+  /** True for public curated showcase previews; omits private workspace capture-suppression markers. */
+  publicPreview?: boolean;
   title?: string;
   downloadName?: string;
   byteLength?: number;
@@ -44,7 +48,13 @@ export function isWebGlAvailable(): boolean {
 
 export function isAllowedGlbSourceUrl(rawUrl: string): boolean {
   if (!rawUrl) return false;
-  if (rawUrl.startsWith('/media/') || rawUrl.startsWith('/playground-examples/')) return true;
+  if (
+    rawUrl.startsWith('/media/') ||
+    rawUrl.startsWith('/playground-examples/') ||
+    rawUrl.startsWith('/curated-examples/')
+  ) {
+    return true;
+  }
   try {
     const parsed = new URL(rawUrl);
     return parsed.protocol === 'https:' && !parsed.username && !parsed.password;
@@ -122,6 +132,8 @@ export function disposeThreeObjectTree(root: THREE.Object3D): void {
 
 export function Model3dFallbackCard({
   src,
+  poster,
+  publicPreview = false,
   title = '3D model (.glb)',
   downloadName = 'model.glb',
   byteLength,
@@ -131,6 +143,8 @@ export function Model3dFallbackCard({
   onDownload,
 }: {
   src: string;
+  poster?: string;
+  publicPreview?: boolean;
   title?: string;
   downloadName?: string;
   byteLength?: number;
@@ -141,14 +155,26 @@ export function Model3dFallbackCard({
 }) {
   const attachmentHref = buildMediaDownloadUrl(src);
   const sizeLabel = formatGlbByteSize(byteLength);
+  const privacyClasses = publicPreview ? '' : ' og-private-content ph-no-capture';
+  const downloadPrivacyClass = publicPreview ? '' : ' ph-no-capture';
   return (
     <div
-      className={`${styles.fallbackCard} og-private-content ph-no-capture`}
-      data-og-private="true"
+      className={`${styles.fallbackCard}${privacyClasses}`}
+      data-og-private={publicPreview ? undefined : 'true'}
       data-testid="model-3d-fallback"
       role="region"
       aria-label={title}
     >
+      {poster && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={poster}
+          alt={title}
+          className={styles.fallbackPoster}
+          loading="lazy"
+          decoding="async"
+        />
+      )}
       <span className={styles.badge}>
         <Icon name="box" size={14} />
         glTF 2.0 Binary · .glb
@@ -164,7 +190,7 @@ export function Model3dFallbackCard({
           {onDownload ? (
             <button
               type="button"
-              className={`${styles.btn} ${styles.downloadLink} ph-no-capture`}
+              className={`${styles.btn} ${styles.downloadLink}${downloadPrivacyClass}`}
               disabled={downloading}
               aria-busy={downloading || undefined}
               onClick={onDownload}
@@ -173,7 +199,7 @@ export function Model3dFallbackCard({
             </button>
           ) : attachmentHref ? (
             <a
-              className={`${styles.btn} ${styles.downloadLink} ph-no-capture`}
+              className={`${styles.btn} ${styles.downloadLink}${downloadPrivacyClass}`}
               href={attachmentHref}
               download={downloadName}
               rel="noreferrer"
@@ -182,7 +208,7 @@ export function Model3dFallbackCard({
             </a>
           ) : isAllowedGlbSourceUrl(src) ? (
             <a
-              className={`${styles.btn} ${styles.downloadLink} ph-no-capture`}
+              className={`${styles.btn} ${styles.downloadLink}${downloadPrivacyClass}`}
               href={src}
               download={downloadName}
               target="_blank"
@@ -199,6 +225,8 @@ export function Model3dFallbackCard({
 
 export function Model3dViewer({
   src,
+  poster,
+  publicPreview = false,
   title = '3D model preview',
   downloadName = 'model.glb',
   byteLength,
@@ -404,13 +432,32 @@ export function Model3dViewer({
         frameCamera();
         resetCameraRef.current = frameCamera;
 
-        // Collect mesh stats and apply wireframe state if already toggled.
+        // Collect mesh/point-cloud stats and apply wireframe state if already toggled.
         let triangles = 0;
         let vertices = 0;
+        let hasMesh = false;
+        let hasAnyTexture = false;
         const materials = new Set<THREE.Material>();
         root.traverse((obj) => {
+          const points = obj as THREE.Points;
+          if (points.isPoints && points.geometry) {
+            const pos = points.geometry.getAttribute('position');
+            if (pos) vertices += pos.count;
+            const mats = Array.isArray(points.material) ? points.material : [points.material];
+            for (const mat of mats) {
+              if (!mat) continue;
+              materials.add(mat);
+              const ptsMat = mat as THREE.PointsMaterial;
+              if ('size' in ptsMat) {
+                ptsMat.size = Math.max(maxDim * 0.012, 0.004);
+                ptsMat.sizeAttenuation = true;
+              }
+            }
+            return;
+          }
           const mesh = obj as THREE.Mesh;
           if (!mesh.isMesh || !mesh.geometry) return;
+          hasMesh = true;
           const pos = mesh.geometry.getAttribute('position');
           if (pos) vertices += pos.count;
           if (mesh.geometry.index) {
@@ -422,12 +469,20 @@ export function Model3dViewer({
           for (const mat of mats) {
             if (mat) {
               materials.add(mat);
+              const stdMat = mat as THREE.MeshStandardMaterial;
+              if (stdMat.map || stdMat.normalMap || stdMat.roughnessMap || stdMat.metalnessMap) {
+                hasAnyTexture = true;
+              }
               if (wireframeRef.current && 'wireframe' in mat) {
-                (mat as THREE.MeshStandardMaterial).wireframe = true;
+                stdMat.wireframe = true;
               }
             }
           }
         });
+        if (hasMesh && !hasAnyTexture && 'environmentIntensity' in scene) {
+          // Untextured clay geometry washes out under full RoomEnvironment fill; soften ambient IBL so bevels read clearly.
+          scene.environmentIntensity = 0.35;
+        }
 
         setStats({
           triangles,
@@ -534,6 +589,8 @@ export function Model3dViewer({
     return (
       <Model3dFallbackCard
         src={src}
+        poster={poster}
+        publicPreview={publicPreview}
         title={title}
         downloadName={downloadName}
         byteLength={byteLength}
@@ -549,11 +606,13 @@ export function Model3dViewer({
   const displayBytes = formatGlbByteSize(stats?.byteLength ?? byteLength);
   const variantClass =
     variant === 'expanded' ? styles.expanded : variant === 'compact' ? styles.compact : '';
+  const privacyClasses = publicPreview ? '' : 'og-private-content ph-no-capture';
+  const downloadPrivacyClass = publicPreview ? '' : ' ph-no-capture';
 
   return (
     <div
-      className={`${styles.viewer} ${variantClass} og-private-content ph-no-capture`.trim()}
-      data-og-private="true"
+      className={`${styles.viewer} ${variantClass} ${privacyClasses}`.trim()}
+      data-og-private={publicPreview ? undefined : 'true'}
       data-testid="model-3d-viewer"
       aria-label={title}
     >
@@ -572,18 +631,36 @@ export function Model3dViewer({
 
         {status === 'loading' && (
           <div className={styles.overlay} role="status">
+            {poster && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={poster}
+                alt=""
+                aria-hidden="true"
+                className={styles.loadingPoster}
+                decoding="async"
+              />
+            )}
             <div className={styles.overlayInner}>
               <span className={styles.badge}>
                 <Icon name="box" size={14} />
-                Loading 3D mesh…
+                {publicPreview ? 'Loading interactive 3D preview…' : 'Loading 3D mesh…'}
               </span>
-              <p>Fetching private .glb model and preparing WebGL studio view.</p>
+              <p>
+                {publicPreview
+                  ? 'Fetching curated .glb preview and preparing studio view.'
+                  : 'Fetching private .glb model and preparing WebGL studio view.'}
+              </p>
             </div>
           </div>
         )}
 
         {status === 'error' && (
           <div className={styles.overlay} role="alert">
+            {poster && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={poster} alt={title} className={styles.loadingPoster} decoding="async" />
+            )}
             <div className={styles.overlayInner}>
               <span className={styles.badge}>
                 <Icon name="box" size={14} />
@@ -674,7 +751,7 @@ export function Model3dViewer({
             {onDownload ? (
               <button
                 type="button"
-                className={`${styles.btn} ${styles.downloadLink} ph-no-capture`}
+                className={`${styles.btn} ${styles.downloadLink}${downloadPrivacyClass}`}
                 disabled={downloading}
                 aria-busy={downloading || undefined}
                 onClick={onDownload}
@@ -683,7 +760,7 @@ export function Model3dViewer({
               </button>
             ) : attachmentHref ? (
               <a
-                className={`${styles.btn} ${styles.downloadLink} ph-no-capture`}
+                className={`${styles.btn} ${styles.downloadLink}${downloadPrivacyClass}`}
                 href={attachmentHref}
                 download={downloadName}
                 rel="noreferrer"
@@ -692,7 +769,7 @@ export function Model3dViewer({
               </a>
             ) : isAllowedGlbSourceUrl(src) ? (
               <a
-                className={`${styles.btn} ${styles.downloadLink} ph-no-capture`}
+                className={`${styles.btn} ${styles.downloadLink}${downloadPrivacyClass}`}
                 href={src}
                 download={downloadName}
                 target="_blank"

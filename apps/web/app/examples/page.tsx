@@ -47,6 +47,7 @@ export default async function ExamplesPage() {
       preview: example.preview,
       portrait: example.portrait,
       waveform: example.waveform,
+      license: example.license,
       promptExcerpt: buildExcerpt(example.prompt),
       playgroundHref: `${playgroundHref(example.modelId, undefined, example.operation)}&example=${encodeURIComponent(example.id)}`,
     };
@@ -55,6 +56,7 @@ export default async function ExamplesPage() {
   const videoCount = items.filter((item) => item.kind === 'video').length;
   const imageCount = items.filter((item) => item.kind === 'image').length;
   const audioCount = items.filter((item) => item.kind === 'audio').length;
+  const threeDCount = items.filter((item) => item.kind === '3d').length;
 
   return (
     <>
@@ -70,11 +72,11 @@ export default async function ExamplesPage() {
         <header className={styles.hero}>
           <div className={styles.heroCopy}>
             <span className="eyebrow">CURATED FIRST-PARTY SHOWCASE</span>
-            <h1>AI Video, Image &amp; Audio Examples &amp; Prompts</h1>
+            <h1>AI Video, Image, Audio &amp; 3D Examples &amp; Prompts</h1>
             <p>
               Inspect curated first-party model outputs with exact prompts, resolutions, aspect
-              ratios, and durations — then test any prompt in the Playground or compare
-              source-linked API &amp; MCP pricing across providers.
+              ratios, durations, and interactive 3D meshes — then test any prompt in the Playground
+              or compare source-linked API &amp; MCP pricing across providers.
             </p>
           </div>
           {items.length > 0 && (
@@ -99,6 +101,12 @@ export default async function ExamplesPage() {
                 <div className={styles.statChip}>
                   <strong>{audioCount}</strong>
                   <span>Audio</span>
+                </div>
+              )}
+              {threeDCount > 0 && (
+                <div className={styles.statChip}>
+                  <strong>{threeDCount}</strong>
+                  <span>3D</span>
                 </div>
               )}
             </div>
