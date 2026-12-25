@@ -158,7 +158,7 @@ function buildPublicWebCsp(options: { allowGoogleWorldWs?: boolean } = {}): stri
     `font-src 'self' data:${isVercelPreview ? ' https://vercel.live https://assets.vercel.com' : ''}`,
     `img-src 'self' data: blob: https:${localLoopback}`,
     `media-src 'self' blob: https:${localLoopback}`,
-    `connect-src 'self' https:${googleWorldWs}${isVercelPreview ? ' wss://ws-us3.pusher.com' : ''}${localLoopback}${localWs}`,
+    `connect-src 'self' blob: https:${googleWorldWs}${isVercelPreview ? ' wss://ws-us3.pusher.com' : ''}${localLoopback}${localWs}`,
     `frame-src 'self'${includeHostedBillingCsp ? ' https://js.stripe.com https://hooks.stripe.com' : ''}${isVercelPreview ? ' https://vercel.live' : ''}`,
     `form-action 'self'${includeHostedBillingCsp ? ' https://checkout.stripe.com' : ''}`,
     ...(isVercel ? ['upgrade-insecure-requests'] : []),

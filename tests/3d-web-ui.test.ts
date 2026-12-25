@@ -1060,10 +1060,32 @@ describe('WorldSessionPlayer consent gates, keyboard scoping, license notice, CS
     const playgroundCsp = rules
       .find((r) => r.source === '/playground')
       ?.headers.find((h) => h.key === 'Content-Security-Policy')?.value;
+    const playgroundSelectionCsp = rules
+      .find((r) => r.source === '/playground/selection/:selection*')
+      ?.headers.find((h) => h.key === 'Content-Security-Policy')?.value;
+    const deviceCsp = rules
+      .find((r) => r.source === '/oauth/device')
+      ?.headers.find((h) => h.key === 'Content-Security-Policy')?.value;
+    const connectSrcTokens = (csp: string | undefined) =>
+      csp
+        ?.split(';')
+        .map((part) => part.trim())
+        .find((part) => part.startsWith('connect-src '))
+        ?.split(/\s+/)
+        .slice(1) ?? [];
+
     expect(defaultCsp).toBeDefined();
     expect(defaultCsp).not.toContain('wss://generativelanguage.googleapis.com');
     expect(playgroundCsp).toContain('wss://generativelanguage.googleapis.com');
+    expect(playgroundSelectionCsp).toContain('wss://generativelanguage.googleapis.com');
+    // Three.js GLTFLoader decodes embedded .glb textures via ImageBitmapLoader -> fetch('blob:...').
+    expect(connectSrcTokens(defaultCsp)).toContain('blob:');
+    expect(connectSrcTokens(playgroundCsp)).toContain('blob:');
+    expect(connectSrcTokens(playgroundSelectionCsp)).toContain('blob:');
+    expect(deviceCsp).toBeDefined();
+    expect(deviceCsp).not.toContain('blob:');
     // Never widen CSP to wildcard wss: or wasm-unsafe-eval.
+    expect(connectSrcTokens(playgroundCsp)).not.toContain('wss:');
     expect(playgroundCsp).not.toMatch(/connect-src[^;]*\bwss:\s/);
     expect(playgroundCsp).not.toContain('wasm-unsafe-eval');
 
@@ -1402,6 +1424,21 @@ describe('Catalog modality filtering, 3D Playground controls & reuse chaining', 
       'utf8',
     );
     expect(worldPlayerSrc).toMatch(/<PlaygroundVideo[\s\S]*suspended=\{suspendPreview\}/);
+
+    // Idle verified preview stage must span full card width cleanly (no max-height: 360px clamp
+    // shrinking a 16:9 grid item to 640px wide with empty dark space on the right).
+    const worldPlayerCss = readFileSync(
+      resolve(ossDir, 'apps/web/app/world-session-player.module.css'),
+      'utf8',
+    );
+    const previewStageBlock = worldPlayerCss.match(/\.previewStage\s*\{([^}]*)\}/)?.[1] ?? '';
+    const previewVideoBlock =
+      worldPlayerCss.match(/\.previewStage\s+video\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(previewStageBlock).toContain('width: 100%;');
+    expect(previewStageBlock).toContain('aspect-ratio: 16 / 9;');
+    expect(previewStageBlock).not.toContain('max-height: 360px');
+    expect(previewVideoBlock).toContain('width: 100%;');
+    expect(previewVideoBlock).toContain('object-fit: cover;');
 
     // Deep-link loading-session and failed error states must NOT render the idle example preview.
     const loadingWorldHtml = renderToStaticMarkup(
