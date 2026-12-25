@@ -213,6 +213,7 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
     const headerMap = new Map(securityRule!.headers.map((h) => [h.key, h.value]));
     expect(headerMap.get('Content-Security-Policy')).toContain("default-src 'self'");
     expect(headerMap.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
+    expect(headerMap.get('Content-Security-Policy')).toContain("connect-src 'self' blob: https:");
     if (process.env.OPENGEN_EDITION === 'ee' && webEdition.features.billing) {
       expect(headerMap.get('Content-Security-Policy')).toContain('https://js.stripe.com');
       expect(headerMap.get('Content-Security-Policy')).toContain(
