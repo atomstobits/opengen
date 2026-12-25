@@ -25,6 +25,7 @@ export interface CuratedExampleCardItem {
   readonly preview?: string;
   readonly portrait?: boolean;
   readonly waveform?: string;
+  readonly license?: string;
   readonly promptExcerpt: string | null;
   readonly playgroundHref: string;
 }
@@ -34,6 +35,7 @@ const MODALITY_OPTIONS: readonly { value: 'all' | GalleryExample['kind']; label:
   { value: 'video', label: 'Video' },
   { value: 'image', label: 'Image' },
   { value: 'audio', label: 'Audio' },
+  { value: '3d', label: '3D' },
 ];
 
 export function ExamplesHub({ items }: { items: readonly CuratedExampleCardItem[] }) {
@@ -47,6 +49,7 @@ export function ExamplesHub({ items }: { items: readonly CuratedExampleCardItem[
       video: items.filter((item) => item.kind === 'video').length,
       image: items.filter((item) => item.kind === 'image').length,
       audio: items.filter((item) => item.kind === 'audio').length,
+      '3d': items.filter((item) => item.kind === '3d').length,
     }),
     [items],
   );
@@ -211,6 +214,7 @@ export function ExamplesHub({ items }: { items: readonly CuratedExampleCardItem[
               preview: item.preview,
               portrait: item.portrait,
               waveform: item.waveform,
+              license: item.license,
               settings: item.settings,
             };
             return (
@@ -225,6 +229,11 @@ export function ExamplesHub({ items }: { items: readonly CuratedExampleCardItem[
                   {(item.kind === 'video' || item.kind === 'audio') && (
                     <span className={styles.cardPlayMark} aria-hidden="true">
                       <Icon name="play" size={16} />
+                    </span>
+                  )}
+                  {item.kind === '3d' && (
+                    <span className={styles.cardPlayMark} aria-hidden="true">
+                      <Icon name="box" size={16} />
                     </span>
                   )}
                 </a>

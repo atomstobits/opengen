@@ -5,7 +5,7 @@ import {
   getGenerationDefinition,
 } from '@media-router/contracts/generation';
 
-export type PlaygroundExampleMediaKind = 'image' | 'video' | 'audio';
+export type PlaygroundExampleMediaKind = 'image' | 'video' | 'audio' | '3d';
 
 export type PlaygroundExampleEntry = {
   title: string;
@@ -27,6 +27,8 @@ export type PlaygroundExampleEntry = {
   };
   source?: { label: string; url: string };
   badgeLabel?: string;
+  /** Optional explicit license or non-commercial attribution notice for the model/example. */
+  license?: string;
   notes: string;
 };
 
@@ -1861,6 +1863,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         resolution: '960p',
         maxDurationSeconds: 60,
       },
+      license: 'CC BY-NC-SA 4.0 — non-commercial research only',
       notes:
         'Non-commercial research-only license (CC BY-NC-SA 4.0). Verify upstream terms before use.',
     },

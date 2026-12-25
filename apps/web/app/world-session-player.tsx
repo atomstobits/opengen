@@ -30,8 +30,10 @@ import {
   type WorldSessionView,
 } from '@media-router/contracts';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
+import type { GalleryExample } from './example-slug';
 import { formatUsdPrice } from './format-usd';
 import { notifyHeaderBalanceChanged } from './header-session';
+import { PlaygroundVideo } from './playground-video';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 import { formatRouteUnitPrice, resolveDisplayedRouteRate } from './route-pricing-comparison';
 import { Icon } from './ui';
@@ -92,6 +94,9 @@ export interface WorldSessionPlayerProps {
   initialSession?: WorldSessionView | null;
   /** Flush inside Playground's right-column `.job-panel` without nested outer borders. */
   embedded?: boolean;
+  /** Optional curated verified session preview shown only in idle pre-start state (never auto-starts a billable session). */
+  example?: GalleryExample | null;
+  onExpandExample?: () => void;
   onDurationChange?: (seconds: number) => void;
   onSessionStateChange?: (session: WorldSessionView | null) => void;
   onControlStateChange?: (snapshot: WorldSessionControlSnapshot) => void;
@@ -986,6 +991,8 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       initialWorldSessionId,
       initialSession = null,
       embedded = false,
+      example = null,
+      onExpandExample,
       onDurationChange: _onDurationChange,
       onSessionStateChange,
       onControlStateChange,
@@ -2414,6 +2421,37 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
                 </>
               )}
             </span>
+          </div>
+        )}
+
+        {!isLiveOrConnecting && !isTerminal && example && example.kind === 'video' && (
+          <div className={styles.previewCard} data-testid="world-session-example-preview">
+            <div className={styles.previewStage}>
+              <PlaygroundVideo
+                key={example.src}
+                src={example.src}
+                poster={example.thumbnail}
+                label={example.title}
+              />
+              <span className={styles.previewBadge}>
+                Verified session preview · {example.settings}
+              </span>
+              {onExpandExample && (
+                <button
+                  type="button"
+                  className={styles.previewExpand}
+                  aria-label="Expand verified session preview"
+                  aria-haspopup="dialog"
+                  onClick={onExpandExample}
+                >
+                  <Icon name="external" size={16} />
+                </button>
+              )}
+            </div>
+            <div className={styles.previewCaption}>
+              <strong>{example.title}</strong>
+              {example.license && <span className={styles.previewLicense}>{example.license}</span>}
+            </div>
           </div>
         )}
 

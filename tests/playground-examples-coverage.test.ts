@@ -218,6 +218,17 @@ describe('99-model starter examples coverage & asset verification', () => {
           /^\d{4}-\d{2}-\d{2}$/,
         );
       }
+      if (example.result?.kind === '3d') {
+        expect(example.result.src, `3D preview src for ${key} must be a .glb`).toMatch(
+          /^\/playground-examples\/[a-z0-9-]+\.glb$/,
+        );
+        expect(example.result.thumbnail, `Missing poster thumbnail for 3D ${key}`).toMatch(
+          /^\/playground-examples\/[a-z0-9-]+\.webp$/,
+        );
+        expect(example.result.publishedAt, `Missing verified publishedAt for 3D ${key}`).toMatch(
+          /^\d{4}-\d{2}-\d{2}$/,
+        );
+      }
     }
   });
 
@@ -241,6 +252,10 @@ describe('99-model starter examples coverage & asset verification', () => {
     );
     expect(ttsHtml).toContain('Starter example');
     expect(ttsHtml).toContain('Expressive studio briefing voiceover');
+
+    // Non-commercial research-only world model preserves explicit license attribution metadata.
+    const lingbot = getPlaygroundExample('robbyant/lingbot-world-2', 'world-session');
+    expect(lingbot?.license).toBe('CC BY-NC-SA 4.0 — non-commercial research only');
   });
 
   it('adapts fallback examples cleanly across operations without keeping incompatible aspectRatio/resolution/duration or defaults alongside size', () => {

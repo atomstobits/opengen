@@ -546,3 +546,7 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.licenseNote {
+  font: 550 12px/1.35 var(--mono);
+  color: var(--warning);
+}

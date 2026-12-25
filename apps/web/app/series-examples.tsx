@@ -95,7 +95,14 @@ function ExampleCard({
 }) {
   const prompt = example.prompt?.trim();
   const excerpt = prompt?.match(/^.{0,190}/su)?.[0].trimEnd();
-  const action = example.kind === 'audio' ? 'Listen' : prompt ? 'View prompt' : 'Preview';
+  const action =
+    example.kind === 'audio'
+      ? 'Listen'
+      : example.kind === '3d'
+        ? 'Inspect 3D'
+        : prompt
+          ? 'View prompt'
+          : 'Preview';
   return (
     <article className={styles.card} data-kind={example.kind} data-portrait={example.portrait}>
       <div className={styles.tile}>
@@ -127,6 +134,11 @@ function ExampleCard({
           {example.kind === 'audio' && (
             <span className={styles.play}>
               <Icon name="play" size={20} />
+            </span>
+          )}
+          {example.kind === '3d' && (
+            <span className={styles.play} aria-hidden="true">
+              <Icon name="box" size={18} />
             </span>
           )}
           <svg
@@ -233,6 +245,7 @@ export function SeriesExamples({
                 <div className={styles.promptDetailsBody}>
                   <p className={styles.promptDetailsMeta}>
                     {modelName} · {operationLabel(example.operation)} · {example.settings}
+                    {example.license ? ` · License: ${example.license}` : ''}
                   </p>
                   {prompt && <p className={styles.promptFull}>{prompt}</p>}
                   <div className={styles.promptDetailsLinks}>

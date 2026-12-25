@@ -204,6 +204,15 @@ export default async function ExampleDetailPage({ params }: Props) {
                 <dt>Settings</dt>
                 <dd>{example.settings}</dd>
               </div>
+              {(example.license ||
+                (model?.license && /by-nc|non-?commercial/i.test(model.license))) && (
+                <div className={styles.specRow}>
+                  <dt>License</dt>
+                  <dd data-testid="example-detail-license">
+                    {example.license ?? `${model!.license} — non-commercial research only`}
+                  </dd>
+                </div>
+              )}
               {example.source && (
                 <div className={styles.specRow}>
                   <dt>Source credit</dt>

@@ -90,6 +90,24 @@
   width: 100%;
 }
 
+.meshPreview {
+  display: grid;
+  gap: 8px;
+}
+
+.media .meshPoster {
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border: 1px solid var(--line-subtle);
+}
+
+.meshLink {
+  font: 550 12.5px/1.35 var(--mono);
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .starterCard {
   display: grid;
   gap: 8px;

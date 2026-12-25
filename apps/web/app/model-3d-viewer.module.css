@@ -80,10 +80,35 @@
 }
 
 .overlayInner {
+  position: relative;
+  z-index: 1;
   display: grid;
   gap: 10px;
   justify-items: center;
   max-width: 420px;
+  padding: 14px 18px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-code) 84%, transparent);
+}
+
+.loadingPoster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.fallbackPoster {
+  width: 100%;
+  max-width: 380px;
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid var(--line-subtle);
+  background: var(--surface-code);
 }
 
 .overlayInner p {

@@ -6,7 +6,7 @@ export interface GalleryExample {
   modelId: string;
   operation: Operation;
   title: string;
-  kind: 'video' | 'image' | 'audio';
+  kind: 'video' | 'image' | 'audio' | '3d';
   src: string;
   thumbnail?: string;
   /** Optional silent, lower-bandwidth video for the model-page grid only. */
@@ -17,6 +17,8 @@ export interface GalleryExample {
   prompt?: string;
   /** Verified ISO-8601 publication or generation date (`YYYY-MM-DD` or RFC-3339 with timezone). */
   publishedAt?: string;
+  /** Optional explicit license / attribution notice (e.g. CC BY-NC-SA 4.0 research-only models). */
+  license?: string;
   source?: { label: string; url: string };
 }
 

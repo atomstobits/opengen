@@ -158,7 +158,7 @@ export function ExampleGallery({
 
   return (
     <div className={styles.gallery} data-testid="playground-gallery">
-      <div className={styles.stage} ref={stage}>
+      <div className={styles.stage} data-kind={example.kind} ref={stage}>
         {example.kind === 'video' ? (
           <PlaygroundVideo
             key={example.src}
@@ -187,7 +187,10 @@ export function ExampleGallery({
       <div className={styles.caption}>
         <div>
           <strong>{example.title}</strong>
-          <small>{example.settings}</small>
+          <small>
+            {example.settings}
+            {example.license ? ` · ${example.license}` : ''}
+          </small>
         </div>
         <UsePrompt example={example} disabled={disabled} apply={apply} />
       </div>
@@ -227,6 +230,8 @@ export function PlaygroundExampleDialog({
             poster={example.thumbnail}
             label={example.title}
           />
+        ) : example.kind === '3d' ? (
+          <ExampleMedia example={example} viewerVariant="expanded" />
         ) : undefined
       }
       picker={

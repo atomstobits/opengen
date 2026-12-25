@@ -1819,6 +1819,7 @@ export function renderExamplesHubMarkdown(
     video: examples.filter((item) => item.kind === 'video'),
     image: examples.filter((item) => item.kind === 'image'),
     audio: examples.filter((item) => item.kind === 'audio'),
+    threeD: examples.filter((item) => item.kind === '3d'),
   };
 
   const renderTable = (items: readonly GalleryExample[]) =>
@@ -1842,6 +1843,7 @@ export function renderExamplesHubMarkdown(
     ['Video Examples', byKind.video],
     ['Image Examples', byKind.image],
     ['Audio Examples', byKind.audio],
+    ['3D Examples', byKind.threeD],
   ] as const) {
     if (items.length === 0) continue;
     sections.push(
@@ -1855,9 +1857,9 @@ export function renderExamplesHubMarkdown(
     );
   }
 
-  return `# AI Video, Image & Audio Model Examples & Prompts
+  return `# AI Video, Image, Audio & 3D Model Examples & Prompts
 
-> Curated first-party examples across ${examples.length} verified outputs (${byKind.video.length} video, ${byKind.image.length} image, ${byKind.audio.length} audio) with exact settings, full prompts, and direct links to source-linked API & MCP pricing.
+> Curated first-party examples across ${examples.length} verified outputs (${byKind.video.length} video, ${byKind.image.length} image, ${byKind.audio.length} audio, ${byKind.threeD.length} 3D) with exact settings, full prompts, and direct links to source-linked API & MCP pricing.
 
 - **Canonical HTML:** ${base}/examples
 - **Markdown Twin:** ${base}/examples.md
@@ -1912,6 +1914,7 @@ export function renderExampleDetailMarkdown(example: GalleryExample, origin?: st
     ...(parsed.audio ? [`- **Audio:** ${parsed.audio}`] : []),
     `- **Output Media:** [${mediaUrl}](${mediaUrl})`,
     ...(thumbUrl ? [`- **Thumbnail:** [${thumbUrl}](${thumbUrl})`] : []),
+    ...(example.license ? [`- **License / Usage Terms:** ${example.license}`] : []),
     ...(example.source
       ? [
           `- **Source Attribution:** [${example.source.label}](${resolveHref(example.source.url, base)})`,
