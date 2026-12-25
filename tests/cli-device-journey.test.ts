@@ -98,7 +98,7 @@ describe('signing in to the packaged command-line tool from another device', () 
     child.stderr.on('data', (chunk) => (output.stderr += chunk));
     const ended = new Promise<number | null>((done) => child.once('close', done));
     stop.push(async () => child.kill('SIGKILL'));
-    return { output, ended };
+    return { output, ended, interrupt: () => child.kill('SIGINT') };
   }
   const newHome = () => mkdtemp(join(directory, 'home-'));
   const send = (path: string, init: { method?: string; body?: unknown; cookie?: string } = {}) =>
@@ -187,6 +187,24 @@ describe('signing in to the packaged command-line tool from another device', () 
     expect(JSON.parse(second.output.stdout)).toMatchObject({ connected: true, workspaceId });
     expect(await readdir(dirname(file))).toEqual(['auth.json']);
     expect(first.output.stdout + second.output.stdout).not.toMatch(secrets);
+  }, 40_000);
+
+  it('can still finish after Ctrl-C, because the link still works', async () => {
+    const home = await newHome();
+    const waiting = run(home, ['login', '--device']);
+    await expect
+      .poll(() => waiting.output.stderr, { timeout: 15_000 })
+      .toContain('Waiting for your approval.');
+    const [, code] = /page shows this code: (\S+)\n/.exec(waiting.output.stderr)!;
+    waiting.interrupt();
+    expect(await waiting.ended).toBe(130);
+    expect(waiting.output.stderr).toContain('run opengen login --resume.');
+
+    await answer(await typeCode(code!));
+    const resumed = run(home, ['login', '--resume']);
+    expect(await resumed.ended).toBe(0);
+    expect(JSON.parse(resumed.output.stdout)).toMatchObject({ connected: true, workspaceId });
+    expect(await readdir(join(home, 'config', 'opengen'))).toEqual(['auth.json']);
   }, 40_000);
 
   it('tells the person who refused, and stops', async () => {

@@ -31,7 +31,7 @@ npm run cli -- login --no-wait
 npm run cli -- login --resume
 ```
 
-The first prints the link and the code as JSON and ends. The second waits for the approval. Without a terminal it returns `"status": "waiting"` after about two minutes; run it again until the code ends. Between the two, the unfinished sign-in is in `login-pending.json` next to the login profile, readable only by you.
+The first prints the link and the code as JSON and ends. The second waits for the approval. Without a terminal it returns `"status": "waiting"` after about two minutes; run it again until the code ends. Ctrl-C only stops the wait, so `login --resume` can still finish. Between the two, the unfinished sign-in is in `login-pending.json` next to the login profile, readable only by you.
 
 While nobody has approved, `login` and `login --resume` end with exit code 1, so a script does not go on without a login. `login --no-wait` ends with 0 once it has printed the link and the code.
 

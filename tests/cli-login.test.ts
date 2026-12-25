@@ -1,7 +1,17 @@
 import { afterEach, describe, it, expect } from 'vitest';
-import { mkdtemp, readFile, writeFile, stat, rm, chmod, access } from 'node:fs/promises';
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  writeFile,
+  stat,
+  rm,
+  chmod,
+  access,
+  utimes,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserLogin, savedLogin, loginStatus, logout } from '../apps/cli/src/login';
 
@@ -160,6 +170,51 @@ describe('local browser onboarding', () => {
       tokens('b').access_token,
     );
     expect(exchanges).toBe(1);
+  });
+  it('is not blocked for ever by a command that was stopped while it renewed the login', async () => {
+    const f = await fixture();
+    const signIn = () =>
+      browserLogin({
+        baseUrl,
+        profilePath: f.profilePath,
+        request: f.request,
+        openBrowser: f.openBrowser,
+      });
+    const leaveLock = async (age: number) => {
+      const then = new Date(Date.now() - age);
+      await writeFile(`${f.profilePath}.lock`, '');
+      await utimes(`${f.profilePath}.lock`, then, then);
+    };
+    await signIn();
+    const profile = JSON.parse(await readFile(f.profilePath, 'utf8'));
+    await writeFile(f.profilePath, JSON.stringify({ ...profile, expiresAt: new Date(0) }));
+    let exchanges = 0;
+    const request: typeof fetch = async () => {
+      exchanges++;
+      return json(tokens('b'));
+    };
+    const options = { baseUrl, profilePath: f.profilePath, request };
+    // One request takes at most 15 seconds, so this one may still run.
+    await leaveLock(20_000);
+    await expect(savedLogin(options)).rejects.toThrow('Another OpenGen process');
+    await expect(logout(options)).rejects.toThrow('Another OpenGen process');
+    expect(exchanges).toBe(0);
+
+    await leaveLock(60_000);
+    const both = await Promise.allSettled([savedLogin(options), savedLogin(options)]);
+    // Two commands that find the old lock together must still not use the same token twice.
+    expect(exchanges).toBe(1);
+    expect(both).toContainEqual({
+      status: 'fulfilled',
+      value: expect.objectContaining({ accessToken: tokens('b').access_token }),
+    });
+    await leaveLock(60_000);
+    expect(await signIn()).toMatchObject({ connected: true });
+    await leaveLock(60_000);
+    expect(await logout({ ...options, request: async () => json({}) })).toEqual({
+      signedOut: true,
+    });
+    expect(await readdir(dirname(f.profilePath))).toEqual([]);
   });
   it('revokes the server authorization before removing the local profile', async () => {
     const f = await fixture();
