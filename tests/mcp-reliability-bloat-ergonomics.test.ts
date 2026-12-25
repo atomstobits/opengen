@@ -797,7 +797,8 @@ describe('Workstreams 2, 3 & 4 — MCP payload compaction, modelId alias, valida
       expect(conflictLocal.status).toBe(400);
       expect(await conflictLocal.json()).toEqual(conflictRest.json());
 
-      // 2. Bare GET /v1/models/schema returns actionable 400 naming modelId & operation on REST and localCatalog.
+      // 2. Bare GET /v1/models/schema returns actionable 400 naming modelId & operation on REST and localCatalog,
+      // and lowercase/alias query params (?modelid=, ?model_id=, ?id=, ?MODELID=&OPERATION=) match canonical ?modelId= identically.
       const bareSchemaRest = await app.inject({ url: '/v1/models/schema' });
       const bareSchemaLocal = localCatalog(
         new Request('https://opengen.example/v1/models/schema'),
@@ -807,6 +808,44 @@ describe('Workstreams 2, 3 & 4 — MCP payload compaction, modelId alias, valida
       expect(bareSchemaRest.json().error.message).toContain('"modelId"');
       expect(bareSchemaRest.json().error.message).toContain('"operation"');
       expect(await bareSchemaLocal.json()).toEqual(bareSchemaRest.json());
+
+      const canonicalSchemaRest = await app.inject({
+        url: '/v1/models/schema?modelId=bytedance%2Fseedream-4.0&operation=text-to-image',
+      });
+      expect(canonicalSchemaRest.statusCode).toBe(200);
+      const canonicalSchemaBody = canonicalSchemaRest.json();
+      for (const aliasQuery of [
+        'modelid=bytedance%2Fseedream-4.0&operation=text-to-image',
+        'model_id=bytedance%2Fseedream-4.0&operation=text-to-image',
+        'id=bytedance%2Fseedream-4.0&operation=text-to-image',
+        'MODELID=bytedance%2Fseedream-4.0&OPERATION=text-to-image',
+        'modelId=bytedance%2Fseedream-4.0&modelid=bytedance%2Fseedream-4.0&operation=text-to-image',
+      ]) {
+        const aliasRest = await app.inject({ url: `/v1/models/schema?${aliasQuery}` });
+        const aliasLocal = localCatalog(
+          new Request(`https://opengen.example/v1/models/schema?${aliasQuery}`),
+        )!;
+        expect(aliasRest.statusCode, aliasQuery).toBe(200);
+        expect(aliasLocal.status, aliasQuery).toBe(200);
+        expect(aliasRest.json(), aliasQuery).toEqual(canonicalSchemaBody);
+        expect(await aliasLocal.json(), aliasQuery).toEqual(canonicalSchemaBody);
+      }
+
+      // Conflicting aliases or unknown query parameters must reject 400 identically on REST and localCatalog.
+      for (const badQuery of [
+        'modelId=openai%2Fgpt-image-2&modelid=google%2Fnano-banana-3&operation=text-to-image',
+        'modelId=openai%2Fgpt-image-2&id=google%2Fnano-banana-3&operation=text-to-image',
+        'modelId=openai%2Fgpt-image-2&operation=text-to-image&operation=image-edit',
+        'modelId=openai%2Fgpt-image-2&operation=text-to-image&bogus=1',
+      ]) {
+        const badRest = await app.inject({ url: `/v1/models/schema?${badQuery}` });
+        const badLocal = localCatalog(
+          new Request(`https://opengen.example/v1/models/schema?${badQuery}`),
+        )!;
+        expect(badRest.statusCode, badQuery).toBe(400);
+        expect(badLocal.status, badQuery).toBe(400);
+        expect(await badLocal.json(), badQuery).toEqual(badRest.json());
+      }
 
       // 3. POST /v1/pricing/estimate/batch runs per-item GenerationValidationError (requests[1].<field>) + hint!
       const badBatchItem = await app.inject({

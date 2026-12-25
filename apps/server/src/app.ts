@@ -28,10 +28,12 @@ import {
 import { z } from 'zod';
 import {
   MAX_PRICING_ESTIMATE_BATCH,
+  MODEL_SCHEMA_QUERY_REQUIRED_MESSAGE,
   agentEntry,
   agentSkill,
   featureSkillSlugs,
   modelGetQuerySchema,
+  normalizeModelSchemaQuery,
   pricingQuerySchema,
   readCatalogQuery,
   routesListQuerySchema,
@@ -298,8 +300,7 @@ export async function buildApp(options: AppOptions = {}) {
         return reply.code(400).send({
           error: {
             code: 'invalid_input',
-            message:
-              'Query parameters "modelId" and "operation" are required (example: /v1/models/schema?modelId=openai/gpt-image-2&operation=text-to-image).',
+            message: MODEL_SCHEMA_QUERY_REQUIRED_MESSAGE,
           },
         });
       }
@@ -697,7 +698,16 @@ export async function buildApp(options: AppOptions = {}) {
     return { data: matching, ...help };
   });
   app.get('/v1/models/schema', async (request, reply) => {
-    const { modelId, operation } = modelSchemaQuerySchema.parse(request.query);
+    const normalized = normalizeModelSchemaQuery(request.query);
+    if ('problem' in normalized) {
+      return reply.code(400).send({
+        error: {
+          code: 'invalid_input',
+          message: normalized.problem,
+        },
+      });
+    }
+    const { modelId, operation } = modelSchemaQuerySchema.parse(normalized);
     const definition = getGenerationDefinition(modelId, operation);
     const inputSchema = getGenerationSchema(modelId, operation);
     if (!definition || !inputSchema)

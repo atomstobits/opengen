@@ -109,6 +109,60 @@ export function resolveCatalogSearchTerm(parsed: { q?: string; query?: string })
   return q.trim() ? q : query;
 }
 
+const MODEL_SCHEMA_ID_ALIASES = new Set(['modelid', 'model_id', 'id']);
+export const MODEL_SCHEMA_QUERY_REQUIRED_MESSAGE =
+  'Query parameters "modelId" and "operation" are required (example: /v1/models/schema?modelId=openai/gpt-image-2&operation=text-to-image).';
+export const MODEL_SCHEMA_QUERY_CONFLICT_MESSAGE =
+  'Provide a single modelId (modelId, modelid, model_id, or id) and operation, not conflicting values.';
+
+/**
+ * Normalizes HTTP query parameters for `GET /v1/models/schema`, accepting case-insensitive
+ * `modelId` / `modelid` / `model_id` / `id` and `operation` while rejecting unknown keys and
+ * conflicting duplicate or alias values.
+ */
+export function normalizeModelSchemaQuery(
+  query: unknown,
+): { modelId: string; operation: string } | { problem: string } {
+  if (!query || typeof query !== 'object' || Array.isArray(query)) {
+    return { problem: MODEL_SCHEMA_QUERY_REQUIRED_MESSAGE };
+  }
+  let modelId: string | undefined;
+  let operation: string | undefined;
+  for (const [rawKey, rawValue] of Object.entries(query as Record<string, unknown>)) {
+    const key = rawKey.toLowerCase();
+    const values = Array.isArray(rawValue) ? rawValue : [rawValue];
+    if (MODEL_SCHEMA_ID_ALIASES.has(key)) {
+      for (const value of values) {
+        if (typeof value !== 'string' || !value.trim()) {
+          return { problem: MODEL_SCHEMA_QUERY_REQUIRED_MESSAGE };
+        }
+        if (modelId !== undefined && modelId !== value) {
+          return { problem: MODEL_SCHEMA_QUERY_CONFLICT_MESSAGE };
+        }
+        modelId = value;
+      }
+      continue;
+    }
+    if (key === 'operation') {
+      for (const value of values) {
+        if (typeof value !== 'string' || !value.trim()) {
+          return { problem: MODEL_SCHEMA_QUERY_REQUIRED_MESSAGE };
+        }
+        if (operation !== undefined && operation !== value) {
+          return { problem: MODEL_SCHEMA_QUERY_CONFLICT_MESSAGE };
+        }
+        operation = value;
+      }
+      continue;
+    }
+    return { problem: MODEL_SCHEMA_QUERY_REQUIRED_MESSAGE };
+  }
+  if (modelId === undefined || operation === undefined) {
+    return { problem: MODEL_SCHEMA_QUERY_REQUIRED_MESSAGE };
+  }
+  return { modelId, operation };
+}
+
 /** Reads a public catalog query, or says which parameter is wrong so that a caller can correct it. */
 export function readCatalogQuery<S extends z.ZodObject>(
   schema: S,
