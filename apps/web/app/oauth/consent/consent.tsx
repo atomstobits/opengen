@@ -162,6 +162,9 @@ export function McpConsent({
           <span className={styles.eyebrow}>Workspace authorization</span>
           <h1 id="consent-title">Connect your agent.</h1>
           <p>Choose a workspace, then review what this client can do on your behalf.</p>
+        </header>
+
+        <div className={styles.introMeta}>
           <div className={styles.assurance}>
             <span className={styles.assuranceMark} aria-hidden="true">
               <Icon name="check" size={15} />
@@ -187,7 +190,7 @@ export function McpConsent({
               /mpc or the bare domain).
             </p>
           </div>
-        </header>
+        </div>
 
         <div className={styles.request}>
           {needsLogin && (
@@ -425,8 +428,15 @@ export function McpConsent({
             </section>
           )}
           {!view && !needsLogin && !error && (
-            <section className={styles.card}>
+            <section
+              className={`${styles.card} ${styles.cardLoading}`}
+              aria-busy="true"
+              data-testid="oauth-consent-loading"
+            >
               <p role="status">Loading authorization…</p>
+              <div className={styles.loadingBlock} aria-hidden="true" />
+              <div className={styles.loadingBlock} aria-hidden="true" />
+              <div className={styles.loadingBlockShort} aria-hidden="true" />
             </section>
           )}
           {error && (

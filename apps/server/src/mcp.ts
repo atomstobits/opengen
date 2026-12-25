@@ -4279,7 +4279,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               openWorldHint: false,
             }),
             description:
-              'Analyze a workspace-owned private video server-side (zero local installs): probes dimensions/fps/duration/codecs, detects shot cuts, builds a keyframe contact sheet, detects audio beats, and extracts speech transcript when available. Included utility operation for funded workspaces under daily/concurrency quotas (requires generate scope). Pass optional waitMs (0–25000) to wait inline.',
+              'Analyze a workspace-owned private video server-side (zero local installs): probes dimensions/fps/duration/codecs, detects shot cuts, builds a keyframe contact sheet, detects audio beats, and extracts speech transcript when available. Includes up to 10 free preview inspections (<=120s, <=12 frames, 1 active) on unfunded workspaces before requiring credit, and spend-scaled daily quotas once funded (requires generate scope). Pass optional waitMs (0–25000) to wait inline.',
             inputSchema: {
               ...mediaInspectSchema.shape,
               idempotencyKey: z

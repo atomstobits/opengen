@@ -725,18 +725,80 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
         mediaType: 'video/mp4',
       });
 
-      // Unfunded workspace blocked by Option A funded_workspace_required (402).
-      const unfunded = await app.inject({
+      // Unfunded workspace: prepare-clip/render/diff remain blocked by funded_workspace_required (402).
+      const unfundedPrepare = await app.inject({
+        method: 'POST',
+        url: '/v1/media/prepare-clip',
+        headers: {
+          authorization: 'Bearer test-token',
+          'idempotency-key': 'unfunded-prepare-1',
+        },
+        payload: {
+          asset: { assetKey: source.assetKey },
+          operation: 'extract-frame',
+          timestampSeconds: 1,
+        },
+      });
+      expect(unfundedPrepare.statusCode).toBe(402);
+      expect(unfundedPrepare.json().error.code).toBe('funded_workspace_required');
+      expect(unfundedPrepare.json().error.message).toContain('create_topup_link');
+
+      // Unfunded inspect rejects over-cap duration/frames with 402 funded_workspace_required.
+      const unfundedLongInspect = await app.inject({
         method: 'POST',
         url: '/v1/media/inspect',
         headers: {
           authorization: 'Bearer test-token',
-          'idempotency-key': 'unfunded-1',
+          'idempotency-key': 'unfunded-long-1',
+        },
+        payload: { asset: { assetKey: source.assetKey }, maxDurationSeconds: 150 },
+      });
+      expect(unfundedLongInspect.statusCode).toBe(402);
+      expect(unfundedLongInspect.json().error.code).toBe('funded_workspace_required');
+
+      const unfundedManyFrames = await app.inject({
+        method: 'POST',
+        url: '/v1/media/inspect',
+        headers: {
+          authorization: 'Bearer test-token',
+          'idempotency-key': 'unfunded-frames-1',
+        },
+        payload: { asset: { assetKey: source.assetKey }, maxFrames: 20 },
+      });
+      expect(unfundedManyFrames.statusCode).toBe(402);
+      expect(unfundedManyFrames.json().error.code).toBe('funded_workspace_required');
+
+      // Unfunded inspect within free preview bounds succeeds (202), clamps stored defaults to 120s/12 frames, and enforces maxActive = 1.
+      const unfundedInspect = await app.inject({
+        method: 'POST',
+        url: '/v1/media/inspect',
+        headers: {
+          authorization: 'Bearer test-token',
+          'idempotency-key': 'unfunded-preview-1',
         },
         payload: { asset: { assetKey: source.assetKey } },
       });
-      expect(unfunded.statusCode).toBe(402);
-      expect(unfunded.json().error.code).toBe('funded_workspace_required');
+      expect(unfundedInspect.statusCode).toBe(202);
+      const storedPreview = await db.query<{
+        input: { maxDurationSeconds?: number; maxFrames?: number };
+      }>('SELECT input FROM mr_media_tasks WHERE id=$1', [unfundedInspect.json().id]);
+      expect(storedPreview.rows[0]?.input).toMatchObject({
+        maxDurationSeconds: 120,
+        maxFrames: 12,
+      });
+
+      const unfundedSecondConcurrent = await app.inject({
+        method: 'POST',
+        url: '/v1/media/inspect',
+        headers: {
+          authorization: 'Bearer test-token',
+          'idempotency-key': 'unfunded-preview-concurrent',
+        },
+        payload: { asset: { assetKey: source.assetKey } },
+      });
+      expect(unfundedSecondConcurrent.statusCode).toBe(429);
+      expect(unfundedSecondConcurrent.json().error.code).toBe('media_concurrency_limit_exceeded');
+      expect(await engine.mediaTasks.workOnce()).toBe(true);
 
       // Fund workspace -> inspect succeeds & replays idempotently.
       await db.query('UPDATE mr_workspaces SET available_micros=5000000 WHERE id=$1', ['ws-media']);
@@ -1106,6 +1168,9 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
         OPENGEN_MEDIA_DAILY_QUOTA_PER_USD: '75',
         OPENGEN_MEDIA_DAILY_QUOTA_MAX: '5000',
         OPENGEN_MEDIA_SPEND_WINDOW_DAYS: '14',
+        OPENGEN_MEDIA_UNFUNDED_INSPECT_LIMIT: '10',
+        OPENGEN_MEDIA_UNFUNDED_INSPECT_MAX_DURATION_SECONDS: '120',
+        OPENGEN_MEDIA_UNFUNDED_INSPECT_MAX_FRAMES: '12',
       }),
     ).toEqual({
       maxActivePerWorkspace: 4,
@@ -1113,7 +1178,21 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
       dailyQuotaPerUsd: 75,
       maxDailyCapPerWorkspace: 5000,
       spendWindowDays: 14,
+      unfundedInspectLimit: 10,
+      unfundedInspectMaxDurationSeconds: 120,
+      unfundedInspectMaxFrames: 12,
     });
+    expect(readMediaTaskQuotaConfiguration({ OPENGEN_MEDIA_UNFUNDED_INSPECT_LIMIT: '0' })).toEqual({
+      unfundedInspectLimit: 0,
+    });
+    expect(() =>
+      readMediaTaskQuotaConfiguration({ OPENGEN_MEDIA_UNFUNDED_INSPECT_MAX_FRAMES: '25' }),
+    ).toThrow(/OPENGEN_MEDIA_UNFUNDED_INSPECT_MAX_FRAMES/);
+    expect(() =>
+      readMediaTaskQuotaConfiguration({
+        OPENGEN_MEDIA_UNFUNDED_INSPECT_MAX_DURATION_SECONDS: '181',
+      }),
+    ).toThrow(/OPENGEN_MEDIA_UNFUNDED_INSPECT_MAX_DURATION_SECONDS/);
     expect(() =>
       readMediaTaskQuotaConfiguration({ OPENGEN_MEDIA_DAILY_QUOTA_BASE: 'abc' }),
     ).toThrow(/OPENGEN_MEDIA_DAILY_QUOTA_BASE/);
@@ -1395,6 +1474,126 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
         },
       });
       expect(blockedAtHardCap.json().error.message).not.toContain('scales by');
+    } finally {
+      await app.close();
+      await engine.close();
+    }
+  }, 60_000);
+
+  it('allows up to 10 free unfunded inspect_video previews by default, enforces lifetime preview cap, and unlocks full quotas on funding', async () => {
+    const storage = privateStorageFixture();
+    const mp4Bytes = sampleMp4(1080, 1920, 4);
+    const runner: MediaRunner = {
+      async execute() {
+        return {
+          result: {
+            probe: { durationSeconds: 4, width: 1080, height: 1920, fps: 30, hasAudio: false },
+            shots: [
+              { index: 0, startSeconds: 0, endSeconds: 4, durationSeconds: 4, midSeconds: 2 },
+            ],
+            contactSheetAssetIndex: 0,
+          },
+          artifacts: [
+            {
+              kind: 'contact-sheet',
+              label: 'contact-sheet',
+              mediaType: 'image/png',
+              bytes: SAMPLE_PNG,
+            },
+          ],
+          telemetry: { wallMs: 25, outputSeconds: 4, mode: 'inspect' },
+        };
+      },
+    };
+
+    const engine = createEngine({
+      databaseUrl: 'postgres://pglite/test',
+      pool,
+      storage,
+      publicUrl: 'https://opengen.dev',
+      mediaSigningSecret: 'm'.repeat(40),
+      mediaRunner: runner,
+      mediaTaskQuotas: {
+        requireFundedWorkspace: true,
+        maxActivePerWorkspace: 2,
+        maxDailyPerWorkspace: 50,
+      },
+    });
+    const app = await buildApp({
+      engine,
+      publicUrl: 'https://opengen.dev',
+      apiToken: 'unfunded-cap-token',
+      workspaceId: 'ws-unfunded-cap',
+      env: { NODE_ENV: 'test', OPENGEN_MEDIA_SIGNING_SECRET: 'm'.repeat(40) },
+    });
+
+    try {
+      await engine.ensureWorkspace('ws-unfunded-cap', 0);
+      const source = await engine.ownedAssets!.registerDerivedAsset('ws-unfunded-cap', mp4Bytes, {
+        mediaType: 'video/mp4',
+      });
+
+      const submitInspect = (key: string, extra: Record<string, unknown> = {}) =>
+        app.inject({
+          method: 'POST',
+          url: '/v1/media/inspect',
+          headers: {
+            authorization: 'Bearer unfunded-cap-token',
+            'idempotency-key': key,
+          },
+          payload: { asset: { assetKey: source.assetKey }, ...extra },
+        });
+
+      // All 10 free unfunded inspect previews succeed sequentially; unstarted cancelled task does not count.
+      for (let i = 1; i <= 10; i += 1) {
+        const res = await submitInspect(`free-inspect-${i}`);
+        expect(res.statusCode).toBe(202);
+        if (i === 5) {
+          // Simulate an extra unstarted cancelled inspect row to confirm it does not burn preview quota.
+          await db.query(
+            `INSERT INTO mr_media_tasks (
+               id, workspace_id, idempotency_key, request_hash, kind, status, input, mode, attempt_count
+             ) VALUES (
+               '00000000-0000-4000-8000-000000000999', 'ws-unfunded-cap', 'cancelled-unstarted',
+               'hash-cancelled', 'inspect', 'cancelled', '{}'::jsonb, 'inspect', 0
+             )`,
+          );
+        }
+        expect(await engine.mediaTasks.workOnce()).toBe(true);
+      }
+
+      // 11th inspect on unfunded workspace returns 402 funded_workspace_required with actionable guidance.
+      const eleventh = await submitInspect('free-inspect-11');
+      expect(eleventh.statusCode).toBe(402);
+      expect(eleventh.json().error.code).toBe('funded_workspace_required');
+      expect(eleventh.json().error.message).toContain('10/10');
+      expect(eleventh.json().error.message).toContain('create_topup_link');
+
+      // Render and diff remain blocked with 402 while unfunded.
+      const unfundedDiff = await app.inject({
+        method: 'POST',
+        url: '/v1/media/diff',
+        headers: {
+          authorization: 'Bearer unfunded-cap-token',
+          'idempotency-key': 'unfunded-diff-1',
+        },
+        payload: {
+          referenceAsset: { assetKey: source.assetKey },
+          candidateAsset: { assetKey: source.assetKey },
+        },
+      });
+      expect(unfundedDiff.statusCode).toBe(402);
+      expect(unfundedDiff.json().error.code).toBe('funded_workspace_required');
+
+      // Funding the workspace immediately unlocks the 11th inspect (and >120s / >12 frames).
+      await db.query('UPDATE mr_workspaces SET available_micros=10000000 WHERE id=$1', [
+        'ws-unfunded-cap',
+      ]);
+      const fundedEleventh = await submitInspect('free-inspect-11', {
+        maxDurationSeconds: 180,
+        maxFrames: 24,
+      });
+      expect(fundedEleventh.statusCode).toBe(202);
     } finally {
       await app.close();
       await engine.close();

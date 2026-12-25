@@ -33,6 +33,10 @@ export const DEFAULT_MEDIA_TASK_DAILY_QUOTA = 50;
 export const DEFAULT_MEDIA_TASK_DAILY_QUOTA_PER_USD = 50;
 export const DEFAULT_MEDIA_TASK_DAILY_QUOTA_MAX = 2_000;
 export const DEFAULT_MEDIA_TASK_SPEND_WINDOW_DAYS = 30;
+export const DEFAULT_UNFUNDED_INSPECT_LIMIT = 10;
+export const DEFAULT_UNFUNDED_INSPECT_MAX_ACTIVE = 1;
+export const DEFAULT_UNFUNDED_INSPECT_MAX_DURATION_SECONDS = 120;
+export const DEFAULT_UNFUNDED_INSPECT_MAX_FRAMES = 12;
 
 export interface SpendScaledDailyQuotaPolicy {
   /** Base 24h allowance granted to an eligible workspace before spend scaling. */

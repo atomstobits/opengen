@@ -436,4 +436,29 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(searchTsx).toContain('requestAnimationFrame(() =>');
     expect(controlsTsx).toContain('{expanded &&');
   });
+
+  it('prevents /oauth/consent mobile CLS via optional unpreloaded fonts, single-row endpointBox, mobile card priority, and sized loading skeleton', () => {
+    const fontsTs = readFileSync(join(webAppDir, 'fonts.ts'), 'utf8');
+    const consentTsx = readFileSync(join(webAppDir, 'oauth', 'consent', 'consent.tsx'), 'utf8');
+    const consentCss = readFileSync(
+      join(webAppDir, 'oauth', 'consent', 'consent.module.css'),
+      'utf8',
+    );
+
+    // Unpreloaded mono/display fonts use display: 'optional' so late font swaps cannot trigger post-paint CLS.
+    expect(fontsTs).toMatch(/jetbrainsMono\s*=\s*JetBrains_Mono\(\{[\s\S]*?display:\s*'optional'/);
+    expect(fontsTs).toMatch(/geistPixel\s*=\s*localFont\(\{[\s\S]*?display:\s*'optional'/);
+
+    // .endpointRow stays single-row (flex-wrap: nowrap) unless manual fallback input is shown.
+    expect(consentCss).toMatch(/\.endpointRow\s*\{[^}]*flex-wrap:\s*nowrap;/s);
+    expect(consentCss).toMatch(/\.endpointRow code\s*\{[^}]*white-space:\s*nowrap;/s);
+
+    // Desktop keeps intro/meta on the left and request on the right; mobile stacks intro -> request -> meta.
+    expect(consentTsx).toContain('className={styles.introMeta}');
+    expect(consentTsx).toContain('data-testid="oauth-consent-loading"');
+    expect(consentCss).toMatch(/\.cardLoading\s*\{[^}]*min-height:\s*440px;/s);
+    expect(consentCss).toMatch(
+      /@media\s*\(max-width:\s*740px\)\s*\{[\s\S]*?grid-template-areas:\s*'intro'\s*'request'\s*'meta';/s,
+    );
+  });
 });

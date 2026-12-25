@@ -8,11 +8,21 @@
   margin: 0 auto;
   display: grid;
   grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
+  grid-template-areas:
+    'intro request'
+    'meta request';
+  grid-template-rows: auto 1fr;
   align-items: start;
-  gap: clamp(32px, 7vw, 100px);
+  column-gap: clamp(32px, 7vw, 100px);
+  row-gap: 0;
 }
 .intro {
+  grid-area: intro;
   padding-top: 8px;
+}
+.introMeta {
+  grid-area: meta;
+  min-width: 0;
 }
 .brand {
   display: inline-flex;
@@ -90,16 +100,22 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   min-width: 0;
   padding: 8px 10px 8px 12px;
   border: 1px solid var(--line-subtle);
   border-radius: 6px;
   background: var(--surface-code);
 }
+.endpointRow:has(input) {
+  flex-wrap: wrap;
+}
 .endpointRow code {
+  flex: 1 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--mono);
   font-size: 13px;
   line-height: 1.45;
@@ -133,7 +149,7 @@
   border-color: var(--control-line-hover);
   background: var(--canvas);
 }
-.intro .endpointNote {
+.introMeta .endpointNote {
   margin: 0;
   max-width: none;
   font-size: 13px;
@@ -141,6 +157,7 @@
   color: var(--subtle);
 }
 .request {
+  grid-area: request;
   min-width: 0;
 }
 .card {
@@ -151,6 +168,23 @@
   border-radius: 8px;
   background: var(--surface);
   box-shadow: 6px 6px 0 rgba(4, 19, 14, 0.68);
+}
+.cardLoading {
+  min-height: 440px;
+  align-content: start;
+}
+.loadingBlock,
+.loadingBlockShort {
+  border-radius: 6px;
+  border: 1px solid var(--line-subtle);
+  background: color-mix(in srgb, var(--ink) 4%, var(--canvas));
+}
+.loadingBlock {
+  height: 76px;
+}
+.loadingBlockShort {
+  height: 44px;
+  width: 62%;
 }
 .card h2,
 .card p {
@@ -357,20 +391,28 @@
 @media (max-width: 740px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
+    grid-template-areas:
+      'intro'
+      'request'
+      'meta';
+    grid-template-rows: auto;
+    row-gap: 20px;
+    column-gap: 0;
     max-width: 520px;
   }
   .brand {
-    margin-bottom: 24px;
+    margin-bottom: 18px;
   }
   .intro h1 {
     max-width: none;
+    font-size: clamp(1.65rem, 6.2vw, 2.25rem);
+    text-wrap: initial;
   }
   .intro p {
     max-width: 44ch;
   }
   .assurance {
-    margin-top: 16px;
+    margin-top: 0;
     max-width: 44ch;
   }
   .endpointBox {
