@@ -366,7 +366,7 @@ export class ActivityStore {
         j.route_snapshot->>'id' AS route_id,j.deployment_snapshot->>'id' AS deployment_id,
         j.deployment_snapshot->>'providerId' AS provider_id,j.deployment_snapshot->>'endpointRegion' AS endpoint_region,
         md5(jsonb_build_object(
-          'parameters',(j.input->'input') - ARRAY['prompt','negativePrompt','systemPrompt','firstFrame','lastFrame','sourceVideo','mask','references','targetAudio','keyframes','shots','elements','draftJobId'],
+          'parameters',(j.input->'input') - ARRAY['prompt','script','negativePrompt','systemPrompt','firstFrame','lastFrame','sourceVideo','mask','references','targetAudio','keyframes','shots','elements','draftJobId'],
           'media',jsonb_build_object('firstFrame',j.input->'input' ? 'firstFrame','lastFrame',j.input->'input' ? 'lastFrame',
             'sourceVideo',j.input->'input' ? 'sourceVideo','mask',j.input->'input' ? 'mask','targetAudio',j.input->'input' ? 'targetAudio',
             'referenceTypes',(SELECT jsonb_agg(ref->>'type' ORDER BY ord) FROM jsonb_array_elements(coalesce(j.input->'input'->'references','[]')) WITH ORDINALITY AS refs(ref,ord)),

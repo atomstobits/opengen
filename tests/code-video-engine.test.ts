@@ -117,7 +117,7 @@ describe.skipIf(!databaseUrl)('a code to video job in the engine', () => {
         modelId: 'anthropic/claude-opus-5.6',
         operation: 'code-to-video',
         billing: 'managed',
-        input: { prompt: 'A cube turns.' },
+        input: { prompt: 'A cube turns.', script },
       },
       {
         status: 'succeeded',

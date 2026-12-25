@@ -61,6 +61,7 @@ function asset(value: AssetRef): AssetRef {
 function request(value: GenerateInput): GenerateInput {
   const input: GenerationArguments = pick(value.input, [
     'prompt',
+    'script',
     'negativePrompt',
     'duration',
     'resolution',

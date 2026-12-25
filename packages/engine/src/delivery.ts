@@ -125,7 +125,9 @@ export function deliveryStorage(storage: AssetStore): DeliveryStorage {
   };
 }
 const extensions: Record<string, string> = outputExtensions;
-const outputKeyPattern = new RegExp(`^outputs/[a-f0-9-]+/[a-f0-9-]+\.(${outputExtensionPattern})$`);
+const outputKeyPattern = new RegExp(
+  `^outputs/[a-f0-9-]+/[a-f0-9-]+\\.(${outputExtensionPattern})$`,
+);
 const maxSlots = 20;
 export interface DeliveryReceipt {
   id: string;

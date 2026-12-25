@@ -54,6 +54,19 @@ function signer() {
 }
 
 describe('strict customer delivery projection', () => {
+  it('gives the script back, so that the settings of a job can be used again', async () => {
+    const requests = [
+      { script: 'import bpy' },
+      { prompt: 'Make the cube red.', script: 'import bpy' },
+    ];
+    for (const input of requests) {
+      const kept = fixture({ outputs: [] });
+      const job = { ...kept, input: { ...kept.input, input } };
+      const result = await projectCustomerJob('fixture', job, signer());
+      expect(result.input.input).toEqual(input);
+    }
+  });
+
   it('issues a private link for a retained large video and rejects changed or oversized objects', async () => {
     const store = new AssetStore('private-fixture');
     const send = vi.spyOn(store.client, 'send');
