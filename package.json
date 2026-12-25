@@ -1,6 +1,6 @@
 {
   "name": "opengen",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "description": "Open-source AI image, video and audio generation API gateway and MCP server. A self-hosted alternative to calling fal.ai or Replicate directly: one API for Seedance, Kling, Nano Banana, GPT Image, Wan and FLUX, with your own provider keys and published prices compared by provider. Apache-2.0.",
   "keywords": [

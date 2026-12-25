@@ -142,6 +142,7 @@ async function fixture({
     options,
     profilePath,
     pendingPath,
+    answers,
     calls,
     pauses,
     notices,
@@ -268,7 +269,7 @@ describe('opengen login --device', () => {
       answers: [lost[0]!, pending, () => refused('invalid_grant')],
     });
     await expect(runCommand(['login', '--device'], answered.options)).rejects.toThrow(
-      'OpenGen sign-in could not be completed.',
+      'This sign-in has ended, or its login was already collected. Run opengen login again.',
     );
   });
 
@@ -306,7 +307,6 @@ describe('opengen login --device', () => {
     );
     expect(denied.polls()).toHaveLength(2);
     for (const answer of [
-      () => refused('invalid_grant'),
       () => json({ access_token: 'private-value' }),
       () => new Response(accessToken, { status: 400 }),
       // Whole answers that arrived, but are not what the protocol says.
@@ -346,18 +346,114 @@ describe('opengen login --device', () => {
     }
   });
 
-  it('stops when the person presses Ctrl-C', async () => {
+  it('only stops waiting when the person presses Ctrl-C, so --resume can still finish', async () => {
     const f = await fixture({ answers: [pending] });
+    const interrupted = async (args: string[]) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 100);
+      await expect(
+        runCommand(args, {
+          ...f.options,
+          sleep: undefined,
+          now: undefined,
+          signal: controller.signal,
+        }),
+      ).rejects.toThrow(
+        'OpenGen stopped waiting, and nobody is signed in yet. The link works until the code ends. To finish, approve the sign-in and run opengen login --resume.',
+      );
+    };
+    await interrupted(['login', '--device']);
+    await interrupted(['login', '--resume']);
+    f.answers.splice(0, 1, connected);
+    expect(await runCommand(['login', '--resume'], f.options)).toMatchObject({ connected: true });
+    expect(await readdir(dirname(f.profilePath))).toEqual(['auth.json']);
+  });
+
+  it('keeps a login that is on its way when the person presses Ctrl-C', async () => {
+    // The gateway gives a login once, so a reply that is cut off is a login that is lost.
+    const f = await fixture();
     const controller = new AbortController();
-    const outcome = runCommand(['login', '--device'], {
-      ...f.options,
-      sleep: undefined,
-      now: undefined,
-      signal: controller.signal,
-    });
-    setTimeout(() => controller.abort(), 100);
-    await expect(outcome).rejects.toThrow('OpenGen login was cancelled.');
-    await expect(stat(f.pendingPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    const { request } = f.options;
+    f.options.request = async (input, init) => {
+      const answer = await request(input, init);
+      if (!String(input).endsWith('/oauth/token')) return answer;
+      controller.abort();
+      await new Promise((next) => setTimeout(next, 200));
+      init?.signal?.throwIfAborted();
+      return answer;
+    };
+    expect(
+      await runCommand(['login', '--device'], { ...f.options, signal: controller.signal }),
+    ).toMatchObject({ connected: true });
+    expect(await readdir(dirname(f.profilePath))).toEqual(['auth.json']);
+  });
+
+  it('ends soon after Ctrl-C when the server does not answer', async () => {
+    const f = await fixture();
+    const controller = new AbortController();
+    const { request } = f.options;
+    f.options.request = async (input, init) => {
+      if (!String(input).endsWith('/oauth/token')) return request(input, init);
+      setTimeout(() => controller.abort(), 0);
+      return new Promise((_, reject) =>
+        init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)),
+      );
+    };
+    const from = performance.now();
+    await expect(
+      runCommand(['login', '--device'], { ...f.options, signal: controller.signal }),
+    ).rejects.toThrow('OpenGen stopped waiting, and nobody is signed in yet.');
+    expect(performance.now() - from).toBeLessThan(4000);
+    // The person may still approve, so another command can finish.
+    expect(await readdir(dirname(f.profilePath))).toEqual(['login-pending.json']);
+  });
+
+  it('says that the login was cancelled when Ctrl-C comes before there is a link', async () => {
+    const f = await fixture();
+    const signal = AbortSignal.abort();
+    f.options.request = async (_, init) => {
+      init?.signal?.throwIfAborted();
+      throw new Error('The request must carry the signal.');
+    };
+    await expect(runCommand(['login', '--device'], { ...f.options, signal })).rejects.toThrow(
+      'OpenGen login was cancelled.',
+    );
+  });
+
+  it('keeps the approval when another command is renewing the login at that moment', async () => {
+    const f = await fixture();
+    await runCommand(['login', '--no-wait'], f.options);
+    await writeFile(`${f.profilePath}.lock`, '');
+    setTimeout(() => void rm(`${f.profilePath}.lock`), 300);
+    expect(await runCommand(['login', '--resume'], f.options)).toMatchObject({ connected: true });
+    expect(await readdir(dirname(f.profilePath))).toEqual(['auth.json']);
+  });
+
+  it('names the problem when the server refuses to start a sign-in or cannot be reached', async () => {
+    const problems: [() => Response, string][] = [
+      [
+        () => json({ error: 'slow_down' }, 429, { 'retry-after': '3600' }),
+        'There were too many sign-in requests from this network. Wait up to an hour, then try again.',
+      ],
+      [
+        () => new Response('<h1>Bad gateway</h1>', { status: 502 }),
+        `The OpenGen server at ${baseUrl} cannot answer right now (HTTP 502). Try again in a few minutes.`,
+      ],
+      [
+        () => {
+          throw new TypeError('fetch failed');
+        },
+        `The OpenGen server at ${baseUrl} gave no usable answer. Check the address and your connection, then try again.`,
+      ],
+    ];
+    for (const [answer, message] of problems)
+      for (const path of ['/oauth/device_authorization', '/oauth-protected-resource/mcp']) {
+        const f = await fixture();
+        const { request } = f.options;
+        f.options.request = async (input, init) =>
+          String(input).endsWith(path) ? answer() : request(input, init);
+        await expect(runCommand(['login', '--device'], f.options)).rejects.toThrow(message);
+      }
   });
 });
 
@@ -426,12 +522,74 @@ describe('sign-in for an agent, in two commands', () => {
     expect(JSON.parse(await readFile(f.pendingPath, 'utf8'))).toMatchObject(other);
   });
 
+  it('does not use a code again after a new sign-in took its place', async () => {
+    // Two commands wait for one code, and a third starts a new sign-in. The first one to ask signs
+    // in. The other must not ask again, because that would revoke the login that was just saved.
+    const f = await fixture({ answers: [pending, connected] });
+    await runCommand(['login', '--no-wait'], f.options);
+    const other = { deviceCode: `og_dev_${'e'.repeat(43)}` };
+    const saved = JSON.parse(await readFile(f.pendingPath, 'utf8'));
+    let first: unknown;
+    const second = runCommand(['login', '--resume'], {
+      ...f.options,
+      sleep: async () => {
+        first = await runCommand(['login', '--resume'], f.options);
+        await writeFile(f.pendingPath, JSON.stringify({ ...saved, ...other }), { mode: 0o600 });
+      },
+    });
+    await expect(second).rejects.toThrow(
+      'This sign-in has ended in another opengen command. Run opengen status to see whether you are signed in.',
+    );
+    expect(first).toMatchObject({ connected: true });
+    expect(f.polls()).toHaveLength(2);
+    expect(JSON.parse(await readFile(f.pendingPath, 'utf8'))).toMatchObject(other);
+  });
+
+  it('goes on waiting when another command on the same code is stopped', async () => {
+    const f = await fixture({ answers: [pending] });
+    await runCommand(['login', '--no-wait'], f.options);
+    const controller = new AbortController();
+    const stopped = runCommand(['login', '--resume'], {
+      ...f.options,
+      sleep: undefined,
+      signal: controller.signal,
+    });
+    void stopped.catch(() => {});
+    let pauses = 0;
+    f.options.sleep = async () => {
+      // The other command is stopped during the first pause. The person approves after it.
+      if (pauses++) return void f.answers.splice(0, 1, connected);
+      controller.abort();
+      await expect(stopped).rejects.toThrow('OpenGen stopped waiting');
+    };
+    expect(await runCommand(['login', '--resume'], f.options)).toMatchObject({ connected: true });
+  });
+
+  it('does not say that nobody answered when the server could not be asked', async () => {
+    for (const answer of [
+      () => json({ error: 'slow_down' }, 429),
+      () => new Response('down', { status: 503 }),
+      () => {
+        throw new TypeError('fetch failed');
+      },
+    ]) {
+      const f = await fixture({ answers: [answer] });
+      await runCommand(['login', '--no-wait'], f.options);
+      expect(await runCommand(['login', '--resume', '--no-wait'], f.options)).toMatchObject({
+        status: 'waiting',
+        message:
+          'The OpenGen server could not be asked whether the person has approved. Wait a moment, then run nextCommand again.',
+        nextCommand: 'opengen login --resume',
+      });
+    }
+  });
+
   it('stops asking once another command has finished the sign-in', async () => {
     // Asking again with a code that was already used would revoke the login that just succeeded.
     const f = await fixture({ answers: [pending, connected] });
     f.options.sleep = async () => rm(f.pendingPath);
     await expect(runCommand(['login', '--device'], f.options)).rejects.toThrow(
-      'Another opengen command finished this sign-in. Run opengen status to check it.',
+      'This sign-in has ended in another opengen command. Run opengen status to see whether you are signed in.',
     );
     expect(f.polls()).toHaveLength(1);
   });
@@ -461,7 +619,7 @@ describe('sign-in for an agent, in two commands', () => {
     ]);
     expect(both.find(({ status }) => status === 'rejected')).toMatchObject({
       reason: new Error(
-        'Another opengen command finished this sign-in. Run opengen status to check it.',
+        'This sign-in has ended in another opengen command. Run opengen status to see whether you are signed in.',
       ),
     });
     expect(await readdir(dirname(f.profilePath))).toEqual(['auth.json']);
@@ -499,7 +657,10 @@ describe('sign-in for an agent, in two commands', () => {
     );
     await writeFile(f.pendingPath, JSON.stringify(saved));
     await chmod(f.pendingPath, 0o644);
-    await expect(runCommand(['login', '--resume'], f.options)).rejects.toThrow('(0600)');
+    for (const flag of ['--resume', '--no-wait', '--device'])
+      await expect(runCommand(['login', flag], f.options)).rejects.toThrow(
+        `An OpenGen sign-in file must be a private regular file (0600): ${f.pendingPath}`,
+      );
     expect(f.polls()).toEqual([]);
   });
 });

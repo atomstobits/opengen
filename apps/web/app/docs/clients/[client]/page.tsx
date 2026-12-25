@@ -154,8 +154,10 @@ const Help = () => (
         <summary>Local login expired or was interrupted</summary>
         <p>
           Run <code>opengen doctor</code> with the CLI installed, and sign in again if it says
-          expired or revoked. If a profile lock is left over, make sure that no OpenGen process is
-          running before you remove it. Never bypass token-reuse checks or share the profile.
+          expired or revoked. If it says that another process is refreshing the login and none is
+          running, wait 30 seconds and try again. Before version 0.1.6, remove the file{' '}
+          <code>auth.json.lock</code> yourself. Never bypass token-reuse checks or share the
+          profile.
         </p>
       </details>
       <details>

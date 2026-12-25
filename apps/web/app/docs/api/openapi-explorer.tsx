@@ -368,7 +368,7 @@ export function OpenApiExplorer({ initialEndpoints }: { initialEndpoints: Explor
             className={`${styles.specBadge} ${specState === 'live' ? styles.specBadgeLive : ''}`}
           >
             {specState === 'live'
-              ? `OpenAPI ${specMeta?.specVersion ?? '3.1.0'} · v${specMeta?.version ?? '0.1.5'}`
+              ? `OpenAPI ${specMeta?.specVersion ?? '3.1.0'} · v${specMeta?.version ?? '0.1.6'}`
               : 'Public Developer API baseline'}
           </span>
           <span>

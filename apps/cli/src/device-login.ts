@@ -1,23 +1,24 @@
-import { stat, unlink, writeFile } from 'node:fs/promises';
+import { stat, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   baseOrigin,
   boundedJson,
-  cancelledError,
   ConnectionLostError,
   defaultLoginProfile,
   deviceGrantType,
   discoverAuthority,
   keysForScripts,
   loginAuthority,
+  LoginCancelledError,
   loginError,
   post,
-  privateProfileExists,
   profileFromResponse,
   readPrivateJson,
   registerClient,
   savePrivateJson,
+  sleep,
   storeLogin,
+  withLock,
 } from './login.js';
 
 /** A sign-in that waits for the person. The private file holds it, so another command can finish it. */
@@ -159,15 +160,37 @@ type Answer =
   | 'limited'
   | 'unreachable'
   | 'used';
+/** How long a reply that is on its way may still take after Ctrl-C. */
+const lastReplyMs = 2000;
 async function ask(pending: PendingLogin, options: DeviceLoginOptions): Promise<Answer> {
+  if (options.signal?.aborted) throw new LoginCancelledError();
+  // The gateway gives a login once. If Ctrl-C cut off the reply that carries it, it would be lost.
+  const late = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const interrupted = () => void (timer = setTimeout(() => late.abort(), lastReplyMs));
+  options.signal?.addEventListener('abort', interrupted, { once: true });
+  try {
+    return await poll(
+      pending,
+      options.request ?? fetch,
+      AbortSignal.any([late.signal, AbortSignal.timeout(15000)]),
+    );
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener('abort', interrupted);
+  }
+}
+async function poll(
+  pending: PendingLogin,
+  request: typeof fetch,
+  signal: AbortSignal,
+): Promise<Answer> {
   let response: Response;
   try {
-    response = await (options.request ?? fetch)(`${pending.issuer}/oauth/token`, {
+    response = await request(`${pending.issuer}/oauth/token`, {
       method: 'POST',
       redirect: 'error',
-      signal: options.signal
-        ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)])
-        : AbortSignal.timeout(15000),
+      signal,
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: deviceGrantType,
@@ -200,91 +223,64 @@ async function ask(pending: PendingLogin, options: DeviceLoginOptions): Promise<
     );
   throw loginError();
 }
-function sleep(milliseconds: number, signal?: AbortSignal) {
-  return new Promise<void>((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, milliseconds);
-    signal?.addEventListener('abort', done, { once: true });
-  });
-}
-/** Longer than one request can take. A lock that is older was left behind by a stopped command. */
-const staleLockMs = 30_000;
-/**
- * Runs one request while no other command here asks with the same code. The gateway revokes a login
- * whose code is used twice. The lock covers one request, not the wait for the person.
- */
-async function alone<T>(options: DeviceLoginOptions, work: () => Promise<T>): Promise<T> {
-  const lock = `${pendingPath(options.profilePath)}.lock`;
-  while (true) {
-    if (options.signal?.aborted) throw cancelledError();
-    try {
-      await writeFile(lock, '', { flag: 'wx', mode: 0o600 });
-      break;
-    } catch (error) {
-      // The lock is only a guard. If it cannot be made at all, signing in must still work.
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return work();
-    }
-    const since = await stat(lock).then(
-      ({ mtimeMs }) => mtimeMs,
-      () => undefined,
-    );
-    if (since !== undefined && Math.abs(Date.now() - since) > staleLockMs)
-      await unlink(lock).catch(() => {});
-    await sleep(200, options.signal);
-  }
-  try {
-    return await work();
-  } finally {
-    await unlink(lock).catch(() => {});
-  }
-}
-/** Asks until the person answers. Returns nothing if the time to wait ends before the code does. */
+/** Asks until the person answers. Returns the last answer if the time to wait ends before the code. */
 async function finish(pending: PendingLogin, options: DeviceLoginOptions) {
   const now = options.now ?? Date.now,
+    path = pendingPath(options.profilePath),
+    profilePath = options.profilePath ?? defaultLoginProfile(),
     ends = Date.parse(pending.expiresAt),
     until = Math.min(ends, now() + (options.timeoutMs ?? Infinity));
   let interval = pending.intervalSeconds * 1000,
-    failures = 0,
-    waiting = false;
+    failures = 0;
+  const lastLogin = () =>
+    stat(profilePath).then(
+      ({ mtimeMs }) => mtimeMs,
+      () => undefined,
+    );
+  const loginBefore = await lastLogin();
+  /** A command that uses the code removes it from the file and saves the login. */
+  const usedElsewhere = async () => {
+    const saved = (await readPrivateJson(path)) as PendingLogin | undefined;
+    if (saved?.deviceCode === pending.deviceCode) return false;
+    // A newer sign-in may be in the file. That alone does not end this one.
+    return !saved || (await lastLogin()) !== loginBefore;
+  };
+  const once = async () => {
+    // Asking with a code that another command already used would revoke the login it just saved.
+    if (await usedElsewhere())
+      throw new Error(
+        'This sign-in has ended in another opengen command. Run opengen status to see whether you are signed in.',
+      );
+    const reply = await ask(pending, options);
+    if (typeof reply !== 'object') {
+      if (options.signal?.aborted) throw new LoginCancelledError();
+      return reply;
+    }
+    // The code is used now. Another command must see that before it may ask.
+    await forget(pending, options);
+    return storeLogin(
+      profilePath,
+      profileFromResponse(reply.tokens, pending.baseUrl, pending.clientId, pending),
+    );
+  };
   try {
     while (true) {
-      const answer = await alone(options, async () => {
-        // Asking with a code that another command already used would revoke the login it just saved.
-        if (!(await privateProfileExists(pendingPath(options.profilePath))))
-          throw new Error(
-            'Another opengen command finished this sign-in. Run opengen status to check it.',
-          );
-        const reply = await ask(pending, options);
-        if (options.signal?.aborted) throw cancelledError();
-        if (typeof reply !== 'object') return reply;
-        try {
-          return await storeLogin(
-            options.profilePath ?? defaultLoginProfile(),
-            profileFromResponse(reply.tokens, pending.baseUrl, pending.clientId, pending),
-          );
-        } finally {
-          // Before another command may ask, so that it sees that the code is used.
-          await forget(pending, options);
-        }
-      });
+      // The gateway revokes a login whose code is used twice, so only one command here may ask at a
+      // time. The lock covers one request, not the wait for the person.
+      const answer = await withLock(`${path}.lock`, once, options.signal);
       if (typeof answer === 'object') return answer;
       // The gateway gives a login once. If the last reply never came, that one carried the login.
       if (answer === 'used')
-        throw failures
-          ? new Error(
-              'You approved this sign-in, but the reply with the login was lost on the way. The code works only once. Run opengen login again.',
-            )
-          : loginError();
+        throw new Error(
+          failures
+            ? 'You approved this sign-in, but the reply with the login was lost on the way. The code works only once. Run opengen login again.'
+            : 'This sign-in has ended, or its login was already collected. Run opengen login again.',
+        );
       // The last look comes when the time is up, so an approval in the last second still counts.
       const left = until - now();
       if (left <= 0) {
         if (now() >= ends) throw timedOut(pending);
-        waiting = true;
-        return undefined;
+        return answer;
       }
       if (answer === 'slow-down') interval += 5000;
       failures = answer === 'unreachable' ? failures + 1 : 0;
@@ -294,8 +290,14 @@ async function finish(pending: PendingLogin, options: DeviceLoginOptions) {
         answer === 'limited' ? 60_000 : Math.min(60_000, interval * 2 ** Math.min(failures, 6));
       await (options.sleep ?? sleep)(Math.min(pause, left), options.signal);
     }
-  } finally {
-    if (!waiting) await forget(pending, options);
+  } catch (error) {
+    // Ctrl-C ends only this command. The link still works, so another command may finish.
+    if (error instanceof LoginCancelledError)
+      throw new Error(
+        'OpenGen stopped waiting, and nobody is signed in yet. The link works until the code ends. To finish, approve the sign-in and run opengen login --resume.',
+      );
+    await forget(pending, options);
+    throw error;
   }
 }
 
@@ -322,8 +324,8 @@ export async function deviceLogin(options: DeviceLoginOptions) {
       `Waiting for your approval. The code works for ${minutes} minutes.`,
     ].join('\n'),
   );
-  const connected = await finish(pending, options);
-  if (connected) return connected;
+  const result = await finish(pending, options);
+  if (typeof result === 'object') return result;
   await forget(pending, options);
   throw timedOut(pending);
 }
@@ -340,12 +342,13 @@ export async function beginDeviceLogin(options: DeviceLoginOptions) {
 export async function resumeDeviceLogin(options: DeviceLoginOptions) {
   const pending = await readPending(options);
   if (!pending) throw new Error('No sign-in is waiting. Run opengen login to start one.');
-  return (
-    (await finish(pending, options)) ??
-    describe(
-      pending,
-      'waiting',
-      'The person has not answered yet. Ask them to open verificationUrl, then run nextCommand again.',
-    )
+  const result = await finish(pending, options);
+  if (typeof result === 'object') return result;
+  return describe(
+    pending,
+    'waiting',
+    result === 'unreachable' || result === 'limited'
+      ? 'The OpenGen server could not be asked whether the person has approved. Wait a moment, then run nextCommand again.'
+      : 'The person has not answered yet. Ask them to open verificationUrl, then run nextCommand again.',
   );
 }

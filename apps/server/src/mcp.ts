@@ -1580,7 +1580,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         .filter(Boolean)
         .join('\n');
       const server = new McpServer(
-        { name: mode === 'readonly' ? 'opengen-readonly' : 'opengen', version: '0.1.5' },
+        { name: mode === 'readonly' ? 'opengen-readonly' : 'opengen', version: '0.1.6' },
         {
           instructions: serverInstructions,
           // Stateless per-request HTTP server cannot emit cross-request listChanged events.
