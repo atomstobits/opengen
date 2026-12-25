@@ -647,6 +647,10 @@ export interface EngineOptions {
   /** Optional Option A quota/funding configuration for included media utility tasks. */
   mediaTaskQuotas?: {
     requireFundedWorkspace?: boolean;
+    unfundedInspectLimit?: number;
+    unfundedInspectMaxActive?: number;
+    unfundedInspectMaxDurationSeconds?: number;
+    unfundedInspectMaxFrames?: number;
     maxActivePerWorkspace?: number;
     maxDailyPerWorkspace?: number;
     dailyQuotaPerUsd?: number;
@@ -1351,6 +1355,15 @@ export class Engine {
       mediaCapabilityTtlSeconds,
       requireFundedWorkspace:
         options.mediaTaskQuotas?.requireFundedWorkspace ?? Boolean(options.commercialHooks),
+      unfundedInspectLimit:
+        options.mediaTaskQuotas?.unfundedInspectLimit ?? mediaQuotaEnv.unfundedInspectLimit,
+      unfundedInspectMaxActive:
+        options.mediaTaskQuotas?.unfundedInspectMaxActive ?? mediaQuotaEnv.unfundedInspectMaxActive,
+      unfundedInspectMaxDurationSeconds:
+        options.mediaTaskQuotas?.unfundedInspectMaxDurationSeconds ??
+        mediaQuotaEnv.unfundedInspectMaxDurationSeconds,
+      unfundedInspectMaxFrames:
+        options.mediaTaskQuotas?.unfundedInspectMaxFrames ?? mediaQuotaEnv.unfundedInspectMaxFrames,
       maxActivePerWorkspace:
         options.mediaTaskQuotas?.maxActivePerWorkspace ?? mediaQuotaEnv.maxActivePerWorkspace,
       maxDailyPerWorkspace:

@@ -17,7 +17,7 @@ export const inter = Inter({
 
 export const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
-  display: 'swap',
+  display: 'optional',
   preload: false,
   variable: '--font-mono',
   adjustFontFallback: true,
@@ -27,7 +27,7 @@ export const geistPixel = localFont({
   src: './fonts/geist-pixel-latin-400-normal.woff2',
   weight: '400',
   style: 'normal',
-  display: 'swap',
+  display: 'optional',
   preload: false,
   adjustFontFallback: false,
   variable: '--font-display',

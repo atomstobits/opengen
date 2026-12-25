@@ -6,6 +6,10 @@ import {
   DEFAULT_MEDIA_TASK_DAILY_QUOTA_PER_USD,
   DEFAULT_MEDIA_TASK_MAX_ACTIVE,
   DEFAULT_MEDIA_TASK_SPEND_WINDOW_DAYS,
+  DEFAULT_UNFUNDED_INSPECT_LIMIT,
+  DEFAULT_UNFUNDED_INSPECT_MAX_ACTIVE,
+  DEFAULT_UNFUNDED_INSPECT_MAX_DURATION_SECONDS,
+  DEFAULT_UNFUNDED_INSPECT_MAX_FRAMES,
   MAX_COMPOSITION_HTML_BYTES,
   MAX_INSPECT_DURATION_SECONDS,
   MAX_MEDIA_AUDIO_TRACKS,
@@ -117,6 +121,10 @@ export interface MediaTaskQuotaConfiguration {
   dailyQuotaPerUsd?: number;
   maxDailyCapPerWorkspace?: number;
   spendWindowDays?: number;
+  unfundedInspectLimit?: number;
+  unfundedInspectMaxActive?: number;
+  unfundedInspectMaxDurationSeconds?: number;
+  unfundedInspectMaxFrames?: number;
 }
 
 const MICROS_PER_USD = 1_000_000n;
@@ -300,6 +308,24 @@ export function readMediaTaskQuotaConfiguration(
     100_000,
   );
   const spendWindowDays = parseOptionalQuotaIntEnv(env, 'OPENGEN_MEDIA_SPEND_WINDOW_DAYS', 1, 365);
+  const unfundedInspectLimit = parseOptionalQuotaIntEnv(
+    env,
+    'OPENGEN_MEDIA_UNFUNDED_INSPECT_LIMIT',
+    0,
+    10_000,
+  );
+  const unfundedInspectMaxDurationSeconds = parseOptionalQuotaIntEnv(
+    env,
+    'OPENGEN_MEDIA_UNFUNDED_INSPECT_MAX_DURATION_SECONDS',
+    1,
+    MAX_INSPECT_DURATION_SECONDS,
+  );
+  const unfundedInspectMaxFrames = parseOptionalQuotaIntEnv(
+    env,
+    'OPENGEN_MEDIA_UNFUNDED_INSPECT_MAX_FRAMES',
+    1,
+    24,
+  );
   const effectiveBase = maxDailyPerWorkspace ?? DEFAULT_MEDIA_TASK_DAILY_QUOTA;
   if (maxDailyCapPerWorkspace !== undefined && maxDailyCapPerWorkspace < effectiveBase) {
     throw new MediaTaskErrorResponse(
@@ -314,6 +340,11 @@ export function readMediaTaskQuotaConfiguration(
     ...(dailyQuotaPerUsd !== undefined ? { dailyQuotaPerUsd } : {}),
     ...(maxDailyCapPerWorkspace !== undefined ? { maxDailyCapPerWorkspace } : {}),
     ...(spendWindowDays !== undefined ? { spendWindowDays } : {}),
+    ...(unfundedInspectLimit !== undefined ? { unfundedInspectLimit } : {}),
+    ...(unfundedInspectMaxDurationSeconds !== undefined
+      ? { unfundedInspectMaxDurationSeconds }
+      : {}),
+    ...(unfundedInspectMaxFrames !== undefined ? { unfundedInspectMaxFrames } : {}),
   };
 }
 
@@ -332,6 +363,14 @@ export interface MediaTaskServiceOptions {
   mediaCapabilityTtlSeconds?: number;
   /** Option A v1 guardrail: require a funded workspace (balance > 0 or prior top-up/activity) for free utility compute. */
   requireFundedWorkspace?: boolean;
+  /** Lifetime free `inspect_video` preview allowance for unfunded workspaces when `requireFundedWorkspace` is enabled (default 10; 0 disables previews). */
+  unfundedInspectLimit?: number;
+  /** Max concurrent active `inspect_video` tasks for an unfunded workspace (default 1). */
+  unfundedInspectMaxActive?: number;
+  /** Max video duration in seconds allowed for unfunded `inspect_video` previews (default 120). */
+  unfundedInspectMaxDurationSeconds?: number;
+  /** Max contact-sheet frames allowed for unfunded `inspect_video` previews (default 12). */
+  unfundedInspectMaxFrames?: number;
   maxActivePerWorkspace?: number;
   /** Base 24h media utility allowance before spend scaling (default 50). */
   maxDailyPerWorkspace?: number;
@@ -881,6 +920,10 @@ export class MediaTaskService {
   private readonly mediaSigningSecret?: string;
   private readonly mediaCapabilityTtlSeconds: number;
   private readonly requireFundedWorkspace: boolean;
+  private readonly unfundedInspectLimit: number;
+  private readonly unfundedInspectMaxActive: number;
+  private readonly unfundedInspectMaxDurationSeconds: number;
+  private readonly unfundedInspectMaxFrames: number;
   private readonly maxActivePerWorkspace: number;
   private readonly maxDailyPerWorkspace: number;
   private readonly dailyQuotaPerUsd: number;
@@ -902,6 +945,28 @@ export class MediaTaskService {
       options.mediaCapabilityTtlSeconds,
     );
     this.requireFundedWorkspace = options.requireFundedWorkspace ?? false;
+    this.unfundedInspectLimit = normalizeBoundedInt(
+      options.unfundedInspectLimit,
+      DEFAULT_UNFUNDED_INSPECT_LIMIT,
+      0,
+    );
+    this.unfundedInspectMaxActive = normalizeBoundedInt(
+      options.unfundedInspectMaxActive,
+      DEFAULT_UNFUNDED_INSPECT_MAX_ACTIVE,
+      1,
+    );
+    this.unfundedInspectMaxDurationSeconds = Math.min(
+      MAX_INSPECT_DURATION_SECONDS,
+      normalizeBoundedInt(
+        options.unfundedInspectMaxDurationSeconds,
+        DEFAULT_UNFUNDED_INSPECT_MAX_DURATION_SECONDS,
+        1,
+      ),
+    );
+    this.unfundedInspectMaxFrames = Math.min(
+      24,
+      normalizeBoundedInt(options.unfundedInspectMaxFrames, DEFAULT_UNFUNDED_INSPECT_MAX_FRAMES, 1),
+    );
     this.maxActivePerWorkspace = normalizeBoundedInt(
       options.maxActivePerWorkspace,
       DEFAULT_MEDIA_TASK_MAX_ACTIVE,
@@ -936,9 +1001,14 @@ export class MediaTaskService {
 
   private async assertWorkspaceEligible(
     workspaceId: string,
+    kind: MediaTaskKind,
+    inspectOverrides: {
+      explicitMaxDurationSeconds?: number;
+      explicitMaxFrames?: number;
+    },
     db: Pick<Pool, 'query'> = this.pool,
     workspaceRow?: { available_micros: string | number; reserved_micros: string | number } | null,
-  ): Promise<void> {
+  ): Promise<{ isUnfundedPreview: boolean }> {
     if (!this.isConfigured()) {
       throw new MediaTaskErrorResponse(
         'media_runner_not_configured',
@@ -947,6 +1017,7 @@ export class MediaTaskService {
       );
     }
 
+    let isUnfundedPreview = false;
     if (this.requireFundedWorkspace) {
       const ws =
         workspaceRow !== undefined
@@ -967,23 +1038,71 @@ export class MediaTaskService {
           [workspaceId],
         );
         if (!priorCredit.rowCount) {
-          throw new MediaTaskErrorResponse(
-            'funded_workspace_required',
-            'Included media utility tasks (inspect_video, prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit or configure billing before running media processing.',
-            402,
+          if (kind !== 'inspect') {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              'Included media processing tasks (prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running this operation.',
+              402,
+            );
+          }
+          if (this.unfundedInspectLimit <= 0) {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              'Included media utility tasks (inspect_video, prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running media processing.',
+              402,
+            );
+          }
+          if (
+            inspectOverrides.explicitMaxDurationSeconds !== undefined &&
+            inspectOverrides.explicitMaxDurationSeconds > this.unfundedInspectMaxDurationSeconds
+          ) {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              `Free inspect_video previews on unfunded workspaces support maxDurationSeconds up to ${this.unfundedInspectMaxDurationSeconds}s. Lower maxDurationSeconds or add credit at /billing (or call create_topup_link in MCP) to inspect longer videos up to ${MAX_INSPECT_DURATION_SECONDS}s.`,
+              402,
+            );
+          }
+          if (
+            inspectOverrides.explicitMaxFrames !== undefined &&
+            inspectOverrides.explicitMaxFrames > this.unfundedInspectMaxFrames
+          ) {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              `Free inspect_video previews on unfunded workspaces support maxFrames up to ${this.unfundedInspectMaxFrames}. Lower maxFrames or add credit at /billing (or call create_topup_link in MCP) to request up to 24 frames.`,
+              402,
+            );
+          }
+          const unfundedCount = await db.query<{ count: string | number }>(
+            `SELECT COUNT(*)::int AS count
+             FROM mr_media_tasks
+             WHERE workspace_id=$1
+               AND kind='inspect'
+               AND NOT (status = 'cancelled' AND attempt_count = 0)`,
+            [workspaceId],
           );
+          if (Number(unfundedCount.rows[0]?.count ?? 0) >= this.unfundedInspectLimit) {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add credit at /billing (or call create_topup_link in MCP) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,
+              402,
+            );
+          }
+          isUnfundedPreview = true;
         }
       }
     }
 
+    const effectiveMaxActive = isUnfundedPreview
+      ? Math.min(this.maxActivePerWorkspace, this.unfundedInspectMaxActive)
+      : this.maxActivePerWorkspace;
     const active = await db.query<{ count: string | number }>(
       "SELECT COUNT(*)::int AS count FROM mr_media_tasks WHERE workspace_id=$1 AND status IN ('queued','running')",
       [workspaceId],
     );
-    if (Number(active.rows[0]?.count ?? 0) >= this.maxActivePerWorkspace) {
+    if (Number(active.rows[0]?.count ?? 0) >= effectiveMaxActive) {
       throw new MediaTaskErrorResponse(
         'media_concurrency_limit_exceeded',
-        `Workspace already has ${this.maxActivePerWorkspace} active media tasks. Wait for one to complete before submitting another.`,
+        `Workspace already has ${effectiveMaxActive} active media ${effectiveMaxActive === 1 ? 'task' : 'tasks'}. Wait for one to complete before submitting another.`,
         429,
       );
     }
@@ -1040,6 +1159,7 @@ export class MediaTaskService {
         );
       }
     }
+    return { isUnfundedPreview };
   }
 
   private async resolveSingleAssetRef(
@@ -1272,6 +1392,21 @@ export class MediaTaskService {
   }): Promise<MediaTask> {
     const idempotencyKey = validateIdempotencyKey(options.idempotencyKey);
     const validatedInput = validateMediaTaskInput(options.kind, options.input);
+    const rawBody =
+      options.input && typeof options.input === 'object' && !Array.isArray(options.input)
+        ? (options.input as Record<string, unknown>)
+        : {};
+    const inspectOverrides =
+      options.kind === 'inspect'
+        ? {
+            explicitMaxDurationSeconds:
+              typeof rawBody.maxDurationSeconds === 'number'
+                ? rawBody.maxDurationSeconds
+                : undefined,
+            explicitMaxFrames:
+              typeof rawBody.maxFrames === 'number' ? rawBody.maxFrames : undefined,
+          }
+        : {};
     const requestHash = stableHash({ kind: options.kind, input: validatedInput });
 
     // Fast-path idempotent replay check before taking workspace admission lock.
@@ -1293,7 +1428,7 @@ export class MediaTaskService {
     }
 
     // Fail fast on missing runner/unfunded workspace before touching storage or locking.
-    await this.assertWorkspaceEligible(options.workspaceId);
+    await this.assertWorkspaceEligible(options.workspaceId, options.kind, inspectOverrides);
 
     // Pre-verify all referenced assets belong to this workspace and are ready before locking.
     const slots = this.collectAssetSlots(options.kind, validatedInput);
@@ -1342,7 +1477,28 @@ export class MediaTaskService {
         return lockedExisting;
       }
 
-      await this.assertWorkspaceEligible(options.workspaceId, db, wsLock);
+      const { isUnfundedPreview } = await this.assertWorkspaceEligible(
+        options.workspaceId,
+        options.kind,
+        inspectOverrides,
+        db,
+        wsLock,
+      );
+      const storedInput: MediaTaskInput =
+        isUnfundedPreview && options.kind === 'inspect'
+          ? {
+              ...(validatedInput as InspectVideoRequest),
+              maxDurationSeconds: Math.min(
+                inspectOverrides.explicitMaxDurationSeconds ??
+                  this.unfundedInspectMaxDurationSeconds,
+                this.unfundedInspectMaxDurationSeconds,
+              ),
+              maxFrames: Math.min(
+                inspectOverrides.explicitMaxFrames ?? this.unfundedInspectMaxFrames,
+                this.unfundedInspectMaxFrames,
+              ),
+            }
+          : validatedInput;
 
       // Lock and validate referenced owned assets before pinning so cleanup cannot expire/purge
       // them between admission and worker execution.
@@ -1394,7 +1550,7 @@ export class MediaTaskService {
           idempotencyKey,
           requestHash,
           options.kind,
-          JSON.stringify(validatedInput),
+          JSON.stringify(storedInput),
           mode,
         ],
       );
