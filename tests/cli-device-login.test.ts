@@ -269,7 +269,7 @@ describe('opengen login --device', () => {
       answers: [lost[0]!, pending, () => refused('invalid_grant')],
     });
     await expect(runCommand(['login', '--device'], answered.options)).rejects.toThrow(
-      'OpenGen sign-in could not be completed.',
+      'This sign-in has ended, or its login was already collected. Run opengen login again.',
     );
   });
 
@@ -307,7 +307,6 @@ describe('opengen login --device', () => {
     );
     expect(denied.polls()).toHaveLength(2);
     for (const answer of [
-      () => refused('invalid_grant'),
       () => json({ access_token: 'private-value' }),
       () => new Response(accessToken, { status: 400 }),
       // Whole answers that arrived, but are not what the protocol says.
@@ -368,6 +367,45 @@ describe('opengen login --device', () => {
     f.answers.splice(0, 1, connected);
     expect(await runCommand(['login', '--resume'], f.options)).toMatchObject({ connected: true });
     expect(await readdir(dirname(f.profilePath))).toEqual(['auth.json']);
+  });
+
+  it('keeps a login that is on its way when the person presses Ctrl-C', async () => {
+    // The gateway gives a login once, so a reply that is cut off is a login that is lost.
+    const f = await fixture();
+    const controller = new AbortController();
+    const { request } = f.options;
+    f.options.request = async (input, init) => {
+      const answer = await request(input, init);
+      if (!String(input).endsWith('/oauth/token')) return answer;
+      controller.abort();
+      await new Promise((next) => setTimeout(next, 200));
+      init?.signal?.throwIfAborted();
+      return answer;
+    };
+    expect(
+      await runCommand(['login', '--device'], { ...f.options, signal: controller.signal }),
+    ).toMatchObject({ connected: true });
+    expect(await readdir(dirname(f.profilePath))).toEqual(['auth.json']);
+  });
+
+  it('ends soon after Ctrl-C when the server does not answer', async () => {
+    const f = await fixture();
+    const controller = new AbortController();
+    const { request } = f.options;
+    f.options.request = async (input, init) => {
+      if (!String(input).endsWith('/oauth/token')) return request(input, init);
+      setTimeout(() => controller.abort(), 0);
+      return new Promise((_, reject) =>
+        init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)),
+      );
+    };
+    const from = performance.now();
+    await expect(
+      runCommand(['login', '--device'], { ...f.options, signal: controller.signal }),
+    ).rejects.toThrow('OpenGen stopped waiting, and nobody is signed in yet.');
+    expect(performance.now() - from).toBeLessThan(4000);
+    // The person may still approve, so another command can finish.
+    expect(await readdir(dirname(f.profilePath))).toEqual(['login-pending.json']);
   });
 
   it('says that the login was cancelled when Ctrl-C comes before there is a link', async () => {
@@ -481,6 +519,29 @@ describe('sign-in for an agent, in two commands', () => {
       await sleep(milliseconds);
     };
     await runCommand(['login', '--device'], f.options);
+    expect(JSON.parse(await readFile(f.pendingPath, 'utf8'))).toMatchObject(other);
+  });
+
+  it('does not use a code again after a new sign-in took its place', async () => {
+    // Two commands wait for one code, and a third starts a new sign-in. The first one to ask signs
+    // in. The other must not ask again, because that would revoke the login that was just saved.
+    const f = await fixture({ answers: [pending, connected] });
+    await runCommand(['login', '--no-wait'], f.options);
+    const other = { deviceCode: `og_dev_${'e'.repeat(43)}` };
+    const saved = JSON.parse(await readFile(f.pendingPath, 'utf8'));
+    let first: unknown;
+    const second = runCommand(['login', '--resume'], {
+      ...f.options,
+      sleep: async () => {
+        first = await runCommand(['login', '--resume'], f.options);
+        await writeFile(f.pendingPath, JSON.stringify({ ...saved, ...other }), { mode: 0o600 });
+      },
+    });
+    await expect(second).rejects.toThrow(
+      'This sign-in has ended in another opengen command. Run opengen status to see whether you are signed in.',
+    );
+    expect(first).toMatchObject({ connected: true });
+    expect(f.polls()).toHaveLength(2);
     expect(JSON.parse(await readFile(f.pendingPath, 'utf8'))).toMatchObject(other);
   });
 
