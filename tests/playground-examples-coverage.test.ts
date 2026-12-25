@@ -146,6 +146,29 @@ describe('99-model starter examples coverage & asset verification', () => {
     expect(playgroundExamples['alibaba/cosyvoice-v3-plus:text-to-speech']?.input.voice).toBe(
       'longanhuan',
     );
+
+    // All 16 3D models and 6 fal Worlds carry live-verified preview assets (google/genie-4 stays unfabricated until verified).
+    const verified3dEntries = Object.entries(playgroundExamples).filter(
+      ([, entry]) => entry?.result?.kind === '3d',
+    );
+    expect(verified3dEntries).toHaveLength(16);
+    for (const [key, entry] of verified3dEntries) {
+      expect(entry!.badgeLabel, key).toBe('Verified preview');
+      expect(entry!.result?.publishedAt, key).toBe('2026-12-25');
+    }
+
+    const rapidEntry = playgroundExamples['tencent/hunyuan-3d-3.1-rapid:text-to-3d'];
+    expect(rapidEntry?.input.texture).toBe(false);
+    expect(String(rapidEntry?.input.prompt ?? '').length).toBeLessThanOrEqual(200);
+
+    const verifiedWorldEntries = Object.entries(playgroundExamples).filter(
+      ([key, entry]) => key.endsWith(':world-session') && entry?.result?.kind === 'video',
+    );
+    expect(verifiedWorldEntries).toHaveLength(6);
+    expect(playgroundExamples['google/genie-4:world-session']?.result).toBeUndefined();
+    expect(playgroundExamples['robbyant/lingbot-world-2:world-session']?.license).toBe(
+      'CC BY-NC-SA 4.0 — non-commercial research only',
+    );
   });
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {

@@ -1643,8 +1643,17 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
           'Hand-crafted matte blue stoneware ceramic mug with a curved handle, clean studio game asset.',
         outputFormat: 'glb',
       },
+      result: {
+        src: '/playground-examples/tripo-h3-5-mug.glb',
+        thumbnail: '/playground-examples/tripo-h3-5-mug.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Tripo H3.5 interactive glTF 2.0 (.glb) 3D model of a hand-crafted matte blue stoneware ceramic mug with curved handle and PBR textures',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'Original OpenGen starter prompt for Tripo H3.5 text-to-3D. No preview file is fabricated.',
+        'Verified OpenGen 3D preview generated via fal-undisclosed/tripo-tripo-h3.5 (2026-12-25) and web-optimized to pure glTF 2.0.',
     },
     'tripo/tripo-h3.1:text-to-3d': {
       title: 'Weathered brass lantern (.glb)',
@@ -1653,7 +1662,17 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         prompt: 'Vintage weathered brass camp lantern with clear glass panes and carry handle.',
         outputFormat: 'glb',
       },
-      notes: 'Original OpenGen starter prompt for Tripo H3.1 text-to-3D.',
+      result: {
+        src: '/playground-examples/tripo-h3-1-lantern.glb',
+        thumbnail: '/playground-examples/tripo-h3-1-lantern.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Tripo H3.1 interactive glTF 2.0 (.glb) 3D model of a vintage weathered brass camp lantern with carry handle and warm lantern panes',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen 3D preview generated via fal-undisclosed/tripo-tripo-h3.1 (2026-12-25) and web-optimized to pure glTF 2.0.',
     },
     'meshy/meshy-7.5:text-to-3d': {
       title: 'Friendly utility robot (.glb)',
@@ -1663,125 +1682,264 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
           'Compact friendly utility robot standing in neutral rest pose, smooth enamel panels and dark matte joints.',
         outputFormat: 'glb',
       },
-      notes: 'Original OpenGen starter prompt for Meshy 7.5 text-to-3D.',
+      result: {
+        src: '/playground-examples/meshy-7-5-robot.glb',
+        thumbnail: '/playground-examples/meshy-7-5-robot.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Meshy 7.5 interactive glTF 2.0 (.glb) 3D model of a compact friendly utility robot with enamel panels and dark matte joints',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen 3D preview generated via fal-undisclosed/meshy-meshy-7.5 (2026-12-25) and web-optimized to pure glTF 2.0.',
     },
     'meshy/meshy-7-retexture:3d-retexture': {
-      title: 'Brushed bronze retexture (.glb)',
+      title: 'Brushed bronze mug retexture (.glb)',
       settings: 'GLB · Source .glb mesh + material prompt',
       input: {
         prompt:
           'Weathered brushed bronze metal with subtle patina and realistic PBR roughness maps.',
         outputFormat: 'glb',
       },
-      notes: 'Attach a workspace .glb mesh in Playground before running Meshy 7 Retexture.',
+      result: {
+        src: '/playground-examples/meshy-7-retexture-bronze-mug.glb',
+        thumbnail: '/playground-examples/meshy-7-retexture-bronze-mug.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Meshy 7 Retexture interactive glTF 2.0 (.glb) 3D model retexturing the stoneware mug mesh into weathered brushed bronze with PBR patina',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen 3D preview generated via fal-undisclosed/meshy-meshy-7-retexture (2026-12-25) from the Tripo H3.5 mug mesh. Attach a workspace .glb mesh in Playground to retexture your own asset.',
     },
     'meshy/meshy-rigging:3d-rig': {
-      title: 'Humanoid character auto-rig (.glb)',
-      settings: 'GLB · Source .glb mesh',
+      title: 'Humanoid explorer auto-rig (.glb)',
+      settings: 'GLB · 24-joint skeleton · Source .glb mesh',
       input: {
         outputFormat: 'glb',
       },
-      notes: 'Upload a humanoid .glb character mesh in Playground to generate a skeletal rig.',
+      result: {
+        src: '/playground-examples/meshy-rigging-explorer.glb',
+        thumbnail: '/playground-examples/meshy-rigging-explorer.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Meshy Rigging interactive glTF 2.0 (.glb) auto-rigged humanoid explorer character mesh with a 24-joint skeletal armature and animation clip',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen 3D preview generated via fal-undisclosed/meshy-meshy-rigging (2026-12-25) with 24 skeleton joints and animation clip. Upload a humanoid .glb mesh in Playground to auto-rig your own character.',
     },
     'bytedance/seed3d-3.0:image-to-3d': {
-      title: 'Product reference to 3D (.glb)',
+      title: 'Pour-over coffee dripper (.glb)',
       settings: 'GLB · Single or multi-view reference images',
       input: {
         outputFormat: 'glb',
       },
-      notes: 'Upload reference images in Playground before generating with ByteDance Seed3D 3.0.',
+      result: {
+        src: '/playground-examples/seed3d-3-0-dripper.glb',
+        thumbnail: '/playground-examples/seed3d-3-0-dripper.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified ByteDance Seed3D 3.0 interactive glTF 2.0 (.glb) 3D reconstruction of a fluted ceramic pour-over coffee dripper from a studio product reference photo',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen Seed3D 3.0 preview generated via fal-undisclosed/bytedance-seed3d-3.0 (2026-12-25) from a studio product photo. Upload reference images in Playground before generating.',
     },
     'tencent/hunyuan-3d-3.6:text-to-3d': {
-      title: 'Carved wooden stool (.glb)',
+      title: 'Carved walnut studio stool (.glb)',
       settings: 'GLB · Textured PBR mesh',
       input: {
         prompt:
           'Minimalist hand-turned walnut wood three-legged studio stool with warm matte grain.',
         outputFormat: 'glb',
       },
-      notes: 'Original OpenGen starter prompt for Tencent Hunyuan 3D 3.6.',
+      result: {
+        src: '/playground-examples/hunyuan-3d-3-6-stool.glb',
+        thumbnail: '/playground-examples/hunyuan-3d-3-6-stool.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Tencent Hunyuan 3D 3.6 interactive glTF 2.0 (.glb) 3D model of a minimalist hand-turned walnut wood three-legged studio stool',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen 3D preview generated via replicate-undisclosed/tencent-hunyuan-3d-3.6 (2026-12-25) and web-optimized to pure glTF 2.0.',
     },
     'tencent/hunyuan-3d-3.1-pro:text-to-3d': {
-      title: 'Stone garden lantern (.glb)',
+      title: 'Carved granite garden lantern (.glb)',
       settings: 'GLB · Pro geometry · Textured',
       input: {
         prompt: 'Traditional carved granite garden lantern with subtle moss detail, clean 3D prop.',
         outputFormat: 'glb',
       },
-      notes: 'Original OpenGen starter prompt for Hunyuan 3D 3.1 Pro.',
+      result: {
+        src: '/playground-examples/hunyuan-3d-3-1-pro-lantern.glb',
+        thumbnail: '/playground-examples/hunyuan-3d-3-1-pro-lantern.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Tencent Hunyuan 3D 3.1 Pro interactive glTF 2.0 (.glb) 3D model of a traditional carved granite garden lantern with subtle moss texture',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen 3D preview generated via fal-undisclosed/tencent-hunyuan-3d-3.1-pro (2026-12-25) and web-optimized to pure glTF 2.0.',
     },
     'tencent/hunyuan-3d-3.1-rapid:text-to-3d': {
-      title: 'Rapid stylized backpack (.glb)',
-      settings: 'GLB · Rapid geometry-only',
+      title: 'Rapid geometry-only canvas backpack (.glb)',
+      settings: 'GLB · Geometry-only (texture off) · Rapid generation',
       input: {
-        prompt: 'Canvas trail backpack with leather straps and brass buckles, stylized game asset.',
+        prompt:
+          'Compact canvas hiking backpack with leather straps and brass buckles, clean studio geometry.',
         outputFormat: 'glb',
+        texture: false,
       },
-      notes: 'Original OpenGen starter prompt for Hunyuan 3D 3.1 Rapid (geometry-only GLB mode).',
+      result: {
+        src: '/playground-examples/hunyuan-3d-3-1-rapid-backpack-geo.glb',
+        thumbnail: '/playground-examples/hunyuan-3d-3-1-rapid-backpack-geo.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Tencent Hunyuan 3D 3.1 Rapid interactive glTF 2.0 (.glb) white clay geometry-only 3D mesh of a buckled canvas hiking backpack',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen 3D preview generated via fal-undisclosed/tencent-hunyuan-3d-3.1-rapid (2026-12-25) in geometry-only GLB mode (texture: false / enable_geometry: true; prompt <= 200 chars). Use Hunyuan 3D 3.1 Pro for textured .glb output.',
     },
     'hyper3d/rodin-2.5:text-to-3d': {
-      title: 'Mid-century table lamp (.glb)',
+      title: 'Mid-century ceramic table lamp (.glb)',
       settings: 'GLB · Rodin 2.5 geometry & PBR',
       input: {
         prompt: 'Mid-century ceramic table lamp with pleated linen shade and brushed brass neck.',
         outputFormat: 'glb',
       },
-      notes: 'Original OpenGen starter prompt for Hyper3D Rodin 2.5.',
+      result: {
+        src: '/playground-examples/rodin-2-5-lamp.glb',
+        thumbnail: '/playground-examples/rodin-2-5-lamp.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Hyper3D Rodin 2.5 interactive glTF 2.0 (.glb) 3D model of a mid-century ceramic table lamp with pleated linen shade and brass neck',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen 3D preview generated via fal-undisclosed/hyper3d-rodin-2.5 (2026-12-25) and web-optimized to pure glTF 2.0.',
     },
     'hyper3d/rodin-2.5-fast:text-to-3d': {
-      title: 'Fast stylized coffee grinder (.glb)',
+      title: 'Fast burr coffee grinder (.glb)',
       settings: 'GLB · Fast geometry mode',
       input: {
         prompt: 'Compact hand-crank burr coffee grinder in matte emerald steel and walnut knob.',
         outputFormat: 'glb',
       },
-      notes: 'Original OpenGen starter prompt for Hyper3D Rodin 2.5 Fast.',
+      result: {
+        src: '/playground-examples/rodin-2-5-fast-grinder.glb',
+        thumbnail: '/playground-examples/rodin-2-5-fast-grinder.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Hyper3D Rodin 2.5 Fast interactive glTF 2.0 (.glb) 3D model of a compact hand-crank burr coffee grinder in matte emerald steel and walnut',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen 3D preview generated via fal-undisclosed/hyper3d-rodin-2.5-fast (2026-12-25) and web-optimized to pure glTF 2.0.',
     },
     'hyper3d/rodin-2:text-to-3d': {
-      title: 'Mechanical compass prop (.glb)',
+      title: 'Antique pocket brass compass (.glb)',
       settings: 'GLB · Multi-provider Rodin 2',
       input: {
         prompt:
           'Antique pocket brass compass with hinged lid and engraved dial, detailed game asset.',
         outputFormat: 'glb',
       },
+      result: {
+        src: '/playground-examples/rodin-2-compass.glb',
+        thumbnail: '/playground-examples/rodin-2-compass.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Hyper3D Rodin 2 interactive glTF 2.0 (.glb) 3D model of an antique pocket brass compass with hinged lid and engraved dial',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'Original OpenGen starter prompt for Hyper3D Rodin 2 across fal, Replicate, and BytePlus.',
+        'Verified OpenGen 3D preview generated via byteplus-modelark-ap-southeast-1/hyper3d-rodin-2 (2026-12-25) and web-optimized to pure glTF 2.0.',
     },
     'hyper3d/rigging:3d-rig': {
-      title: 'Character mesh auto-rig (.glb)',
+      title: 'Utility robot skeletal auto-rig (.glb)',
       settings: 'GLB · Source .glb mesh',
       input: {
         outputFormat: 'glb',
       },
-      notes: 'Attach a character .glb mesh in Playground before running Hyper3D Rigging.',
+      result: {
+        src: '/playground-examples/hyper3d-rigging-robot.glb',
+        thumbnail: '/playground-examples/hyper3d-rigging-robot.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Hyper3D Rigging interactive glTF 2.0 (.glb) skeletal auto-rigged utility robot character mesh with preserved skin bindings',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen 3D preview generated via fal-undisclosed/hyper3d-rigging (2026-12-25) from the Meshy 7.5 utility robot mesh. Attach a character .glb mesh in Playground to rig your own asset.',
     },
     'microsoft/trellis-2:image-to-3d': {
-      title: 'Open-weights MIT image-to-3D (.glb)',
-      settings: 'GLB · 1024 resolution · MIT open weights',
+      title: 'Open-weights ceramic dripper (.glb)',
+      settings: 'GLB · 512 resolution · MIT open weights',
       input: {
         outputFormat: 'glb',
+        resolution: '512',
       },
+      result: {
+        src: '/playground-examples/trellis-2-dripper.glb',
+        thumbnail: '/playground-examples/trellis-2-dripper.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Microsoft TRELLIS 2 interactive glTF 2.0 (.glb) 3D mesh reconstruction of a ceramic pour-over dripper at 512 resolution under MIT open weights',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'Upload a clean object photo in Playground to reconstruct a .glb mesh with Microsoft TRELLIS 2.',
+        'Verified OpenGen 3D preview generated via fal-undisclosed/microsoft-trellis-2 (2026-12-25) at 512 resolution. Upload a clean object photo in Playground to reconstruct your own .glb mesh.',
     },
     'speridlabs/idol:image-to-3d': {
-      title: 'Stylized character from photo (.glb)',
-      settings: 'GLB · Apache-2.0 open weights',
+      title: 'Stylized explorer Gaussian point cloud (.glb)',
+      settings: 'GLB · Apache-2.0 open weights · Point cloud',
       input: {
         outputFormat: 'glb',
       },
+      result: {
+        src: '/playground-examples/idol-explorer.glb',
+        thumbnail: '/playground-examples/idol-explorer.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Sperid Labs Idol glTF 2.0 (.glb) 3D point-cloud preview reconstructed from a stylized explorer portrait under Apache-2.0 open weights',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'Attach a character reference image in Playground to generate a 3D mesh with Sperid Labs Idol.',
+        'Verified OpenGen 3D preview generated via fal-undisclosed/speridlabs-idol (2026-12-25; upstream KHR_gaussian_splatting converted to 60k-point standard glTF 2.0 POINTS for browser viewing). Use Sperid Labs Idol Max for a textured polygon mesh.',
     },
     'speridlabs/idol-max:image-to-3d': {
-      title: 'High-detail character from photo (.glb)',
+      title: 'High-detail explorer character mesh (.glb)',
       settings: 'GLB · High-detail image-to-3D',
       input: {
         outputFormat: 'glb',
       },
+      result: {
+        src: '/playground-examples/idol-max-explorer.glb',
+        thumbnail: '/playground-examples/idol-max-explorer.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Sperid Labs Idol Max interactive glTF 2.0 (.glb) full-body textured 3D character mesh reconstructed from an explorer reference portrait',
+        kind: '3d',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'Attach a character reference image in Playground to generate a detailed 3D mesh with Sperid Labs Idol Max.',
+        'Verified OpenGen 3D preview generated via fal-undisclosed/speridlabs-idol-max (2026-12-25). Attach a character reference image in Playground to generate your own textured character mesh.',
     },
     // === Interactive World Models ===
     'google/genie-4:world-session': {
@@ -1797,41 +1955,71 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         'Interactive Google Genie 4 world session starter. Requires explicit click to reserve hold and start.',
     },
     'alibaba/abot-world-0:world-session': {
-      title: 'Botanical glasshouse exploration',
+      title: 'Sunlit sandstone ruins interactive world',
       settings: '704p · Apache-2.0 · 60s default cap',
       input: {
         prompt:
-          'Grand glass botanical conservatory filled with ferns, stone walkways, misted skylights, and dappled morning sunbeams.',
+          'Sunlit ancient sandstone ruins with overgrown stone columns, scattered golden coins, and an explorer standing at the archway.',
         resolution: '704p',
         maxDurationSeconds: 60,
       },
-      notes: 'Interactive Alibaba ABot World 0 world session starter.',
+      result: {
+        src: '/playground-examples/abot-world-0-ruins.mp4',
+        thumbnail: '/playground-examples/abot-world-0-ruins.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Alibaba ABot World 0 704p interactive WebRTC session clip showing sunlit sandstone ruins with overgrown columns and a third-person explorer',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified live WebRTC capture from fal-undisclosed/alibaba-abot-world-0 (2026-12-25, 1280×704 silent stream from ABot World 0 built-in ruins scene). Click Start interactive session to launch your own.',
     },
     'vast/eden-live-14b-game:world-session': {
-      title: 'Alpine station live game world (14B)',
+      title: 'Lava crossing cavern live world (14B)',
       settings: '480p · 10s minimum · 60s default cap',
       input: {
         prompt:
-          'Quiet snow-dusted timber alpine train station overlooking a pine valley at twilight with warm lantern glow.',
+          'First-person volcanic cavern crossing over glowing molten lava with dark basalt stepping stones and distant stone arches.',
         resolution: '480p',
         maxDurationSeconds: 60,
       },
-      notes: 'Interactive VAST Eden Live 14B world session starter.',
+      result: {
+        src: '/playground-examples/eden-live-14b-lava-cavern.mp4',
+        thumbnail: '/playground-examples/eden-live-14b-lava-cavern.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified VAST Eden Live 14B 480p interactive WebRTC session clip from the built-in first-person lava cavern stepping-stone world',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified live WebRTC capture from fal-undisclosed/vast-eden-live-14b-game (2026-12-25, 832×480 silent stream from VAST Eden Live playable lava crossing scene). Click Start interactive session to launch your own.',
     },
     'vast/eden-live-5b-game:world-session': {
-      title: 'Sunlit courtyard live game world (5B)',
+      title: 'Lava crossing cavern live world (5B)',
       settings: '704p · 10s minimum · 60s default cap',
       input: {
         prompt:
-          'Sunlit sandstone courtyard with shallow reflecting pools, archways, and olive trees.',
+          'First-person volcanic cavern crossing over glowing molten lava with dark basalt stepping stones and cavernous rock arches.',
         resolution: '704p',
         maxDurationSeconds: 60,
       },
-      notes: 'Interactive VAST Eden Live 5B world session starter.',
+      result: {
+        src: '/playground-examples/eden-live-5b-lava-cavern.mp4',
+        thumbnail: '/playground-examples/eden-live-5b-lava-cavern.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified VAST Eden Live 5B 704p interactive WebRTC session clip from the built-in first-person lava cavern stepping-stone world',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified live WebRTC capture from fal-undisclosed/vast-eden-live-5b-game (2026-12-25, 1280×704 silent stream from VAST Eden Live playable lava crossing scene). Click Start interactive session to launch your own.',
     },
     'minimax/h3-max-director:world-session': {
-      title: 'Cinematic director world session',
-      settings: '768p · 16:9 · 60s minimum',
+      title: 'Rain-washed neon night market world',
+      settings: '768p · 16:9 · 60s minimum · Audio on',
       input: {
         prompt:
           'Rain-washed neon night market with glowing lanterns, puddles reflecting warm amber light, and narrow covered passages.',
@@ -1839,33 +2027,61 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         aspectRatio: '16:9',
         maxDurationSeconds: 60,
       },
-      notes: 'Interactive MiniMax H3 Max Director world session with live prompt steering.',
+      result: {
+        src: '/playground-examples/minimax-h3-max-director-market.mp4',
+        thumbnail: '/playground-examples/minimax-h3-max-director-market.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified MiniMax H3 Max Director 768p interactive WebRTC session clip with native audio tracking through a rain-washed lantern-lit night market',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified live WebRTC capture from fal-undisclosed/minimax-h3-max-director (2026-12-25, 1344×768 with native audio and live prompt steering). Click Start interactive session to launch your own.',
     },
     'minimax/h3-max-reference-director:world-session': {
-      title: 'Reference-guided director world session',
-      settings: '480p · 16:9 · 60s minimum',
+      title: 'Sunlit stone storefront reference world',
+      settings: '480p · 16:9 · 60s minimum · Audio on',
       input: {
         prompt:
-          'Explore the referenced architectural hall with smooth forward tracking and warm afternoon light through clerestory windows.',
+          'Smooth forward camera track approaching the referenced sunlit stone European storefront with warm limestone trim and glass windows.',
         resolution: '480p',
         aspectRatio: '16:9',
         maxDurationSeconds: 60,
       },
+      result: {
+        src: '/playground-examples/minimax-h3-max-ref-director-storefront.mp4',
+        thumbnail: '/playground-examples/minimax-h3-max-ref-director-storefront.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified MiniMax H3 Max Reference Director 480p interactive WebRTC session clip with native audio tracking smoothly toward a referenced sunlit stone storefront',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'Interactive MiniMax H3 Max Reference Director world session supporting seed/reference imagery.',
+        'Verified live WebRTC capture from fal-undisclosed/minimax-h3-max-reference-director (2026-12-25, 832×480 with native audio grounded on an uploaded architectural storefront photo). Attach seed imagery in Playground before starting.',
     },
     'robbyant/lingbot-world-2:world-session': {
-      title: 'Research sandbox interactive world (CC BY-NC-SA 4.0)',
+      title: 'Alpine lake & lone willow world (CC BY-NC-SA 4.0)',
       settings: '960p · Non-commercial research only · 60s default cap',
       input: {
         prompt:
-          'Quiet stone temple garden with stepping stones over clear water and soft morning mist.',
+          'Serene sunlit alpine lake with a lone green willow tree rising from calm mirror water and snow-capped mountain peaks under bright clouds.',
         resolution: '960p',
         maxDurationSeconds: 60,
       },
+      result: {
+        src: '/playground-examples/lingbot-world-2-alpine-lake.mp4',
+        thumbnail: '/playground-examples/lingbot-world-2-alpine-lake.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Robbyant LingBot World 2 960p interactive WebRTC session clip showing a sunlit alpine lake with a lone willow tree and mountain horizon (CC BY-NC-SA 4.0)',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
       license: 'CC BY-NC-SA 4.0 — non-commercial research only',
       notes:
-        'Non-commercial research-only license (CC BY-NC-SA 4.0). Verify upstream terms before use.',
+        'Verified live WebRTC capture from fal-undisclosed/robbyant-lingbot-world-2 (2026-12-25, 1664×960 silent stream from LingBot World 2 built-in alpine lake scene). Non-commercial research-only license (CC BY-NC-SA 4.0).',
     },
   };
 

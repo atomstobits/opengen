@@ -432,13 +432,32 @@ export function Model3dViewer({
         frameCamera();
         resetCameraRef.current = frameCamera;
 
-        // Collect mesh stats and apply wireframe state if already toggled.
+        // Collect mesh/point-cloud stats and apply wireframe state if already toggled.
         let triangles = 0;
         let vertices = 0;
+        let hasMesh = false;
+        let hasAnyTexture = false;
         const materials = new Set<THREE.Material>();
         root.traverse((obj) => {
+          const points = obj as THREE.Points;
+          if (points.isPoints && points.geometry) {
+            const pos = points.geometry.getAttribute('position');
+            if (pos) vertices += pos.count;
+            const mats = Array.isArray(points.material) ? points.material : [points.material];
+            for (const mat of mats) {
+              if (!mat) continue;
+              materials.add(mat);
+              const ptsMat = mat as THREE.PointsMaterial;
+              if ('size' in ptsMat) {
+                ptsMat.size = Math.max(maxDim * 0.012, 0.004);
+                ptsMat.sizeAttenuation = true;
+              }
+            }
+            return;
+          }
           const mesh = obj as THREE.Mesh;
           if (!mesh.isMesh || !mesh.geometry) return;
+          hasMesh = true;
           const pos = mesh.geometry.getAttribute('position');
           if (pos) vertices += pos.count;
           if (mesh.geometry.index) {
@@ -450,12 +469,20 @@ export function Model3dViewer({
           for (const mat of mats) {
             if (mat) {
               materials.add(mat);
+              const stdMat = mat as THREE.MeshStandardMaterial;
+              if (stdMat.map || stdMat.normalMap || stdMat.roughnessMap || stdMat.metalnessMap) {
+                hasAnyTexture = true;
+              }
               if (wireframeRef.current && 'wireframe' in mat) {
-                (mat as THREE.MeshStandardMaterial).wireframe = true;
+                stdMat.wireframe = true;
               }
             }
           }
         });
+        if (hasMesh && !hasAnyTexture && 'environmentIntensity' in scene) {
+          // Untextured clay geometry washes out under full RoomEnvironment fill; soften ambient IBL so bevels read clearly.
+          scene.environmentIntensity = 0.35;
+        }
 
         setStats({
           triangles,

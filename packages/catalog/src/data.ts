@@ -32,6 +32,7 @@ const kling45CheckedAt = '2026-12-15';
 const kling45VerifiedAt = '2026-12-16';
 const museVideoCheckedAt = '2026-12-16';
 const threeDWorldCheckedAt = '2026-12-16';
+const threeDWorldVerifiedAt = '2026-12-25';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -6431,7 +6432,7 @@ for (const [operation, suffix] of [
   });
 }
 
-// === 3D Generation & Post-Processing Routes (verified 2026-12-16) ===
+// === 3D Generation & Post-Processing Routes (verified 2026-12-16; 16 live-verified 2026-12-25) ===
 route(
   'tripo/tripo-h3.5',
   'fal-undisclosed',
@@ -6442,7 +6443,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'text-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Tripo H3.5',
     upstreamEndpoints: {
       'text-to-3d': 'tripo3d/h3.5/text-to-3d',
@@ -6458,8 +6464,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/tripo3d/h3.5/text-to-3d',
-      'Documented fal Tripo H3.5 endpoints (text-to-3d, image-to-3d, and 2–4 view multiview-to-3d). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Tripo H3.5 endpoints (text-to-3d, image-to-3d, and 2–4 view multiview-to-3d); hosted live-verified on 2026-12-25 for standard textured text-to-3d .glb delivery ($0.40 settled). image-to-3d and multiview remain documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/tripo3d/h3.5/llms.txt',
@@ -6479,7 +6485,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'text-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Tripo H3.1',
     upstreamEndpoints: {
       'text-to-3d': 'tripo3d/h3.1/text-to-3d',
@@ -6503,8 +6514,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/tripo3d/h3.1/text-to-3d',
-      'Documented fal Tripo H3.1 endpoints (text-to-3d, image-to-3d, and 2–4 view multiview-to-3d; quad gated off so output remains .glb). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Tripo H3.1 endpoints (text-to-3d, image-to-3d, and 2–4 view multiview-to-3d; quad gated off so output remains .glb); hosted live-verified on 2026-12-25 for standard textured text-to-3d .glb delivery ($0.20 settled). image-to-3d and multiview remain documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/tripo3d/h3.1/text-to-3d/llms.txt',
@@ -6565,7 +6576,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'text-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Meshy 7.5',
     upstreamEndpoints: {
       'text-to-3d': 'meshy/v7.5/text-to-3d',
@@ -6581,8 +6597,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/meshy/v7.5/text-to-3d',
-      'Documented fal Meshy 7.5 endpoints (text-to-3d, image-to-3d, and 2–4 view multi-image-to-3d). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Meshy 7.5 endpoints (text-to-3d, image-to-3d, and 2–4 view multi-image-to-3d); hosted live-verified on 2026-12-25 for textured 2K text-to-3d .glb delivery ($1.20 settled). image-to-3d and multi-image remain documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/meshy/v7.5/text-to-3d/llms.txt',
@@ -6602,7 +6618,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: '3d-retexture',
+      resolution: '',
+    },
     providerModelName: 'Meshy 7 Retexture',
     rates: [
       {
@@ -6615,8 +6636,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/meshy/v7/retexture',
-      'Documented fal Meshy 7 Retexture 3D-to-3D endpoint. Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Meshy 7 Retexture 3D-to-3D endpoint; hosted live-verified on 2026-12-25 for 2K PBR 3d-retexture .glb delivery ($0.30 settled). 8K mode remains documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/meshy/v7/retexture/llms.txt',
@@ -6636,7 +6657,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: '3d-rig',
+      resolution: '',
+    },
     providerModelName: 'Meshy Rigging',
     rates: [
       {
@@ -6649,8 +6675,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/meshy/rigging',
-      'Documented fal Meshy Rigging 3D-to-3D endpoint. Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Meshy Rigging 3D-to-3D endpoint; hosted live-verified on 2026-12-25 for humanoid 3d-rig .glb delivery (24 skeleton joints + animation clip, $0.20 settled).',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/meshy/rigging/llms.txt',
@@ -6670,7 +6696,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'image-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Seed3D 3.0',
     upstreamEndpoints: {
       'image-to-3d': 'bytedance/seed3d/v3',
@@ -6679,8 +6710,8 @@ route(
     rates: [],
     source: source(
       'https://fal.ai/models/bytedance/seed3d/v3',
-      'Documented fal ByteDance Seed3D 3.0 image-to-3d (1–6 views) and 3d-retexture (bytedance/seed3d/v3/texture) endpoints. Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal ByteDance Seed3D 3.0 image-to-3d (1–6 views) and 3d-retexture endpoints; hosted live-verified on 2026-12-25 for single-view textured 4K image-to-3d .glb delivery ($0.456 settled via FAL_BILLING_KEY). Multi-view and 3d-retexture remain documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/bytedance/seed3d/v3/llms.txt',
@@ -6745,7 +6776,12 @@ route(
   [],
   {
     adapter: 'replicate',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'text-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Hunyuan 3D 3.6',
     rates: [
       {
@@ -6757,8 +6793,8 @@ route(
     ],
     source: source(
       'https://replicate.com/tencent/hunyuan-3d-3.6',
-      'Documented official Replicate tencent/hunyuan-3d-3.6 route (text-to-3d or single-image image-to-3d, 40K–1.5M faces, ~70 MB default .glb). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'Official Replicate tencent/hunyuan-3d-3.6 route (text-to-3d or single-image image-to-3d); hosted live-verified on 2026-12-25 for Normal textured text-to-3d .glb delivery ($0.50 settled). image-to-3d and custom faceCount remain documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://replicate.com/tencent/hunyuan-3d-3.6',
@@ -6778,7 +6814,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'text-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Hunyuan 3D 3.1 Pro',
     upstreamEndpoints: {
       'text-to-3d': 'fal-ai/hunyuan-3d/v3.1/pro/text-to-3d',
@@ -6794,8 +6835,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d',
-      'Documented fal Hunyuan 3D 3.1 Pro endpoints (text-to-3d and 1–8 view image-to-3d). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Hunyuan 3D 3.1 Pro endpoints (text-to-3d and 1–8 view image-to-3d); hosted live-verified on 2026-12-25 for textured text-to-3d .glb delivery ($0.375 settled). image-to-3d and PBR add-on remain documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d/llms.txt',
@@ -6881,7 +6922,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'text-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Hunyuan 3D 3.1 Rapid',
     upstreamEndpoints: {
       'text-to-3d': 'fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
@@ -6897,8 +6943,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
-      'Documented fal Hunyuan 3D 3.1 Rapid endpoints (geometry-only GLB mode via enable_geometry: true; text-to-3d returns model_urls.glb, image-to-3d returns model_glb). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Hunyuan 3D 3.1 Rapid endpoints (geometry-only GLB mode via enable_geometry: true; text-to-3d returns model_urls.glb, image-to-3d returns model_glb); hosted live-verified on 2026-12-25 for geometry-only (texture: false, prompt <= 200 chars) text-to-3d .glb delivery ($0.225 settled). image-to-3d remains documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d/llms.txt',
@@ -6918,7 +6964,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'text-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Rodin V2.5',
     upstreamEndpoints: {
       'text-to-3d': 'fal-ai/hyper3d/rodin/v2.5/text-to-3d',
@@ -6934,8 +6985,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d',
-      'Documented fal Hyper3D Rodin V2.5 endpoints (text-to-3d and 1–5 view image-to-3d). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Hyper3D Rodin V2.5 endpoints (text-to-3d and 1–5 view image-to-3d); hosted live-verified on 2026-12-25 for base text-to-3d .glb delivery ($0.40 settled). image-to-3d and HighPack remain documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/llms.txt',
@@ -6955,7 +7006,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'text-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Rodin V2.5 Fast',
     upstreamEndpoints: {
       'text-to-3d': 'fal-ai/hyper3d/rodin/v2.5/text-to-3d/fast',
@@ -6971,8 +7027,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d/fast',
-      'Documented fal Hyper3D Rodin V2.5 Fast endpoints (text-to-3d and 1–5 view image-to-3d). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Hyper3D Rodin V2.5 Fast endpoints (text-to-3d and 1–5 view image-to-3d); hosted live-verified on 2026-12-25 for text-to-3d .glb delivery ($0.10 settled). image-to-3d remains documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/fast/llms.txt',
@@ -7058,7 +7114,12 @@ route(
   [],
   {
     adapter: 'byteplus',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'text-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Hyper3D Rodin Gen-2',
     rates: [
       {
@@ -7070,8 +7131,8 @@ route(
     ],
     source: source(
       'https://docs.byteplus.com/en/docs/modelark/shadoweye-create-3d-generation-task-api',
-      'Documented BytePlus ModelArk Singapore POST /api/v3/contents/generations/tasks hyper3d-gen2-260112 route (unpacks .zip archive to verified .glb). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'BytePlus ModelArk Singapore POST /api/v3/contents/generations/tasks hyper3d-gen2-260112 route (unpacks .zip archive to verified .glb); hosted live-verified on 2026-12-25 for text-to-3d .glb delivery ($0.399 settled). image-to-3d and HighPack remain documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       byteplusModelArkPricingUrl,
@@ -7091,7 +7152,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: '3d-rig',
+      resolution: '',
+    },
     providerModelName: 'Hyper3D Rigging',
     rates: [
       {
@@ -7104,8 +7170,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/hyper3d/rigging',
-      'Documented fal Hyper3D Rigging 3D-to-3D endpoint (requesting glb output). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Hyper3D Rigging 3D-to-3D endpoint (requesting glb output); hosted live-verified on 2026-12-25 for character 3d-rig .glb delivery ($0.20 settled).',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/hyper3d/rigging/llms.txt',
@@ -7125,7 +7191,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'image-to-3d',
+      resolution: '512',
+    },
     providerModelName: 'TRELLIS 2',
     upstreamEndpoints: {
       'image-to-3d': 'fal-ai/trellis-2',
@@ -7173,8 +7244,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/fal-ai/trellis-2',
-      'Documented fal open-weights (MIT) Microsoft TRELLIS 2 image-to-3d and 3d-retexture endpoints. Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal open-weights (MIT) Microsoft TRELLIS 2 image-to-3d and 3d-retexture endpoints; hosted live-verified on 2026-12-25 for 512 image-to-3d .glb delivery ($0.25 settled). 1024/1536 and 3d-retexture remain documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/fal-ai/trellis-2/llms.txt',
@@ -7242,7 +7313,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'image-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Idol',
     rates: [
       {
@@ -7255,8 +7331,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/speridlabs/idol',
-      'Documented fal Apache-2.0 Sperid Labs Idol Gaussian splat / .glb endpoint. Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Apache-2.0 Sperid Labs Idol Gaussian splat / .glb endpoint; hosted live-verified on 2026-12-25 for image-to-3d .glb delivery ($0.10 settled).',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/speridlabs/idol/llms.txt',
@@ -7276,7 +7352,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'image-to-3d',
+      resolution: '',
+    },
     providerModelName: 'Idol Max',
     rates: [
       {
@@ -7289,8 +7370,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/speridlabs/idol/max',
-      'Documented fal Sperid Labs Idol Max game-ready .glb endpoint. Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Sperid Labs Idol Max game-ready .glb endpoint; hosted live-verified on 2026-12-25 for base image-to-3d .glb delivery ($0.20 settled). PBR add-on remains documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/speridlabs/idol/max/llms.txt',
@@ -7300,7 +7381,7 @@ route(
   },
 );
 
-// === Real-Time Interactive World Model Routes (verified 2026-12-16) ===
+// === Real-Time Interactive World Model Routes (verified 2026-12-16; 6 fal Worlds live-verified 2026-12-25) ===
 route(
   'google/genie-4',
   'google-undisclosed',
@@ -7337,7 +7418,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'world-session',
+      resolution: '704p',
+    },
     providerModelName: 'ABot-World-0',
     rates: [
       {
@@ -7350,8 +7436,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/alibaba/abot-world-0/llms.txt',
-      'Documented fal Worlds WMA WebRTC endpoint for Apache-2.0 Alibaba ABot-World-0. Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Worlds WMA WebRTC endpoint for Apache-2.0 Alibaba ABot-World-0; hosted live-verified on 2026-12-25 for 704p interactive WebRTC session & settlement ($0.01125 settled).',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/alibaba/abot-world-0/llms.txt',
@@ -7371,7 +7457,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'world-session',
+      resolution: '480p',
+    },
     providerModelName: 'Eden Live 14B Game',
     rates: [
       {
@@ -7384,8 +7475,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/vast/eden-live-14b-game/llms.txt',
-      'Documented fal Worlds WMA WebRTC endpoint for VAST Eden Live 14B Game (832×480@16fps). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Worlds WMA WebRTC endpoint for VAST Eden Live 14B Game (832×480@16fps); hosted live-verified on 2026-12-25 for 480p interactive WebRTC session & settlement ($0.14 settled).',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/vast/eden-live-14b-game/llms.txt',
@@ -7405,7 +7496,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'world-session',
+      resolution: '704p',
+    },
     providerModelName: 'Eden Live 5B Game',
     rates: [
       {
@@ -7418,8 +7514,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/vast/eden-live-5b-game/llms.txt',
-      'Documented fal Worlds WMA WebRTC endpoint for VAST Eden Live 5B Game (1280×704@24fps). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Worlds WMA WebRTC endpoint for VAST Eden Live 5B Game (1280×704@24fps); hosted live-verified on 2026-12-25 for 704p interactive WebRTC session & settlement ($0.049 settled).',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/vast/eden-live-5b-game/llms.txt',
@@ -7439,7 +7535,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'world-session',
+      resolution: '768p',
+    },
     providerModelName: 'H3 Max Director',
     rates: [
       {
@@ -7466,8 +7567,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/minimax/h3-max/director/llms.txt',
-      'Documented fal Worlds WMA WebRTC endpoint for MiniMax H3 Max Director (24fps + 48 kHz Opus audio, 60s min, 900s max). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Worlds WMA WebRTC endpoint for MiniMax H3 Max Director (24fps + 48 kHz Opus audio, 60s min, 900s max); hosted live-verified on 2026-12-25 for 768p interactive WebRTC session with native audio ($4.80 settled). 480p and 1080p remain documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/minimax/h3-max/director/llms.txt',
@@ -7487,7 +7588,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'world-session',
+      resolution: '480p',
+    },
     providerModelName: 'H3 Max Reference Director',
     rates: [
       {
@@ -7542,8 +7648,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/minimax/h3-max/reference-director/llms.txt',
-      'Documented fal Worlds WMA WebRTC endpoint for MiniMax H3 Max Reference Director (up to 9 image + 3 audio references). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Worlds WMA WebRTC endpoint for MiniMax H3 Max Reference Director (up to 9 image + 3 audio references); hosted live-verified on 2026-12-25 for 480p image-referenced WebRTC session with native audio ($3.00 settled). Higher resolutions remain documented.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/minimax/h3-max/reference-director/llms.txt',
@@ -7563,7 +7669,12 @@ route(
   [],
   {
     adapter: 'fal',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'world-session',
+      resolution: '960p',
+    },
     providerModelName: 'LingBot World 2',
     rates: [
       {
@@ -7576,8 +7687,8 @@ route(
     ],
     source: source(
       'https://fal.ai/models/robbyant/lingbot-world-2/llms.txt',
-      'Documented fal Worlds WMA WebRTC endpoint for Robbyant LingBot World 2 (licenseType: research / CC BY-NC-SA 4.0 non-commercial only). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'fal Worlds WMA WebRTC endpoint for Robbyant LingBot World 2 (licenseType: research / CC BY-NC-SA 4.0 non-commercial only); hosted live-verified on 2026-12-25 for 960p interactive WebRTC session & settlement ($0.0225 settled).',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://fal.ai/models/robbyant/lingbot-world-2/llms.txt',

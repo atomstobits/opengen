@@ -498,7 +498,7 @@ describe('regional quote selection', () => {
       catalog.deployments.map((deployment) => [deployment.id, deployment]),
     );
     const liveRoutes = catalog.routes.filter((route) => route.status === 'live-verified');
-    expect(liveRoutes).toHaveLength(53);
+    expect(liveRoutes).toHaveLength(75);
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
     );
@@ -833,6 +833,160 @@ describe('regional quote selection', () => {
         duration: 4,
         expectedNotice: 'Live verification covered text-to-video at 720p for 4s.',
       },
+      {
+        id: 'fal-undisclosed/tripo-tripo-h3.5',
+        checkedAt: '2026-12-25',
+        operation: 'text-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-3d.',
+      },
+      {
+        id: 'fal-undisclosed/tripo-tripo-h3.1',
+        checkedAt: '2026-12-25',
+        operation: 'text-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-3d.',
+      },
+      {
+        id: 'fal-undisclosed/meshy-meshy-7.5',
+        checkedAt: '2026-12-25',
+        operation: 'text-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-3d.',
+      },
+      {
+        id: 'fal-undisclosed/meshy-meshy-7-retexture',
+        checkedAt: '2026-12-25',
+        operation: '3d-retexture',
+        resolution: '',
+        expectedNotice: 'Live verification covered 3d-retexture.',
+      },
+      {
+        id: 'fal-undisclosed/meshy-meshy-rigging',
+        checkedAt: '2026-12-25',
+        operation: '3d-rig',
+        resolution: '',
+        expectedNotice: 'Live verification covered 3d-rig.',
+      },
+      {
+        id: 'fal-undisclosed/bytedance-seed3d-3.0',
+        checkedAt: '2026-12-25',
+        operation: 'image-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered image-to-3d.',
+      },
+      {
+        id: 'replicate-undisclosed/tencent-hunyuan-3d-3.6',
+        checkedAt: '2026-12-25',
+        operation: 'text-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-3d.',
+      },
+      {
+        id: 'fal-undisclosed/tencent-hunyuan-3d-3.1-pro',
+        checkedAt: '2026-12-25',
+        operation: 'text-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-3d.',
+      },
+      {
+        id: 'fal-undisclosed/tencent-hunyuan-3d-3.1-rapid',
+        checkedAt: '2026-12-25',
+        operation: 'text-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-3d.',
+      },
+      {
+        id: 'fal-undisclosed/hyper3d-rodin-2.5',
+        checkedAt: '2026-12-25',
+        operation: 'text-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-3d.',
+      },
+      {
+        id: 'fal-undisclosed/hyper3d-rodin-2.5-fast',
+        checkedAt: '2026-12-25',
+        operation: 'text-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-3d.',
+      },
+      {
+        id: 'byteplus-modelark-ap-southeast-1/hyper3d-rodin-2',
+        checkedAt: '2026-12-25',
+        operation: 'text-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-3d.',
+      },
+      {
+        id: 'fal-undisclosed/hyper3d-rigging',
+        checkedAt: '2026-12-25',
+        operation: '3d-rig',
+        resolution: '',
+        expectedNotice: 'Live verification covered 3d-rig.',
+      },
+      {
+        id: 'fal-undisclosed/microsoft-trellis-2',
+        checkedAt: '2026-12-25',
+        operation: 'image-to-3d',
+        resolution: '512',
+        expectedNotice: 'Live verification covered image-to-3d at 512.',
+      },
+      {
+        id: 'fal-undisclosed/speridlabs-idol',
+        checkedAt: '2026-12-25',
+        operation: 'image-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered image-to-3d.',
+      },
+      {
+        id: 'fal-undisclosed/speridlabs-idol-max',
+        checkedAt: '2026-12-25',
+        operation: 'image-to-3d',
+        resolution: '',
+        expectedNotice: 'Live verification covered image-to-3d.',
+      },
+      {
+        id: 'fal-undisclosed/alibaba-abot-world-0',
+        checkedAt: '2026-12-25',
+        operation: 'world-session',
+        resolution: '704p',
+        expectedNotice: 'Live verification covered world-session at 704p.',
+      },
+      {
+        id: 'fal-undisclosed/vast-eden-live-14b-game',
+        checkedAt: '2026-12-25',
+        operation: 'world-session',
+        resolution: '480p',
+        expectedNotice: 'Live verification covered world-session at 480p.',
+      },
+      {
+        id: 'fal-undisclosed/vast-eden-live-5b-game',
+        checkedAt: '2026-12-25',
+        operation: 'world-session',
+        resolution: '704p',
+        expectedNotice: 'Live verification covered world-session at 704p.',
+      },
+      {
+        id: 'fal-undisclosed/minimax-h3-max-director',
+        checkedAt: '2026-12-25',
+        operation: 'world-session',
+        resolution: '768p',
+        expectedNotice: 'Live verification covered world-session at 768p.',
+      },
+      {
+        id: 'fal-undisclosed/minimax-h3-max-reference-director',
+        checkedAt: '2026-12-25',
+        operation: 'world-session',
+        resolution: '480p',
+        expectedNotice: 'Live verification covered world-session at 480p.',
+      },
+      {
+        id: 'fal-undisclosed/robbyant-lingbot-world-2',
+        checkedAt: '2026-12-25',
+        operation: 'world-session',
+        resolution: '960p',
+        expectedNotice: 'Live verification covered world-session at 960p.',
+      },
     ];
 
     for (const item of providerCoverage) {
@@ -845,6 +999,7 @@ describe('regional quote selection', () => {
         ...(item.duration === undefined ? {} : { duration: item.duration }),
       });
       expect(route.source.note).not.toContain('not live-verified');
+      expect(route.source.note).not.toContain('Live execution remains unverified');
       const req: GenerateInput =
         item.operation === 'text-to-image'
           ? {
@@ -869,12 +1024,66 @@ describe('regional quote selection', () => {
                   outputFormat: 'mp3',
                 },
               }
-            : {
-                modelId: route.modelId,
-                routeId: route.id,
-                operation: 'text-to-video',
-                input: { prompt: 'Test', resolution: item.resolution, duration: item.duration },
-              };
+            : item.operation === 'text-to-3d'
+              ? {
+                  modelId: route.modelId,
+                  routeId: route.id,
+                  operation: 'text-to-3d',
+                  input: { prompt: 'Test', outputFormat: 'glb' },
+                }
+              : item.operation === 'image-to-3d'
+                ? {
+                    modelId: route.modelId,
+                    routeId: route.id,
+                    operation: 'image-to-3d',
+                    input: {
+                      outputFormat: 'glb',
+                      ...(item.resolution ? { resolution: item.resolution } : {}),
+                      references: [{ type: 'image', asset: { assetKey: 'inputs/test/ref.png' } }],
+                    },
+                  }
+                : item.operation === '3d-retexture'
+                  ? {
+                      modelId: route.modelId,
+                      routeId: route.id,
+                      operation: '3d-retexture',
+                      input: {
+                        prompt: 'Brushed bronze',
+                        outputFormat: 'glb',
+                        sourceMesh: { assetKey: 'inputs/test/mesh.glb' },
+                      },
+                    }
+                  : item.operation === '3d-rig'
+                    ? {
+                        modelId: route.modelId,
+                        routeId: route.id,
+                        operation: '3d-rig',
+                        input: {
+                          outputFormat: 'glb',
+                          sourceMesh: { assetKey: 'inputs/test/char.glb' },
+                        },
+                      }
+                    : item.operation === 'world-session'
+                      ? {
+                          modelId: route.modelId,
+                          routeId: route.id,
+                          operation: 'world-session',
+                          input: {
+                            prompt: 'Test world',
+                            resolution: item.resolution,
+                            maxDurationSeconds: 60,
+                          },
+                        }
+                      : {
+                          modelId: route.modelId,
+                          routeId: route.id,
+                          operation: 'text-to-video',
+                          input: {
+                            prompt: 'Test',
+                            resolution: item.resolution,
+                            duration: item.duration,
+                          },
+                        };
       const result = quote(req, { executableRouteIds: [route.id] });
       expect(result.candidates[0]!.notices).toContain(item.expectedNotice);
     }
@@ -888,6 +1097,14 @@ describe('regional quote selection', () => {
       'replicate-undisclosed/bytedance-seedance-2.5',
       'fal-undisclosed/fal-flux-3-max-video',
       'pika-undisclosed/google-nano-banana-2.1',
+      'runway-undisclosed/tripo-tripo-h3.1',
+      'fal-undisclosed/tencent-hunyuan-3d-3.6',
+      'runway-undisclosed/tencent-hunyuan-3d-3.1-pro',
+      'replicate-undisclosed/tencent-hunyuan-3d-3.1-pro',
+      'fal-undisclosed/hyper3d-rodin-2',
+      'replicate-undisclosed/hyper3d-rodin-2',
+      'runway-undisclosed/microsoft-trellis-2',
+      'google-undisclosed/google-genie-4',
     ]) {
       const route = catalog.routes.find((entry) => entry.id === unverifiedSibling)!;
       expect(route.status).toBe('documented');

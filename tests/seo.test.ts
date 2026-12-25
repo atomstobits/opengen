@@ -1225,7 +1225,7 @@ describe('crawler discovery', () => {
     );
     const latest = selectLatestModelSeries(modelSeries, { limit: 3 });
     expect(latest).toHaveLength(3);
-    expect(latest[0]!.id).toBe('bytedance/seedance-2.6');
+    expect(latest[0]!.id).toBe('tencent/hunyuan-3d-3.1');
 
     const syntheticNewSeries = {
       id: 'acme/future-image-5',
