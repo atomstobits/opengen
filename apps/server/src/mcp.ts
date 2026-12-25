@@ -184,6 +184,19 @@ const result = (value: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(value) }],
 });
 
+/** A job's script can have 200,000 characters. Assistants get its length, not the text, in every reply. */
+function withoutScript<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(withoutScript) as T;
+  const request = (value as { input?: { input?: { script?: unknown } } } | null)?.input;
+  if (typeof request?.input?.script !== 'string') return value;
+  const { script, ...input } = request.input;
+  return {
+    ...value,
+    input: { ...request, input },
+    scriptOmitted: `The script has ${(script as string).length} characters. A finished job has it as a file in outputs. GET /v1/generations/{id} returns it for every job.`,
+  };
+}
+
 const compactResult = (value: Record<string, unknown>, text: string) => ({
   structuredContent: value,
   content: [{ type: 'text' as const, text }],
@@ -2414,7 +2427,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           if (response.statusCode === 303) {
             return result({ statusCode: 303, location: response.headers.location });
           }
-          const body = response.json();
+          const body = withoutScript(response.json());
           const rawNextCursor = response.headers['x-next-cursor'];
           const nextCursor =
             typeof rawNextCursor === 'string' && rawNextCursor.length > 0 ? rawNextCursor : null;

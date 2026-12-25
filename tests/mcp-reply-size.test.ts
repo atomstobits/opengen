@@ -704,3 +704,60 @@ describe('world session MCP reply sizes and plain text', () => {
     }
   });
 });
+
+describe('the size of a job reply with a long script', () => {
+  const id = '6f4c2f39-6a52-4c5b-9d0b-0b7c3f7f7a11';
+  const script = `import bpy\n${'# note\n'.repeat(28_000)}`;
+  const job = {
+    id,
+    status: 'running',
+    input: {
+      modelId: 'opengen/blender-render',
+      operation: 'code-to-video',
+      input: { script, duration: 5 },
+    },
+  };
+
+  it('leaves the script out for assistants and returns it over REST', async () => {
+    const app = await buildApp({
+      engine: {
+        accounts: {
+          authenticate: async () => ({ workspaceId: 'owner', scopes: ['read'] }),
+        } as unknown as AccountStore,
+        getExecutableRouteIds: () => [],
+        getJob: async () => job as never,
+        listJobs: async () => [job as never],
+      } as unknown as EngineLike,
+      env: { NODE_ENV: 'test' },
+    });
+    const headers = { accept: 'application/json', authorization: 'Bearer fixture' };
+    const call = async (name: string, args: Record<string, unknown>) =>
+      app.inject({
+        url: '/mcp',
+        method: 'POST',
+        headers,
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        },
+      });
+    try {
+      for (const reply of [
+        await call('job_get', { id }),
+        await call('job_preview', { id }),
+        await call('jobs_list', {}),
+      ]) {
+        expect(reply.json().result.isError).not.toBe(true);
+        expect(reply.body).toContain(id);
+        expect(reply.body).toContain(`The script has ${script.length} characters.`);
+        expect(Buffer.byteLength(reply.body)).toBeLessThan(4 * KB);
+      }
+      const rest = await app.inject({ url: `/v1/generations/${id}`, headers });
+      expect(rest.body).toContain('# note');
+    } finally {
+      await app.close();
+    }
+  });
+});
