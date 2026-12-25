@@ -6,6 +6,8 @@ import { maxTextTokens } from '@media-router/catalog';
 import type { WorldSessionSteeringBudget } from '@media-router/contracts';
 import {
   createPublicPinnedWebSocket,
+  GOOGLE_GENIE_API_REVISION,
+  WebSocketHandshakeError,
   type ManagedGoogleRelayClaim,
   type PublicWebSocketConnector,
 } from '@media-router/engine';
@@ -20,6 +22,13 @@ const MAX_CLIENT_MESSAGE_BYTES = 4_096;
 const MAX_CONTROL_PAYLOAD_BYTES = 125;
 const MAX_CLIENT_BUFFER_DROP_VIDEO_BYTES = 2 * 1024 * 1024;
 const MAX_CLIENT_BUFFER_CLOSE_BYTES = 8 * 1024 * 1024;
+const COMPLETE_ACK_GRACE_MS = 3_000;
+const SAFE_ERROR_CODE_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
+const TERMINAL_GOOGLE_SERVER_EVENTS = new Set([
+  'interaction.completed',
+  'interaction.cancelled',
+  'interaction.canceled',
+]);
 
 const ALLOWED_USER_ACTION_KINDS = new Set(['key_down', 'key_up', 'key_click']);
 const ALLOWED_USER_ACTION_INPUTS = new Set([
@@ -441,8 +450,101 @@ function createClientFrameParser(callbacks: ParsedClientCallbacks) {
   };
 }
 
-function isDropEligibleVideoDelta(rawText: string): boolean {
-  return rawText.includes('"step.delta"') && rawText.includes('"video"');
+export interface ClassifiedGoogleUpstreamFrame {
+  terminal: boolean;
+  terminalEventType?: string;
+  dropEligibleVideoOnly: boolean;
+}
+
+/**
+ * Classifies one upstream Google Live Interactions JSON frame (either a single ServerEvent
+ * object or a batched `{ events: [...] }` ServerEventBatch) for backpressure and terminal
+ * lifecycle handling without ever dropping audio, error, or terminal frames.
+ */
+export function classifyGoogleUpstreamFrame(rawText: string): ClassifiedGoogleUpstreamFrame {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { terminal: false, dropEligibleVideoOnly: false };
+  }
+  if (!isPlainObject(parsed)) {
+    return { terminal: false, dropEligibleVideoOnly: false };
+  }
+  const events: Record<string, unknown>[] = Array.isArray(parsed.events)
+    ? parsed.events.filter(isPlainObject)
+    : [parsed];
+  if (events.length === 0) {
+    return { terminal: false, dropEligibleVideoOnly: false };
+  }
+  let allVideoDeltas = true;
+  for (const event of events) {
+    const eventType = typeof event.event_type === 'string' ? event.event_type : '';
+    if (TERMINAL_GOOGLE_SERVER_EVENTS.has(eventType)) {
+      return {
+        terminal: true,
+        terminalEventType: eventType,
+        dropEligibleVideoOnly: false,
+      };
+    }
+    const delta = isPlainObject(event.delta) ? event.delta : null;
+    if (eventType !== 'step.delta' || delta?.type !== 'video') {
+      allVideoDeltas = false;
+    }
+  }
+  return { terminal: false, dropEligibleVideoOnly: allVideoDeltas };
+}
+
+function sanitizeUpstreamPath(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return '<invalid-url>';
+  }
+}
+
+function extractSafeUpstreamErrorCode(body: Record<string, unknown>): string | undefined {
+  const nestedError = isPlainObject(body.error) ? body.error : null;
+  const candidates = [nestedError?.status, nestedError?.code, body.status, body.code];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+      return String(candidate);
+    }
+    if (typeof candidate === 'string' && SAFE_ERROR_CODE_PATTERN.test(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+function extractSafeErrorMetadata(error: unknown): { errorName: string; errorCode?: string } {
+  const errorName =
+    error instanceof Error && SAFE_ERROR_CODE_PATTERN.test(error.name)
+      ? error.name
+      : 'UnknownError';
+  const rawCode =
+    error && typeof error === 'object' && 'code' in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+  const errorCode =
+    typeof rawCode === 'string' && SAFE_ERROR_CODE_PATTERN.test(rawCode)
+      ? rawCode
+      : typeof rawCode === 'number' && Number.isFinite(rawCode)
+        ? String(rawCode)
+        : undefined;
+  return { errorName, ...(errorCode ? { errorCode } : {}) };
+}
+
+function decodeUpstreamMessageText(
+  msg: { type: 'text'; data: string } | { type: 'binary'; data: Buffer },
+): string | null {
+  if (msg.type === 'text') return msg.data;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(msg.data);
+  } catch {
+    return null;
+  }
 }
 
 export interface ManagedWorldSessionRelayBackend {
@@ -497,7 +599,15 @@ export function attachManagedWorldSessionRelay(
       let claim: ManagedGoogleRelayClaim | null;
       try {
         claim = await options.engine.claimManagedGoogleRelay(parsed.sessionId, parsed.relayToken);
-      } catch {
+      } catch (error) {
+        app.log?.warn(
+          {
+            sessionId: parsed.sessionId,
+            stage: 'claim',
+            ...extractSafeErrorMetadata(error),
+          },
+          'Managed world session relay failed to claim session ticket',
+        );
         writeHttpRejection(socket, 502, 'Bad Gateway');
         return;
       }
@@ -509,26 +619,48 @@ export function attachManagedWorldSessionRelay(
       const abortController = new AbortController();
       const onEarlyClose = () => abortController.abort();
       socket.once('close', onEarlyClose);
+      const upstreamPath = sanitizeUpstreamPath(claim.upstreamWsUrl);
+      const upstreamHeaders: Record<string, string> = {
+        'api-revision': GOOGLE_GENIE_API_REVISION,
+        ...(claim.upstreamHeaders ?? {}),
+      };
       let upstream: Awaited<ReturnType<PublicWebSocketConnector>>;
       try {
-        upstream = await connectUpstream(
-          claim.upstreamWsUrl,
-          { 'Api-Revision': '2026-05-20' },
-          { timeoutMs: 20_000, signal: abortController.signal },
-        );
-      } catch {
+        upstream = await connectUpstream(claim.upstreamWsUrl, upstreamHeaders, {
+          timeoutMs: 20_000,
+          signal: abortController.signal,
+        });
+      } catch (error) {
         socket.off('close', onEarlyClose);
+        if (error instanceof WebSocketHandshakeError) {
+          const upstreamCode = extractSafeUpstreamErrorCode(error.body);
+          app.log?.warn(
+            {
+              sessionId: claim.sessionId,
+              stage: 'upstream_handshake',
+              upstreamPath,
+              httpStatus: error.status,
+              ...(upstreamCode ? { upstreamCode } : {}),
+            },
+            'Managed world session relay upstream WebSocket handshake rejected',
+          );
+        } else {
+          app.log?.warn(
+            {
+              sessionId: claim.sessionId,
+              stage: 'upstream_connect',
+              upstreamPath,
+              ...extractSafeErrorMetadata(error),
+            },
+            'Managed world session relay upstream WebSocket connection failed',
+          );
+        }
         await options.engine.endWorldSession?.(claim.workspaceId, claim.sessionId).catch(() => {});
         writeHttpRejection(socket, 502, 'Bad Gateway');
         return;
       }
       socket.off('close', onEarlyClose);
       if (socket.destroyed || !socket.writable) {
-        try {
-          upstream.sendText(JSON.stringify({ event_type: 'interaction.complete' }));
-        } catch {
-          // Ignore close send error.
-        }
         try {
           upstream.close(1000);
         } catch {
@@ -558,7 +690,9 @@ export function attachManagedWorldSessionRelay(
         userActionCount: 0,
       };
       let closed = false;
+      let clientTerminating = false;
       let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+      let completeGraceTimer: ReturnType<typeof setTimeout> | null = null;
 
       const teardownRelay = (closeCode = 1000, reason = '', notifyUpstreamComplete = true) => {
         if (closed) return;
@@ -567,8 +701,12 @@ export function attachManagedWorldSessionRelay(
           clearTimeout(deadlineTimer);
           deadlineTimer = null;
         }
+        if (completeGraceTimer) {
+          clearTimeout(completeGraceTimer);
+          completeGraceTimer = null;
+        }
         activeSockets.delete(socket);
-        if (notifyUpstreamComplete) {
+        if (notifyUpstreamComplete && !clientTerminating) {
           try {
             upstream.sendText(JSON.stringify({ event_type: 'interaction.complete' }));
           } catch {
@@ -602,19 +740,49 @@ export function attachManagedWorldSessionRelay(
       }, msUntilDeadline);
       deadlineTimer.unref?.();
 
-      // Server sends the validated initial world_setup ONCE (prompt + resolved reference_image).
-      if (claim.worldSetupEvent) {
-        try {
+      // 1. Mandatory initial Live Interactions frame binding the socket to upstreamSessionId
+      //    (required on /v1beta/interactions/live per @google/genai@3.12.0).
+      // 2. Server sends the validated initial world_setup ONCE (prompt + resolved reference_image).
+      try {
+        upstream.sendText(
+          JSON.stringify({
+            event_type: 'interaction.connect',
+            id: claim.upstreamSessionId,
+          }),
+        );
+        if (claim.worldSetupEvent) {
           upstream.sendText(JSON.stringify(claim.worldSetupEvent));
-        } catch {
-          teardownRelay(1011, 'upstream_setup_failed', false);
-          return;
         }
+      } catch (error) {
+        app.log?.warn(
+          {
+            sessionId: claim.sessionId,
+            stage: 'upstream_setup',
+            upstreamPath,
+            ...extractSafeErrorMetadata(error),
+          },
+          'Managed world session relay failed to send initial interaction.connect/world_setup',
+        );
+        teardownRelay(1011, 'upstream_setup_failed', false);
+        return;
       }
 
       const feedClientBytes = createClientFrameParser({
         onText: (rawText) => {
           if (closed) return;
+          if (clientTerminating) {
+            sendServerText(
+              socket,
+              JSON.stringify({
+                event_type: 'error',
+                error: {
+                  code: 'session_terminating',
+                  message: 'World session is already completing and cannot accept further input.',
+                },
+              }),
+            );
+            return;
+          }
           const decision = evaluateManagedGenieClientEvent(
             rawText,
             relayState,
@@ -643,7 +811,17 @@ export function attachManagedWorldSessionRelay(
             return;
           }
           if (decision.kind === 'terminate') {
-            teardownRelay(1000, 'client_ended', false);
+            clientTerminating = true;
+            if (decision.payload.includes('"interaction.complete"')) {
+              // Leave socket open briefly so upstream's terminal interaction.completed event
+              // (with final usage acknowledgement) reaches the client before close.
+              completeGraceTimer = setTimeout(() => {
+                teardownRelay(1000, 'client_ended', false);
+              }, COMPLETE_ACK_GRACE_MS);
+              completeGraceTimer.unref?.();
+            } else {
+              teardownRelay(1000, 'client_ended', false);
+            }
           }
         },
         onPing: (payload) => {
@@ -670,25 +848,36 @@ export function attachManagedWorldSessionRelay(
       try {
         for await (const msg of upstream.messages()) {
           if (closed) break;
-          if (msg.type !== 'text') continue;
+          const rawText = decodeUpstreamMessageText(msg);
+          if (rawText === null) continue;
           if (socket.writableLength > MAX_CLIENT_BUFFER_CLOSE_BYTES) {
             teardownRelay(1008, 'client_backpressure_exceeded', true);
             break;
           }
-          if (
-            socket.writableLength > MAX_CLIENT_BUFFER_DROP_VIDEO_BYTES &&
-            isDropEligibleVideoDelta(msg.data)
-          ) {
+          const needsBackpressureCheck = socket.writableLength > MAX_CLIENT_BUFFER_DROP_VIDEO_BYTES;
+          const maybeTerminal =
+            rawText.includes('"interaction.comp') || rawText.includes('"interaction.canc');
+          const classified =
+            needsBackpressureCheck || maybeTerminal ? classifyGoogleUpstreamFrame(rawText) : null;
+          if (needsBackpressureCheck && classified?.dropEligibleVideoOnly) {
             continue;
           }
-          sendServerText(socket, msg.data);
-          if (msg.data.includes('"interaction.completed"')) {
-            teardownRelay(1000, 'interaction_completed', false);
+          sendServerText(socket, rawText);
+          if (classified?.terminal) {
+            teardownRelay(1000, classified.terminalEventType ?? 'interaction_completed', false);
             break;
           }
         }
-      } catch {
-        // Upstream stream error -> close & settle cleanly.
+      } catch (error) {
+        app.log?.warn(
+          {
+            sessionId: claim.sessionId,
+            stage: 'upstream_stream',
+            upstreamPath,
+            ...extractSafeErrorMetadata(error),
+          },
+          'Managed world session relay upstream stream closed with error',
+        );
       } finally {
         teardownRelay(1000, 'upstream_closed', false);
       }

@@ -779,6 +779,9 @@ export function promptCharacterCount(
   text: string,
   route?: Route,
 ) {
+  if (modelId === 'tencent/hunyuan-3d-3.1-rapid' && operation === 'text-to-3d') {
+    return unicodeCharacterCount(text);
+  }
   if (operation !== 'text-to-speech') return text.length;
   if (route && route.adapter !== 'elevenlabs' && route.adapter !== 'runway') return text.length;
   return UNICODE_COUNTED_TTS_MODELS.has(modelId) ? unicodeCharacterCount(text) : text.length;
@@ -820,6 +823,10 @@ function changesNothing(
         !args.negativePrompt?.trim() &&
         ['qwen/image-2.1-turbo', 'alibaba/qwen-image-2.1-pro'].includes(modelId)
       );
+    case 'texture':
+      return modelId === 'tencent/hunyuan-3d-3.1-rapid' && args.texture === false;
+    case 'pbr':
+      return modelId === 'tencent/hunyuan-3d-3.1-rapid' && args.pbr === false;
     default:
       return false;
   }

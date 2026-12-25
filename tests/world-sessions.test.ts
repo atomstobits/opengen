@@ -3,9 +3,13 @@ import { catalog } from '@media-router/catalog';
 import {
   createFalWorldSessionAdapter,
   createGoogleWorldSessionAdapter,
+  GOOGLE_GENIE_API_REVISION,
+  GOOGLE_GENIE_LIVE_WS_URL,
   observedGoogleWorldCostMicros,
   SubmissionRejected,
   SubmissionUnknown,
+  WebSocketHandshakeError,
+  type PublicWebSocketConnector,
 } from '@media-router/engine';
 
 function getRouteAndDeployment(routeId: string) {
@@ -288,6 +292,11 @@ describe('createGoogleWorldSessionAdapter (Google DeepMind Genie 4)', () => {
         url ===
         'https://generativelanguage.googleapis.com/v1beta/interactions/inter-genie-42/cancel'
       ) {
+        expect(init?.body).toBeUndefined();
+        const hdrs = (init?.headers ?? {}) as Record<string, string>;
+        expect(hdrs['Content-Type']).toBeUndefined();
+        expect(hdrs['content-type']).toBeUndefined();
+        expect(hdrs['api-revision']).toBe(GOOGLE_GENIE_API_REVISION);
         return new Response(JSON.stringify({ id: 'inter-genie-42', status: 'cancelled' }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -357,5 +366,374 @@ describe('createGoogleWorldSessionAdapter (Google DeepMind Genie 4)', () => {
       supplierCostMicros: 2_521_500,
     });
     expect(seenUrls).toHaveLength(4);
+  });
+
+  it('terminates unstarted idle interactions non-destructively via Live WS complete/cancel without calling DELETE and settles explicit zero usage', async () => {
+    const { route, deployment } = getRouteAndDeployment('google-undisclosed/google-genie-4');
+    const calls: string[] = [];
+    const sentFrames: string[] = [];
+    const connectWebSocket: PublicWebSocketConnector = vi.fn(async () => ({
+      sendText(data: string) {
+        sentFrames.push(data);
+      },
+      close() {},
+      async *messages() {
+        // Simulate server rejecting interaction.complete on idle -> adapter falls back to interaction.cancel!
+        yield {
+          type: 'text' as const,
+          data: JSON.stringify({ event_type: 'error', error: { message: 'Not started' } }),
+        };
+        yield {
+          type: 'text' as const,
+          data: JSON.stringify({
+            event_type: 'interaction.cancelled',
+            usage: { total_input_tokens: 0, total_output_tokens: 0, total_tokens: 0 },
+          }),
+        };
+      },
+    }));
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+      if (url.endsWith('/cancel') && method === 'POST') {
+        expect(init?.body).toBeUndefined();
+        return new Response(
+          JSON.stringify({ error: { code: 400, message: 'Cannot cancel live interaction' } }),
+          { status: 400, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/inter-idle-1') && method === 'GET') {
+        return new Response(JSON.stringify({ id: 'inter-idle-1', status: 'idle' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    const env = { GEMINI_API_KEY: 'gemini-secret' };
+    const adapter = createGoogleWorldSessionAdapter({
+      env,
+      fetch: mockFetch as typeof fetch,
+      connectWebSocket,
+    });
+    const result = await adapter.teardown({
+      sessionId: 'sess-idle',
+      workspaceId: 'ws-1',
+      route,
+      deployment,
+      input: {
+        modelId: 'google/genie-4',
+        operation: 'world-session',
+        input: { prompt: 'Unstarted world', maxDurationSeconds: 15 },
+      },
+      env,
+      upstreamSessionId: 'inter-idle-1',
+    });
+
+    expect(result).toEqual({
+      confirmed: true,
+      billedCostMicros: 0,
+      supplierCostMicros: 0,
+    });
+    expect(sentFrames.map((f) => JSON.parse(f))).toEqual([
+      { event_type: 'interaction.connect', id: 'inter-idle-1' },
+      { event_type: 'interaction.complete' },
+      { event_type: 'interaction.cancel' },
+    ]);
+    // Never issues destructive DELETE — preserves upstream interaction audit trail on Google.
+    expect(calls).toEqual([
+      'POST https://generativelanguage.googleapis.com/v1beta/interactions/inter-idle-1/cancel',
+      'GET https://generativelanguage.googleapis.com/v1beta/interactions/inter-idle-1',
+    ]);
+  });
+
+  it('confirms already-completed interactions with authoritative usage when REST /cancel returns 400', async () => {
+    const { route, deployment } = getRouteAndDeployment('google-undisclosed/google-genie-4');
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/cancel') && init?.method === 'POST') {
+        return new Response(JSON.stringify({ error: { code: 400 } }), { status: 400 });
+      }
+      if (url.endsWith('/inter-done-1') && (init?.method ?? 'GET') === 'GET') {
+        return new Response(
+          JSON.stringify({
+            id: 'inter-done-1',
+            status: 'completed',
+            usage: {
+              total_input_tokens: 1_000,
+              total_output_tokens: 144_000,
+              total_tokens: 145_000,
+              output_tokens_by_modality: [{ modality: 'video', tokens: 144_000 }],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`);
+    });
+
+    const env = { GEMINI_API_KEY: 'gemini-secret' };
+    const adapter = createGoogleWorldSessionAdapter({ env, fetch: mockFetch as typeof fetch });
+    const result = await adapter.teardown({
+      sessionId: 'sess-done',
+      workspaceId: 'ws-1',
+      route,
+      deployment,
+      input: {
+        modelId: 'google/genie-4',
+        operation: 'world-session',
+        input: { prompt: 'Completed world', maxDurationSeconds: 30 },
+      },
+      env,
+      upstreamSessionId: 'inter-done-1',
+    });
+
+    expect(result).toEqual({
+      confirmed: true,
+      billedCostMicros: 2_521_500,
+      supplierCostMicros: 2_521_500,
+    });
+  });
+
+  it('falls back to Live WebSocket interaction.connect + interaction.complete when REST /cancel rejects a live in_progress interaction', async () => {
+    const { route, deployment } = getRouteAndDeployment('google-undisclosed/google-genie-4');
+    const sentFrames: string[] = [];
+    let dialedUrl = '';
+    let dialedHeaders: Record<string, string> = {};
+    const connectWebSocket: PublicWebSocketConnector = vi.fn(async (url, headers) => {
+      dialedUrl = url;
+      dialedHeaders = headers;
+      return {
+        sendText(data: string) {
+          sentFrames.push(data);
+        },
+        close() {},
+        async *messages() {
+          yield {
+            type: 'text' as const,
+            data: JSON.stringify({
+              events: [
+                {
+                  event_type: 'interaction.completed',
+                  usage: {
+                    total_input_tokens: 400,
+                    total_output_tokens: 57_600,
+                    total_tokens: 58_000,
+                    output_tokens_by_modality: [{ modality: 'video', tokens: 57_600 }],
+                  },
+                },
+              ],
+            }),
+          };
+        },
+      };
+    });
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/cancel') && init?.method === 'POST') {
+        return new Response(JSON.stringify({ error: { code: 400 } }), { status: 400 });
+      }
+      if (url.endsWith('/inter-live-9') && (init?.method ?? 'GET') === 'GET') {
+        return new Response(JSON.stringify({ id: 'inter-live-9', status: 'in_progress' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`);
+    });
+
+    const env = { GEMINI_API_KEY: 'gemini-secret' };
+    const adapter = createGoogleWorldSessionAdapter({
+      env,
+      fetch: mockFetch as typeof fetch,
+      connectWebSocket,
+    });
+    const result = await adapter.teardown({
+      sessionId: 'sess-live',
+      workspaceId: 'ws-1',
+      route,
+      deployment,
+      input: {
+        modelId: 'google/genie-4',
+        operation: 'world-session',
+        input: { prompt: 'Live world', maxDurationSeconds: 30 },
+      },
+      env,
+      upstreamSessionId: 'inter-live-9',
+    });
+
+    expect(dialedUrl).toBe(GOOGLE_GENIE_LIVE_WS_URL);
+    expect(dialedHeaders).toMatchObject({
+      'x-goog-api-key': 'gemini-secret',
+      'api-revision': GOOGLE_GENIE_API_REVISION,
+    });
+    expect(sentFrames.map((f) => JSON.parse(f))).toEqual([
+      { event_type: 'interaction.connect', id: 'inter-live-9' },
+      { event_type: 'interaction.complete' },
+    ]);
+    // 57,600 * 17.5 + 400 * 1.5 = 1,008,000 + 600 = 1,008,600 micros
+    expect(result).toEqual({
+      confirmed: true,
+      billedCostMicros: 1_008_600,
+      supplierCostMicros: 1_008_600,
+    });
+  });
+
+  it('never settles $0 on missing/unpriceable usage, never treats live WS 404 as confirmed, and preserves non-retryable auth failures', async () => {
+    const { route, deployment } = getRouteAndDeployment('google-undisclosed/google-genie-4');
+    const env = { GEMINI_API_KEY: 'gemini-secret' };
+
+    // 1. Omitted usage on terminal interaction confirms teardown WITHOUT fabricating $0 cost.
+    const omittedUsageAdapter = createGoogleWorldSessionAdapter({
+      env,
+      fetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url.endsWith('/cancel') && method === 'POST')
+          return new Response('{}', { status: 400 });
+        if (url.endsWith('/inter-no-usage') && method === 'GET') {
+          return new Response(JSON.stringify({ id: 'inter-no-usage', status: 'completed' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw new Error(`Unexpected: ${method} ${url}`);
+      }) as typeof fetch,
+    });
+    expect(
+      await omittedUsageAdapter.teardown({
+        sessionId: 'sess-no-usage',
+        workspaceId: 'ws-1',
+        route,
+        deployment,
+        input: {
+          modelId: 'google/genie-4',
+          operation: 'world-session',
+          input: { prompt: 'Completed without usage yet', maxDurationSeconds: 15 },
+        },
+        env,
+        upstreamSessionId: 'inter-no-usage',
+      }),
+    ).toEqual({ confirmed: true });
+
+    // 2. Shared /v1beta/interactions/live handshake 404 must NOT confirm teardown while GET reports in_progress.
+    const ws404Adapter = createGoogleWorldSessionAdapter({
+      env,
+      fetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url.endsWith('/cancel') && method === 'POST')
+          return new Response('{}', { status: 400 });
+        if (url.endsWith('/inter-still-live') && method === 'GET') {
+          return new Response(JSON.stringify({ id: 'inter-still-live', status: 'in_progress' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw new Error(`Unexpected: ${method} ${url}`);
+      }) as typeof fetch,
+      connectWebSocket: vi.fn(async () => {
+        throw new WebSocketHandshakeError(404, { error: { status: 'NOT_FOUND' } });
+      }),
+    });
+    expect(
+      await ws404Adapter.teardown({
+        sessionId: 'sess-ws-404',
+        workspaceId: 'ws-1',
+        route,
+        deployment,
+        input: {
+          modelId: 'google/genie-4',
+          operation: 'world-session',
+          input: { prompt: 'Live WS 404 check', maxDurationSeconds: 15 },
+        },
+        env,
+        upstreamSessionId: 'inter-still-live',
+      }),
+    ).toEqual({ confirmed: false, retryable: true });
+
+    // 3. Unpriceable usage (e.g. audio modality) on an idle interaction is NEVER deleted and returns no fabricated cost.
+    const audioUsageAdapter = createGoogleWorldSessionAdapter({
+      env,
+      fetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        expect(method).not.toBe('DELETE');
+        if (url.endsWith('/cancel') && method === 'POST')
+          return new Response('{}', { status: 400 });
+        if (url.endsWith('/inter-audio-usage') && method === 'GET') {
+          return new Response(
+            JSON.stringify({
+              id: 'inter-audio-usage',
+              status: 'idle',
+              usage: {
+                total_input_tokens: 100,
+                total_output_tokens: 500,
+                total_tokens: 600,
+                output_tokens_by_modality: [{ modality: 'audio', tokens: 500 }],
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        throw new Error(`Unexpected: ${method} ${url}`);
+      }) as typeof fetch,
+      connectWebSocket: vi.fn(async () => ({
+        sendText() {},
+        close() {},
+        async *messages() {
+          yield {
+            type: 'text' as const,
+            data: JSON.stringify({ event_type: 'interaction.completed' }),
+          };
+        },
+      })),
+    });
+    expect(
+      await audioUsageAdapter.teardown({
+        sessionId: 'sess-audio-usage',
+        workspaceId: 'ws-1',
+        route,
+        deployment,
+        input: {
+          modelId: 'google/genie-4',
+          operation: 'world-session',
+          input: { prompt: 'Unpriceable audio usage', maxDurationSeconds: 15 },
+        },
+        env,
+        upstreamSessionId: 'inter-audio-usage',
+      }),
+    ).toEqual({ confirmed: true });
+
+    // 4. Non-retryable 403 auth failure stays non-retryable.
+    const authFailAdapter = createGoogleWorldSessionAdapter({
+      env,
+      fetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/cancel') && init?.method === 'POST') {
+          return new Response('{}', { status: 403 });
+        }
+        return new Response('{}', { status: 403 });
+      }) as typeof fetch,
+    });
+    expect(
+      await authFailAdapter.teardown({
+        sessionId: 'sess-auth-fail',
+        workspaceId: 'ws-1',
+        route,
+        deployment,
+        input: {
+          modelId: 'google/genie-4',
+          operation: 'world-session',
+          input: { prompt: 'Auth fail', maxDurationSeconds: 15 },
+        },
+        env,
+        upstreamSessionId: 'inter-auth-fail',
+      }),
+    ).toEqual({ confirmed: false, retryable: false });
   });
 });

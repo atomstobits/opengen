@@ -1710,12 +1710,12 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
     },
     'tencent/hunyuan-3d-3.1-rapid:text-to-3d': {
       title: 'Rapid stylized backpack (.glb)',
-      settings: 'GLB · Rapid generation',
+      settings: 'GLB · Rapid geometry-only',
       input: {
         prompt: 'Canvas trail backpack with leather straps and brass buckles, stylized game asset.',
         outputFormat: 'glb',
       },
-      notes: 'Original OpenGen starter prompt for Hunyuan 3D 3.1 Rapid.',
+      notes: 'Original OpenGen starter prompt for Hunyuan 3D 3.1 Rapid (geometry-only GLB mode).',
     },
     'hyper3d/rodin-2.5:text-to-3d': {
       title: 'Mid-century table lamp (.glb)',

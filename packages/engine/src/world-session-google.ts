@@ -2,6 +2,7 @@ import type { Deployment, Route } from '@media-router/contracts';
 import { SubmissionRejected, SubmissionUnknown } from './adapters.js';
 import { observedGoogleWorldCostMicros } from './google-usage.js';
 import { pollProviderJson, providerJson, submitProviderJson } from './provider-http.js';
+import { createPublicPinnedWebSocket, type PublicWebSocketConnector } from './public-websocket.js';
 import type {
   WorldSessionAdapter,
   WorldSessionAdapterContext,
@@ -12,9 +13,26 @@ import type {
 } from './world-session-adapters.js';
 
 const GOOGLE_API_ORIGIN = 'https://generativelanguage.googleapis.com';
-const GOOGLE_API_REVISION = '2026-05-20';
+export const GOOGLE_GENIE_API_REVISION = '2026-05-20';
+export const GOOGLE_GENIE_LIVE_WS_URL =
+  'wss://generativelanguage.googleapis.com/v1beta/interactions/live';
 const SUPPORTED_GOOGLE_WORLD_MODELS = new Set(['genie-4']);
 const DEFAULT_GENIE_TIER1_MAX_CONCURRENT = 2;
+const GOOGLE_WS_TEARDOWN_CONNECT_TIMEOUT_MS = 8_000;
+const GOOGLE_WS_TEARDOWN_ACK_TIMEOUT_MS = 4_000;
+const TERMINAL_INTERACTION_STATUSES = new Set([
+  'completed',
+  'cancelled',
+  'canceled',
+  'failed',
+  'incomplete',
+  'budget_exceeded',
+]);
+const TERMINAL_LIVE_EVENT_TYPES = new Set([
+  'interaction.completed',
+  'interaction.cancelled',
+  'interaction.canceled',
+]);
 
 function resolveGoogleApiKey(deployment: Deployment, env: NodeJS.ProcessEnv): string | null {
   const fromDeployment = deployment.credentialEnv ? env[deployment.credentialEnv]?.trim() : '';
@@ -43,6 +61,21 @@ function assertGoogleOrigin(url: string): string {
   return parsed.href;
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseLiveFrameEvents(rawText: string): Record<string, unknown>[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return [];
+  }
+  if (!isPlainRecord(parsed)) return [];
+  return Array.isArray(parsed.events) ? parsed.events.filter(isPlainRecord) : [parsed];
+}
+
 /**
  * Google DeepMind Genie 4 (`v1beta/interactions`) real-time interactive world adapter.
  *
@@ -50,18 +83,22 @@ function assertGoogleOrigin(url: string): string {
  * - Creates interactions and mints single-session ephemeral `auth_tokens` strictly server-side
  *   using frozen `GEMINI_API_KEY` / workspace BYOK keys — the browser NEVER sees the API key.
  * - Binds a hard `expire_time` onto minted ephemeral auth tokens.
- * - Enforces explicit server-side teardown via `POST /v1beta/interactions/{id}/cancel` because
- *   closing a browser tab or WebRTC connection does NOT halt Genie 4 server-side frame billing.
+ * - Enforces explicit non-destructive server-side teardown across REST `/cancel`, authoritative
+ *   `GET` status inspection, and Live WebSocket `interaction.connect` + `interaction.complete`
+ *   (falling back to `interaction.cancel` on WS error) so billing evidence stays intact on Google
+ *   while halting Genie 4 server-side frame billing even after browser tab or WebRTC disconnect.
  * - Settles authoritatively via `GET /v1beta/interactions/{id}` + `observedGoogleWorldCostMicros`.
  */
 export function createGoogleWorldSessionAdapter(
   options: {
     env?: NodeJS.ProcessEnv;
     fetch?: typeof fetch;
+    connectWebSocket?: PublicWebSocketConnector;
   } = {},
 ): WorldSessionAdapter {
   const defaultEnv = options.env ?? process.env;
   const request = options.fetch ?? fetch;
+  const connectWebSocket = options.connectWebSocket ?? createPublicPinnedWebSocket();
 
   function authHeaders(deployment: Deployment, env: NodeJS.ProcessEnv): Record<string, string> {
     const key = resolveGoogleApiKey(deployment, env);
@@ -70,8 +107,134 @@ export function createGoogleWorldSessionAdapter(
     }
     return {
       'x-goog-api-key': key,
-      'Api-Revision': GOOGLE_API_REVISION,
+      'api-revision': GOOGLE_GENIE_API_REVISION,
     };
+  }
+
+  async function inspectInteraction(
+    interactionId: string,
+    headers: Record<string, string>,
+  ): Promise<
+    | { kind: 'not_found' }
+    | { kind: 'ok'; status: string; body: Record<string, unknown> }
+    | { kind: 'error'; retryable: boolean }
+  > {
+    const url = assertGoogleOrigin(
+      `${GOOGLE_API_ORIGIN}/v1beta/interactions/${encodeURIComponent(interactionId)}`,
+    );
+    try {
+      const response = await request(url, {
+        method: 'GET',
+        redirect: 'error',
+        headers: { ...headers, Accept: 'application/json' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (response.status === 404) {
+        await response.body?.cancel().catch(() => {});
+        return { kind: 'not_found' };
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        return { kind: 'error', retryable: response.status >= 500 || response.status === 429 };
+      }
+      const body = await providerJson(response, 2_000_000);
+      const status = typeof body.status === 'string' ? body.status.toLowerCase() : '';
+      return { kind: 'ok', status, body };
+    } catch {
+      return { kind: 'error', retryable: true };
+    }
+  }
+
+  async function completeViaLiveWebSocket(
+    interactionId: string,
+    headers: Record<string, string>,
+    upstreamModelId: string,
+  ): Promise<
+    { kind: 'terminal'; billedCostMicros: number | null } | { kind: 'closed' } | { kind: 'error' }
+  > {
+    const ackAbort = new AbortController();
+    let ws: Awaited<ReturnType<PublicWebSocketConnector>>;
+    try {
+      ws = await connectWebSocket(
+        GOOGLE_GENIE_LIVE_WS_URL,
+        { ...headers },
+        { timeoutMs: GOOGLE_WS_TEARDOWN_CONNECT_TIMEOUT_MS, signal: ackAbort.signal },
+      );
+    } catch {
+      // /v1beta/interactions/live is a shared endpoint (interaction ID travels in interaction.connect),
+      // so any handshake failure — including 404 — cannot confirm interaction disappearance; fall back
+      // to interaction-specific GET recheck.
+      return { kind: 'error' };
+    }
+
+    let ackTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      ws.sendText(JSON.stringify({ event_type: 'interaction.connect', id: interactionId }));
+      ws.sendText(JSON.stringify({ event_type: 'interaction.complete' }));
+      let cancelFallbackSent = false;
+
+      const timeoutPromise = new Promise<'timeout'>((resolve) => {
+        ackTimer = setTimeout(() => {
+          ackAbort.abort();
+          resolve('timeout');
+        }, GOOGLE_WS_TEARDOWN_ACK_TIMEOUT_MS);
+        ackTimer.unref?.();
+      });
+
+      const iterator = ws.messages()[Symbol.asyncIterator]();
+      while (true) {
+        const nextPromise = iterator.next();
+        nextPromise.catch(() => {});
+        const next = await Promise.race([nextPromise, timeoutPromise]);
+        if (next === 'timeout' || next.done) {
+          return { kind: 'closed' };
+        }
+        const msg = next.value;
+        const rawText =
+          msg.type === 'text'
+            ? msg.data
+            : (() => {
+                try {
+                  return new TextDecoder('utf-8', { fatal: true }).decode(msg.data);
+                } catch {
+                  return null;
+                }
+              })();
+        if (rawText === null) continue;
+        const events = parseLiveFrameEvents(rawText);
+        let sawErrorEvent = false;
+        for (const event of events) {
+          const eventType = typeof event.event_type === 'string' ? event.event_type : '';
+          if (TERMINAL_LIVE_EVENT_TYPES.has(eventType)) {
+            const cost = observedGoogleWorldCostMicros(event, upstreamModelId);
+            return { kind: 'terminal', billedCostMicros: cost };
+          }
+          if (eventType === 'error') {
+            sawErrorEvent = true;
+          }
+        }
+        if (sawErrorEvent && !cancelFallbackSent) {
+          cancelFallbackSent = true;
+          try {
+            ws.sendText(JSON.stringify({ event_type: 'interaction.cancel' }));
+          } catch {
+            return { kind: 'closed' };
+          }
+        }
+      }
+    } catch {
+      return { kind: 'closed' };
+    } finally {
+      if (ackTimer) {
+        clearTimeout(ackTimer);
+        ackTimer = null;
+      }
+      try {
+        ws.close(1000);
+      } catch {
+        // Ignore close errors during teardown cleanup.
+      }
+    }
   }
 
   return {
@@ -196,38 +359,124 @@ export function createGoogleWorldSessionAdapter(
       const url = assertGoogleOrigin(
         `${GOOGLE_API_ORIGIN}/v1beta/interactions/${encodeURIComponent(interactionId)}/cancel`,
       );
+      let cancelRejected4xx = false;
       try {
+        // Match @google/genai@3.12.0 cancelInteractionById: POST with no body and no Content-Type.
         const response = await request(url, {
           method: 'POST',
           redirect: 'error',
-          headers: { ...headers, 'Content-Type': 'application/json' },
-          body: '{}',
+          headers: { ...headers, Accept: 'application/json' },
           signal: AbortSignal.timeout(10_000),
         });
-        if (response.status === 404 || response.status === 409) {
+        if (response.status === 404) {
           await response.body?.cancel().catch(() => {});
           return { confirmed: true };
         }
-        if (!response.ok) {
-          await response.body?.cancel().catch(() => {});
-          return { confirmed: false, retryable: response.status >= 500 || response.status === 429 };
+        if (response.ok) {
+          let billedCostMicros: number | null = null;
+          try {
+            const body = await providerJson(response, 1_000_000);
+            billedCostMicros = observedGoogleWorldCostMicros(body, context.route.upstreamModelId);
+          } catch {
+            // Usage will be fetched on the subsequent GET poll.
+          }
+          return {
+            confirmed: true,
+            ...(billedCostMicros !== null
+              ? { billedCostMicros, supplierCostMicros: billedCostMicros }
+              : {}),
+          };
         }
-        let billedCostMicros: number | null = null;
-        try {
-          const body = await providerJson(response, 1_000_000);
-          billedCostMicros = observedGoogleWorldCostMicros(body, context.route.upstreamModelId);
-        } catch {
-          // Usage will be fetched on the subsequent GET poll.
+        await response.body?.cancel().catch(() => {});
+        if (response.status >= 500 || response.status === 429) {
+          return { confirmed: false, retryable: true };
         }
-        return {
-          confirmed: true,
-          ...(billedCostMicros !== null
-            ? { billedCostMicros, supplierCostMicros: billedCostMicros }
-            : {}),
-        };
+        // REST /cancel applies only to running background interactions per @google/genai@3.12.0;
+        // live, unstarted idle, or already-ended Genie 4 interactions return 4xx (e.g. 400/409/412/422).
+        cancelRejected4xx = true;
       } catch {
         return { confirmed: false, retryable: true };
       }
+
+      if (!cancelRejected4xx) {
+        return { confirmed: false, retryable: true };
+      }
+
+      // Step 2: Inspect authoritative interaction state via GET /v1beta/interactions/{id}.
+      const inspected = await inspectInteraction(interactionId, headers);
+      if (inspected.kind === 'not_found') {
+        return { confirmed: true };
+      }
+      if (inspected.kind === 'error') {
+        return { confirmed: false, retryable: inspected.retryable };
+      }
+
+      const observedCost = observedGoogleWorldCostMicros(
+        inspected.body,
+        context.route.upstreamModelId,
+      );
+      if (TERMINAL_INTERACTION_STATUSES.has(inspected.status)) {
+        return {
+          confirmed: true,
+          ...(observedCost !== null
+            ? { billedCostMicros: observedCost, supplierCostMicros: observedCost }
+            : {}),
+        };
+      }
+
+      // Step 3: Non-terminal interaction (idle/queued/in_progress/active/requires_action):
+      // dial /v1beta/interactions/live, send interaction.connect + interaction.complete (falling back
+      // to interaction.cancel on WS error), wait briefly for terminal ack, and re-verify via GET.
+      // Never call destructive DELETE here so Google's interaction & usage evidence stays intact.
+      const wsResult = await completeViaLiveWebSocket(
+        interactionId,
+        headers,
+        context.route.upstreamModelId,
+      );
+      if (wsResult.kind === 'terminal') {
+        if (wsResult.billedCostMicros !== null) {
+          return {
+            confirmed: true,
+            billedCostMicros: wsResult.billedCostMicros,
+            supplierCostMicros: wsResult.billedCostMicros,
+          };
+        }
+        const postWs = await inspectInteraction(interactionId, headers);
+        if (postWs.kind === 'ok') {
+          const postCost = observedGoogleWorldCostMicros(
+            postWs.body,
+            context.route.upstreamModelId,
+          );
+          if (postCost !== null) {
+            return {
+              confirmed: true,
+              billedCostMicros: postCost,
+              supplierCostMicros: postCost,
+            };
+          }
+        }
+        return { confirmed: true };
+      }
+
+      const recheck = await inspectInteraction(interactionId, headers);
+      if (recheck.kind === 'not_found') {
+        return { confirmed: true };
+      }
+      if (recheck.kind === 'ok') {
+        const recheckCost = observedGoogleWorldCostMicros(
+          recheck.body,
+          context.route.upstreamModelId,
+        );
+        if (TERMINAL_INTERACTION_STATUSES.has(recheck.status)) {
+          return {
+            confirmed: true,
+            ...(recheckCost !== null
+              ? { billedCostMicros: recheckCost, supplierCostMicros: recheckCost }
+              : {}),
+          };
+        }
+      }
+      return { confirmed: false, retryable: true };
     },
 
     async pollBilling(context: WorldSessionAdapterContext): Promise<WorldSessionBillingPollResult> {
@@ -240,7 +489,13 @@ export function createGoogleWorldSessionAdapter(
       try {
         const body = await pollProviderJson(request, 'Google Genie 4', url, headers, 2_000_000);
         const status = typeof body.status === 'string' ? body.status.toLowerCase() : '';
-        if (status === 'in_progress' || status === 'active' || status === 'running') {
+        if (
+          status === 'in_progress' ||
+          status === 'active' ||
+          status === 'running' ||
+          status === 'queued' ||
+          status === 'idle'
+        ) {
           return { status: 'pending' };
         }
         const costMicros = observedGoogleWorldCostMicros(body, context.route.upstreamModelId);

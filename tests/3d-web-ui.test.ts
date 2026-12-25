@@ -63,6 +63,8 @@ await build({
         FAL_WMA_CONTROL_CHANNEL_LABEL,
         WorldSessionPlayer,
         buildFalConfigurePayloadFromSession,
+        buildGoogleGenieBrowserWsUrl,
+        buildGoogleInteractionConnectEvent,
         buildGoogleWorldSetupEvent,
         buildWorldPricingDraft,
         buildWorldSessionCreatePayload,
@@ -75,6 +77,7 @@ await build({
         isDefinitiveCreateRejectionStatus,
         isResearchOnlyLicense,
         parseGoogleWorldEvent,
+        parseGoogleWorldEvents,
         pcm16StereoToFloat32Channels,
         readPendingWorldCreate,
         reconcilePendingWorldCreateLookup,
@@ -624,7 +627,14 @@ describe('WorldSessionPlayer consent gates, keyboard scoping, license notice, CS
       seed: 9,
     });
 
-    // Google Genie 4 world_setup builder & step.delta video/audio event decoder.
+    // Google Genie 4 browser WS URL (?auth_token), interaction.connect, world_setup & step.delta decoder.
+    expect(web.buildGoogleGenieBrowserWsUrl('auth_tokens/ephem-1')).toBe(
+      'wss://generativelanguage.googleapis.com/v1beta/interactions/live?auth_token=auth_tokens%2Fephem-1',
+    );
+    expect(web.buildGoogleInteractionConnectEvent('inter-genie-9')).toEqual({
+      event_type: 'interaction.connect',
+      id: 'inter-genie-9',
+    });
     expect(
       web.buildGoogleWorldSetupEvent({
         worldPrompt: 'Sunlit canal bridge',
@@ -648,6 +658,31 @@ describe('WorldSessionPlayer consent gates, keyboard scoping, license notice, CS
     expect(
       web.parseGoogleWorldEvent(JSON.stringify({ event_type: 'interaction.completed' })),
     ).toEqual({ kind: 'completed' });
+    expect(
+      web.parseGoogleWorldEvent(JSON.stringify({ event_type: 'interaction.cancelled' })),
+    ).toEqual({ kind: 'completed' });
+    expect(
+      web.parseGoogleWorldEvent(JSON.stringify({ event_type: 'interaction.canceled' })),
+    ).toEqual({ kind: 'completed' });
+    expect(
+      web.parseGoogleWorldEvents(
+        JSON.stringify({
+          events: [
+            {
+              event_type: 'step.delta',
+              delta: { type: 'video', data: 'AQID', mime_type: 'image/jpeg' },
+            },
+            {
+              event_type: 'step.delta',
+              delta: { type: 'audio', data: 'AAAA', sample_rate: 48000, channels: 2 },
+            },
+          ],
+        }),
+      ),
+    ).toEqual([
+      { kind: 'video', data: 'AQID', mimeType: 'image/jpeg' },
+      { kind: 'audio', data: 'AAAA', sampleRate: 48000, channels: 2 },
+    ]);
     expect(
       web.parseGoogleWorldEvent(
         JSON.stringify({ event_type: 'error', error: { message: 'Stream terminated' } }),
@@ -683,6 +718,10 @@ describe('WorldSessionPlayer consent gates, keyboard scoping, license notice, CS
       playerSource.indexOf("ws.addEventListener('message'"),
     );
     expect(wsOpenBlock).not.toContain('setStreamReady(true)');
+    expect(wsOpenBlock).toContain('connectEvent');
+    expect(wsOpenBlock.indexOf('connectEvent')).toBeLessThan(wsOpenBlock.indexOf('setupEvent'));
+    expect(playerSource).not.toContain('InteractionService/Connect');
+    expect(playerSource).not.toContain("searchParams.set('access_token'");
     expect(playerSource).toContain('renderGoogleVideoFrame');
     expect(playerSource).toContain('scheduleGoogleAudioPcm');
     expect(playerSource).toContain('transmitConfigureIfReady');

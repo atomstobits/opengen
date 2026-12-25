@@ -243,6 +243,8 @@ it.each<[string, Operation, GenerationArguments]>([
   ['alibaba/qwen-image-2.1-pro', 'image-edit', { negativePrompt: '' }],
   // The examples of Alibaba Cloud send one space.
   ['alibaba/qwen-image-2.1-pro', 'text-to-image', { negativePrompt: ' ' }],
+  ['tencent/hunyuan-3d-3.1-rapid', 'text-to-3d', { texture: false, pbr: false }],
+  ['tencent/hunyuan-3d-3.1-rapid', 'image-to-3d', { texture: false, pbr: false }],
 ])('still takes %s %s with %j, which changes nothing', (modelId, operation, input) => {
   const definition = getGenerationDefinition(modelId, operation)!;
   expect(objection(definition, [input])).toBeUndefined();
@@ -259,6 +261,8 @@ it.each<[string, Operation, GenerationArguments, string]>([
     { firstFrame: asset, keyframes: [{ image: asset, at: 1 }] },
     'keyframes',
   ],
+  ['tencent/hunyuan-3d-3.1-rapid', 'text-to-3d', { texture: true }, 'texture'],
+  ['tencent/hunyuan-3d-3.1-rapid', 'text-to-3d', { pbr: true }, 'pbr'],
 ])('refuses %s %s with %j before it looks for a route', (modelId, operation, input, field) => {
   expect(() =>
     parseGenerationRequest({ modelId, operation, input: { prompt: 'A calm sea.', ...input } }),

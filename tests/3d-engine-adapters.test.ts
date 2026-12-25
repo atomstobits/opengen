@@ -4,6 +4,11 @@ import type { Pool } from 'pg';
 import { afterEach, describe, expect, it } from 'vitest';
 import { catalog } from '@media-router/catalog';
 import type { GenerateInput, Job, Operation, Route } from '@media-router/contracts';
+import {
+  getGenerationDefinition,
+  getGenerationSchema,
+  parseGenerationRequest,
+} from '@media-router/contracts/generation';
 import { inspectGlbHeader, isValidGlb } from '../packages/engine/src/glb.js';
 import { detectedMediaType } from '../packages/engine/src/output.js';
 import {
@@ -956,7 +961,7 @@ describe('fal 3D adapter (all 17 routes, multiview switching, output quirks & bi
       },
     });
     const polled = await adapter.poll({
-      ...makeContext(rapidRoute, 'text-to-3d', { prompt: 'dragon figurine' }),
+      ...makeContext(rapidRoute, 'text-to-3d', { prompt: 'dragon figurine', texture: false }),
       upstreamId: 'req_rapid',
     });
     expect(polled.status).toBe('succeeded');
@@ -964,6 +969,171 @@ describe('fal 3D adapter (all 17 routes, multiview switching, output quirks & bi
       url: 'https://fal.media/rapid-mesh.glb',
       mediaType: 'model/gltf-binary',
       fidelity: 'unverified',
+    });
+
+    // Reject disguised .obj / model/obj payloads in model_glb (Hunyuan Rapid image-to-3d quirk)
+    const objOnlyOutput = {
+      model_glb: {
+        url: 'https://v3b.fal.media/files/b/0a8c4439/mesh.obj',
+        file_name: 'mesh.obj',
+        content_type: 'model/obj',
+      },
+      model_urls: {
+        obj: {
+          url: 'https://v3b.fal.media/files/b/0a8c4439/mesh.obj',
+          content_type: 'model/obj',
+        },
+      },
+    };
+    expect(hasFal3dOutput(objOnlyOutput)).toBe(false);
+    expect(extractFal3dAssets(objOnlyOutput, 'fal-ai/hunyuan-3d/v3.1/rapid/image-to-3d')).toEqual(
+      [],
+    );
+
+    // When model_glb holds an .obj but model_urls.glb holds a real .glb, extractFal3dAssets skips the .obj
+    const mixedObjAndGlb = {
+      model_glb: {
+        url: 'https://v3b.fal.media/files/b/0a8c4439/mesh.obj',
+        content_type: 'model/obj',
+      },
+      model_urls: {
+        glb: {
+          url: 'https://v3b.fal.media/files/b/0a8c4439/mesh.glb',
+          content_type: 'model/gltf-binary',
+        },
+      },
+    };
+    expect(hasFal3dOutput(mixedObjAndGlb)).toBe(true);
+    expect(extractFal3dAssets(mixedObjAndGlb, 'fal-ai/hunyuan-3d/v3.1/rapid/image-to-3d')).toEqual([
+      {
+        url: 'https://v3b.fal.media/files/b/0a8c4439/mesh.glb',
+        content_type: 'model/gltf-binary',
+      },
+    ]);
+
+    // Shared contract, discovery schema & Unicode prompt counting parity for Hunyuan 3D 3.1 Rapid
+    const rapidDef = getGenerationDefinition('tencent/hunyuan-3d-3.1-rapid', 'text-to-3d')!;
+    expect(rapidDef.capabilities.texture).toBe(false);
+    expect(rapidDef.capabilities.pbr).toBe(false);
+    expect(rapidDef.modelSpecificArguments).toEqual([]);
+    expect(rapidDef.promptMaximum).toBe(200);
+    const rapidSchemaProps = getGenerationSchema('tencent/hunyuan-3d-3.1-rapid', 'text-to-3d')!
+      .properties as Record<string, unknown>;
+    expect(rapidSchemaProps.texture).toBeUndefined();
+    expect(rapidSchemaProps.pbr).toBeUndefined();
+
+    // Shared contract rejects texture:true / pbr:true while still accepting explicit false no-ops
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'tencent/hunyuan-3d-3.1-rapid',
+        operation: 'text-to-3d',
+        input: { prompt: 'canvas backpack', texture: true },
+      }),
+    ).toThrow(/texture is not a supported argument/);
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'tencent/hunyuan-3d-3.1-rapid',
+        operation: 'text-to-3d',
+        input: { prompt: 'canvas backpack', pbr: true },
+      }),
+    ).toThrow(/pbr is not a supported argument/);
+    expect(
+      parseGenerationRequest({
+        modelId: 'tencent/hunyuan-3d-3.1-rapid',
+        operation: 'text-to-3d',
+        input: { prompt: 'canvas backpack', texture: false, pbr: false },
+      }).input.prompt,
+    ).toBe('canvas backpack');
+
+    // Supplementary-plane Unicode characters (101 dragon emojis = 202 UTF-16 code units, 101 code points)
+    // pass BOTH shared contract validation and adapter preflight; 201 code points fail BOTH!
+    const emojiPrompt101 = '🐉'.repeat(101);
+    expect(emojiPrompt101.length).toBe(202);
+    expect(
+      parseGenerationRequest({
+        modelId: 'tencent/hunyuan-3d-3.1-rapid',
+        operation: 'text-to-3d',
+        input: { prompt: emojiPrompt101 },
+      }).input.prompt,
+    ).toBe(emojiPrompt101);
+    expect(
+      adapter.preflight!(makeContext(rapidRoute, 'text-to-3d', { prompt: emojiPrompt101 })),
+    ).toBeNull();
+    const emojiPrompt201 = '🐉'.repeat(201);
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'tencent/hunyuan-3d-3.1-rapid',
+        operation: 'text-to-3d',
+        input: { prompt: emojiPrompt201 },
+      }),
+    ).toThrow(/ceiling/);
+    expect(
+      adapter.preflight!(makeContext(rapidRoute, 'text-to-3d', { prompt: emojiPrompt201 })),
+    ).toMatch(/200 characters/);
+
+    // Hunyuan 3D 3.1 Rapid adapter preflight gates (defense-in-depth): 200-char prompt cap + fail-closed OBJ modes
+    expect(
+      adapter.preflight!(
+        makeContext(rapidRoute, 'text-to-3d', {
+          prompt: 'a'.repeat(201),
+          texture: false,
+        }),
+      ),
+    ).toMatch(/200 characters/);
+    expect(
+      adapter.preflight!(
+        makeContext(rapidRoute, 'text-to-3d', {
+          prompt: 'a'.repeat(200),
+          texture: false,
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      adapter.preflight!(
+        makeContext(rapidRoute, 'text-to-3d', {
+          prompt: 'canvas backpack',
+          texture: true,
+        }),
+      ),
+    ).toMatch(/texture: false.*tencent\/hunyuan-3d-3\.1-pro/);
+    expect(
+      adapter.preflight!(
+        makeContext(rapidRoute, 'image-to-3d', {
+          references: [IMG(1)],
+          pbr: true,
+        }),
+      ),
+    ).toMatch(/texture: false.*tencent\/hunyuan-3d-3\.1-pro/);
+
+    // Default (texture omitted) and texture: false both dispatch enable_geometry: true, enable_pbr: false
+    const rapidSubmissions: { url: string; body: Record<string, unknown> }[] = [];
+    const rapidSubmitAdapter = createFalAdapter({
+      env: { FAL_KEY: 'fal-key' },
+      fetch: async (input, init) => {
+        rapidSubmissions.push({
+          url: String(input),
+          body: JSON.parse(String(init?.body)),
+        });
+        return jsonResponse({ request_id: 'req_rapid_geo' });
+      },
+    });
+    await rapidSubmitAdapter.submit(
+      makeContext(rapidRoute, 'text-to-3d', { prompt: 'canvas backpack' }),
+    );
+    expect(rapidSubmissions.at(-1)).toEqual({
+      url: 'https://queue.fal.run/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
+      body: { prompt: 'canvas backpack', enable_geometry: true, enable_pbr: false },
+    });
+    await rapidSubmitAdapter.submit(
+      makeContext(rapidRoute, 'image-to-3d', { references: [IMG(1)], texture: false }),
+    );
+    expect(rapidSubmissions.at(-1)).toEqual({
+      url: 'https://queue.fal.run/fal-ai/hunyuan-3d/v3.1/rapid/image-to-3d',
+      body: {
+        input_image_url: 'https://example.com/view1.png',
+        enable_geometry: true,
+        enable_pbr: false,
+      },
     });
   });
 });

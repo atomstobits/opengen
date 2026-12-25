@@ -16,7 +16,11 @@ import type {
   WorldSessionSignalResponse,
   WorldSessionView,
 } from '@media-router/contracts';
-import type { AccountStore, OwnedAssetService } from '@media-router/engine';
+import {
+  WebSocketHandshakeError,
+  type AccountStore,
+  type OwnedAssetService,
+} from '@media-router/engine';
 import { OpenGen, SubmissionUncertainError } from '@media-router/sdk';
 import { runCommand, serializeCommandError } from '../apps/cli/src/index.js';
 import { buildApp, type EngineLike } from '../apps/server/src/app.js';
@@ -30,6 +34,7 @@ import {
   workServerOnce,
 } from '../apps/server/src/worker-turn.js';
 import {
+  classifyGoogleUpstreamFrame,
   evaluateManagedGenieClientEvent,
   parseRelayUpgradeRequest,
 } from '../apps/server/src/world-session-relay.js';
@@ -1238,6 +1243,8 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
 
     // Live loopback RFC 6455 relay integration test on ephemeral 127.0.0.1 port (zero external network).
     const upstreamSent: string[] = [];
+    let dialedUrl = '';
+    let dialedHeaders: Record<string, string> = {};
     let pushUpstream!: (msg: { type: 'text'; data: string } | null) => void;
     const upstreamQueue: Array<{ type: 'text'; data: string } | null> = [];
     let upstreamWaiter: (() => void) | null = null;
@@ -1246,26 +1253,32 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
       upstreamWaiter?.();
       upstreamWaiter = null;
     };
-    const connectWorldSessionRelayUpstream = vi.fn(async () => ({
-      sendText(data: string) {
-        upstreamSent.push(data);
+    const connectWorldSessionRelayUpstream = vi.fn(
+      async (url: string, headers: Record<string, string>) => {
+        dialedUrl = url;
+        dialedHeaders = headers;
+        return {
+          sendText(data: string) {
+            upstreamSent.push(data);
+          },
+          close() {
+            pushUpstream(null);
+          },
+          async *messages() {
+            while (true) {
+              while (upstreamQueue.length === 0) {
+                await new Promise<void>((resolve) => {
+                  upstreamWaiter = resolve;
+                });
+              }
+              const next = upstreamQueue.shift()!;
+              if (next === null) break;
+              yield next;
+            }
+          },
+        };
       },
-      close() {
-        pushUpstream(null);
-      },
-      async *messages() {
-        while (true) {
-          while (upstreamQueue.length === 0) {
-            await new Promise<void>((resolve) => {
-              upstreamWaiter = resolve;
-            });
-          }
-          const next = upstreamQueue.shift()!;
-          if (next === null) break;
-          yield next;
-        }
-      },
-    }));
+    );
 
     let ticketUsed = false;
     const endCalls: string[] = [];
@@ -1276,7 +1289,12 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
       return {
         sessionId: SESSION_ID,
         workspaceId: 'ws-a',
-        upstreamWsUrl: 'wss://generativelanguage.googleapis.com/ws/mock',
+        upstreamSessionId: 'inter-genie-live-42',
+        upstreamWsUrl: 'wss://generativelanguage.googleapis.com/v1beta/interactions/live',
+        upstreamHeaders: {
+          'x-goog-api-key': 'auth_tokens/ephem-relay-secret-99',
+          'api-revision': '2026-05-20',
+        },
         deadlineAt: new Date(Date.now() + 60_000),
         worldSetupEvent: {
           event_type: 'world_setup',
@@ -1326,7 +1344,8 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
       }),
     ).rejects.toThrow('rejected');
 
-    // 2. Valid ticket connects, server auto-sends world_setup, forwards video + bounded steering, blocks excess.
+    // 2. Valid ticket connects, dials /v1beta/interactions/live with x-goog-api-key + api-revision,
+    //    sends interaction.connect BEFORE world_setup, forwards video + bounded steering, blocks excess.
     const received: string[] = [];
     const ws = new WebSocket(`${wsBase}/v1/world-sessions/${SESSION_ID}/relay`, [
       'opengen-relay-v1',
@@ -1337,14 +1356,23 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
       ws.addEventListener('error', () => reject(new Error('ws_open_failed')), { once: true });
     });
     expect(ws.protocol).toBe('opengen-relay-v1');
+    expect(dialedUrl).toBe('wss://generativelanguage.googleapis.com/v1beta/interactions/live');
+    expect(dialedHeaders).toEqual({
+      'api-revision': '2026-05-20',
+      'x-goog-api-key': 'auth_tokens/ephem-relay-secret-99',
+    });
 
     const nextClientMessage = () =>
       new Promise<string>((resolve) => {
         ws.addEventListener('message', (ev) => resolve(String(ev.data)), { once: true });
       });
 
-    // Server sends initial world_setup upstream automatically.
+    // Server sends mandatory interaction.connect FIRST, then world_setup automatically.
     expect(JSON.parse(upstreamSent[0]!)).toEqual({
+      event_type: 'interaction.connect',
+      id: 'inter-genie-live-42',
+    });
+    expect(JSON.parse(upstreamSent[1]!)).toEqual({
       event_type: 'world_setup',
       world_prompt: { text: 'Server-owned world setup' },
       reference_image: { mime_type: 'image/jpeg', data: 'AAAA' },
@@ -1378,16 +1406,151 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
       error: { code: 'steering_budget_exceeded' },
     });
 
-    // Verify upstream only received world_setup + the single in-budget steering prompt!
-    expect(upstreamSent).toHaveLength(2);
-    expect(JSON.parse(upstreamSent[1]!)).toEqual({
+    // Verify upstream only received interaction.connect + world_setup + the single in-budget steering prompt!
+    expect(upstreamSent).toHaveLength(3);
+    expect(JSON.parse(upstreamSent[2]!)).toEqual({
       event_type: 'input',
       content: [{ type: 'text', text: 'add mist' }],
     });
 
-    // Closing the client WebSocket triggers immediate server-side endWorldSession.
-    ws.close();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Client sends interaction.complete -> relay forwards it and keeps socket open briefly so
+    // upstream's terminal interaction.completed acknowledgement reaches the client before closing.
+    const completedPromise = nextClientMessage();
+    const closedPromise = new Promise<number>((resolve) => {
+      ws.addEventListener('close', (ev) => resolve(ev.code), { once: true });
+    });
+    ws.send(JSON.stringify({ event_type: 'interaction.complete' }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(JSON.parse(upstreamSent[3]!)).toEqual({ event_type: 'interaction.complete' });
+    pushUpstream({
+      type: 'text',
+      data: JSON.stringify({ event_type: 'interaction.completed' }),
+    });
+    expect(JSON.parse(await completedPromise)).toEqual({ event_type: 'interaction.completed' });
+    expect(await closedPromise).toBe(1000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(endCalls).toContain(SESSION_ID);
+
+    // Frame classifier handles single events, batched { events: [...] }, and cancelled/canceled variants.
+    expect(
+      classifyGoogleUpstreamFrame(
+        JSON.stringify({ event_type: 'step.delta', delta: { type: 'video', data: 'AAA' } }),
+      ),
+    ).toEqual({ terminal: false, dropEligibleVideoOnly: true });
+    expect(
+      classifyGoogleUpstreamFrame(
+        JSON.stringify({
+          events: [
+            { event_type: 'step.delta', delta: { type: 'video', data: 'AAA' } },
+            { event_type: 'step.delta', delta: { type: 'audio', data: 'BBB' } },
+          ],
+        }),
+      ),
+    ).toEqual({ terminal: false, dropEligibleVideoOnly: false });
+    expect(
+      classifyGoogleUpstreamFrame(
+        JSON.stringify({
+          events: [
+            { event_type: 'step.delta', delta: { type: 'video', data: 'AAA' } },
+            { event_type: 'interaction.cancelled' },
+          ],
+        }),
+      ),
+    ).toEqual({
+      terminal: true,
+      terminalEventType: 'interaction.cancelled',
+      dropEligibleVideoOnly: false,
+    });
+    expect(
+      classifyGoogleUpstreamFrame(JSON.stringify({ event_type: 'interaction.canceled' })),
+    ).toEqual({
+      terminal: true,
+      terminalEventType: 'interaction.canceled',
+      dropEligibleVideoOnly: false,
+    });
+  });
+
+  it('logs sanitized upstream handshake status/code without leaking tokens, keys, or query params on relay 502', async () => {
+    const ticket = 'ab'.repeat(32);
+    const leakedSecret = 'auth_tokens/super-secret-ephemeral-token-42';
+    const mock = createMockWorldEngine();
+    mock.engine.claimManagedGoogleRelay = vi.fn(async (sid: string, token: string) => {
+      if (sid !== SESSION_ID || token !== ticket) return null;
+      return {
+        sessionId: SESSION_ID,
+        workspaceId: 'ws-a',
+        upstreamSessionId: 'inter-reject-1',
+        upstreamWsUrl: `wss://generativelanguage.googleapis.com/v1beta/interactions/live?auth_token=${encodeURIComponent(leakedSecret)}`,
+        upstreamHeaders: {
+          'x-goog-api-key': leakedSecret,
+          'api-revision': '2026-05-20',
+        },
+        deadlineAt: new Date(Date.now() + 60_000),
+        worldSetupEvent: null,
+        steeringBudget: {
+          maxSteeringInputTokens: 160,
+          maxSteeringMessageBytes: 400,
+          maxUserActionEvents: 2,
+        },
+      };
+    });
+    mock.engine.endWorldSession = vi.fn(async (_wsId: string, sid: string) => ({
+      id: sid,
+      status: 'settled',
+      endReason: 'client_ended',
+      endedAt: new Date().toISOString(),
+      settledMicros: 0,
+      reservedMicros: 1_500_000,
+    }));
+
+    const connectWorldSessionRelayUpstream = vi.fn(async () => {
+      throw new WebSocketHandshakeError(403, {
+        error: {
+          status: 'PERMISSION_DENIED',
+          message: `Denied for ${leakedSecret}`,
+        },
+      });
+    });
+
+    const app = await buildApp({
+      engine: mock.engine,
+      publicUrl: PUBLIC_ORIGIN,
+      connectWorldSessionRelayUpstream,
+    });
+    activeResources.push(app);
+    const warnSpy = vi.spyOn(app.log, 'warn');
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const wsBase = address.replace(/^http:/, 'ws:');
+
+    await expect(
+      new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`${wsBase}/v1/world-sessions/${SESSION_ID}/relay`, [
+          'opengen-relay-v1',
+          `opengen-ticket.${ticket}`,
+        ]);
+        ws.addEventListener('open', () => {
+          ws.close();
+          resolve();
+        });
+        ws.addEventListener('error', () => reject(new Error('handshake_502')));
+      }),
+    ).rejects.toThrow('handshake_502');
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(warnSpy).toHaveBeenCalledWith(
+      {
+        sessionId: SESSION_ID,
+        stage: 'upstream_handshake',
+        upstreamPath: 'wss://generativelanguage.googleapis.com/v1beta/interactions/live',
+        httpStatus: 403,
+        upstreamCode: 'PERMISSION_DENIED',
+      },
+      expect.any(String),
+    );
+    const serializedLogs = JSON.stringify(warnSpy.mock.calls);
+    expect(serializedLogs).not.toContain(leakedSecret);
+    expect(serializedLogs).not.toContain(ticket);
+    expect(serializedLogs).not.toContain('auth_token=');
+    expect(mock.engine.endWorldSession).toHaveBeenCalledWith('ws-a', SESSION_ID);
   });
 });
