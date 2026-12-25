@@ -6,6 +6,7 @@ import {
 } from './job-status.js';
 import { buildGenerationValidationHint } from './validation-hints.js';
 import {
+  codeVideoFiles,
   MCP_URL_RESCUE_VARY_HEADER,
   agentEntry,
   agentSkill,
@@ -182,6 +183,19 @@ const result = (value: unknown) => ({
       : { data: value },
   content: [{ type: 'text' as const, text: JSON.stringify(value) }],
 });
+
+/** A job's script can have 200,000 characters. Assistants get its length, not the text, in every reply. */
+function withoutScript<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(withoutScript) as T;
+  const request = (value as { input?: { input?: { script?: unknown } } } | null)?.input;
+  if (typeof request?.input?.script !== 'string') return value;
+  const { script, ...input } = request.input;
+  return {
+    ...value,
+    input: { ...request, input },
+    scriptOmitted: `The script has ${(script as string).length} characters. A finished job has it as a file in outputs. GET /v1/generations/{id} returns it for every job.`,
+  };
+}
 
 const compactResult = (value: Record<string, unknown>, text: string) => ({
   structuredContent: value,
@@ -1324,6 +1338,7 @@ function jobResult(
         'image/webp',
         'audio/mpeg',
         'audio/wav',
+        ...Object.keys(codeVideoFiles),
         'model/gltf-binary',
       ].includes(output.mediaType) ||
       !output.expiresAt ||
@@ -1418,7 +1433,7 @@ function jobResult(
       ...outputs.map(({ url, mediaType }, index) => ({
         type: 'resource_link' as const,
         uri: url,
-        name: `Open private ${mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'audio' : mediaType === 'model/gltf-binary' ? '3D model' : 'image'} ${index + 1}`,
+        name: `Open private ${codeVideoFiles[mediaType]?.name ?? (mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'audio' : mediaType === 'model/gltf-binary' ? '3D model' : 'image')} ${index + 1}`,
         mimeType: mediaType,
       })),
     ],
@@ -1439,7 +1454,8 @@ function jobResult(
         ...(providerPhase ? { providerPhase } : {}),
         ...(percent !== undefined ? { percent } : {}),
         ...(playgroundUrl ? { playgroundUrl } : {}),
-        media: outputs,
+        // The card plays media. Files stay links in the answer.
+        media: outputs.filter(({ mediaType }) => !codeVideoFiles[mediaType]),
       },
     },
   };
@@ -2411,7 +2427,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           if (response.statusCode === 303) {
             return result({ statusCode: 303, location: response.headers.location });
           }
-          const body = response.json();
+          const body = withoutScript(response.json());
           const rawNextCursor = response.headers['x-next-cursor'];
           const nextCursor =
             typeof rawNextCursor === 'string' && rawNextCursor.length > 0 ? rawNextCursor : null;

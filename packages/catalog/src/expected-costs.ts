@@ -53,7 +53,9 @@ export function standardRequest(
     // Some routes take the length from the source video and reject a duration.
     if (route.operationCapabilities?.[operation]?.durations?.length === 0) delete input.duration;
   }
-  if (operation === 'video-edit' || operation === 'video-extend') input.sourceVideo = VIDEO;
+  if (operation === 'code-to-video') {
+    if (!definition.promptRequired) input.script = 'import bpy';
+  } else if (operation === 'video-edit' || operation === 'video-extend') input.sourceVideo = VIDEO;
   else if (operation === '3d-retexture') {
     input.sourceMesh = MESH;
     if (!accepts.has('prompt') && accepts.has('references'))

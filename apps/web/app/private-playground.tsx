@@ -356,6 +356,18 @@ const starterPromptsByOperation: Record<Operation, readonly { label: string; pro
         'Re-grade the clip with subtle warm 35mm daylight film tones and soft highlight roll-off while preserving original motion.',
     },
   ],
+  'code-to-video': [
+    {
+      label: 'Logo reveal',
+      prompt:
+        'A brushed copper hexagon turns slowly on a dark reflective floor while the camera moves closer. The word ORBIT rises behind it in thin white letters. Soft light from the left.',
+    },
+    {
+      label: 'Animated chart',
+      prompt:
+        'A clean 3D bar chart on a light grey floor. Four bars grow one after the other to 12, 19, 27 and 41, each with its number above it. The camera glides from left to right.',
+    },
+  ],
   'video-extend': [
     {
       label: 'Continue camera glide',

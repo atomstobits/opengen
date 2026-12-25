@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Catalog, GenerateInput, GenerationPlan } from '@media-router/contracts';
 import {
@@ -6,6 +7,7 @@ import {
   createEngine,
   type ProviderAdapter,
 } from '@media-router/engine';
+import { outputExtensions } from '../packages/engine/src/output-types';
 import { isolatedEngineDatabase, workUntilJob } from './helpers/isolated-engine';
 import { privateOutputFixture, privateStorageFixture } from './helpers/private-storage';
 
@@ -161,6 +163,7 @@ describe.skipIf(!databaseUrl)('OSS core two-stream migrations and SQL compatibil
         '054.sql',
         '055.sql',
         '056.sql',
+        '057.sql',
       ]);
       expect(applied).toContain('034-core.sql');
       expect(applied).toContain('039.sql');
@@ -322,4 +325,19 @@ describe.skipIf(!databaseUrl)('OSS core two-stream migrations and SQL compatibil
       expect(await engine.pendingReconciliations({ workspaceId })).toEqual([]);
     },
   );
+});
+
+describe('file types that a generation can deliver', () => {
+  it('are all allowed by the last migration that lists them', async () => {
+    const folder = new URL('../packages/engine/migrations/', import.meta.url);
+    const rules: string[][] = [];
+    for (const name of (await readdir(folder)).sort()) {
+      const rule = (await readFile(new URL(name, folder), 'utf8')).match(
+        /ADD CONSTRAINT mr_output_receipts_media_type_check\s+CHECK \(\s*media_type IN \(([^)]*)\)/,
+      );
+      if (rule) rules.push([...rule[1]!.matchAll(/'([^']+)'/g)].map((match) => match[1]!).sort());
+    }
+    // Each such migration replaces the whole list, so it must repeat the types that were there.
+    expect(rules.at(-1)).toEqual(Object.keys(outputExtensions).sort());
+  });
 });

@@ -80,7 +80,9 @@ const googleSha256Header = 'x-goog-meta-sha256';
 const inputKeyPattern =
   /^inputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|pdf|glb|bin)$/;
 const outputKeyPattern =
-  /^outputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|glb)$/;
+  /^outputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|glb|py|blend)$/;
+const outputFilePattern =
+  /^[a-f0-9-]{36}\.(png|jpg|jpeg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|glb|py|blend)$/;
 function bad(message: string) {
   return Object.assign(new Error(message), { statusCode: 400 });
 }
@@ -288,9 +290,7 @@ export class AssetStore {
     if (
       !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(canonicalId) ||
       !key.startsWith(`outputs/${canonicalId}/`) ||
-      !/^[a-f0-9-]{36}\.(png|jpg|jpeg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|glb)$/.test(
-        key.slice(`outputs/${canonicalId}/`.length),
-      )
+      !outputFilePattern.test(key.slice(`outputs/${canonicalId}/`.length))
     )
       throw notFound();
     try {

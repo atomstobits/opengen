@@ -1,4 +1,6 @@
+import { codeVideoDefinitions } from './code-video-models';
 import type { Operation } from './index';
+import { unreleasedOperations } from './unreleased';
 import type {
   GenerationArguments,
   GenerationCapabilities,
@@ -2386,5 +2388,6 @@ worldModel('robbyant/lingbot-world-2', {
     'Documented Robbyant LingBot World 2 interactive world session on fal Worlds WMA (1664×960@48fps, $0.00125/s). Executed via POST /v1/world-sessions. Live execution remains unverified.',
   ],
 });
+if (unreleasedOperations.includes('code-to-video')) Object.assign(defs, codeVideoDefinitions);
 
 export const modelDefinitions: Readonly<Record<string, ModelDefinition>> = defs;

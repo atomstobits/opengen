@@ -94,6 +94,10 @@ function disclosureNotes(deployment: Deployment): string[] {
     notes.push(
       'Meta Model API operates in Standard mode (API content is not used to train Meta models), while Muse Video 2 is excluded from Zero Data Retention (ZDR) and retains inputs and finished videos for 30 days for download; processing/storage residency, deployment logs, comprehensive retention, and ZDR remain null.',
     );
+  } else if (deployment.providerId === 'opengen') {
+    notes.push(
+      'OpenGen renders in its own Google Cloud project in Iowa, United States, and deletes the working files there after about a day. When you choose a Claude or GPT model, Anthropic or OpenAI receives the prompt, the images, the script and four stills. Anthropic keeps them for 30 days. The remaining fields are not established and stay null.',
+    );
   } else {
     notes.push(
       'Processing/storage residency, payload history, deployment logs, comprehensive retention, and Zero Data Retention (ZDR) are unestablished at the public catalog level and remain null.',

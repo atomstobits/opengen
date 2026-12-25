@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef } from 'react';
-import type { Job } from '@media-router/contracts';
+import { codeVideoFiles, type Job } from '@media-router/contracts';
 import { buildMediaDownloadUrl } from '../audio-waveform-player';
 import { LazyModel3dViewer } from '../model-3d-viewer-lazy';
 import { hasPlaceholderRegion } from '../route-identity';
@@ -168,6 +168,8 @@ export function JobDetailDrawer({ jobId, job, loading, error, onClose }: JobDeta
                           preload="metadata"
                           aria-label="Generated audio"
                         />
+                      ) : codeVideoFiles[output.mediaType] ? (
+                        <p>{codeVideoFiles[output.mediaType]!.name}</p>
                       ) : output.mediaType === 'model/gltf-binary' ? (
                         <LazyModel3dViewer
                           src={output.url}
@@ -182,7 +184,8 @@ export function JobDetailDrawer({ jobId, job, loading, error, onClose }: JobDeta
                       <a
                         className="text-link og-private-content ph-no-capture"
                         href={
-                          output.mediaType === 'model/gltf-binary'
+                          output.mediaType === 'model/gltf-binary' ||
+                          codeVideoFiles[output.mediaType]
                             ? (buildMediaDownloadUrl(output.url) ?? output.url)
                             : output.url
                         }

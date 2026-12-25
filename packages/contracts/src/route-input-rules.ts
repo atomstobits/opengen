@@ -89,6 +89,7 @@ export const supplierNames: Record<Adapter, string> = {
   meta: 'Meta',
   minimax: 'MiniMax',
   openai: 'OpenAI',
+  opengen: 'OpenGen',
   pika: 'Pika',
   replicate: 'Replicate',
   runway: 'Runway',

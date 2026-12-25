@@ -10,6 +10,7 @@ import {
   canonicalModelId,
   operationLabel,
   sortOperations,
+  unreleasedOperations,
   type Catalog,
   type GenerateInput,
   type Model,
@@ -83,6 +84,10 @@ function requireDocPage(pages: readonly DocPage[], slug: string): DocPage {
 
 function requireOperationGuide(pages: readonly DocPage[], operation: Operation): DocPage {
   const guide = pages.find((entry) => entry.frontmatter.supportedOperation === operation);
+  // Its guide is added when the operation is released.
+  if (!guide && unreleasedOperations.includes(operation)) {
+    return requireDocPage(pages, 'generations');
+  }
   if (!guide) {
     throw new Error(`Missing required operation guide for "${operation}".`);
   }

@@ -51,6 +51,11 @@ const tasks: Record<Operation, [string, ComponentProps<typeof Icon>['name'], str
   ],
   'video-edit': ['Edit', 'grid', 'Change an existing video, for example by relighting a scene.'],
   'video-extend': ['Extend', 'plus', 'Continue the action beyond the end of an existing clip.'],
+  'code-to-video': [
+    'Blender scene',
+    'code',
+    'A model writes a Blender scene, or you bring your own script. OpenGen renders it on a GPU.',
+  ],
   'text-to-audio': [
     'Text to audio',
     'activity',

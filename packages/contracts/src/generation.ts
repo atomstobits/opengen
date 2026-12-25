@@ -7,6 +7,8 @@ import {
   parseDialogue,
   seedAudioId,
 } from './audio';
+import { CODE_VIDEO_MAX_SCRIPT_CHARS } from './code-video-options';
+import { unreleasedOperations } from './unreleased';
 import { z } from './zod-browser';
 import type { Operation, Route } from './index';
 import {
@@ -100,6 +102,7 @@ const watermarkDescription =
 export const generationArgumentSchema = z
   .object({
     prompt: z.string().max(100_000).optional(),
+    script: z.string().max(CODE_VIDEO_MAX_SCRIPT_CHARS).optional(),
     negativePrompt: z.string().max(20_000).optional(),
     firstFrame: assetRefSchema.optional(),
     lastFrame: assetRefSchema.optional(),
@@ -242,6 +245,7 @@ const envelopeSchema = z
       '3d-retexture',
       '3d-rig',
       'world-session',
+      ...unreleasedOperations,
     ]),
     reverseVideo: reverseVideoSchema.optional(),
     metadata: z
@@ -448,6 +452,7 @@ function operationDefinition(
     };
   }
   if (!model.operations.includes(operation)) return undefined;
+  if (operation === 'code-to-video') return { ...structuredClone(model), modelId, operation };
   const video = model.modality === 'video';
   const sourceRatioQualified =
     ['image-to-video', 'video-edit', 'video-extend'].includes(operation) &&
@@ -1353,6 +1358,15 @@ function inputIssues(
         'firstFrame',
         'Image operations use references, not video-frame roles.',
       );
+  } else if (request.operation === 'code-to-video') {
+    if (!definition.promptRequired && !args.script?.trim())
+      issue('required_argument', 'script', 'Provide the Blender script to render.');
+    if (request.previousJobId)
+      issues.push({
+        code: 'unsupported_argument',
+        field: 'previousJobId',
+        message: 'To change an earlier video, send its script as input.script with a prompt.',
+      });
   } else if (isHappyWan(request.modelId)) {
     if (request.previousJobId)
       issue(
@@ -1997,6 +2011,26 @@ export function getGenerationSchema(
     });
   } else if (definition.promptRequired) {
     properties.prompt = { ...properties.prompt, minLength: 1, pattern: /\S/.source };
+  }
+  if (operation === 'code-to-video') {
+    if (!definition.promptRequired) required.push('script');
+    properties.script = {
+      ...properties.script,
+      ...(definition.promptRequired ? {} : { minLength: 1, pattern: /\S/.source }),
+      description: definition.promptRequired
+        ? 'Optional Blender Python script to change. The prompt then says what to change.'
+        : 'Blender Python script that builds the scene, its camera and its animation. OpenGen sets the size, the length and the render engine.',
+    };
+    if (properties.prompt && definition.promptMaximum !== null)
+      properties.prompt = { ...properties.prompt, maxLength: definition.promptMaximum };
+    properties.resolution = { ...properties.resolution, enum: caps.resolutions };
+    if (caps.duration)
+      properties.duration = {
+        type: 'integer',
+        minimum: caps.duration.minimum,
+        maximum: caps.duration.maximum,
+        default: definition.defaults.duration,
+      };
   }
   if (isAudioTask(operation)) {
     if (properties.prompt)

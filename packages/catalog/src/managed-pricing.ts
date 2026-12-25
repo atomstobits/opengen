@@ -9,6 +9,7 @@ import {
   type Route,
 } from '@media-router/contracts';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
+import { codeVideoQuote } from './code-video';
 import {
   boundedVideoInputSeconds,
   resolveAtlasCloudGptImageSize,
@@ -3558,6 +3559,7 @@ export function boundedManagedRouteQuote(
     replicateManagedQuote(route, input, options) ??
     xaiManagedQuote(route, input, options) ??
     metaManagedQuote(route, input, options) ??
+    codeVideoQuote(route, input) ??
     falNonTokenManagedQuote(route, input, options) ??
     atlasCloudManagedQuote(route, input, options)
   );

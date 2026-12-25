@@ -2,12 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import type { AssetStore } from './storage.js';
-import {
-  collectOutputBytes,
-  detectedMediaType,
-  outputLimitBytes,
-  readPublicAsset,
-} from './output.js';
+import { collectOutputBytes, hasMediaType, outputLimitBytes, readPublicAsset } from './output.js';
+import { outputExtensionPattern, outputExtensions } from './output-types.js';
 import { inspectOutput, type OutputInspection } from './inspection.js';
 import {
   inspectAudioDurationSeconds,
@@ -128,15 +124,10 @@ export function deliveryStorage(storage: AssetStore): DeliveryStorage {
     },
   };
 }
-const extensions: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'video/mp4': 'mp4',
-  'audio/mpeg': 'mp3',
-  'audio/wav': 'wav',
-  'model/gltf-binary': 'glb',
-};
+const extensions: Record<string, string> = outputExtensions;
+const outputKeyPattern = new RegExp(
+  `^outputs/[a-f0-9-]+/[a-f0-9-]+\\.(${outputExtensionPattern})$`,
+);
 const maxSlots = 20;
 export interface DeliveryReceipt {
   id: string;
@@ -277,7 +268,7 @@ export class DeliveryStore {
         if (
           !source.bytes.byteLength ||
           inlineSize > outputLimitBytes ||
-          detectedMediaType(source.bytes) !== source.mediaType
+          !hasMediaType(source.bytes, source.mediaType)
         )
           throw safeError('invalid_delivery_receipt');
       } else if (source.kind === 'url') {
@@ -293,7 +284,7 @@ export class DeliveryStore {
           throw safeError('invalid_delivery_receipt');
       } else if (
         !source.storageKey.startsWith(`outputs/${scope.jobId}/`) ||
-        !/^outputs\/[a-f0-9-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mp3|wav|glb)$/.test(source.storageKey)
+        !outputKeyPattern.test(source.storageKey)
       )
         throw safeError('invalid_delivery_receipt');
     }
@@ -574,7 +565,9 @@ export class DeliveryStore {
           } else if (receipt.source_expires_at && receipt.source_expires_at <= this.now())
             throw safeError('source_expired');
           bytes = await (
-            this.options.download ?? (async (source) => (await readPublicAsset(source.url)).bytes)
+            this.options.download ??
+            (async (source) =>
+              (await readPublicAsset(source.url, { mediaType: source.mediaType })).bytes)
           )(source, scope);
         }
         this.validateBytes(bytes, receipt.media_type);
@@ -677,7 +670,7 @@ export class DeliveryStore {
     return true;
   }
   private validateBytes(bytes: Buffer, mediaType: string) {
-    if (!bytes.length || bytes.length > outputLimitBytes || detectedMediaType(bytes) !== mediaType)
+    if (!bytes.length || bytes.length > outputLimitBytes || !hasMediaType(bytes, mediaType))
       throw safeError('output_delivery_failed');
   }
 }

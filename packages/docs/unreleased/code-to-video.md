@@ -1,0 +1,136 @@
+---
+slug: code-to-video
+path: /docs/guides/code-to-video
+section: guides
+order: 10
+title: Code to Video API & MCP with Blender on a GPU | OpenGen
+h1: Turn a description or a Blender script into a video
+description: Claude Opus 5.6 or GPT Astra writes a Blender scene from your description, or you send your own script. OpenGen renders it on a GPU for $4.00 an hour, by the second.
+summary: Describe a scene and a model writes the Blender script for it, or send a script that you or your own assistant wrote. OpenGen renders it on a GPU and returns the video, the script and the Blender file. You pay for tokens at the model maker's list price and for GPU time by the second.
+agentPrompt: |
+  Help me make a video with Blender through OpenGen ({{ORIGIN}}).
+  1. Decide who writes the script. If you can write Blender Python yourself, write it and use the model opengen/blender-render with input.script, so that I pay for GPU time only. Otherwise use anthropic/claude-opus-5.6, openai/gpt-6.3-astra or openai/gpt-6.2-astra with input.prompt.
+  2. Read the inputs with get_model, detail="full" and operation="code-to-video".
+  3. Run estimate_cost. Show me the estimated price and recommendedMaxCostMicros. Ask for approval before using generate.
+  4. Save one idempotencyKey, submit once and follow the job with job_get. Give me the links to the video, the script and the Blender file.
+keywords:
+  - code-to-video API
+  - Blender API
+  - Blender Rendering on a GPU
+  - Claude Opus 5.6
+  - GPT Astra
+  - 3D animation
+  - motion graphics
+schemaType: HowTo
+supportedOperation: code-to-video
+reviewedAt: 2026-12-25
+mcpTopic: generation
+---
+
+Use `code-to-video` for logo reveals, animated charts, product turns and other scenes that must be exact. Text stays readable, numbers stay correct, and you can change one detail and render again. For filmed people and places, use [text to video](/docs/guides/text-to-video).
+
+## 1. Choose who writes the script
+
+| Model                                         | Who writes the script                                | You pay for         |
+| --------------------------------------------- | ---------------------------------------------------- | ------------------- |
+| [Claude Opus 5.6](/anthropic/claude-opus-5.6) | Claude, from your prompt                             | Tokens and GPU time |
+| [GPT-6.3 Astra](/openai/gpt-6.3-astra)        | GPT, from your prompt                                | Tokens and GPU time |
+| [GPT-6.2 Astra](/openai/gpt-6.2-astra)        | GPT, from your prompt                                | Tokens and GPU time |
+| [Blender Render](/opengen/blender-render)     | You, or the assistant that you already use, over MCP | GPU time            |
+
+The first three need `input.prompt`. They also take up to 10 pictures in `input.references`, for example a logo, and an earlier script in `input.script` that they change as you ask. Blender Render takes `input.script` only.
+
+A video is 1 to 30 seconds long at 24 frames a second, in `480p`, `720p` or `1080p`, and in `16:9`, `9:16`, `1:1`, `4:3` or `3:4`. It has no sound. Add a track with [render_composition](/docs/media-processing).
+
+## 2. Write a script yourself
+
+OpenGen runs the script in Blender 5.2 and renders with Cycles. It sets the size, the frame rate and the number of frames from your request, so the script does not have to. A script needs a camera, light and something to look at. It can read the order from the variables `WIDTH`, `HEIGHT`, `FPS` and `FRAMES`:
+
+```python tab="scene.py"
+import math
+import bpy
+
+scene = bpy.context.scene
+bpy.ops.mesh.primitive_cube_add(size=2)
+cube = bpy.context.object
+cube.keyframe_insert("rotation_euler", frame=scene.frame_start)
+cube.rotation_euler.z = math.tau
+cube.keyframe_insert("rotation_euler", frame=scene.frame_end)
+
+bpy.ops.object.light_add(type="AREA", location=(4, -4, 6))
+bpy.context.object.data.energy = 900
+bpy.context.object.data.size = 4
+bpy.ops.object.camera_add(location=(6, -6, 4), rotation=(math.radians(65), 0, math.radians(45)))
+scene.camera = bpy.context.object
+```
+
+Scripts run on a machine without internet access. They cannot download files, start programs or keep anything for the next job.
+
+## 3. Estimate the cost
+
+```bash tab="cURL"
+curl -sS "{{ORIGIN}}/v1/pricing/estimate" \
+  -H "Authorization: Bearer $OPENGEN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"modelId":"anthropic/claude-opus-5.6","operation":"code-to-video","billing":"managed","input":{"prompt":"A brushed copper hexagon turns slowly on a dark floor while the camera moves closer.","duration":5,"resolution":"1080p","aspectRatio":"16:9"}}'
+```
+
+```json tab="MCP"
+{
+  "tool": "estimate_cost",
+  "arguments": {
+    "modelId": "anthropic/claude-opus-5.6",
+    "operation": "code-to-video",
+    "billing": "managed",
+    "input": {
+      "prompt": "A brushed copper hexagon turns slowly on a dark floor while the camera moves closer.",
+      "duration": 5,
+      "resolution": "1080p",
+      "aspectRatio": "16:9"
+    }
+  }
+}
+```
+
+The estimate is for a usual scene. The final price depends on the tokens the model uses and on how long the scene renders: glass, smoke and many lights take longer. OpenGen holds the most a job can cost when it starts and gives back the rest when it ends.
+
+## 4. Generate and collect the files
+
+Submit the same request to `POST /v1/generations` or MCP `generate` with your approved `maxCostMicros` and one saved `Idempotency-Key`. Follow the job with `GET /v1/generations/{id}` or `job_get`. A finished job has the video first, then the Blender script and the Blender file. To change the scene, send that script back in `input.script` with a new prompt, or edit it and render it with Blender Render.
+
+## What you pay
+
+GPU time costs **$4.00 an hour**, billed by the second, with a minimum of 60 seconds for a job that renders. That is one NVIDIA RTX PRO 6000 with 96 GB of memory, 20 processors and 80 GB of system memory.
+
+| Provider | Price for one hour of the same card | What you get                                                         |
+| -------- | ----------------------------------- | -------------------------------------------------------------------- |
+| RunPod   | $3.69                               | Serverless. You build and run the renderer yourself.                 |
+| OpenGen  | $4.00                               | Blender is set up. Send a script, or a prompt, and get a video back. |
+| fal      | $4.00                               | Serverless. You build and run the renderer yourself.                 |
+| Modal    | $4.73                               | Serverless. You build and run the renderer yourself.                 |
+| Krea     | from $8.00                          | Lowest listed price.                                                 |
+
+Prices were read on 25 December 2026 from the price pages of [RunPod](https://www.runpod.io/pricing), [fal](https://fal.ai/pricing), [Modal](https://modal.com/pricing) and [Krea](https://www.krea.ai/features/gpus). Modal's price includes the same processors and memory.
+
+Tokens cost what the model maker lists, for a million tokens:
+
+| Model                        | Input | Cached input | Written to cache | Output |
+| ---------------------------- | ----- | ------------ | ---------------- | ------ |
+| Claude Opus 5.6              | $4.00 | $0.20        | $5.00            | $20.00 |
+| GPT-6.3 Astra, GPT-6.2 Astra | $8.00 | $0.40        | $10.00           | $40.00 |
+
+## If a script does not work
+
+OpenGen checks a script on a cheaper machine before it uses a GPU. If the script stops with an error, or the scene has no camera or nothing in it, the model reads the reason, repairs the script and tries again. Once the check passes, the model looks at four pictures of the scene and can improve it one time. Attempts and renders add to the cost of the job, within the hold. What you pay depends on how the job ends:
+
+| What happened                                        | What you pay                                                                    |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
+| You get a video, at the first attempt or a later one | All tokens and all GPU time of the job                                          |
+| The model declined, or never got a script to work    | Tokens. The job says what went wrong                                            |
+| Your own script failed                               | GPU time it used. A script that fails the check before the render costs nothing |
+| A machine of ours or the model maker's service broke | Nothing                                                                         |
+| You cancelled the job                                | Tokens and GPU time used until then                                             |
+
+## Privacy
+
+Your prompt, pictures and script go to the maker of the model you choose, Anthropic or OpenAI. Blender Render sends nothing to either. Each script runs on its own machine that is deleted after the job. See [asset privacy](/docs/assets).

@@ -242,6 +242,7 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
           'input-role': { type: 'string' },
           collection: { type: 'string' },
           input: { type: 'string' },
+          script: { type: 'string' },
           'idempotency-key': { type: 'string' },
           'media-type': { type: 'string' },
           'media-type-prefix': { type: 'string' },
@@ -410,6 +411,15 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
     value && typeof value === 'object' && 'id' in value && 'status' in value
       ? { ...value, recovery: jobRecovery(value as unknown as Job, baseUrl) }
       : value;
+  /** A Blender script is a file of its own, so it does not have to be packed into JSON by hand. */
+  const withScript = async (payload: unknown): Promise<unknown> => {
+    if (values.script === undefined) return payload;
+    const request = Object(payload) as { input?: object };
+    const script = (
+      await readBounded(createReadStream(resolve(values.script)), 1_000_000)
+    ).toString();
+    return { ...request, input: { ...request.input, script } };
+  };
   const input = () =>
     jsonInput(
       values.input,
@@ -443,7 +453,7 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
   }
   if (command === 'pricing' && action === 'estimate') {
     const payload = parseGenerationRequest(
-      await jsonInput(values.input, id, options.stdin ?? process.stdin),
+      await withScript(await jsonInput(values.input, id, options.stdin ?? process.stdin)),
     );
     return client.estimatePricing(payload, { signal });
   }
@@ -462,7 +472,7 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
       preferWaitSeconds = parsedWait;
     }
     return withRecovery(
-      await client.submit(parseGenerationRequest(await input()), {
+      await client.submit(parseGenerationRequest(await withScript(await input())), {
         idempotencyKey: values['idempotency-key'],
         ...(preferWaitSeconds !== undefined ? { preferWaitSeconds } : {}),
         signal,

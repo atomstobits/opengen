@@ -978,6 +978,12 @@ export function getPlaygroundFields(
         maxLength: operation === 'image-to-video' ? 9_964 : 10_000,
       };
     }
+    if (name === 'script') {
+      field.label = field.required ? 'Blender script' : 'Script to change';
+      field.placeholder = field.required
+        ? 'import bpy'
+        : 'Paste a Blender script here, then say in the prompt what to change.';
+    }
     if (name === 'prompt' && operation === 'text-to-dialogue') {
       field.label = 'Dialogue script';
       field.placeholder = 'George: What time is the train?\nSarah: It leaves at dawn.';
