@@ -12,7 +12,7 @@ import styles from './explorer.module.css';
 export const metadata = pageMetadata({
   title: 'Interactive OpenAPI Reference | OpenGen',
   description:
-    'Browse OpenGen’s 31 public REST API endpoints directly from the gateway’s OpenAPI 3.1 specification with cURL, TypeScript, and Python examples.',
+    'Browse OpenGen’s 38 public REST API endpoints directly from the gateway’s OpenAPI 3.1 specification with cURL, TypeScript, and Python examples.',
   path: '/docs/api',
   markdownPath: '/docs/api.md',
 });
@@ -72,7 +72,7 @@ export default function OpenApiDocsPage() {
           title: 'Interactive OpenAPI Reference | OpenGen',
           h1: 'Interactive API reference',
           description:
-            'Explore OpenGen’s 31 public REST API endpoints across models, pricing, generations, assets, media processing, webhooks, and account status directly from OpenAPI 3.1.',
+            'Explore OpenGen’s 38 public REST API endpoints across models, pricing, generations, world sessions, assets, media processing, webhooks, and account status directly from OpenAPI 3.1.',
           path: '/docs/api',
           reviewedAt: '2026-12-02',
           keywords: [

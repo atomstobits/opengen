@@ -43,6 +43,11 @@ export function DocPageView({
     'image-edit': 'google/nano-banana-3',
     'text-to-image': 'openai/gpt-image-2',
     'text-to-speech': 'elevenlabs/eleven-v4',
+    'text-to-3d': 'tencent/hunyuan-3d-3.1-pro',
+    'image-to-3d': 'tripo/tripo-h3.5',
+    '3d-retexture': 'meshy/meshy-7-retexture',
+    '3d-rig': 'meshy/meshy-rigging',
+    'world-session': 'google/genie-4',
   };
   const leading = supportedOperation ? recommended[supportedOperation] : undefined;
   const playgroundModelId = supportedOperation
@@ -58,12 +63,13 @@ export function DocPageView({
         (route) => route.status !== 'retired' && route.operations.includes(supportedOperation),
       )?.modelId)
     : undefined;
-  const textSamples = supportedOperation?.startsWith('text-to-')
-    ? docsPriceModels(
-        models.map((m) => m.modelId),
-        supportedOperation,
-      )
-    : [];
+  const textSamples =
+    supportedOperation?.startsWith('text-to-') || supportedOperation === 'world-session'
+      ? docsPriceModels(
+          models.map((m) => m.modelId),
+          supportedOperation,
+        )
+      : [];
 
   const cleanOrigin = origin.replace(/\/$/, '');
 

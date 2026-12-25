@@ -2,7 +2,11 @@ import { createEngine, readExecutionScopeConfiguration } from '@media-router/eng
 import { operationalError } from './operational-error.js';
 import { readProviderExecutionConfiguration } from './provider-execution.js';
 import { resolveWorkerDeliveryOptions } from './worker-delivery.js';
-import { readWorkerLoopConfiguration, runWorkerLoop } from './worker-turn.js';
+import {
+  readWorkerLoopConfiguration,
+  readWorldReaperIntervalMs,
+  runWorkerLoop,
+} from './worker-turn.js';
 
 export {
   resolveWorkerDeliveryOptions,
@@ -14,6 +18,7 @@ async function runWorker() {
   const providerExecutionEnabled = readProviderExecutionConfiguration(process.env);
   const executionScope = readExecutionScopeConfiguration(process.env);
   const workerLoop = readWorkerLoopConfiguration(process.env);
+  const worldReaperIntervalMs = readWorldReaperIntervalMs(process.env);
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required for the worker.');
   const delivery = await resolveWorkerDeliveryOptions(process.env);
   const engine = createEngine({
@@ -31,6 +36,7 @@ async function runWorker() {
     await runWorkerLoop(engine, {
       signal: shutdown.signal,
       ...workerLoop,
+      worldReaperIntervalMs,
       onError: (error) => {
         console.error('Worker iteration failed:', operationalError(error));
       },

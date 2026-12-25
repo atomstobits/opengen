@@ -93,7 +93,7 @@ export function pageMetadata({
     url: image?.url ?? canonicalUrl('/opengraph-image.png'),
     width: image?.width ?? 1200,
     height: image?.height ?? 630,
-    alt: image?.alt ?? 'OpenGen — image, video, and audio model APIs',
+    alt: image?.alt ?? 'OpenGen — image, video, audio, 3D, and world model APIs',
   };
   return {
     title,
@@ -187,7 +187,15 @@ export function previewSeriesMetadata(
   provider: ModelProvider,
 ): Metadata {
   const modalityWord =
-    preview.modality === 'video' ? 'Video' : preview.modality === 'audio' ? 'Audio' : 'Image';
+    preview.modality === 'video'
+      ? 'Video'
+      : preview.modality === 'audio'
+        ? 'Audio'
+        : preview.modality === '3d'
+          ? '3D'
+          : preview.modality === 'world'
+            ? 'World'
+            : 'Image';
   return pageMetadata({
     title: `${preview.name} — ${modalityWord} Showcase & API Status | OpenGen`,
     description: `${preview.tagline} Watch ${preview.showcase.length} curated showcase clips from ${provider.name} and track OpenGen API launch status.`,
@@ -272,12 +280,14 @@ const PRODUCT_KNOWS_ABOUT = [
   'AI media generation API',
   'image and video generation API',
   'audio generation API',
+  '3D model generation API',
+  'interactive world model API',
   'MCP server',
   'regional AI model routing',
 ] as const;
 
 const PRODUCT_KEYWORDS =
-  'AI media generation API, image and video generation API, audio generation API, MCP server, OpenGen, regional model routing, BYOK media gateway';
+  'AI media generation API, image and video generation API, audio generation API, 3D model generation API, interactive world model API, MCP server, OpenGen, regional model routing, BYOK media gateway';
 
 export function siteStructuredData(): JsonLdValue {
   return {
@@ -338,7 +348,8 @@ export function siteStructuredData(): JsonLdValue {
         '@id': `${canonicalUrl('/')}#software`,
         name: SITE_NAME,
         url: canonicalUrl('/'),
-        description: 'Open-source catalog and gateway for image, video, and audio generation APIs.',
+        description:
+          'Open-source catalog and gateway for image, video, audio, 3D, and interactive world generation APIs.',
         serviceType: 'AI media generation API and MCP gateway',
         category: PRODUCT_KEYWORDS,
         documentation: canonicalUrl('/docs'),
@@ -362,7 +373,7 @@ export function homeStructuredData(): JsonLdValue {
     '@context': 'https://schema.org',
     '@type': 'WebPage',
     '@id': `${canonicalUrl('/')}#page`,
-    name: 'Cheapest Image, Video & Audio API & MCP — Pay-as-You-Go | OpenGen',
+    name: 'Cheapest Image, Video, Audio, 3D & World API & MCP | OpenGen',
     url: canonicalUrl('/'),
     description: SITE_DESCRIPTION,
     keywords: PRODUCT_KEYWORDS,
@@ -377,7 +388,7 @@ export function modelsStructuredData(): JsonLdValue {
     '@context': 'https://schema.org',
     '@type': 'CollectionPage',
     '@id': `${canonicalUrl('/models')}#page`,
-    name: 'OpenGen image, video, and audio generation API catalog',
+    name: 'OpenGen image, video, audio, 3D, and world generation API catalog',
     url: canonicalUrl('/models'),
     description: SITE_DESCRIPTION,
     isPartOf: { '@id': websiteId() },
@@ -413,8 +424,8 @@ export function modelsDatasetStructuredData(): JsonLdValue {
     '@context': 'https://schema.org',
     '@type': 'Dataset',
     '@id': `${canonicalUrl('/models')}#dataset`,
-    name: 'OpenGen AI Image, Video & Audio Model Catalog',
-    description: `Structured catalog of ${catalog.models.length} exact AI image, video, and audio model variants across ${modelSeries.length} series, ${modelProviders.length} model providers, and ${catalog.routes.length} documented regional API routes with source-linked metadata and privacy disclosures.`,
+    name: 'OpenGen AI Image, Video, Audio, 3D & World Model Catalog',
+    description: `Structured catalog of ${catalog.models.length} exact AI image, video, audio, 3D, and interactive world model variants across ${modelSeries.length} series, ${modelProviders.length} model providers, and ${catalog.routes.length} documented regional API routes with source-linked metadata and privacy disclosures.`,
     url: canonicalUrl('/models'),
     license: 'https://www.apache.org/licenses/LICENSE-2.0',
     isAccessibleForFree: true,
@@ -426,6 +437,8 @@ export function modelsDatasetStructuredData(): JsonLdValue {
       'AI image generation API',
       'AI video generation API',
       'AI audio generation API',
+      'AI 3D model generation API',
+      'AI world model generation API',
       'exact model variants',
       'regional API deployments',
     ],
@@ -940,7 +953,7 @@ export function seriesStructuredData(
         name: model.name,
         identifier: model.id,
         description: model.description,
-        genre: `${model.modality === 'video' ? 'Video' : model.modality === 'audio' ? 'Audio' : 'Image'} generation model`,
+        genre: `${model.modality === 'video' ? 'Video' : model.modality === 'audio' ? 'Audio' : model.modality === '3d' ? '3D' : model.modality === 'world' ? 'Interactive world' : 'Image'} generation model`,
         url: `${pageUrl}#variant-${model.id.replaceAll('/', '-')}`,
         creator: { '@type': 'Organization', name: model.creator },
         isPartOf: { '@id': seriesId(series.id) },
@@ -1390,7 +1403,7 @@ export function HomeOverview() {
         createElement(
           'p',
           null,
-          'OpenGen is an open-source, purely pay-as-you-go API and MCP gateway built to help developers and AI agents find the cheapest, fastest, and most reliable provider for image, video, and audio generation APIs — including Seedance, GPT Image, Nano Banana, MiniMax, Gemini, Kling, Wan, Seedream, and FLUX — with no subscription and 0% markup on direct routes.',
+          'OpenGen is an open-source, purely pay-as-you-go API and MCP gateway built to help developers and AI agents find the cheapest, fastest, and most reliable provider for image, video, audio, 3D, and interactive world generation APIs — including Seedance, GPT Image, Nano Banana, MiniMax, Gemini, Kling, Wan, Seedream, FLUX, Tripo, and Genie — with no subscription and 0% markup on direct routes.',
         ),
       ),
       createElement(

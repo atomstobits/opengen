@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { operationLabels, type Catalog, type Job, type Operation } from '@media-router/contracts';
 import { pageError, RequestError } from './sign-in-expired';
+import { Icon } from './ui';
 import styles from './playground-result.module.css';
 
 export function buildGenerationsHistoryPath({
@@ -309,6 +310,21 @@ export function PlaygroundHistory({
                           </>
                         ) : firstOutput?.mediaType.startsWith('audio/') ? (
                           <span aria-hidden="true">♪</span>
+                        ) : firstOutput?.mediaType === 'model/gltf-binary' ? (
+                          <span
+                            aria-label="3D model (.glb)"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              fontFamily: 'var(--mono)',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                            }}
+                          >
+                            <Icon name="box" size={18} />
+                            3D
+                          </span>
                         ) : (
                           <span className={styles.historyExpiredHint}>Tap to open</span>
                         )}
@@ -341,6 +357,21 @@ export function PlaygroundHistory({
                         </>
                       ) : firstOutput?.mediaType.startsWith('audio/') ? (
                         <span aria-hidden="true">♪</span>
+                      ) : firstOutput?.mediaType === 'model/gltf-binary' ? (
+                        <span
+                          aria-label="3D model (.glb)"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontFamily: 'var(--mono)',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                          }}
+                        >
+                          <Icon name="box" size={18} />
+                          3D
+                        </span>
                       ) : (
                         <span className={styles.historyExpiredHint}>Tap to open</span>
                       )}

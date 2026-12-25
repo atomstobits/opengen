@@ -7,6 +7,8 @@ import styles from './preview-model-page.module.css';
 function modalityLabel(modality: PreviewModelSeries['modality']): string {
   if (modality === 'video') return 'Video';
   if (modality === 'audio') return 'Audio';
+  if (modality === '3d') return '3D';
+  if (modality === 'world') return 'World';
   return 'Image';
 }
 

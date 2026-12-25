@@ -217,7 +217,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
         for (const tag of op.tags ?? []) tags.add(tag);
       }
     }
-    expect(endpoints).toHaveLength(31);
+    expect(endpoints).toHaveLength(38);
     expect([...tags].sort()).toEqual([
       'account',
       'assets',
@@ -226,6 +226,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
       'models',
       'pricing',
       'webhooks',
+      'world-sessions',
     ]);
     expect(endpoints).toEqual(
       expect.arrayContaining([
@@ -442,7 +443,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
       await anon.close();
     }
 
-    // Authenticated read-scoped caller on /mcp/readonly sees all 11 read-only tools!
+    // Authenticated read-scoped caller on /mcp/readonly sees all 13 read-only tools!
     const authedRo = new Client({ name: 'authed-readonly-agent', version: '1.0.0' });
     await authedRo.connect(
       new StreamableHTTPClientTransport(new URL('/mcp/readonly', app.listeningOrigin), {
@@ -463,6 +464,8 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
         'jobs_list',
         'media_task_get',
         'search_docs',
+        'world_session_get',
+        'world_session_list',
       ]);
     } finally {
       await authedRo.close();
@@ -663,7 +666,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
 
     const slimRes = await app.inject('/v1/models');
     expect(slimRes.statusCode).toBe(200);
-    expect(Buffer.byteLength(slimRes.body, 'utf8')).toBeLessThan(50_000);
+    expect(Buffer.byteLength(slimRes.body, 'utf8')).toBeLessThan(65_000);
     expect(
       (slimRes.json().data as Array<Record<string, unknown>>).every(
         (m) => !('generationProfiles' in m),

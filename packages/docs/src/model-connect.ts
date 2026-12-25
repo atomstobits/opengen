@@ -26,6 +26,16 @@ import type {
 } from './schema';
 
 const VIDEO_INPUT_OPERATIONS = new Set<Operation>(['video-edit', 'video-extend']);
+const MESH_INPUT_OPERATIONS = new Set<Operation>(['3d-retexture', '3d-rig']);
+
+type AssetMediaType = 'image/png' | 'video/mp4' | 'audio/wav' | 'model/gltf-binary';
+
+function assetExtensionForMediaType(mediaType?: AssetMediaType): string {
+  if (mediaType === 'video/mp4') return 'mp4';
+  if (mediaType === 'audio/wav') return 'wav';
+  if (mediaType === 'model/gltf-binary') return 'glb';
+  return 'png';
+}
 
 function resolveOriginToken(origin?: string): string {
   if (!origin || origin === '{{ORIGIN}}') return '{{ORIGIN}}';
@@ -104,7 +114,8 @@ function buildCurlCode(params: {
   apiDetailPath: string;
   sampleRequestJson: string;
   requiresAssetUpload: boolean;
-  assetMediaType?: 'image/png' | 'video/mp4' | 'audio/wav';
+  hasCompanionImagePlaceholder: boolean;
+  assetMediaType?: AssetMediaType;
 }): string {
   const {
     originToken,
@@ -113,11 +124,12 @@ function buildCurlCode(params: {
     apiDetailPath,
     sampleRequestJson,
     requiresAssetUpload,
+    hasCompanionImagePlaceholder,
     assetMediaType,
   } = params;
-  const assetExt =
-    assetMediaType === 'video/mp4' ? 'mp4' : assetMediaType === 'audio/wav' ? 'wav' : 'png';
-  const preferLine = modality === 'video' ? '' : '  -H "Prefer: wait=20" \\\n';
+  const assetExt = assetExtensionForMediaType(assetMediaType);
+  const isAsyncOnly = modality === 'video' || modality === '3d';
+  const preferLine = isAsyncOnly ? '' : '  -H "Prefer: wait=20" \\\n';
   const lines: string[] = [
     `export OPENGEN_API_URL="\${OPENGEN_API_URL:-${originToken}}"`,
     '',
@@ -133,6 +145,11 @@ function buildCurlCode(params: {
       `  -H "Authorization: Bearer \${OPENGEN_API_KEY:?Set OPENGEN_API_KEY}" \\`,
       `  -H "Idempotency-Key: asset-$(uuidgen | tr '[:upper:]' '[:lower:]')" \\`,
       `  -F "file=@./owned-input.${assetExt};type=${assetMediaType ?? 'image/png'}"`,
+      ...(hasCompanionImagePlaceholder
+        ? [
+            `# Also upload your companion style/texture reference image (image/png) for input.references[0].asset.assetKey`,
+          ]
+        : []),
       '',
     );
   }
@@ -195,7 +212,8 @@ function buildTypeScriptCode(params: {
   requiresAssetUpload: boolean;
 }): string {
   const { originToken, modality, apiDetailPath, sampleRequestJson, requiresAssetUpload } = params;
-  const preferHeader = modality === 'video' ? '' : "\n      Prefer: 'wait=20',";
+  const isAsyncOnly = modality === 'video' || modality === '3d';
+  const preferHeader = isAsyncOnly ? '' : "\n      Prefer: 'wait=20',";
   const uploadNote = requiresAssetUpload
     ? `\n// Upload private input media first via POST /v1/assets (or presigned PUT + POST /v1/assets/complete)\n// and replace REPLACE_WITH_OWNED_ASSET_KEY in payload.input with the returned assetKey.\n`
     : '\n';
@@ -282,7 +300,8 @@ function buildPythonCode(params: {
   requiresAssetUpload: boolean;
 }): string {
   const { originToken, modality, apiDetailPath, sampleRequestPython, requiresAssetUpload } = params;
-  const preferLine = modality === 'video' ? '' : '\n            "Prefer": "wait=20",';
+  const isAsyncOnly = modality === 'video' || modality === '3d';
+  const preferLine = isAsyncOnly ? '' : '\n            "Prefer": "wait=20",';
   const uploadNote = requiresAssetUpload
     ? `\n    # Upload private input media first via POST /v1/assets (or presigned PUT + POST /v1/assets/complete)\n    # and replace REPLACE_WITH_OWNED_ASSET_KEY in payload["input"] with the returned assetKey.\n`
     : '\n';
@@ -363,7 +382,7 @@ function buildMcpCode(params: {
   modality: Model['modality'];
   sampleRequest: GenerateInput;
   requiresAssetUpload: boolean;
-  assetMediaType?: 'image/png' | 'video/mp4' | 'audio/wav';
+  assetMediaType?: AssetMediaType;
 }): string {
   const {
     originToken,
@@ -374,6 +393,7 @@ function buildMcpCode(params: {
     requiresAssetUpload,
     assetMediaType,
   } = params;
+  const isAsyncOnly = modality === 'video' || modality === '3d';
 
   const workflow: Record<string, unknown> = {
     endpoints: {
@@ -420,7 +440,7 @@ function buildMcpCode(params: {
     generate: mcpGeneration(
       sampleRequest,
       'REPLACE_WITH_SAVED_IDEMPOTENCY_KEY',
-      modality === 'video' ? undefined : 20000,
+      isAsyncOnly ? undefined : 20000,
     ),
     poll: {
       tool: 'job_get',
@@ -441,7 +461,8 @@ function buildCliCode(params: {
   modality: Model['modality'];
   sampleRequestJson: string;
   requiresAssetUpload: boolean;
-  assetMediaType?: 'image/png' | 'video/mp4' | 'audio/wav';
+  hasCompanionImagePlaceholder: boolean;
+  assetMediaType?: AssetMediaType;
 }): string {
   const {
     originToken,
@@ -450,11 +471,12 @@ function buildCliCode(params: {
     modality,
     sampleRequestJson,
     requiresAssetUpload,
+    hasCompanionImagePlaceholder,
     assetMediaType,
   } = params;
-  const assetExt =
-    assetMediaType === 'video/mp4' ? 'mp4' : assetMediaType === 'audio/wav' ? 'wav' : 'png';
-  const waitFlag = modality === 'video' ? '' : ' --wait 20';
+  const assetExt = assetExtensionForMediaType(assetMediaType);
+  const isAsyncOnly = modality === 'video' || modality === '3d';
+  const waitFlag = isAsyncOnly ? '' : ' --wait 20';
 
   const lines: string[] = [
     `export OPENGEN_API_URL="\${OPENGEN_API_URL:-${originToken}}"`,
@@ -468,7 +490,10 @@ function buildCliCode(params: {
   if (requiresAssetUpload) {
     lines.push(
       `# 2. Upload private input media and note the returned assetKey`,
-      `opengen upload ./owned-input.${assetExt}`,
+      `opengen upload ./owned-input.${assetExt} --media-type ${assetMediaType ?? 'image/png'}`,
+      ...(hasCompanionImagePlaceholder
+        ? [`opengen upload ./reference-texture.png --media-type image/png`]
+        : []),
       '',
     );
   }
@@ -497,6 +522,267 @@ function buildCliCode(params: {
   );
 
   return lines.join('\n');
+}
+
+function buildWorldSessionCurlCode(params: {
+  originToken: string;
+  apiDetailPath: string;
+  sampleRequestJson: string;
+}): string {
+  const { originToken, apiDetailPath, sampleRequestJson } = params;
+  return [
+    `export OPENGEN_API_URL="\${OPENGEN_API_URL:-${originToken}}"`,
+    '',
+    `# 1. Inspect exact world-session capabilities (maxDurationSeconds, minBillableSeconds, transports, controls) and pricing (zero auth)`,
+    `curl --fail-with-body "\${OPENGEN_API_URL}${apiDetailPath}"`,
+    '',
+    `# 2. Save canonical world-session payload and run a stateless dry-run cost & hold estimate`,
+    `cat <<'JSON' > request.json`,
+    sampleRequestJson,
+    'JSON',
+    '',
+    `curl --fail-with-body -X POST "\${OPENGEN_API_URL}/v1/pricing/estimate" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  --data-binary @request.json`,
+    '',
+    `# 3. After approving maxDurationSeconds and maxCostMicros, persist a unique Idempotency-Key and create the bounded session`,
+    `#    (2-phase deferred start: reserves the max-duration hold with $0 upstream spend until connected via /signal or playgroundUrl)`,
+    `export OPENGEN_IDEMPOTENCY_KEY="world-$(uuidgen | tr '[:upper:]' '[:lower:]')"`,
+    `curl --fail-with-body -X POST "\${OPENGEN_API_URL}/v1/world-sessions" \\`,
+    `  -H "Authorization: Bearer \${OPENGEN_API_KEY:?Set OPENGEN_API_KEY}" \\`,
+    `  -H "Idempotency-Key: \${OPENGEN_IDEMPOTENCY_KEY}" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  --data-binary @request.json > session.json`,
+    '',
+    `# 4. Open playgroundUrl in the browser (or drive WebRTC /signal + /heartbeat), inspect status, and explicitly end to halt billing`,
+    `OPENGEN_SESSION_ID="$(jq -r '.id' session.json)"`,
+    `jq -r '.playgroundUrl // empty' session.json`,
+    `curl --fail-with-body "\${OPENGEN_API_URL}/v1/world-sessions/\${OPENGEN_SESSION_ID}" \\`,
+    `  -H "Authorization: Bearer \${OPENGEN_API_KEY:?Set OPENGEN_API_KEY}"`,
+    `curl --fail-with-body -X POST "\${OPENGEN_API_URL}/v1/world-sessions/\${OPENGEN_SESSION_ID}/end" \\`,
+    `  -H "Authorization: Bearer \${OPENGEN_API_KEY:?Set OPENGEN_API_KEY}"`,
+    '',
+    `# Custom WebRTC clients activate via POST /v1/world-sessions/\${OPENGEN_SESSION_ID}/signal and keep alive via /heartbeat.`,
+    `# On network timeout, recover read-only instead of generating a second Idempotency-Key:`,
+    `# curl --fail-with-body "\${OPENGEN_API_URL}/v1/world-sessions/lookup?idempotencyKey=\${OPENGEN_IDEMPOTENCY_KEY}" \\`,
+    `#   -H "Authorization: Bearer \${OPENGEN_API_KEY}"`,
+  ].join('\n');
+}
+
+function buildWorldSessionTypeScriptCode(params: {
+  originToken: string;
+  apiDetailPath: string;
+  sampleRequestJson: string;
+}): string {
+  const { originToken, apiDetailPath, sampleRequestJson } = params;
+  return `const baseUrl = (process.env.OPENGEN_API_URL ?? '${originToken}').replace(/\\/+$/, '');
+const payload = ${sampleRequestJson};
+
+// 1. Inspect exact world-session schema, duration bounds, routes, and published pricing (zero auth)
+const detailRes = await fetch(\`\${baseUrl}${apiDetailPath}\`);
+if (!detailRes.ok) throw new Error(\`Model inspect failed: \${detailRes.status}\`);
+const detail = await detailRes.json();
+console.log('Routes:', detail.routes.length);
+
+// 2. Stateless dry-run cost and max-duration hold estimate
+const estimateRes = await fetch(\`\${baseUrl}/v1/pricing/estimate\`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(payload),
+});
+if (!estimateRes.ok) throw new Error(\`Estimate failed: \${estimateRes.status}\`);
+const estimate = await estimateRes.json();
+const selectedCandidate = estimate.candidates?.find(
+  (candidate: { routeId: string }) => candidate.routeId === estimate.selectedRouteId,
+);
+const estimatedMicros =
+  selectedCandidate?.estimatedCostMicros ?? estimate.lowestEstimatedCostMicros ?? null;
+console.log(
+  'Selected route:',
+  estimate.selectedRouteId ?? 'none',
+  'Estimate micros:',
+  estimatedMicros ?? 'unknown',
+  'Recommended cap:',
+  estimate.recommendedMaxCostMicros ?? 'unknown',
+);
+
+// 3. Create bounded world session once after explicit approval (2-phase deferred start; $0 upstream spend until /signal)
+const apiKey = process.env.OPENGEN_API_KEY;
+const idempotencyKey = process.env.OPENGEN_IDEMPOTENCY_KEY;
+if (!apiKey || !idempotencyKey) {
+  throw new Error('Set OPENGEN_API_KEY and a persisted OPENGEN_IDEMPOTENCY_KEY before creating a session.');
+}
+
+const createRes = await fetch(\`\${baseUrl}/v1/world-sessions\`, {
+  method: 'POST',
+  headers: {
+    Authorization: \`Bearer \${apiKey}\`,
+    'Idempotency-Key': idempotencyKey,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify(payload),
+});
+if (!createRes.ok) throw new Error(\`Create world session failed: \${createRes.status}\`);
+const session = await createRes.json();
+console.log('Session created:', session.id, session.status, session.playgroundUrl ?? '');
+
+// 4. Inspect session state (custom clients activate via the session /signal endpoint and send /heartbeat)
+const stateRes = await fetch(\`\${baseUrl}/v1/world-sessions/\${encodeURIComponent(session.id)}\`, {
+  headers: { Authorization: \`Bearer \${apiKey}\` },
+});
+if (!stateRes.ok) throw new Error(\`Session inspect failed: \${stateRes.status}\`);
+const current = await stateRes.json();
+console.log('Status:', current.status, 'Hold micros:', current.reservedMicros);
+
+// 5. Stop the session explicitly to halt upstream billing and release unused hold
+const endRes = await fetch(\`\${baseUrl}/v1/world-sessions/\${encodeURIComponent(session.id)}/end\`, {
+  method: 'POST',
+  headers: { Authorization: \`Bearer \${apiKey}\` },
+});
+if (!endRes.ok) throw new Error(\`End session failed: \${endRes.status}\`);
+const ended = await endRes.json();
+console.log('Ended:', ended.id, ended.status, ended.settledMicros);`;
+}
+
+function buildWorldSessionPythonCode(params: {
+  originToken: string;
+  apiDetailPath: string;
+  sampleRequestPython: string;
+}): string {
+  const { originToken, apiDetailPath, sampleRequestPython } = params;
+  return `import os
+import httpx
+
+base_url = os.environ.get("OPENGEN_API_URL", "${originToken}").rstrip("/")
+payload = ${sampleRequestPython}
+
+with httpx.Client(base_url=base_url, timeout=45.0) as client:
+    # 1. Inspect exact world-session schema, duration bounds, routes, and published pricing (zero auth)
+    detail = client.get("${apiDetailPath}").raise_for_status().json()
+    print("Routes:", len(detail["routes"]))
+
+    # 2. Stateless dry-run cost and max-duration hold estimate
+    estimate = client.post("/v1/pricing/estimate", json=payload).raise_for_status().json()
+    selected_candidate = next(
+        (
+            candidate
+            for candidate in estimate.get("candidates", [])
+            if candidate.get("routeId") == estimate.get("selectedRouteId")
+        ),
+        None,
+    )
+    estimated_micros = (
+        selected_candidate.get("estimatedCostMicros") if selected_candidate else None
+    )
+    if estimated_micros is None:
+        estimated_micros = estimate.get("lowestEstimatedCostMicros")
+    recommended_cap = estimate.get("recommendedMaxCostMicros")
+    print(
+        "Selected route:",
+        estimate.get("selectedRouteId") or "none",
+        "Estimate micros:",
+        estimated_micros if estimated_micros is not None else "unknown",
+        "Recommended cap:",
+        recommended_cap if recommended_cap is not None else "unknown",
+    )
+
+    # 3. Create bounded world session once after approval (2-phase deferred start; $0 upstream spend until /signal)
+    auth = {"Authorization": f"Bearer {os.environ['OPENGEN_API_KEY']}"}
+    session = client.post(
+        "/v1/world-sessions",
+        headers={
+            **auth,
+            "Idempotency-Key": os.environ["OPENGEN_IDEMPOTENCY_KEY"],
+        },
+        json=payload,
+    ).raise_for_status().json()
+    print("Session created:", session["id"], session["status"], session.get("playgroundUrl") or "")
+
+    # 4. Inspect session state (custom clients activate via the session /signal endpoint and send /heartbeat)
+    current = client.get(
+        f"/v1/world-sessions/{session['id']}",
+        headers=auth,
+    ).raise_for_status().json()
+    print("Status:", current["status"], "Hold micros:", current["reservedMicros"])
+
+    # 5. Stop the session explicitly to halt upstream billing and release unused hold
+    ended = client.post(
+        f"/v1/world-sessions/{session['id']}/end",
+        headers=auth,
+    ).raise_for_status().json()
+    print("Ended:", ended["id"], ended["status"], ended.get("settledMicros"))`;
+}
+
+function buildWorldSessionMcpCode(params: {
+  originToken: string;
+  modelId: string;
+  operation: Operation;
+  sampleRequest: GenerateInput;
+}): string {
+  const { originToken, modelId, operation, sampleRequest } = params;
+  const workflow: Record<string, unknown> = {
+    endpoints: {
+      readonly: `${originToken}/mcp/readonly`,
+      authenticated: `${originToken}/mcp`,
+    },
+    discover: {
+      tool: 'get_model',
+      arguments: {
+        id: modelId,
+        operation,
+        detail: 'full',
+      },
+    },
+    estimate: {
+      tool: 'estimate_cost',
+      arguments: sampleRequest,
+    },
+    createSession: mcpGeneration(sampleRequest, 'REPLACE_WITH_SAVED_IDEMPOTENCY_KEY'),
+    inspect: {
+      tool: 'world_session_get',
+      arguments: {
+        id: 'REPLACE_WITH_SESSION_ID',
+      },
+    },
+    end: {
+      tool: 'world_session_end',
+      arguments: {
+        id: 'REPLACE_WITH_SESSION_ID',
+      },
+    },
+  };
+  return JSON.stringify(workflow, null, 2);
+}
+
+function buildWorldSessionCliCode(params: {
+  originToken: string;
+  modelId: string;
+  operation: Operation;
+  sampleRequestJson: string;
+}): string {
+  const { originToken, modelId, operation, sampleRequestJson } = params;
+  return [
+    `export OPENGEN_API_URL="\${OPENGEN_API_URL:-${originToken}}"`,
+    '',
+    `# 1. Inspect exact world-session schema, duration caps, and published per-second pricing (zero auth)`,
+    `opengen catalog get ${modelId}`,
+    `opengen pricing --model ${modelId} --operation ${operation}`,
+    '',
+    `# 2. Save canonical world-session JSON and run a dry-run cost & hold estimate`,
+    `cat <<'JSON' > request.json`,
+    sampleRequestJson,
+    'JSON',
+    `opengen pricing estimate --input request.json`,
+    '',
+    `# 3. Persist a unique Idempotency-Key and create the bounded session (pass --open to launch playgroundUrl)`,
+    `export OPENGEN_IDEMPOTENCY_KEY="world-$(uuidgen | tr '[:upper:]' '[:lower:]')"`,
+    `opengen world start --input request.json --idempotency-key "\${OPENGEN_IDEMPOTENCY_KEY}" --open`,
+    '',
+    `# 4. Inspect, stop billing immediately, or recover read-only on timeout`,
+    `opengen world get "\${OPENGEN_SESSION_ID:?Set returned session id}"`,
+    `opengen world end "\${OPENGEN_SESSION_ID:?Set returned session id}"`,
+    `# opengen world recover --idempotency-key "\${OPENGEN_IDEMPOTENCY_KEY}"`,
+  ].join('\n');
 }
 
 export function buildModelConnectGuideFromPages(
@@ -563,23 +849,37 @@ export function buildModelConnectGuideFromPages(
   const modelsDoc = requireDocPage(pages, 'models-and-catalog');
   const authDoc = requireDocPage(pages, 'authentication');
   const generationsDoc = requireDocPage(pages, 'generations');
+  const worldSessionsDoc = pages.find(
+    (entry) =>
+      entry.frontmatter.section !== 'guides' && entry.frontmatter.slug === 'world-sessions',
+  );
   const assetsDoc = requireDocPage(pages, 'assets');
   const pricingDoc = requireDocPage(pages, 'pricing-and-analytics');
   const routingDoc = requireDocPage(pages, 'regional-routing');
   const webhooksDoc = requireDocPage(pages, 'webhooks');
   const mcpDoc = requireDocPage(pages, 'mcp');
+  const isWorldSession = operation === 'world-session';
+  if (isWorldSession && !worldSessionsDoc) {
+    throw new Error('Missing required documentation page for slug "world-sessions".');
+  }
 
   const sampleRequest = profile.examples.request;
   const assetPlaceholders = [...profile.examples.placeholders];
   const requiresAssetUpload = assetPlaceholders.length > 0;
-  const assetMediaType: 'image/png' | 'video/mp4' | 'audio/wav' | undefined = requiresAssetUpload
+  const assetMediaType: AssetMediaType | undefined = requiresAssetUpload
     ? sampleRequest.input.references?.[0]?.type === 'audio'
       ? 'audio/wav'
       : VIDEO_INPUT_OPERATIONS.has(operation) ||
           assetPlaceholders.some((path) => path.includes('sourceVideo'))
         ? 'video/mp4'
-        : 'image/png'
+        : MESH_INPUT_OPERATIONS.has(operation) ||
+            assetPlaceholders.some((path) => path.includes('sourceMesh'))
+          ? 'model/gltf-binary'
+          : 'image/png'
     : undefined;
+  const hasCompanionImagePlaceholder =
+    assetMediaType === 'model/gltf-binary' &&
+    assetPlaceholders.some((path) => path.includes('references'));
 
   const hasActiveRoutes = activeRoutes.length > 0;
   const siblingHint =
@@ -608,10 +908,17 @@ export function buildModelConnectGuideFromPages(
     stepNum += 1;
   }
 
-  promptSteps.push(
-    `${stepNum}. Present the exact modelId ("${model.id}"), selected regional routeId, published unit pricing, and maxCostMicros budget ceiling and wait for explicit user approval before spending.`,
-    `${stepNum + 1}. Persist a unique Idempotency-Key before submitting POST ${originToken}/v1/generations (or MCP generate on ${originToken}/mcp). Never blind-retry on timeout—recover via GET ${originToken}/v1/generations/lookup?idempotencyKey=... or MCP job_get({ idempotencyKey }), poll until terminal, and return the job ID, private output links, and expiresAt. Client setup: ${originToken}${mcpDoc.frontmatter.path}.md and ${originToken}/docs/clients.md.`,
-  );
+  if (isWorldSession) {
+    promptSteps.push(
+      `${stepNum}. Present the exact modelId ("${model.id}"), selected regional routeId, published per-second pricing, maxDurationSeconds ceiling, and maxCostMicros budget hold, and wait for explicit user approval before spending.`,
+      `${stepNum + 1}. Persist a unique Idempotency-Key before calling POST ${originToken}/v1/world-sessions (or MCP world_session_create on ${originToken}/mcp — never POST /v1/generations). Return the session ID and playgroundUrl so the user can start the live WebRTC session (2-phase deferred start incurs $0 upstream spend until /signal activates). Recover timeouts read-only via GET ${originToken}/v1/world-sessions/lookup?idempotencyKey=... or MCP world_session_get({ idempotencyKey }), and stop billing immediately via POST ${originToken}/v1/world-sessions/{id}/end or MCP world_session_end({ id }). World sessions reference: ${originToken}${worldSessionsDoc!.frontmatter.path}.md; client setup: ${originToken}${mcpDoc.frontmatter.path}.md and ${originToken}/docs/clients.md.`,
+    );
+  } else {
+    promptSteps.push(
+      `${stepNum}. Present the exact modelId ("${model.id}"), selected regional routeId, published unit pricing, and maxCostMicros budget ceiling and wait for explicit user approval before spending.`,
+      `${stepNum + 1}. Persist a unique Idempotency-Key before submitting POST ${originToken}/v1/generations (or MCP generate on ${originToken}/mcp). Never blind-retry on timeout—recover via GET ${originToken}/v1/generations/lookup?idempotencyKey=... or MCP job_get({ idempotencyKey }), poll until terminal, and return the job ID, private output links, and expiresAt. Client setup: ${originToken}${mcpDoc.frontmatter.path}.md and ${originToken}/docs/clients.md.`,
+    );
+  }
 
   const agentPrompt = promptSteps.join('\n');
 
@@ -641,10 +948,20 @@ export function buildModelConnectGuideFromPages(
   });
 
   if (requiresAssetUpload) {
+    const assetRoleLabel =
+      assetMediaType === 'video/mp4'
+        ? 'source video'
+        : assetMediaType === 'audio/wav'
+          ? 'audio sample'
+          : assetMediaType === 'model/gltf-binary'
+            ? hasCompanionImagePlaceholder
+              ? 'source 3D mesh (.glb) and reference image'
+              : 'source 3D mesh (.glb)'
+            : 'source image';
     steps.push({
       number: displayStep++,
       title: 'Upload private input media',
-      summary: `Upload your owned ${assetMediaType === 'video/mp4' ? 'source video' : assetMediaType === 'audio/wav' ? 'audio sample' : 'source image'} privately (multipart <= 4 MiB or presigned PUT <= 100 MiB) and pass the returned assetKey instead of public URLs.`,
+      summary: `Upload your owned ${assetRoleLabel} privately (multipart <= 4 MiB or presigned PUT <= 100 MiB) and pass the returned assetKey instead of public URLs.`,
       endpoint: 'POST /v1/assets',
       mcpTool: 'upload_asset',
       docLabel: assetsDoc.frontmatter.h1,
@@ -652,95 +969,171 @@ export function buildModelConnectGuideFromPages(
     });
   }
 
-  steps.push({
-    number: displayStep++,
-    title: 'Submit once with a persisted Idempotency-Key',
-    summary:
-      'Authenticate with an OpenGen workspace key (read + generate scopes) or OAuth MCP token and persist your Idempotency-Key before calling /v1/generations.',
-    endpoint: 'POST /v1/generations',
-    mcpTool: 'generate',
-    docLabel: `${operationLabel(operation)} guide`,
-    docPath: guidePage.frontmatter.path,
-  });
+  if (isWorldSession) {
+    steps.push({
+      number: displayStep++,
+      title: 'Create a bounded world session with Idempotency-Key',
+      summary:
+        'Reserve the maxDurationSeconds budget hold in status "creating" with zero upstream GPU/token spend until the client connects, returning a clickable playgroundUrl.',
+      endpoint: 'POST /v1/world-sessions',
+      mcpTool: 'world_session_create',
+      docLabel: `${operationLabel(operation)} guide`,
+      docPath: guidePage.frontmatter.path,
+    });
 
-  steps.push({
-    number: displayStep++,
-    title: 'Poll, stream, or receive webhook & download privately',
-    summary:
-      'Long-poll /status until terminal and private deliveryStatus is no longer pending, recover read-only via /v1/generations/lookup on timeout, and download outputs via short-lived first-party signed URLs.',
-    endpoint: 'GET /v1/generations/{id}/status',
-    mcpTool: 'job_get',
-    docLabel: generationsDoc.frontmatter.h1,
-    docPath: generationsDoc.frontmatter.path,
-  });
+    steps.push({
+      number: displayStep++,
+      title: 'Connect via Playground or /signal, heartbeat, and stop cleanly',
+      summary:
+        'Launch playgroundUrl (or exchange WebRTC signaling via POST /v1/world-sessions/{id}/signal and keep alive via /heartbeat), inspect or recover via world_session_get, and call POST /v1/world-sessions/{id}/end to halt billing and release unused hold.',
+      endpoint: 'POST /v1/world-sessions/{id}/end',
+      mcpTool: 'world_session_end',
+      docLabel: worldSessionsDoc!.frontmatter.h1,
+      docPath: worldSessionsDoc!.frontmatter.path,
+    });
+  } else {
+    steps.push({
+      number: displayStep++,
+      title: 'Submit once with a persisted Idempotency-Key',
+      summary:
+        'Authenticate with an OpenGen workspace key (read + generate scopes) or OAuth MCP token and persist your Idempotency-Key before calling /v1/generations.',
+      endpoint: 'POST /v1/generations',
+      mcpTool: 'generate',
+      docLabel: `${operationLabel(operation)} guide`,
+      docPath: guidePage.frontmatter.path,
+    });
+
+    steps.push({
+      number: displayStep++,
+      title: 'Poll, stream, or receive webhook & download privately',
+      summary:
+        'Long-poll /status until terminal and private deliveryStatus is no longer pending, recover read-only via /v1/generations/lookup on timeout, and download outputs via short-lived first-party signed URLs.',
+      endpoint: 'GET /v1/generations/{id}/status',
+      mcpTool: 'job_get',
+      docLabel: generationsDoc.frontmatter.h1,
+      docPath: generationsDoc.frontmatter.path,
+    });
+  }
 
   const sampleRequestJson = JSON.stringify(sampleRequest, null, 2);
   const sampleRequestPython = toPythonLiteral(sampleRequest);
 
-  const codeTabs: CodeTabItem[] = [
-    {
-      label: 'cURL',
-      language: 'bash',
-      code: buildCurlCode({
-        originToken,
-        modelId: model.id,
-        operation,
-        modality: model.modality,
-        apiDetailPath,
-        sampleRequestJson,
-        requiresAssetUpload,
-        assetMediaType,
-      }),
-    },
-    {
-      label: 'TypeScript',
-      language: 'ts',
-      code: buildTypeScriptCode({
-        originToken,
-        modality: model.modality,
-        apiDetailPath,
-        sampleRequestJson,
-        requiresAssetUpload,
-      }),
-    },
-    {
-      label: 'Python',
-      language: 'python',
-      code: buildPythonCode({
-        originToken,
-        modality: model.modality,
-        apiDetailPath,
-        sampleRequestPython,
-        requiresAssetUpload,
-      }),
-    },
-    {
-      label: 'MCP',
-      language: 'json',
-      code: buildMcpCode({
-        originToken,
-        modelId: model.id,
-        operation,
-        modality: model.modality,
-        sampleRequest,
-        requiresAssetUpload,
-        assetMediaType,
-      }),
-    },
-    {
-      label: 'CLI',
-      language: 'bash',
-      code: buildCliCode({
-        originToken,
-        modelId: model.id,
-        operation,
-        modality: model.modality,
-        sampleRequestJson,
-        requiresAssetUpload,
-        assetMediaType,
-      }),
-    },
-  ];
+  const codeTabs: CodeTabItem[] = isWorldSession
+    ? [
+        {
+          label: 'cURL',
+          language: 'bash',
+          code: buildWorldSessionCurlCode({
+            originToken,
+            apiDetailPath,
+            sampleRequestJson,
+          }),
+        },
+        {
+          label: 'TypeScript',
+          language: 'ts',
+          code: buildWorldSessionTypeScriptCode({
+            originToken,
+            apiDetailPath,
+            sampleRequestJson,
+          }),
+        },
+        {
+          label: 'Python',
+          language: 'python',
+          code: buildWorldSessionPythonCode({
+            originToken,
+            apiDetailPath,
+            sampleRequestPython,
+          }),
+        },
+        {
+          label: 'MCP',
+          language: 'json',
+          code: buildWorldSessionMcpCode({
+            originToken,
+            modelId: model.id,
+            operation,
+            sampleRequest,
+          }),
+        },
+        {
+          label: 'CLI',
+          language: 'bash',
+          code: buildWorldSessionCliCode({
+            originToken,
+            modelId: model.id,
+            operation,
+            sampleRequestJson,
+          }),
+        },
+      ]
+    : [
+        {
+          label: 'cURL',
+          language: 'bash',
+          code: buildCurlCode({
+            originToken,
+            modelId: model.id,
+            operation,
+            modality: model.modality,
+            apiDetailPath,
+            sampleRequestJson,
+            requiresAssetUpload,
+            hasCompanionImagePlaceholder,
+            assetMediaType,
+          }),
+        },
+        {
+          label: 'TypeScript',
+          language: 'ts',
+          code: buildTypeScriptCode({
+            originToken,
+            modality: model.modality,
+            apiDetailPath,
+            sampleRequestJson,
+            requiresAssetUpload,
+          }),
+        },
+        {
+          label: 'Python',
+          language: 'python',
+          code: buildPythonCode({
+            originToken,
+            modality: model.modality,
+            apiDetailPath,
+            sampleRequestPython,
+            requiresAssetUpload,
+          }),
+        },
+        {
+          label: 'MCP',
+          language: 'json',
+          code: buildMcpCode({
+            originToken,
+            modelId: model.id,
+            operation,
+            modality: model.modality,
+            sampleRequest,
+            requiresAssetUpload,
+            assetMediaType,
+          }),
+        },
+        {
+          label: 'CLI',
+          language: 'bash',
+          code: buildCliCode({
+            originToken,
+            modelId: model.id,
+            operation,
+            modality: model.modality,
+            sampleRequestJson,
+            requiresAssetUpload,
+            hasCompanionImagePlaceholder,
+            assetMediaType,
+          }),
+        },
+      ];
 
   const docLinks: ModelConnectDocLink[] = [
     ...buildOperationGuideLinksFromPages(pages, operations),
@@ -772,13 +1165,26 @@ export function buildModelConnectGuideFromPages(
       kind: 'doc',
       description: 'Workspace API keys, OAuth 2.1 PKCE, and managed vs BYOK scopes',
     },
-    {
-      label: generationsDoc.frontmatter.h1,
-      path: generationsDoc.frontmatter.path,
-      markdownPath: `${generationsDoc.frontmatter.path}.md`,
-      kind: 'doc',
-      description: 'Idempotency-Key safety, status polling, SSE streaming, and recovery',
-    },
+    ...(isWorldSession && worldSessionsDoc
+      ? [
+          {
+            label: worldSessionsDoc.frontmatter.h1,
+            path: worldSessionsDoc.frontmatter.path,
+            markdownPath: `${worldSessionsDoc.frontmatter.path}.md`,
+            kind: 'doc' as const,
+            description:
+              '2-phase deferred start, WebRTC signaling, heartbeat reaper, and per-second settlement',
+          },
+        ]
+      : [
+          {
+            label: generationsDoc.frontmatter.h1,
+            path: generationsDoc.frontmatter.path,
+            markdownPath: `${generationsDoc.frontmatter.path}.md`,
+            kind: 'doc' as const,
+            description: 'Idempotency-Key safety, status polling, SSE streaming, and recovery',
+          },
+        ]),
     ...(requiresAssetUpload
       ? [
           {
@@ -816,7 +1222,7 @@ export function buildModelConnectGuideFromPages(
       path: '/docs/api',
       markdownPath: '/docs/api.md',
       kind: 'api',
-      description: 'All 31 public REST endpoints backed by /openapi.json',
+      description: 'All 38 public REST endpoints backed by /openapi.json',
     },
     {
       label: 'All Documentation',
@@ -898,9 +1304,11 @@ export function renderModelConnectMarkdown(guide: ModelConnectGuide, origin?: st
     );
   }
   noticeLines.push(
-    guide.requiresAssetUpload
-      ? `> Template only: Pricing at a Glance in Markdown shows catalog list rates. Estimate the exact request before generating. Upload private input media via \`POST /v1/assets\` and replace every \`REPLACE_WITH_OWNED_ASSET_KEY\` placeholder, set an explicit \`maxCostMicros\` cap after checking \`POST /v1/pricing/estimate\`, and persist a unique \`Idempotency-Key\` before submitting.`
-      : `> Template only: Pricing at a Glance in Markdown shows catalog list rates. Estimate the exact request before generating. Set an explicit \`maxCostMicros\` cap after checking \`POST /v1/pricing/estimate\`, and persist a unique \`Idempotency-Key\` before submitting.`,
+    guide.operation === 'world-session'
+      ? `> Template only: Pricing at a Glance in Markdown shows published per-second rates. Run \`POST /v1/pricing/estimate\` for your exact \`maxDurationSeconds\` hold, set an explicit \`maxCostMicros\` cap, persist a unique \`Idempotency-Key\`, and call \`POST /v1/world-sessions\` (never \`POST /v1/generations\`).`
+      : guide.requiresAssetUpload
+        ? `> Template only: Pricing at a Glance in Markdown shows catalog list rates. Estimate the exact request before generating. Upload private input media via \`POST /v1/assets\` and replace every \`REPLACE_WITH_OWNED_ASSET_KEY\` placeholder, set an explicit \`maxCostMicros\` cap after checking \`POST /v1/pricing/estimate\`, and persist a unique \`Idempotency-Key\` before submitting.`
+        : `> Template only: Pricing at a Glance in Markdown shows catalog list rates. Estimate the exact request before generating. Set an explicit \`maxCostMicros\` cap after checking \`POST /v1/pricing/estimate\`, and persist a unique \`Idempotency-Key\` before submitting.`,
   );
 
   return [

@@ -114,7 +114,7 @@ export function mergeVaryHeader(existing: unknown, additions: readonly string[])
 }
 
 const PRIVATE_NO_STORE_PATH =
-  /^\/(auth|media|v1\/(session|keys|policies|connections|assets|generations|comparisons|ledger|balance|analytics|activity|workspaces|billing|alerts|notifications|members|teams|operator|oauth|governance|doctor|feedback))(?:\/|$)/;
+  /^\/(auth|media|v1\/(session|keys|policies|connections|assets|generations|world-sessions|comparisons|ledger|balance|analytics|activity|workspaces|billing|alerts|notifications|members|teams|operator|oauth|governance|doctor|feedback))(?:\/|$)/;
 
 const PREFLIGHT_ROUTES = [
   '/mcp',

@@ -42,6 +42,7 @@ const seedAudioCheckedAt = pricingAuditDate;
 const elevenLabsCheckedAt = pricingAuditDate;
 const museVideoCheckedAt = pricingAuditDate;
 const metaPricingUrl = 'https://dev.meta.ai/docs/pricing-rate-limits';
+const threeDWorldCheckedAt = '2026-12-16';
 const outputRates = (unit: Rate['unit'], amounts: [string, number][], note?: string): Rate[] =>
   amounts.map(([resolution, usdMicros]) => ({
     resolution,
@@ -3843,6 +3844,333 @@ const published: Record<string, PublishedPricing> = {
         usdMicros: 40_000,
       },
     ],
+  ),
+  // === 3D Generation & Post-Processing Published Pricing (2026-12-16) ===
+  'fal-undisclosed|tripo/tripo-h3.5': tariff(
+    '$0.40 / 3D model default ($0.30 untextured; $0.50 detailed 2K; $0.60 extreme 8K; +$0.15 high geometry; range $0.30–$0.75).',
+    'https://fal.ai/models/tripo3d/h3.5/text-to-3d',
+    [
+      'Applies identically across text-to-3d, single-view image-to-3d, and 2–4 view multi-view image-to-3d.',
+      'Settled against FAL_BILLING_KEY usage or exact additive tier tariff.',
+    ],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 400_000]]),
+  ),
+  'fal-undisclosed|tripo/tripo-h3.1': tariff(
+    'Text-to-3D $0.20 default ($0.10–$0.50); Image-to-3D / Multi-view $0.30 default ($0.20–$0.60); +$0.20 high geometry.',
+    'https://fal.ai/models/tripo3d/h3.1/text-to-3d',
+    [
+      'Untextured: $0.10 (text) / $0.20 (image/multiview); standard texture: $0.20 / $0.30; HD texture: $0.30 / $0.40; high geometry adds $0.20.',
+      'Quad remeshing (+$0.05, FBX output) is gated off so verified output stays .glb.',
+    ],
+    threeDWorldCheckedAt,
+    [
+      { resolution: '', operation: 'text-to-3d', unit: 'model', usdMicros: 200_000 },
+      { resolution: '', operation: 'image-to-3d', unit: 'model', usdMicros: 300_000 },
+    ],
+  ),
+  'runway-undisclosed|tripo/tripo-h3.1': tariff(
+    'Text-to-3D 20 credits ($0.20 default; 10–50 cr); Image-to-3D / Multi-view 30 credits ($0.30 default; 20–60 cr).',
+    runwayPricing,
+    [
+      'Runway credits cost $0.01 each. Base 10 cr (text) / 20 cr (1–4 images) + 0/10/20 cr (untextured/standard/detailed texture) + 20 cr detailed geometry.',
+      'Direct .glb output; settles via exact Runway credit schedule on verified delivery.',
+    ],
+    threeDWorldCheckedAt,
+    [
+      { resolution: '', operation: 'text-to-3d', unit: 'model', usdMicros: 200_000 },
+      { resolution: '', operation: 'image-to-3d', unit: 'model', usdMicros: 300_000 },
+    ],
+  ),
+  'fal-undisclosed|meshy/meshy-7.5': tariff(
+    '$1.20 / 3D model textured 2K/4K default ($0.80 untextured; $1.40 8K; +$0.20 high geometry; PBR included).',
+    'https://fal.ai/models/meshy/v7.5/text-to-3d',
+    [
+      'Identical additive tariff across text-to-3d, single-view image-to-3d, and 2–4 view multi-image-to-3d.',
+      'PBR material maps are included on textured modes at no extra charge.',
+    ],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 1_200_000]]),
+  ),
+  'fal-undisclosed|meshy/meshy-7-retexture': tariff(
+    '$0.30 / 3D model at 2K/4K ($0.45 at 8K); PBR included.',
+    'https://fal.ai/models/meshy/v7/retexture',
+    ['Applies text style prompt or reference image onto an uploaded .glb sourceMesh.'],
+    threeDWorldCheckedAt,
+    [{ resolution: '', operation: '3d-retexture', unit: 'model', usdMicros: 300_000 }],
+  ),
+  'fal-undisclosed|meshy/meshy-rigging': tariff(
+    '$0.20 / rigged .glb model (flat).',
+    'https://fal.ai/models/meshy/rigging',
+    ['Automated humanoid skeleton rigging from an uploaded .glb sourceMesh.'],
+    threeDWorldCheckedAt,
+    [{ resolution: '', operation: '3d-rig', unit: 'model', usdMicros: 200_000 }],
+  ),
+  'fal-undisclosed|bytedance/seed3d-3.0': tariff(
+    '$0.012 / 1K tokens (~$0.504 standard+4K image-to-3D; ~$0.288 4K / ~$0.432 8K retexture; up to ~$2.616 ultra+8K).',
+    'https://fal.ai/models/bytedance/seed3d/v3',
+    [
+      'Geometry tiers: draft ~14K tok ($0.168), standard ~18K ($0.216), high ~34K ($0.408), ultra ~182K ($2.184); Texture: 4K ~24K ($0.288), 8K ~36K ($0.432).',
+      'Managed reservations hold a 15% variance buffer and settle against FAL_BILLING_KEY actual usage.',
+    ],
+    threeDWorldCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'image-to-3d',
+        unit: 'model',
+        usdMicros: 504_000,
+        approximate: true,
+        note: 'Worked example for default standard geometry (18K tok) + 4K texture (24K tok) at $0.012/1K tokens.',
+      },
+      {
+        resolution: '',
+        operation: '3d-retexture',
+        unit: 'model',
+        usdMicros: 288_000,
+        approximate: true,
+        note: 'Worked example for 4K retexture (24K tok) at $0.012/1K tokens (8K ≈ $0.432).',
+      },
+    ],
+  ),
+  'fal-undisclosed|tencent/hunyuan-3d-3.6': tariff(
+    'Text-to-3D $2.00 Normal / $0.80 Geometry; Image-to-3D single-view $1.40 Normal / $0.60 Geometry; multi-view (2–8 views) $2.00 / $0.80.',
+    'https://fal.ai/models/hunyuan-3d/v3.6/text-to-3d',
+    ['Supports up to 2M faces, 1–8 views, and 2K/4K/8K textures.'],
+    threeDWorldCheckedAt,
+    [
+      { resolution: '', operation: 'text-to-3d', unit: 'model', usdMicros: 2_000_000 },
+      { resolution: '', operation: 'image-to-3d', unit: 'model', usdMicros: 1_400_000 },
+    ],
+  ),
+  'replicate-undisclosed|tencent/hunyuan-3d-3.6': tariff(
+    '$0.50 / 3D model Normal default ($0.30 Geometry; +$0.20 PBR; +$0.20 custom faceCount; range $0.30–$0.90).',
+    'https://replicate.com/tencent/hunyuan-3d-3.6',
+    [
+      'Official Replicate tiered pricing (text-to-3d or single-view image-to-3d, 40K–1.5M faces; default .glb ~70 MB).',
+    ],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 500_000]]),
+  ),
+  'fal-undisclosed|tencent/hunyuan-3d-3.1-pro': tariff(
+    '$0.375 / 3D model base (+$0.15 PBR, +$0.15 multi-view 2–8 images, +$0.15 custom faceCount != 500K; max $0.825).',
+    'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d',
+    ['Identical additive schedule across text-to-3d and 1–8 view image-to-3d.'],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 375_000]]),
+  ),
+  'runway-undisclosed|tencent/hunyuan-3d-3.1-pro': tariff(
+    '38 credits ($0.38 base; +15 cr each for PBR, multi-view, custom faceCount rounded up once: 38/53/68/83 cr = $0.38–$0.83).',
+    runwayPricing,
+    [
+      'Runway credits cost $0.01 each. Supports text-to-3d and 1–8 view image-to-3d with direct .glb output.',
+    ],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 380_000]]),
+  ),
+  'replicate-undisclosed|tencent/hunyuan-3d-3.1-pro': tariff(
+    '$0.50 / 3D model base (single-view / text-to-3d; PBR and custom faceCount gated pending multiplier docs).',
+    'https://replicate.com/tencent/hunyuan-3d-3.1',
+    ['Official Replicate tencent/hunyuan-3d-3.1 base unit rate ($0.50).'],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 500_000]]),
+  ),
+  'fal-undisclosed|tencent/hunyuan-3d-3.1-rapid': tariff(
+    '$0.225 / 3D model base (+$0.15 PBR = $0.375).',
+    'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
+    ['Text-to-3D and single-view image-to-3D fast variant.'],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 225_000]]),
+  ),
+  'fal-undisclosed|hyper3d/rodin-2.5': tariff(
+    '$0.40 / 3D model base; $1.20 with geometryQuality "ultra" (HighPack).',
+    'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5',
+    ['Supports text-to-3d and 1–5 view image-to-3d up to 2M triangles.'],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 400_000]]),
+  ),
+  'fal-undisclosed|hyper3d/rodin-2.5-fast': tariff(
+    '$0.10 / 3D model flat (prototyping variant capped at 20K faces).',
+    'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/fast',
+    ['Supports text-to-3d and 1–5 view image-to-3d up to 20K faces.'],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 100_000]]),
+  ),
+  'fal-undisclosed|hyper3d/rodin-2': tariff(
+    '$0.40 / 3D model base; $1.20 with geometryQuality "ultra" (HighPack 3x).',
+    'https://fal.ai/models/fal-ai/hyper3d/rodin/v2',
+    ['Rodin Gen-2 text-to-3d and 1–5 view image-to-3d.'],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 400_000]]),
+  ),
+  'replicate-undisclosed|hyper3d/rodin-2': tariff(
+    '$0.40 / 3D model per output (official hyper3d/rodin; HighPack gated).',
+    'https://replicate.com/hyper3d/rodin',
+    ['Official Replicate Rodin Gen-2 flat per-output pricing ($0.40).'],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 400_000]]),
+  ),
+  'byteplus-modelark-ap-southeast-1|hyper3d/rodin-2': regionalTariff(
+    '$0.399 / 3D model (30,000 completion tokens × $0.0133 / 1K; HighPack holds 3x = $1.197).',
+    'https://docs.byteplus.com/en/docs/modelark/model-pricing',
+    [
+      'BytePlus ModelArk Singapore hyper3d-gen2-260112 bills $0.0133 / 1K completion tokens (30K tokens = $0.399) and settles against usage.completion_tokens.',
+      'Provider packages .glb inside a .zip archive unpacked and verified by OpenGen.',
+    ],
+    threeDWorldCheckedAt,
+    outputRates('model', [['', 399_000]]),
+  ),
+  'fal-undisclosed|hyper3d/rigging': tariff(
+    '$0.20 / rigged .glb model (flat; multi-species templates).',
+    'https://fal.ai/models/hyper3d/rigging',
+    ['Supports humanoid, quadruped, bird, dragon, and kaiju rigging with .glb output.'],
+    threeDWorldCheckedAt,
+    [{ resolution: '', operation: '3d-rig', unit: 'model', usdMicros: 200_000 }],
+  ),
+  'fal-undisclosed|microsoft/trellis-2': tariff(
+    'Image-to-3D: $0.25 (512), $0.30 (1024), $0.35 (1536); 3D Retexture: $0.20 (512), $0.24 (1024).',
+    'https://fal.ai/models/fal-ai/trellis-2',
+    ['Open-weights MIT TRELLIS 2; textureResolution and faceCount do not change price.'],
+    threeDWorldCheckedAt,
+    [
+      { resolution: '512', operation: 'image-to-3d', unit: 'model', usdMicros: 250_000 },
+      { resolution: '1024', operation: 'image-to-3d', unit: 'model', usdMicros: 300_000 },
+      { resolution: '1536', operation: 'image-to-3d', unit: 'model', usdMicros: 350_000 },
+      { resolution: '512', operation: '3d-retexture', unit: 'model', usdMicros: 200_000 },
+      { resolution: '1024', operation: '3d-retexture', unit: 'model', usdMicros: 240_000 },
+    ],
+  ),
+  'runway-undisclosed|microsoft/trellis-2': tariff(
+    'Image-to-3D: 25 credits ($0.25) at 512, 30 credits ($0.30) at 1024, 35 credits ($0.35) at 1536.',
+    runwayPricing,
+    ['Runway credits cost $0.01 each. Direct .glb output from MIT open-weights TRELLIS 2.'],
+    threeDWorldCheckedAt,
+    [
+      { resolution: '512', operation: 'image-to-3d', unit: 'model', usdMicros: 250_000 },
+      { resolution: '1024', operation: 'image-to-3d', unit: 'model', usdMicros: 300_000 },
+      { resolution: '1536', operation: 'image-to-3d', unit: 'model', usdMicros: 350_000 },
+    ],
+  ),
+  'fal-undisclosed|speridlabs/idol': tariff(
+    '$0.10 / 3D model flat (Apache-2.0 Gaussian splat / .glb).',
+    'https://fal.ai/models/speridlabs/idol',
+    ['Single-image 3D Gaussian splat and .glb preview generation on fal.'],
+    threeDWorldCheckedAt,
+    [{ resolution: '', operation: 'image-to-3d', unit: 'model', usdMicros: 100_000 }],
+  ),
+  'fal-undisclosed|speridlabs/idol-max': tariff(
+    '$0.20 / 3D model base (+$0.10 with PBR = $0.30).',
+    'https://fal.ai/models/speridlabs/idol/max',
+    ['Single-image splat-fused game-ready .glb asset generation on fal.'],
+    threeDWorldCheckedAt,
+    [{ resolution: '', operation: 'image-to-3d', unit: 'model', usdMicros: 200_000 }],
+  ),
+  // === Real-Time Interactive World Models Published Pricing (2026-12-16) ===
+  'google-undisclosed|google/genie-4': tariff(
+    '≈$0.1008 / session-second ($17.50/1M video output tokens @ 5,760 tok/s + $1.50/1M input + $9.00/1M text output; 120s hard cap ≈ $12.10).',
+    'https://ai.google.dev/gemini-api/docs/pricing.md.txt',
+    [
+      'Paid Tier only; served in US, Western Europe, and Japan (global API host, no contractual residency).',
+      'Settled from authoritative Interactions API usage tokens on session completion/cancel; unused wallet hold is released immediately.',
+    ],
+    threeDWorldCheckedAt,
+    [
+      {
+        resolution: '720p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 100_800,
+        approximate: true,
+        note: 'Derived from 240 video output tokens/frame × 24 fps = 5,760 tok/s × $17.50/1M; input and steering text tokens add negligible cost.',
+      },
+    ],
+  ),
+  'fal-undisclosed|alibaba/abot-world-0': tariff(
+    '$0.00125 / session-second ($0.075 / minute) at 1280×704@16fps.',
+    'https://fal.ai/models/alibaba/abot-world-0/llms.txt',
+    [
+      'Apache-2.0 open-weights walkable world via fal Worlds WMA WebRTC.',
+      'Managed holds include 15s heartbeat-teardown grace buffer; unused hold is released upon settlement.',
+    ],
+    threeDWorldCheckedAt,
+    [{ resolution: '704p', operation: 'world-session', unit: 'session-second', usdMicros: 1_250 }],
+  ),
+  'fal-undisclosed|vast/eden-live-14b-game': tariff(
+    '$0.01 / session-second ($0.60 / minute) at 832×480@16fps; 10s minimum ($0.10).',
+    'https://fal.ai/models/vast/eden-live-14b-game/llms.txt',
+    [
+      'Minimum 10 billable seconds ($0.10) per established session on fal Worlds WMA.',
+      'Managed holds include 15s teardown grace buffer and release unused credit on settlement.',
+    ],
+    threeDWorldCheckedAt,
+    [{ resolution: '480p', operation: 'world-session', unit: 'session-second', usdMicros: 10_000 }],
+  ),
+  'fal-undisclosed|vast/eden-live-5b-game': tariff(
+    '$0.0035 / session-second ($0.21 / minute) at 1280×704@24fps; 10s minimum ($0.035).',
+    'https://fal.ai/models/vast/eden-live-5b-game/llms.txt',
+    [
+      'Minimum 10 billable seconds ($0.035) per established session on fal Worlds WMA.',
+      'Managed holds include 15s teardown grace buffer and release unused credit on settlement.',
+    ],
+    threeDWorldCheckedAt,
+    [{ resolution: '704p', operation: 'world-session', unit: 'session-second', usdMicros: 3_500 }],
+  ),
+  'fal-undisclosed|minimax/h3-max-director': tariff(
+    '$0.08 / session-second (480p/768p) or $0.16 / session-second (1080p); 60s minimum ($4.80 / $9.60).',
+    'https://fal.ai/models/minimax/h3-max/director/llms.txt',
+    [
+      'Minimum 60 billable seconds per session; up to 900s max duration with 24fps video + 48 kHz Opus audio.',
+      'Because WebRTC configure flows browser-to-runner directly, managed holds reserve worst-case 1080p ($0.16/s) plus 15s grace and settle against actual FAL_BILLING_KEY usage.',
+    ],
+    threeDWorldCheckedAt,
+    [
+      { resolution: '480p', operation: 'world-session', unit: 'session-second', usdMicros: 80_000 },
+      { resolution: '768p', operation: 'world-session', unit: 'session-second', usdMicros: 80_000 },
+      {
+        resolution: '1080p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 160_000,
+      },
+    ],
+  ),
+  'fal-undisclosed|minimax/h3-max-reference-director': tariff(
+    'Provisional experiment: $0.05 / session-second base with 1.0x–1.2x resolution multiplier ($0.05 at 480p up to $0.06 at 768p–1440p).',
+    'https://fal.ai/models/minimax/h3-max/reference-director/llms.txt',
+    [
+      'fal session_info marks pricing_status "provisional-experiment" with billable_units_per_playable_second 1.0 (480p) to 1.2 (768p–1440p).',
+      'Managed holds reserve worst-case 1.2x ($0.06/s) plus 15s grace and reference conditioning headroom, releasing unused funds upon settlement.',
+    ],
+    threeDWorldCheckedAt,
+    [
+      { resolution: '480p', operation: 'world-session', unit: 'session-second', usdMicros: 50_000 },
+      { resolution: '544p', operation: 'world-session', unit: 'session-second', usdMicros: 52_000 },
+      { resolution: '640p', operation: 'world-session', unit: 'session-second', usdMicros: 55_000 },
+      { resolution: '704p', operation: 'world-session', unit: 'session-second', usdMicros: 57_500 },
+      { resolution: '768p', operation: 'world-session', unit: 'session-second', usdMicros: 60_000 },
+      {
+        resolution: '1080p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 60_000,
+      },
+      {
+        resolution: '1440p',
+        operation: 'world-session',
+        unit: 'session-second',
+        usdMicros: 60_000,
+      },
+    ],
+  ),
+  'fal-undisclosed|robbyant/lingbot-world-2': tariff(
+    '$0.00125 / session-second ($0.075 / minute) at 1664×960@48fps (CC BY-NC-SA 4.0 non-commercial research only).',
+    'https://fal.ai/models/robbyant/lingbot-world-2/llms.txt',
+    [
+      'Research / non-commercial license only (CC BY-NC-SA 4.0; fal licenseType: research).',
+      'Managed holds include 15s heartbeat-teardown grace buffer; unused hold is released upon settlement.',
+    ],
+    threeDWorldCheckedAt,
+    [{ resolution: '960p', operation: 'world-session', unit: 'session-second', usdMicros: 1_250 }],
   ),
 };
 

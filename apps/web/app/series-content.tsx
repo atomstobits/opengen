@@ -27,11 +27,41 @@ export type VariantCapabilitySummary = {
   qualities: string[];
   duration?: string;
   audio?: string;
+  meshFormat?: string;
+  maxImageReferences?: number;
+  session?: {
+    minBillableSeconds: number;
+    defaultMaxDurationSeconds: number;
+    maxDurationSeconds: number;
+    fps?: number;
+    controls: string[];
+  };
   countMaximum: number;
   promptMaximum?: number;
   arguments: string[];
   schemaHref: string;
 };
+
+function isNonCommercialLicense(license: string | undefined | null): boolean {
+  return Boolean(license && /non-commercial|by-nc|research\s+only/i.test(license));
+}
+
+function formatSessionControl(control: string): string {
+  switch (control) {
+    case 'keyboard':
+      return 'Keyboard (WASD)';
+    case 'pointer':
+      return 'Pointer';
+    case 'prompt-steering':
+      return 'Prompt steering';
+    case 'camera':
+      return 'Camera';
+    case 'reset':
+      return 'Reset';
+    default:
+      return control;
+  }
+}
 
 export function SeriesProviders({
   catalog,
@@ -263,6 +293,27 @@ export function SeriesProviders({
                 <span className={model.openness === 'open-weights' ? 'weight-tag' : 'hosting-tag'}>
                   {model.openness === 'open-weights' ? 'Open weights' : 'Hosted model'}
                 </span>
+                {isNonCommercialLicense(model.license) && (
+                  <span
+                    data-testid="research-only-license-badge"
+                    title={model.license}
+                    style={{
+                      color: 'var(--warning)',
+                      background: 'color-mix(in srgb, var(--warning) 12%, transparent)',
+                      border: '1px solid color-mix(in srgb, var(--warning) 42%, transparent)',
+                      borderRadius: '4px',
+                      padding: '3px 7px',
+                      fontFamily: 'var(--mono)',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      letterSpacing: '0.05em',
+                      textTransform: 'uppercase',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Research-only
+                  </span>
+                )}
                 <span>
                   {routes.length} {routes.length === 1 ? 'provider route' : 'provider routes'}
                 </span>
@@ -277,6 +328,13 @@ export function SeriesProviders({
                   specs.operations.join(', '),
                   specs.resolutions.length ? specs.resolutions.join(' / ') : null,
                   specs.duration ?? null,
+                  specs.session
+                    ? `up to ${specs.session.maxDurationSeconds}s${specs.session.fps ? ` @ ${specs.session.fps} fps` : ''}`
+                    : null,
+                  specs.meshFormat ? '.glb' : null,
+                  specs.maxImageReferences && specs.maxImageReferences > 1
+                    ? `up to ${specs.maxImageReferences} views`
+                    : null,
                   specs.countMaximum > 1 ? `up to ${specs.countMaximum} outputs` : null,
                 ].filter(Boolean);
                 return (
@@ -312,6 +370,44 @@ export function SeriesProviders({
                         <div>
                           <dt>Duration</dt>
                           <dd>{specs.duration}</dd>
+                        </div>
+                      )}
+                      {specs.session && (
+                        <div>
+                          <dt>Session duration</dt>
+                          <dd>
+                            Min {specs.session.minBillableSeconds}s · default{' '}
+                            {specs.session.defaultMaxDurationSeconds}s · max{' '}
+                            {specs.session.maxDurationSeconds}s
+                          </dd>
+                        </div>
+                      )}
+                      {specs.session?.fps && (
+                        <div>
+                          <dt>Frame rate</dt>
+                          <dd>{specs.session.fps} fps</dd>
+                        </div>
+                      )}
+                      {specs.session && specs.session.controls.length > 0 && (
+                        <div>
+                          <dt>Interactive controls</dt>
+                          <dd>{specs.session.controls.map(formatSessionControl).join(', ')}</dd>
+                        </div>
+                      )}
+                      {specs.meshFormat && (
+                        <div>
+                          <dt>Output format</dt>
+                          <dd>{specs.meshFormat}</dd>
+                        </div>
+                      )}
+                      {specs.maxImageReferences && (
+                        <div>
+                          <dt>Reference images</dt>
+                          <dd>
+                            {specs.maxImageReferences === 1
+                              ? 'Up to 1 reference image'
+                              : `Up to ${specs.maxImageReferences} multi-view images`}
+                          </dd>
                         </div>
                       )}
                       {specs.audio && (

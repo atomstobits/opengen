@@ -54,4 +54,31 @@ export const googleInputRules: readonly RouteInputRule[] = [
       };
     },
   },
+  {
+    modelIds: ['google/genie-4'],
+    operations: ['world-session'],
+    source: {
+      url: 'https://ai.google.dev/gemini-api/docs/genie-4',
+      checkedAt,
+      note: 'Google Genie 4 real-time world sessions are bounded to 1-120 seconds per session.',
+    },
+    check({ maxDurationSeconds }) {
+      if (
+        maxDurationSeconds !== undefined &&
+        (!Number.isInteger(maxDurationSeconds) ||
+          maxDurationSeconds < 1 ||
+          maxDurationSeconds > 120)
+      ) {
+        return {
+          code: 'invalid_value',
+          field: 'input.maxDurationSeconds',
+          message:
+            'Google Genie 4 sessions run for 1 to 120 seconds. Set maxDurationSeconds to 120 or less.',
+          limit: '1..120',
+          received: maxDurationSeconds,
+        };
+      }
+      return undefined;
+    },
+  },
 ];

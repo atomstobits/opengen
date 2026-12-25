@@ -69,14 +69,14 @@ describe('actionable, compact catalog discovery', () => {
       searchCatalog('', { operation: 'reference-to-video', inputRole: 'references.audio' }).length,
     ).toBeGreaterThan(0);
   });
-  it('registers all 194 model-operation generation profiles across image, video, and audio catalogs', () => {
+  it('registers all model-operation generation profiles across image, video, audio, 3D, and world catalogs', () => {
     const total = catalog.models.reduce(
       (sum, model) => sum + generationProfiles(model.id).length,
       0,
     );
-    expect(total).toBe(194);
+    expect(total).toBe(228);
   });
-  it.each(['video', 'image', 'audio'] as const)(
+  it.each(['video', 'image', 'audio', '3d', 'world'] as const)(
     'derives valid request templates for every registered %s model operation',
     (modality) => {
       const ajv = new Ajv2020({ strict: false });
@@ -340,7 +340,7 @@ describe('actionable, compact catalog discovery', () => {
     for (const query of [
       'operation=unknown',
       'inputRole=rawUrl',
-      'modality=3d',
+      'modality=hologram',
       'expand=unknown',
       'expand=schemas&expand=schemas',
       'operation=text-to-image&operation=image-to-video',

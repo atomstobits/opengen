@@ -48,6 +48,13 @@ import {
   isFalImageEndpoint,
 } from './fal-images.js';
 import { falTtsFields, falTtsInput, falTtsMediaType, isFalTtsEndpoint } from './fal-tts.js';
+import {
+  extractFal3dAssets,
+  fal3dFields,
+  fal3dInput,
+  hasFal3dOutput,
+  isFal3dEndpoint,
+} from './fal-3d.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
 import { readPublicAsset } from './output.js';
 
@@ -497,6 +504,7 @@ export function createFalAdapter(
     }
     if (isFalImageEndpoint(model)) return [...falImageFields(model)];
     if (isFalTtsEndpoint(model)) return [...falTtsFields(model)];
+    if (isFal3dEndpoint(model)) return fal3dFields(context);
     const seedance = seedanceEndpoints.get(model);
     if (seedance) {
       if (seedance.v1)
@@ -776,6 +784,8 @@ export function createFalAdapter(
     }
     const tts = falTtsInput(context);
     if (tts) return 'error' in tts ? tts.error : null;
+    const threeD = fal3dInput(context);
+    if (threeD) return 'error' in threeD ? threeD.error : null;
     const issue = isFalImageEndpoint(model) ? null : adapterInputIssue(context, fields(context));
     if (issue) return issue;
     const args = context.input.input,
@@ -1599,7 +1609,8 @@ export function createFalAdapter(
     happyWanEndpoints.has(endpoint) ||
     museVideo2Endpoints.has(endpoint) ||
     isFalImageEndpoint(endpoint) ||
-    isFalTtsEndpoint(endpoint);
+    isFalTtsEndpoint(endpoint) ||
+    isFal3dEndpoint(endpoint);
   const supportedOperations: Operation[] = [
     'text-to-video',
     'image-to-video',
@@ -1615,6 +1626,10 @@ export function createFalAdapter(
     'image-to-audio',
     'text-to-audio',
     'text-to-speech',
+    'text-to-3d',
+    'image-to-3d',
+    '3d-retexture',
+    '3d-rig',
   ];
   return {
     id: 'fal',
@@ -1654,6 +1669,7 @@ export function createFalAdapter(
       const happyWanOp = happyWanEndpoints.get(model);
       const museVideo2Op = museVideo2Endpoints.get(model);
       const tts = falTtsInput(context),
+        threeD = fal3dInput(context),
         image = falImageInput(context),
         args = context.input.input,
         operation = context.input.operation;
@@ -1686,6 +1702,8 @@ export function createFalAdapter(
         };
       } else if (tts && 'body' in tts) {
         payload = tts.body;
+      } else if (threeD && 'body' in threeD) {
+        payload = threeD.body;
       } else if (image && 'body' in image) {
         payload = args.mask
           ? { ...image.body, mask_url: await falMaskUrl(assetReferenceUrl(args.mask)!, readAsset) }
@@ -2089,11 +2107,13 @@ export function createFalAdapter(
         };
       }
       const submitUrl =
-        seedance && args.draftJobId
-          ? 'https://queue.fal.run/bytedance/seedance-2.5/draft/complete'
-          : kling45Op && args.draftJobId
-            ? 'https://queue.fal.run/kling/v4.5-preview/draft-to-video'
-            : `https://queue.fal.run/${model}`;
+        threeD && 'body' in threeD && threeD.endpoint
+          ? `https://queue.fal.run/${threeD.endpoint}`
+          : seedance && args.draftJobId
+            ? 'https://queue.fal.run/bytedance/seedance-2.5/draft/complete'
+            : kling45Op && args.draftJobId
+              ? 'https://queue.fal.run/kling/v4.5-preview/draft-to-video'
+              : `https://queue.fal.run/${model}`;
       const body = await submitProviderJson(
         request,
         'fal',
@@ -2300,6 +2320,7 @@ export function createFalAdapter(
         !output.video &&
         !output.audio &&
         !output.stems &&
+        !hasFal3dOutput(output) &&
         isFalCancellationSignal(output)
       ) {
         const billing = await lookupBillingCost(
@@ -2320,6 +2341,7 @@ export function createFalAdapter(
         !output.video &&
         !output.audio &&
         !output.stems &&
+        !hasFal3dOutput(output) &&
         (output.error || output.error_type)
       ) {
         const billing = await lookupBillingCost(
@@ -2345,6 +2367,7 @@ export function createFalAdapter(
       const upstreamModel = resolveRouteUpstreamModelId(context.route, context.input.operation);
       const image = isFalImageEndpoint(upstreamModel);
       const tts = isFalTtsEndpoint(upstreamModel);
+      const threeD = isFal3dEndpoint(upstreamModel);
       if (Array.isArray(output.has_nsfw_concepts) && output.has_nsfw_concepts.some(Boolean)) {
         const billing = await lookupBillingCost(
           context,
@@ -2379,7 +2402,9 @@ export function createFalAdapter(
                     : []
                 : tts
                   ? [providerObject(output.audio)]
-                  : [providerObject(output.video)];
+                  : threeD
+                    ? extractFal3dAssets(output, upstreamModel)
+                    : [providerObject(output.video)];
       if (
         (operation === 'audio-separation'
           ? assets.length === 0 || assets.length > maxStemOutputs
@@ -2410,7 +2435,9 @@ export function createFalAdapter(
         ? `image/${falImageDefaultFormat(upstreamModel, context.input.input.outputFormat)}`
         : tts
           ? falTtsMediaType(upstreamModel, context.input.input.outputFormat)
-          : 'video/mp4';
+          : threeD
+            ? 'model/gltf-binary'
+            : 'video/mp4';
       const assetMediaType = (asset: Record<string, unknown>) =>
         isFalAudioTask(operation)
           ? operation === 'video-translation' && asset === assets[0]

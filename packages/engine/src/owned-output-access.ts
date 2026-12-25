@@ -5,7 +5,14 @@ import { outputLimitBytes } from './output-limits.js';
 /** Private storage metadata. Never serialize this descriptor into a customer response. */
 export interface OwnedOutputDescriptor {
   storageKey: string;
-  mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'video/mp4' | 'audio/mpeg' | 'audio/wav';
+  mediaType:
+    | 'image/png'
+    | 'image/jpeg'
+    | 'image/webp'
+    | 'video/mp4'
+    | 'audio/mpeg'
+    | 'audio/wav'
+    | 'model/gltf-binary';
   byteLength?: number;
 }
 export interface OwnedOutputJob {
@@ -45,6 +52,7 @@ const extensions = {
   'video/mp4': 'mp4',
   'audio/mpeg': 'mp3',
   'audio/wav': 'wav',
+  'model/gltf-binary': 'glb',
 } as const;
 const maximumOutputs = 15;
 const maximumStoredBytes = outputLimitBytes;

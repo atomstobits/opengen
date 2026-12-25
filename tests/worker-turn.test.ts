@@ -276,6 +276,58 @@ describe('concurrent drain-while-busy worker loop and polling defaults', () => {
     expect((errors[0] as Error).message).toBe('Webhook transport timeout');
   });
 
+  it('runs world-session deadline cancellation independently of stalled billing settlements and slow teardowns', async () => {
+    const controller = new AbortController();
+    let deadlineTicks = 0;
+    let releaseStalledSettlement!: () => void;
+    let releaseSlowTeardown!: () => void;
+    const stalledSettlement = new Promise<boolean>((resolve) => {
+      releaseStalledSettlement = () => resolve(false);
+    });
+    const slowTeardown = new Promise<void>((resolve) => {
+      releaseSlowTeardown = () => resolve();
+    });
+
+    const engine = {
+      workOnce: vi.fn(async () => false),
+      events: {
+        workOnce: vi.fn(async () => false),
+        scanAlerts: vi.fn(async () => {}),
+      },
+      workWorldSessionSettlementsOnce: vi.fn(async () => stalledSettlement),
+      reapWorldSessionDeadlinesOnce: vi.fn(
+        async (opts?: { dispatchTeardown?: (task: Promise<void>) => void }) => {
+          deadlineTicks += 1;
+          if (deadlineTicks === 1) {
+            // Dispatch a slow teardown without blocking subsequent deadline ticks.
+            opts?.dispatchTeardown?.(slowTeardown);
+            return false;
+          }
+          if (deadlineTicks >= 3) {
+            releaseSlowTeardown();
+            releaseStalledSettlement();
+            controller.abort();
+          }
+          return false;
+        },
+      ),
+    };
+
+    const started = performance.now();
+    await runWorkerLoop(engine as unknown as Parameters<typeof runWorkerLoop>[0], {
+      signal: controller.signal,
+      concurrency: 1,
+      idleDelayMs: 50,
+      maintenanceIntervalMs: 50,
+      worldReaperIntervalMs: 10,
+    });
+    const elapsedMs = performance.now() - started;
+
+    expect(deadlineTicks).toBeGreaterThanOrEqual(3);
+    expect(engine.workWorldSessionSettlementsOnce).toHaveBeenCalledTimes(1);
+    expect(elapsedMs).toBeLessThan(2_000);
+  });
+
   it('applies progressive polling backoff (3s -> 5s -> 10s -> 30s -> 60s -> 5m -> 15m) and raised workspace default capacity', () => {
     expect(DEFAULT_WORKSPACE_MAX_ACTIVE).toBe(32);
     expect(DEFAULT_PROVIDER_MAX_ACTIVE).toBe(8);

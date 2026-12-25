@@ -250,7 +250,7 @@ describe('informational provider tariffs', () => {
           );
         } else {
           expect(playgroundHtml, `Missing Playground USD rate on ${route.id}`).toMatch(
-            /\$\d+\.\d+\s+USD \/ (output (image|second|megapixel)|1k characters)/,
+            /\$\d+\.\d+\s+USD \/ (output (image|second|megapixel)|1k characters|3D model|session-sec)/,
           );
         }
       }

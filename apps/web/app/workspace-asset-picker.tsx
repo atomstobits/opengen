@@ -6,7 +6,8 @@ import { usePlaygroundAuthority } from './playground-authority';
 import { pageError, RequestError } from './sign-in-expired';
 import styles from './media-widgets.module.css';
 
-export type WorkspaceAssetMediaPrefix = 'image/' | 'video/' | 'audio/' | 'application/pdf';
+export type WorkspaceAssetMediaPrefix =
+  'image/' | 'video/' | 'audio/' | 'application/pdf' | 'model/gltf-binary';
 
 export type WorkspaceAssetSelection = {
   assetKey: string;
@@ -22,6 +23,7 @@ const filterOptions: readonly { value: WorkspaceAssetMediaPrefix | 'all'; label:
   { value: 'video/', label: 'Videos' },
   { value: 'audio/', label: 'Audio' },
   { value: 'application/pdf', label: 'PDF' },
+  { value: 'model/gltf-binary', label: '3D models' },
 ];
 
 function isOwnedAssetView(value: unknown): value is OwnedAssetView {
@@ -89,6 +91,7 @@ export function mediaTypeBadgeLabel(mediaType: string | null): string {
   if (mediaType.startsWith('video/')) return 'VID';
   if (mediaType.startsWith('audio/')) return 'AUD';
   if (mediaType === 'application/pdf') return 'PDF';
+  if (mediaType === 'model/gltf-binary') return '3D';
   return 'FILE';
 }
 
@@ -248,7 +251,9 @@ export function WorkspaceAssetPicker({
                 <strong>
                   {mediaPrefix === 'application/pdf'
                     ? 'PDF documents'
-                    : mediaPrefix.replace('/', '')}
+                    : mediaPrefix === 'model/gltf-binary'
+                      ? '3D models (.glb)'
+                      : mediaPrefix.replace('/', '')}
                 </strong>
               </span>
             ) : (

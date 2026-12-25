@@ -14,6 +14,7 @@ export interface PlaygroundPromptPrefill {
     routeId: string;
     resolution?: string;
     duration?: number;
+    maxDurationSeconds?: number;
     audio?: boolean;
     quality?: string;
   };
@@ -23,9 +24,19 @@ export interface PlaygroundPromptPrefill {
 // routing overrides, credentials, references or money fields from storage.
 function sampleSettings(value: unknown): PlaygroundPromptPrefill['settings'] {
   if (!value || typeof value !== 'object') return;
-  const { routeId, resolution, duration, audio, quality } = value as Record<string, unknown>;
+  const { routeId, resolution, duration, maxDurationSeconds, audio, quality } = value as Record<
+    string,
+    unknown
+  >;
   if (typeof routeId !== 'string') return;
-  if (resolution === undefined) return { routeId }; // Speech uses the prompt alone.
+  const safeMaxDuration =
+    typeof maxDurationSeconds === 'number' &&
+    Number.isFinite(maxDurationSeconds) &&
+    maxDurationSeconds > 0 &&
+    maxDurationSeconds <= 3600
+      ? { maxDurationSeconds: Math.trunc(maxDurationSeconds) }
+      : {};
+  if (resolution === undefined) return { routeId, ...safeMaxDuration }; // Speech / 3D without resolution.
   if (typeof resolution !== 'string') return;
   return {
     routeId,
@@ -36,6 +47,7 @@ function sampleSettings(value: unknown): PlaygroundPromptPrefill['settings'] {
     duration <= Number.MAX_SAFE_INTEGER
       ? { duration }
       : {}),
+    ...safeMaxDuration,
     ...(typeof quality === 'string' &&
     ['auto', 'low', 'medium', 'high', 'xhigh', 'max'].includes(quality)
       ? { quality }

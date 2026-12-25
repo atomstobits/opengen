@@ -17,9 +17,9 @@ import styles from './page.module.css';
 export const revalidate = 3600;
 
 export const metadata: Metadata = pageMetadata({
-  title: 'AI Image, Video & Audio API & MCP Pricing | OpenGen',
+  title: 'Image, Video, Audio, 3D & World API & MCP Pricing | OpenGen',
   description:
-    'Browse AI image, video & audio model series — compare Seedance, Nano Banana, GPT Image, Kling, MiniMax & ElevenLabs API & MCP pricing across providers.',
+    'Browse AI image, video, audio, 3D & world model series — compare Seedance, Nano Banana, GPT Image, Kling, Tripo, Genie & ElevenLabs API & MCP pricing.',
   path: '/models',
   markdownPath: '/models.md',
 });
@@ -38,10 +38,10 @@ export default function ModelsPage() {
         <header className="browse-page-heading">
           <div>
             <span className="eyebrow">THE MODEL CATALOG</span>
-            <h1>AI image, video &amp; audio model catalog.</h1>
+            <h1>AI image, video, audio, 3D &amp; world model catalog.</h1>
             <p>
-              Explore image, video, and audio models. Open a model to compare its variations,
-              providers and regions.
+              Explore image, video, audio, 3D, and interactive world models. Open a model to compare
+              its variations, providers and regions.
             </p>
           </div>
           <div className={styles.headingActions}>

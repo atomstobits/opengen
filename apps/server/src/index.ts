@@ -31,6 +31,8 @@ if (engine) {
 const app = await buildApp({
   engine,
   publicUrl,
+  relayPublicUrl:
+    process.env.OPENGEN_API_PUBLIC_URL ?? process.env.OPENGEN_WS_PUBLIC_URL ?? publicUrl,
   apiToken: process.env.MR_API_TOKEN,
   workspaceId: process.env.MR_WORKSPACE_ID,
   logger: true,

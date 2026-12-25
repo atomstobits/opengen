@@ -222,6 +222,14 @@
   background: var(--panel-agent);
 }
 
+.searchModality3d {
+  background: var(--panel-3d);
+}
+
+.searchModalityWorld {
+  background: var(--panel-world);
+}
+
 .searchResultText {
   display: grid;
   gap: 2px;
@@ -951,6 +959,8 @@
     padding-top: 6px;
     border-left: 0;
     border-top: 1px solid var(--line-subtle);
+    flex-wrap: wrap;
+    max-width: 100%;
     justify-content: space-between;
   }
   .searchResultRow {

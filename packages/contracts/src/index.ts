@@ -47,7 +47,12 @@ export type Operation =
   | 'video-edit'
   | 'video-extend'
   | 'text-to-audio'
-  | 'text-to-speech';
+  | 'text-to-speech'
+  | 'text-to-3d'
+  | 'image-to-3d'
+  | '3d-retexture'
+  | '3d-rig'
+  | 'world-session';
 export type Fidelity = 'native' | 'upscaled' | 'unknown';
 export type DeploymentScope =
   'regional' | 'mainland-china' | 'international' | 'global' | 'undisclosed';
@@ -81,7 +86,7 @@ export interface Model {
   /** Serving providers operated by this exact variant's author; independent of route verification. */
   authorProviderIds: string[];
   familyId: string;
-  modality: 'image' | 'video' | 'audio';
+  modality: 'image' | 'video' | 'audio' | '3d' | 'world';
   audioCapabilities?: import('./audio').AudioCapability[];
   lifecycle?: import('./lifecycle').ModelLifecycle;
   aliases: string[];
@@ -116,7 +121,7 @@ export interface ModelSeries {
 export interface Rate {
   resolution: string;
   operation?: Operation;
-  unit: 'image' | 'output-second' | 'character-1k' | 'megapixel';
+  unit: 'image' | 'output-second' | 'character-1k' | 'megapixel' | 'model' | 'session-second';
   usdMicros: number;
   note?: string;
 }
@@ -404,7 +409,11 @@ export {
   type SkillSummary,
 } from './onboarding';
 
-export { generationWebhookEvents, defaultGenerationWebhookEvents } from './generation-types';
+export {
+  generationWebhookEvents,
+  defaultGenerationWebhookEvents,
+  worldSessionWebhookEvents,
+} from './generation-types';
 export type {
   AssetRef,
   ReferenceType,
@@ -414,6 +423,8 @@ export type {
   GenerationElement,
   GenerationArguments,
   GenerationWebhookEvent,
+  WorldSessionWebhookEvent,
+  WorldSessionCapabilities,
   GenerationRequest,
   ReverseVideoPolicy,
   GenerationIssue,
@@ -434,6 +445,7 @@ export * from './mcp-connections';
 export * from './device-sign-in';
 export * from './media-tasks';
 export { reverseVideoInstructions } from './reverse-video';
+export * from './world-sessions';
 
 export type { DoctorReport, DoctorBlocker, WorkspaceReadiness } from './doctor';
 

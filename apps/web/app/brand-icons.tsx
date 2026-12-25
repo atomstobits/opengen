@@ -37,6 +37,14 @@ const PROVIDER_ICON_FILES: Record<string, string> = {
   clarity: '/provider-icons/clarity.svg',
   bria: '/provider-icons/bria.svg',
   meta: '/provider-icons/meta.svg',
+  tripo: '/provider-icons/tripo.svg',
+  meshy: '/provider-icons/meshy.svg',
+  tencent: '/provider-icons/tencent.svg',
+  hyper3d: '/provider-icons/hyper3d.svg',
+  microsoft: '/provider-icons/microsoft.svg',
+  speridlabs: '/provider-icons/speridlabs.svg',
+  vast: '/provider-icons/vast.svg',
+  robbyant: '/provider-icons/robbyant.svg',
 };
 
 export function agentIconSrc(slug: string): string | null {
@@ -120,7 +128,25 @@ export function ProviderIcon({
     );
   }
   return (
-    <span aria-hidden="true" className={className} style={style}>
+    <span
+      aria-hidden="true"
+      className={className}
+      style={{
+        display: 'inline-grid',
+        placeItems: 'center',
+        width: size,
+        height: size,
+        flexShrink: 0,
+        borderRadius: 4,
+        background: 'var(--raised)',
+        border: '1px solid var(--line-subtle)',
+        color: 'var(--ink)',
+        fontFamily: 'var(--display)',
+        fontSize: Math.max(10, Math.round(size * 0.52)),
+        lineHeight: 1,
+        ...style,
+      }}
+    >
       {fallback ?? providerId.slice(0, 2).toUpperCase()}
     </span>
   );
@@ -136,13 +162,18 @@ export function ModelIcon({
   size?: number;
   inline?: boolean;
 }) {
+  const providerId = modelId.split('/')[0]!;
   return (
     <ProviderIcon
-      providerId={modelId.split('/')[0]!}
+      providerId={providerId}
       size={size}
       style={
         inline
-          ? { display: 'inline-block', verticalAlign: '-0.16em', marginInlineEnd: '0.4em' }
+          ? {
+              display: providerIconSrc(providerId) ? 'inline-block' : 'inline-grid',
+              verticalAlign: '-0.16em',
+              marginInlineEnd: '0.4em',
+            }
           : undefined
       }
     />

@@ -1051,8 +1051,8 @@ describe('Black-box acceptance: R3 Cost/Savings Pill, Compare Cheapest vs. Faste
     );
   });
 
-  it('covers 76/76 models in starter examples with zero fabricated preview files and <= $25 budget cap', async () => {
-    expect(catalog.models).toHaveLength(76);
+  it('covers 99/99 models in starter examples with zero fabricated preview files and <= $25 budget cap', async () => {
+    expect(catalog.models).toHaveLength(99);
 
     // Every catalog model resolves via getPlaygroundExample and passes parseGenerationRequest
     for (const model of catalog.models) {
@@ -1065,7 +1065,11 @@ describe('Black-box acceptance: R3 Cost/Savings Pill, Compare Cheapest vs. Faste
           ? 'text-to-speech'
           : model.modality === 'video'
             ? 'text-to-video'
-            : 'text-to-image');
+            : model.modality === '3d'
+              ? 'text-to-3d'
+              : model.modality === 'world'
+                ? 'world-session'
+                : 'text-to-image');
       const example = web.getPlaygroundExample(model.id, op);
       expect(example, `Missing example for ${model.id}`).toBeDefined();
     }

@@ -73,7 +73,7 @@ function summarizeVariantCapabilities(
   }
   const audioValues = [...new Set(profiles.map((profile) => profile.capabilities.audio))];
   let audio: string | undefined;
-  if (modality === 'video') {
+  if (modality === 'video' || modality === 'world') {
     const labels = audioValues.flatMap((value) =>
       value === 'switchable'
         ? ['Optional (toggleable)']
@@ -85,6 +85,35 @@ function summarizeVariantCapabilities(
     );
     if (labels.length) audio = labels.join(', ');
   }
+  const meshFormat =
+    modality === '3d' &&
+    profiles.some(
+      (profile) =>
+        profile.defaults.outputFormat === 'glb' || profile.commonArguments.includes('outputFormat'),
+    )
+      ? '.glb (glTF Binary)'
+      : undefined;
+  const maxImageRefCount =
+    modality === '3d'
+      ? Math.max(
+          0,
+          ...profiles.map((profile) => profile.capabilities.references.maximum.image ?? 0),
+        )
+      : 0;
+  const maxImageReferences = maxImageRefCount > 0 ? maxImageRefCount : undefined;
+  const sessionCap =
+    modality === 'world'
+      ? profiles.find((profile) => profile.capabilities.session)?.capabilities.session
+      : undefined;
+  const session = sessionCap
+    ? {
+        minBillableSeconds: sessionCap.minBillableSeconds,
+        defaultMaxDurationSeconds: sessionCap.defaultMaxDurationSeconds,
+        maxDurationSeconds: sessionCap.maxDurationSeconds,
+        ...(sessionCap.fps ? { fps: sessionCap.fps } : {}),
+        controls: [...sessionCap.controls],
+      }
+    : undefined;
   const countMaximum = Math.max(1, ...profiles.map((profile) => profile.capabilities.countMaximum));
   const promptMaximums = profiles.flatMap((profile) =>
     typeof profile.promptMaximum === 'number' && profile.promptMaximum > 0
@@ -108,11 +137,18 @@ function summarizeVariantCapabilities(
     qualities,
     ...(duration ? { duration } : {}),
     ...(audio ? { audio } : {}),
+    ...(meshFormat ? { meshFormat } : {}),
+    ...(maxImageReferences ? { maxImageReferences } : {}),
+    ...(session ? { session } : {}),
     countMaximum,
     ...(promptMaximum ? { promptMaximum } : {}),
     arguments: args,
     schemaHref: `/v1/models/schema?modelId=${encodeURIComponent(modelId)}&operation=${encodeURIComponent(primaryOperation)}`,
   };
+}
+
+function modalityHeadingLabel(modality: Model['modality']): string {
+  return modality === '3d' ? '3D' : modality;
 }
 
 type Props = {
@@ -452,7 +488,7 @@ export default async function ModelSeriesPage({ params }: Props) {
                 )}
                 {sameModalityPeers.length > 0 && (
                   <>
-                    <h3>Compare other {first.modality} models</h3>
+                    <h3>Compare other {modalityHeadingLabel(first.modality)} models</h3>
                     <ul className="operation-tags">
                       {sameModalityPeers.map((peer) => (
                         <li key={peer.id}>

@@ -233,4 +233,23 @@ describe('playground links', () => {
       ),
     ).toBe(chosen.rate);
   });
+
+  it('passes exact 3d and world modalities to promotion matchers instead of audio', () => {
+    const [threeDModel] = seriesPriceModels(['tencent/hunyuan-3d-3.6']);
+    const [worldModel] = seriesPriceModels(['google/genie-4']);
+    const seenModalities: Record<string, Set<string>> = {
+      '3d': new Set(),
+      world: new Set(),
+    };
+    playgroundRoute(cheapest(threeDModel!)!, (target) => {
+      seenModalities['3d']!.add(target.modality);
+      return null;
+    });
+    playgroundRoute(cheapest(worldModel!)!, (target) => {
+      seenModalities.world!.add(target.modality);
+      return null;
+    });
+    expect([...seenModalities['3d']!]).toEqual(['3d']);
+    expect([...seenModalities.world!]).toEqual(['world']);
+  });
 });

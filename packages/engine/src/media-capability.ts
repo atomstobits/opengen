@@ -11,11 +11,12 @@ const PAYLOAD_BYTES = 37; // 16B jobUuid + 16B fileUuid + 1B extCode + 4B uint32
 
 const UUID_PATTERN = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
 const OUTPUT_KEY_PATTERN = new RegExp(
-  `^outputs/(${UUID_PATTERN})/(${UUID_PATTERN})\\.(png|jpg|webp|mp4|mp3|wav)$`,
+  `^outputs/(${UUID_PATTERN})/(${UUID_PATTERN})\\.(png|jpg|webp|mp4|mp3|wav|glb)$`,
 );
-const TOKEN_PATTERN = /^v1\.([A-Za-z0-9_-]{50})\.([A-Za-z0-9_-]{43})\.(png|jpg|webp|mp4|mp3|wav)$/;
+const TOKEN_PATTERN =
+  /^v1\.([A-Za-z0-9_-]{50})\.([A-Za-z0-9_-]{43})\.(png|jpg|webp|mp4|mp3|wav|glb)$/;
 
-export type MediaCapabilityExt = 'png' | 'jpg' | 'webp' | 'mp4' | 'mp3' | 'wav';
+export type MediaCapabilityExt = 'png' | 'jpg' | 'webp' | 'mp4' | 'mp3' | 'wav' | 'glb';
 
 const EXT_TO_CODE: Record<MediaCapabilityExt, number> = {
   png: 0,
@@ -24,8 +25,17 @@ const EXT_TO_CODE: Record<MediaCapabilityExt, number> = {
   mp4: 3,
   mp3: 4,
   wav: 5,
+  glb: 6,
 };
-const CODE_TO_EXT: readonly MediaCapabilityExt[] = ['png', 'jpg', 'webp', 'mp4', 'mp3', 'wav'];
+const CODE_TO_EXT: readonly MediaCapabilityExt[] = [
+  'png',
+  'jpg',
+  'webp',
+  'mp4',
+  'mp3',
+  'wav',
+  'glb',
+];
 const EXT_TO_MEDIA_TYPE: Record<MediaCapabilityExt, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -33,6 +43,7 @@ const EXT_TO_MEDIA_TYPE: Record<MediaCapabilityExt, string> = {
   mp4: 'video/mp4',
   mp3: 'audio/mpeg',
   wav: 'audio/wav',
+  glb: 'model/gltf-binary',
 };
 
 export type MediaCapabilityVerification =

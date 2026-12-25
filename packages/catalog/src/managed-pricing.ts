@@ -8,6 +8,7 @@ import {
   type Rate,
   type Route,
 } from '@media-router/contracts';
+import { getGenerationDefinition } from '@media-router/contracts/generation';
 import {
   boundedVideoInputSeconds,
   resolveAtlasCloudGptImageSize,
@@ -3254,6 +3255,281 @@ function seedAudioManagedQuote(
   );
 }
 
+function model3dManagedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
+  if (
+    input.operation !== 'text-to-3d' &&
+    input.operation !== 'image-to-3d' &&
+    input.operation !== '3d-retexture' &&
+    input.operation !== '3d-rig'
+  ) {
+    return null;
+  }
+  const args = input.input;
+  const count = args.count ?? 1;
+  const imgRefs = (args.references ?? []).filter((r) => r.type === 'image').length;
+
+  if (route.modelId === 'tripo/tripo-h3.5' && route.adapter === 'fal') {
+    const untextured = args.texture === false && args.pbr !== true;
+    const baseMicros = untextured
+      ? 300_000
+      : args.textureResolution === '8192'
+        ? 600_000
+        : args.textureResolution === '2048'
+          ? 500_000
+          : 400_000;
+    const geoAdd = args.geometryQuality === 'high' ? 150_000 : 0;
+    const total = safeIntegerMicros((baseMicros + geoAdd) * count);
+    return makeEstimate(
+      route,
+      input,
+      total,
+      `Published fal Tripo H3.5 tariff ($${((baseMicros + geoAdd) / 1_000_000).toFixed(2)} / model for ${untextured ? 'untextured' : `${args.textureResolution ?? '1024'} texture`}${geoAdd ? ' + detailed geometry' : ''}).`,
+    );
+  }
+
+  if (
+    route.modelId === 'tripo/tripo-h3.1' &&
+    (route.adapter === 'fal' || route.adapter === 'runway')
+  ) {
+    const isText = input.operation === 'text-to-3d';
+    const untextured = args.texture === false && args.pbr !== true;
+    const baseMicros = isText
+      ? untextured
+        ? 100_000
+        : args.textureResolution === '2048'
+          ? 300_000
+          : 200_000
+      : untextured
+        ? 200_000
+        : args.textureResolution === '2048'
+          ? 400_000
+          : 300_000;
+    const geoAdd = args.geometryQuality === 'high' ? 200_000 : 0;
+    const total = safeIntegerMicros((baseMicros + geoAdd) * count);
+    return makeEstimate(
+      route,
+      input,
+      total,
+      `Published ${route.adapter === 'runway' ? 'Runway' : 'fal'} Tripo H3.1 ${input.operation} tariff ($${((baseMicros + geoAdd) / 1_000_000).toFixed(2)} / model).`,
+    );
+  }
+
+  if (route.modelId === 'meshy/meshy-7.5' && route.adapter === 'fal') {
+    const untextured = args.texture === false;
+    const baseMicros = untextured
+      ? 800_000
+      : args.textureResolution === '8192'
+        ? 1_400_000
+        : 1_200_000;
+    const geoAdd = args.geometryQuality === 'high' ? 200_000 : 0;
+    const total = safeIntegerMicros((baseMicros + geoAdd) * count);
+    return makeEstimate(
+      route,
+      input,
+      total,
+      `Published fal Meshy 7.5 tariff ($${((baseMicros + geoAdd) / 1_000_000).toFixed(2)} / model; PBR included on textured modes).`,
+    );
+  }
+
+  if (route.modelId === 'meshy/meshy-7-retexture' && route.adapter === 'fal') {
+    const unitMicros = args.textureResolution === '8192' ? 450_000 : 300_000;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(unitMicros * count),
+      `Published fal Meshy 7 Retexture tariff ($${(unitMicros / 1_000_000).toFixed(2)} / model at ${args.textureResolution === '8192' ? '8K' : '2K/4K'}).`,
+    );
+  }
+
+  if (route.modelId === 'tencent/hunyuan-3d-3.6' && route.adapter === 'fal') {
+    const isGeometry = args.texture === false;
+    const isMultiView = input.operation === 'image-to-3d' && imgRefs > 1;
+    const unitMicros =
+      input.operation === 'text-to-3d' || isMultiView
+        ? isGeometry
+          ? 800_000
+          : 2_000_000
+        : isGeometry
+          ? 600_000
+          : 1_400_000;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(unitMicros * count),
+      `Published fal Hunyuan 3D 3.6 tariff ($${(unitMicros / 1_000_000).toFixed(2)} / model for ${isGeometry ? 'Geometry' : 'Normal'}${isMultiView ? ' multi-view' : ''}).`,
+    );
+  }
+
+  if (route.modelId === 'tencent/hunyuan-3d-3.6' && route.adapter === 'replicate') {
+    const isGeometry = args.texture === false;
+    const baseMicros = isGeometry ? 300_000 : 500_000;
+    const pbrAdd = !isGeometry && args.pbr === true ? 200_000 : 0;
+    const faceAdd = args.faceCount !== undefined && args.faceCount !== 500_000 ? 200_000 : 0;
+    const unitMicros = baseMicros + pbrAdd + faceAdd;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(unitMicros * count),
+      `Published official Replicate Hunyuan 3D 3.6 tariff ($${(unitMicros / 1_000_000).toFixed(2)} / model).`,
+    );
+  }
+
+  if (route.modelId === 'tencent/hunyuan-3d-3.1-pro' && route.adapter === 'fal') {
+    const extras =
+      (args.pbr === true ? 150_000 : 0) +
+      (imgRefs > 1 ? 150_000 : 0) +
+      (args.faceCount !== undefined && args.faceCount !== 500_000 ? 150_000 : 0);
+    const unitMicros = 375_000 + extras;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(unitMicros * count),
+      `Published fal Hunyuan 3D 3.1 Pro tariff ($${(unitMicros / 1_000_000).toFixed(3)} / model).`,
+    );
+  }
+
+  if (route.modelId === 'tencent/hunyuan-3d-3.1-pro' && route.adapter === 'runway') {
+    const credits = Math.ceil(
+      37.5 +
+        (args.pbr === true ? 15 : 0) +
+        (imgRefs > 1 ? 15 : 0) +
+        (args.faceCount !== undefined && args.faceCount !== 500_000 ? 15 : 0),
+    );
+    const unitMicros = credits * 10_000;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(unitMicros * count),
+      `Published Runway Hunyuan 3D 3.1 Pro tariff (${credits} credits = $${(credits / 100).toFixed(2)} / model).`,
+    );
+  }
+
+  if (route.modelId === 'tencent/hunyuan-3d-3.1-rapid' && route.adapter === 'fal') {
+    const pbrAdd = args.pbr === true && args.texture !== false ? 150_000 : 0;
+    const unitMicros = 225_000 + pbrAdd;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(unitMicros * count),
+      `Published fal Hunyuan 3D 3.1 Rapid tariff ($${(unitMicros / 1_000_000).toFixed(3)} / model).`,
+    );
+  }
+
+  if (
+    (route.modelId === 'hyper3d/rodin-2.5' || route.modelId === 'hyper3d/rodin-2') &&
+    route.adapter === 'fal'
+  ) {
+    const unitMicros = args.geometryQuality === 'ultra' ? 1_200_000 : 400_000;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(unitMicros * count),
+      `Published fal ${route.modelId === 'hyper3d/rodin-2.5' ? 'Rodin V2.5' : 'Rodin Gen-2'} tariff ($${(unitMicros / 1_000_000).toFixed(2)} / model${args.geometryQuality === 'ultra' ? ' with HighPack' : ''}).`,
+    );
+  }
+
+  if (route.modelId === 'hyper3d/rodin-2' && route.adapter === 'byteplus') {
+    const unitMicros = args.geometryQuality === 'ultra' ? 1_197_000 : 399_000;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(unitMicros * count),
+      `Published BytePlus ModelArk Rodin Gen-2 token tariff ($${(unitMicros / 1_000_000).toFixed(3)} / model; 30K tokens at $0.0133/1K${args.geometryQuality === 'ultra' ? ', 3x HighPack hold' : ''}).`,
+    );
+  }
+
+  if (route.modelId === 'speridlabs/idol-max' && route.adapter === 'fal') {
+    const unitMicros = 200_000 + (args.pbr === true ? 100_000 : 0);
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(unitMicros * count),
+      `Published fal Sperid Labs Idol Max tariff ($${(unitMicros / 1_000_000).toFixed(2)} / model${args.pbr === true ? ' with PBR' : ''}).`,
+    );
+  }
+
+  // Generic fixed-rate 3D fallback (TRELLIS 2, Rodin 2.5 Fast, Replicate Rodin 2 / Hunyuan 3.1, Meshy/Hyper3D Rigging, Idol).
+  const fixedRate = findRate(route, args.resolution ?? '', 'model', input.operation);
+  if (fixedRate) {
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(fixedRate.usdMicros * count),
+      `Published ${route.adapter ?? 'provider'} 3D model tariff ($${(fixedRate.usdMicros / 1_000_000).toFixed(3)} / model).`,
+    );
+  }
+
+  return null;
+}
+
+const WMA_HEARTBEAT_GRACE_SECONDS = 15;
+
+function worldSessionManagedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
+  if (input.operation !== 'world-session') return null;
+  const def = getGenerationDefinition(route.modelId, 'world-session');
+  const sessionCaps = def?.capabilities.session;
+  if (!sessionCaps) return null;
+  const args = input.input;
+  const resolution = args.resolution ?? def.defaults.resolution ?? '';
+  const selectedRate = findRate(route, resolution, 'session-second', 'world-session');
+  if (!selectedRate) return null;
+
+  const requestedMax = Math.max(
+    sessionCaps.minBillableSeconds,
+    Math.min(
+      sessionCaps.maxDurationSeconds,
+      args.maxDurationSeconds ?? sessionCaps.defaultMaxDurationSeconds,
+    ),
+  );
+  const reserveSeconds = Math.max(
+    sessionCaps.minBillableSeconds,
+    requestedMax + WMA_HEARTBEAT_GRACE_SECONDS,
+  );
+  const estimatedCostMicros = safeIntegerMicros(selectedRate.usdMicros * requestedMax);
+  if (estimatedCostMicros === null) return null;
+
+  if (route.modelId === 'minimax/h3-max-director' && route.adapter === 'fal') {
+    // WebRTC configure messages flow browser -> runner directly; hold at worst-case 1080p ($0.16/s).
+    const reservationMicros = safeIntegerMicros(160_000 * reserveSeconds);
+    if (reservationMicros === null) return null;
+    return {
+      estimatedCostMicros,
+      reservationMicros: Math.max(estimatedCostMicros, reservationMicros),
+      source: routePricingSourceForOperation(route, input.operation),
+      notices: [
+        `Maximum session cost for up to ${requestedMax}s (${sessionCaps.minBillableSeconds}s minimum) at ${resolution} ($${(selectedRate.usdMicros / 1_000_000).toFixed(2)}/s); wallet holds worst-case 1080p ($0.16/s × ${reserveSeconds}s incl. ${WMA_HEARTBEAT_GRACE_SECONDS}s heartbeat grace) and refunds unused credit upon settlement.`,
+      ],
+    };
+  }
+
+  if (route.modelId === 'minimax/h3-max-reference-director' && route.adapter === 'fal') {
+    // Provisional-experiment pricing carries up to 1.2x resolution multiplier ($0.06/s) + reference conditioning headroom.
+    const refCount = (args.references?.length ?? 0) + (args.firstFrame ? 1 : 0);
+    const refHeadroomMicros = Math.max(1, refCount) * 10_000;
+    const reservationMicros = safeIntegerMicros(60_000 * reserveSeconds + refHeadroomMicros);
+    if (reservationMicros === null) return null;
+    return {
+      estimatedCostMicros,
+      reservationMicros: Math.max(estimatedCostMicros, reservationMicros),
+      source: routePricingSourceForOperation(route, input.operation),
+      notices: [
+        `Maximum provisional-experiment session cost for up to ${requestedMax}s (${sessionCaps.minBillableSeconds}s minimum) at ${resolution}; wallet holds worst-case 1.2x multiplier ($0.06/s × ${reserveSeconds}s + reference headroom) and refunds unused credit upon settlement.`,
+      ],
+    };
+  }
+
+  const reservationMicros = safeIntegerMicros(selectedRate.usdMicros * reserveSeconds);
+  if (reservationMicros === null) return null;
+  return {
+    estimatedCostMicros,
+    reservationMicros: Math.max(estimatedCostMicros, reservationMicros),
+    source: routePricingSourceForOperation(route, input.operation),
+    notices: [
+      `Maximum session cost for up to ${requestedMax}s (${sessionCaps.minBillableSeconds}s minimum); wallet hold includes ${WMA_HEARTBEAT_GRACE_SECONDS}s teardown grace and unused credit is released upon settlement.`,
+    ],
+  };
+}
+
 /**
  * Deterministic conservative managed reservation quotes for executable non-token routes
  * whose charges depend on input media, quality/size tiers, reference surcharges, or
@@ -3268,6 +3544,8 @@ export function boundedManagedRouteQuote(
   options?: ManagedQuoteOptions,
 ): BoundedTokenEstimate | null {
   return (
+    model3dManagedQuote(route, input) ??
+    worldSessionManagedQuote(route, input) ??
     seedAudioManagedQuote(route, input, options) ??
     runwaySeedanceManagedQuote(route, input, options) ??
     runwayExtendedManagedQuote(route, input, options) ??

@@ -193,8 +193,51 @@ export function computePlaygroundCostSummary({
     operation !== 'text-to-speech' &&
     !input.prompt?.trim() &&
     (!definition || definition.promptRequired || definition.commonArguments.includes('prompt'));
-  const effectiveInput: GenerateInput['input'] = needsProbePrompt
-    ? { ...input, prompt: 'Cost estimate probe' }
+  const probePatch: Partial<GenerateInput['input']> = {};
+  if (needsProbePrompt) probePatch.prompt = 'Cost estimate probe';
+  const hasImageRef = Boolean(input.references?.some((ref) => ref.type === 'image'));
+  const hasAnyRef = Boolean(input.references?.length);
+  const hasFrames = Boolean(input.firstFrame || input.lastFrame || input.keyframes?.length);
+  const allowsImageRef = !definition || definition.capabilities.references.types.includes('image');
+  if (
+    (operation === 'image-to-3d' && !hasImageRef) ||
+    ((operation === 'image-edit' ||
+      operation === 'image-upscale' ||
+      operation === 'background-remove') &&
+      !hasAnyRef &&
+      allowsImageRef) ||
+    (operation === 'reference-to-video' &&
+      !hasAnyRef &&
+      !input.elements?.length &&
+      !input.draftJobId &&
+      allowsImageRef)
+  ) {
+    probePatch.references = [
+      ...(input.references ?? []),
+      { type: 'image', asset: { url: 'https://example.com/probe.png' } },
+    ];
+  } else if (operation === '3d-retexture') {
+    if (!input.sourceMesh) {
+      probePatch.sourceMesh = { url: 'https://example.com/probe.glb' };
+    }
+    if (!hasImageRef && !input.prompt?.trim() && !probePatch.prompt && allowsImageRef) {
+      probePatch.references = [
+        ...(input.references ?? []),
+        { type: 'image', asset: { url: 'https://example.com/probe.png' } },
+      ];
+    }
+  } else if (operation === '3d-rig') {
+    if (!input.sourceMesh) {
+      probePatch.sourceMesh = { url: 'https://example.com/probe.glb' };
+    }
+  } else if (operation === 'image-to-video' && !hasFrames && !input.draftJobId) {
+    probePatch.firstFrame = { url: 'https://example.com/probe.png' };
+  } else if (operation === 'world-session' && input.maxDurationSeconds === undefined) {
+    probePatch.maxDurationSeconds =
+      definition?.capabilities.session?.defaultMaxDurationSeconds ?? 60;
+  }
+  const effectiveInput: GenerateInput['input'] = Object.keys(probePatch).length
+    ? { ...input, ...probePatch }
     : input;
 
   const baseRequest: GenerateInput = {
@@ -885,7 +928,11 @@ function PublishedRate({
               ? 'output megapixel'
               : rate.unit === 'character-1k'
                 ? '1k characters'
-                : 'output second'}
+                : rate.unit === 'model'
+                  ? '3D model'
+                  : rate.unit === 'session-second'
+                    ? 'session-sec'
+                    : 'output second'}
           {rate.resolution ? ` · ${rate.resolution}` : ''}
         </strong>
       ) : tariff ? (
@@ -916,6 +963,8 @@ function shortRateUnit(unit: PublishedOutputRate['unit']): string {
   if (unit === 'image') return 'image';
   if (unit === 'megapixel') return 'megapixel';
   if (unit === 'character-1k') return '1k chars';
+  if (unit === 'model') return '3D model';
+  if (unit === 'session-second') return 'session-sec';
   return 'second';
 }
 
@@ -1002,6 +1051,11 @@ export function PlaygroundPricing({
   onSelectProvider,
   showResult,
   submissionLabel = 'Generate',
+  busyLabel,
+  primaryActionTestId,
+  holdCaption,
+  worldSessionHoldMicros,
+  resultJumpLabel,
   error,
   freeOfferAction,
   creditNotice,
@@ -1022,6 +1076,11 @@ export function PlaygroundPricing({
   onSelectProvider?: (routeId?: string) => void;
   showResult?: boolean;
   submissionLabel?: string;
+  busyLabel?: string;
+  primaryActionTestId?: string;
+  holdCaption?: string;
+  worldSessionHoldMicros?: number | null;
+  resultJumpLabel?: string;
   error: string;
   freeOfferAction?: PlaygroundFreeOfferAction;
   creditNotice?: {
@@ -1354,7 +1413,7 @@ export function PlaygroundPricing({
               <div className={styles.rateSummary}>
                 <strong className={styles.rangeLabel}>
                   {minimum !== null && maximum !== null
-                    ? `${approximateRange ? '≈' : ''}${usd(minimum)}${minimum === maximum ? '' : `–${usd(maximum)}`} USD / ${unit === 'image' ? 'output image' : unit === 'megapixel' ? 'output megapixel' : unit === 'character-1k' ? '1k characters' : 'output second'}${draft.input.resolution ? ` · ${draft.input.resolution}` : ''}`
+                    ? `${approximateRange ? '≈' : ''}${usd(minimum)}${minimum === maximum ? '' : `–${usd(maximum)}`} USD / ${unit === 'image' ? 'output image' : unit === 'megapixel' ? 'output megapixel' : unit === 'character-1k' ? '1k characters' : unit === 'model' ? '3D model' : unit === 'session-second' ? 'session-sec' : 'output second'}${draft.input.resolution ? ` · ${draft.input.resolution}` : ''}`
                     : priceRoutes.length
                       ? 'Rates vary by provider and endpoint region'
                       : 'Price unavailable for these settings'}
@@ -1423,7 +1482,9 @@ export function PlaygroundPricing({
                     ? 'No OpenGen hold'
                     : guaranteedZeroHold
                       ? '$0.00 (free generation)'
-                      : 'Reserved at submission'}
+                      : draft.operation === 'world-session'
+                        ? 'Reserved on Start · unused released on Stop'
+                        : 'Reserved at submission'}
                 </dd>
               </div>
               <div>
@@ -1549,7 +1610,14 @@ export function PlaygroundPricing({
             </span>
           </span>
           <span className={studio.money} aria-live="polite" data-testid="playground-cost-pill">
-            {discountedEstimatedCostMicros !== null ? (
+            {worldSessionHoldMicros != null ? (
+              <>
+                <span>
+                  <strong>{usd(worldSessionHoldMicros)}</strong>
+                </span>
+                <small>{holdCaption ?? 'Active credit hold'}</small>
+              </>
+            ) : discountedEstimatedCostMicros !== null ? (
               <>
                 <span>
                   {activePromotion &&
@@ -1561,15 +1629,17 @@ export function PlaygroundPricing({
                   </strong>
                 </span>
                 <small>
-                  {draftHold != null && draftHold > discountedEstimatedCostMicros
-                    ? `Estimated hold${holdBeforePromotions ? ' before promotions' : ''} ${usd(draftHold)}`
-                    : seedAudioHold
-                      ? draft.operation === 'video-dubbing'
-                        ? 'Max hold · 12 min'
-                        : draft.operation === 'audio-separation'
-                          ? 'Max hold · 15 stems'
-                          : 'Max hold · 6 min'
-                      : 'Estimated cost'}
+                  {holdCaption
+                    ? holdCaption
+                    : draftHold != null && draftHold > discountedEstimatedCostMicros
+                      ? `Estimated hold${holdBeforePromotions ? ' before promotions' : ''} ${usd(draftHold)}`
+                      : seedAudioHold
+                        ? draft.operation === 'video-dubbing'
+                          ? 'Max hold · 12 min'
+                          : draft.operation === 'audio-separation'
+                            ? 'Max hold · 15 stems'
+                            : 'Max hold · 6 min'
+                        : 'Estimated cost'}
                 </small>
               </>
             ) : (
@@ -1640,15 +1710,17 @@ export function PlaygroundPricing({
               {operationLabels[draft.operation]}
             </strong>
             <p>
-              {seedAudioHold
-                ? draft.operation === 'video-dubbing'
-                  ? 'Dubbing is billed on the longer of the source video and the new audio. The hold covers up to twelve minutes.'
-                  : draft.operation === 'audio-separation'
-                    ? 'Billed per source minute per returned track. The maximum hold covers up to 15 stems.'
-                    : draft.operation === 'video-translation'
-                      ? 'Translation is billed by source duration, up to six minutes.'
-                      : 'These amounts reserve up to six minutes of audio. You pay for actual usage and unused credit is released.'
-                : 'Catalog estimates for this draft. Availability and final charges depend on your account and inputs.'}
+              {draft.operation === 'world-session'
+                ? 'Bounded per-second world session estimate up to your selected duration cap. Starting reserves up to the maximum hold; you pay only for active usage and unused credit is released when you stop.'
+                : seedAudioHold
+                  ? draft.operation === 'video-dubbing'
+                    ? 'Dubbing is billed on the longer of the source video and the new audio. The hold covers up to twelve minutes.'
+                    : draft.operation === 'audio-separation'
+                      ? 'Billed per source minute per returned track. The maximum hold covers up to 15 stems.'
+                      : draft.operation === 'video-translation'
+                        ? 'Translation is billed by source duration, up to six minutes.'
+                        : 'These amounts reserve up to six minutes of audio. You pay for actual usage and unused credit is released.'
+                  : 'Catalog estimates for this draft. Availability and final charges depend on your account and inputs.'}
             </p>
             {offers.map((item) => (
               <button
@@ -1794,11 +1866,12 @@ export function PlaygroundPricing({
             <button
               className="button button-dark"
               type="button"
+              data-testid={primaryActionTestId}
               disabled={busy || !canGenerate}
               onClick={onGenerate}
             >
               {busy
-                ? 'Submitting…'
+                ? (busyLabel ?? 'Submitting…')
                 : submissionLabel === 'Generate' && guaranteedZeroHold
                   ? signedInFreeRemaining != null
                     ? `Generate free (${signedInFreeRemaining} left)`
@@ -1821,7 +1894,8 @@ export function PlaygroundPricing({
           <a href="#playground-account">Account</a>
           {showResult && (
             <a href="#playground-result">
-              Result{job ? ` · ${job.status.replaceAll('-', ' ')}` : ''}
+              {resultJumpLabel ?? 'Result'}
+              {job ? ` · ${job.status.replaceAll('-', ' ')}` : ''}
             </a>
           )}
         </nav>

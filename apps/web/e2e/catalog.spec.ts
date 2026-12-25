@@ -20,7 +20,10 @@ test('the model catalog filters discovery while model pages preserve every regio
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/models');
   await expect(
-    page.getByRole('heading', { level: 1, name: 'AI image, video & audio model catalog.' }),
+    page.getByRole('heading', {
+      level: 1,
+      name: 'AI image, video, audio, 3D & world model catalog.',
+    }),
   ).toBeVisible();
   const heading = page.locator('.browse-page-heading');
   const startCreating = heading.getByRole('link', { name: 'Start creating', exact: true });
@@ -232,7 +235,7 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   const hero = page.locator('.hero');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   await expect(hero.getByRole('heading', { level: 1 })).toHaveAccessibleName(
-    'Cheapest image, video & audio MCP & API. Pay as you go.',
+    'Cheapest image, video, audio, 3D & world MCP & API. Pay as you go.',
   );
   const canonical = await page.locator('link[rel=canonical]').getAttribute('href');
   const connect = hero.getByRole('button', { name: 'Connect agent', exact: true });
@@ -283,8 +286,10 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   await expect(nav.getByRole('link', { name: 'Companies', exact: true })).toHaveCount(0);
   await expect(page.locator('.home-discovery').getByTestId('series-card')).toHaveCount(6);
   await expect(page.locator('.home-discovery [data-media="video"]')).toHaveCount(2);
-  await expect(page.locator('.home-discovery [data-media="image"]')).toHaveCount(2);
-  await expect(page.locator('.home-discovery [data-media="audio"]')).toHaveCount(2);
+  await expect(page.locator('.home-discovery [data-media="image"]')).toHaveCount(1);
+  await expect(page.locator('.home-discovery [data-media="audio"]')).toHaveCount(1);
+  await expect(page.locator('.home-discovery [data-media="3d"]')).toHaveCount(1);
+  await expect(page.locator('.home-discovery [data-media="world"]')).toHaveCount(1);
   const homeSeedance = page.locator('.home-discovery [data-series-id="bytedance/seedance-2.6"]');
   await expect(homeSeedance.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.24\s*\/ sec/);
   await expect(homeSeedance.getByTestId('card-savings')).toHaveText('Up to 52% off');
@@ -328,7 +333,7 @@ test.describe('phone model discovery', () => {
   test('keeps the hero and dedicated model catalog inside the viewport', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('.hero').getByRole('heading', { level: 1 })).toHaveAccessibleName(
-      'Cheapest image, video & audio MCP & API. Pay as you go.',
+      'Cheapest image, video, audio, 3D & world MCP & API. Pay as you go.',
     );
     await expect(page.getByRole('searchbox', { name: 'Search all models' })).toBeInViewport();
     const setup = page.locator('.hero-cta-row');
@@ -357,7 +362,7 @@ test.describe('phone model discovery', () => {
     await page.keyboard.press('Escape');
     await expect(menu).toBeFocused();
     await expect(page.locator('#home-title')).toHaveText(
-      'Cheapest image, video & audio MCP & API. Pay as you go.',
+      'Cheapest image, video, audio, 3D & world MCP & API. Pay as you go.',
     );
     expect(await setup.evaluate((panel) => panel.scrollWidth)).toBeLessThanOrEqual(
       (await setup.boundingBox())!.width,

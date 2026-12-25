@@ -140,7 +140,12 @@ function checkLowest(lowest: CardLowestPrice | null, wrong: string[], where: str
   const model = priced.find(({ id }) => id === lowest.modelId);
   if (!model) return;
   const route = catalog.routes.find(({ id }) => id === lowest.routeId)!;
-  const seconds = lowest.unit === 'output-second' ? clipSeconds(route) : () => 1;
+  const seconds =
+    lowest.unit === 'output-second'
+      ? clipSeconds(route)
+      : lowest.unit === 'session-second'
+        ? sessionSeconds(route)
+        : () => 1;
   const costs = route.operations.flatMap((operation) => {
     const cost = estimate(route, operation, lowest.resolution, lowest.quality);
     return cost ? [cost / seconds(operation)] : [];
@@ -155,6 +160,15 @@ function clipSeconds(route: Route) {
   return (operation: Operation) => {
     const input = standardRequest(route, operation, '')?.input as { duration?: unknown };
     return typeof input?.duration === 'number' ? input.duration : 5;
+  };
+}
+
+function sessionSeconds(route: Route) {
+  return (operation: Operation) => {
+    const input = standardRequest(route, operation, '')?.input as {
+      maxDurationSeconds?: unknown;
+    };
+    return typeof input?.maxDurationSeconds === 'number' ? input.maxDurationSeconds : 60;
   };
 }
 
@@ -175,7 +189,8 @@ function checkSavings(savings: CardSavingsSummary | null, wrong: string[], where
 
 /** Reads "From ≈$0.04 / image (1K medium)", as the guide tables and the Markdown pages print it. */
 function parsePrice(text: string) {
-  const match = /(≈?)\$([\d.,]+) \/ (image|MP|sec|1k chars)(?: \(([^)]*)\))?/.exec(text);
+  const match =
+    /(≈?)\$([\d.,]+) \/ (image|MP|session sec|sec|model|1k chars)(?: \(([^)]*)\))?/.exec(text);
   if (!match) return null;
   const [, sign, amount, unit, tier = ''] = match;
   const words = tier.split(' ').filter(Boolean);
@@ -203,7 +218,13 @@ function checkFrom(text: string, model: Model, operation: Operation | undefined,
       for (const resolution of resolutions.length ? resolutions : ['']) {
         const cost = estimate(route, op, resolution, shown.quality);
         if (!cost) continue;
-        const unitCost = cost / (shown.unit === 'sec' ? clipSeconds(route)(op) : 1);
+        const unitCost =
+          cost /
+          (shown.unit === 'sec'
+            ? clipSeconds(route)(op)
+            : shown.unit === 'session sec'
+              ? sessionSeconds(route)(op)
+              : 1);
         const key = resolution.toLowerCase();
         lowest.set(key, Math.min(unitCost, lowest.get(key) ?? Infinity));
       }
@@ -243,7 +264,14 @@ describe('advertised prices agree with the live estimate', () => {
             route.operations.flatMap((operation) => {
               const cost = estimate(route, operation, lowest.resolution, lowest.quality);
               return cost && lowest.unit !== 'megapixel'
-                ? [cost / (lowest.unit === 'output-second' ? clipSeconds(route)(operation) : 1)]
+                ? [
+                    cost /
+                      (lowest.unit === 'output-second'
+                        ? clipSeconds(route)(operation)
+                        : lowest.unit === 'session-second'
+                          ? sessionSeconds(route)(operation)
+                          : 1),
+                  ]
                 : [];
             }),
           );
@@ -349,7 +377,14 @@ describe('advertised prices agree with the live estimate', () => {
             const costs = (named.length ? named : route.operations).flatMap((operation) => {
               const cost = estimate(route, operation, resolution, quality);
               return cost
-                ? [cost / (shown.unit === 'sec' ? clipSeconds(route)(operation) : 1)]
+                ? [
+                    cost /
+                      (shown.unit === 'sec'
+                        ? clipSeconds(route)(operation)
+                        : shown.unit === 'session sec'
+                          ? sessionSeconds(route)(operation)
+                          : 1),
+                  ]
                 : [];
             });
             const slack = printed(shown.usdMicros) + shown.usdMicros * (PRICE_TOLERANCE - 1);

@@ -4,6 +4,7 @@ import type {
   GenerationCapabilities,
   GenerationDefinition,
   ReferenceType,
+  WorldSessionCapabilities,
 } from './generation-types';
 
 export type ModelDefinition = Omit<GenerationDefinition, 'modelId' | 'operation'> & {
@@ -1735,5 +1736,655 @@ defs['elevenlabs/flash-v2.5'] = {
     'Official ElevenLabs Eleven Flash v2.5 ultra-low-latency text-to-speech route ($0.04/1k; max 40,000 chars; standard preset voices, MP3, speed 0.7–1.2) is live-verified (2026-12-14).',
   ],
 };
+
+// === 3D Generation & Post-Processing Models (modality: '3d', verified 2026-12-16) ===
+const threeDCheckedAt = '2026-12-16';
+const baseThreeDCapabilities: GenerationCapabilities = {
+  resolutions: [],
+  aspectRatios: [],
+  references: { types: [], maximum: {} },
+  frames: { first: false, last: false, lastOnly: false, keyframesMaximum: 0, timed: false },
+  frameReferenceMix: false,
+  audio: 'unsupported',
+  countMaximum: 1,
+};
+
+function mesh3d(
+  id: string,
+  options: {
+    operations: readonly Operation[];
+    commonArguments: readonly (keyof GenerationArguments)[];
+    modelSpecificArguments?: readonly (keyof GenerationArguments)[];
+    defaults?: GenerationArguments;
+    resolutions?: readonly string[];
+    maxImageRefs?: number;
+    geometryQuality?: GenerationCapabilities['geometryQuality'];
+    topology?: GenerationCapabilities['topology'];
+    faceCount?: GenerationCapabilities['faceCount'];
+    texture?: boolean;
+    pbr?: boolean;
+    textureResolution?: GenerationCapabilities['textureResolution'];
+    symmetry?: GenerationCapabilities['symmetry'];
+    pose?: GenerationCapabilities['pose'];
+    promptRequired?: boolean;
+    promptMaximum?: number | null;
+    sources: readonly string[];
+    notices: readonly string[];
+  },
+) {
+  const maxImages = options.maxImageRefs ?? 0;
+  defs[id] = {
+    modality: '3d',
+    operations: options.operations,
+    commonArguments: options.commonArguments,
+    modelSpecificArguments: options.modelSpecificArguments ?? [],
+    defaults: options.defaults ?? { outputFormat: 'glb' },
+    capabilities: {
+      ...structuredClone(baseThreeDCapabilities),
+      ...(options.resolutions ? { resolutions: [...options.resolutions] } : {}),
+      references:
+        maxImages > 0
+          ? { types: ['image'], maximum: { image: maxImages }, totalMaximum: maxImages }
+          : { types: [], maximum: {} },
+      ...(options.geometryQuality ? { geometryQuality: options.geometryQuality } : {}),
+      ...(options.topology ? { topology: options.topology } : {}),
+      ...(options.faceCount ? { faceCount: options.faceCount } : {}),
+      ...(options.texture !== undefined ? { texture: options.texture } : {}),
+      ...(options.pbr !== undefined ? { pbr: options.pbr } : {}),
+      ...(options.textureResolution ? { textureResolution: options.textureResolution } : {}),
+      ...(options.symmetry ? { symmetry: options.symmetry } : {}),
+      ...(options.pose ? { pose: options.pose } : {}),
+    },
+    promptRequired: options.promptRequired ?? false,
+    promptMaximum: options.promptMaximum ?? null,
+    verification: 'documented',
+    sources: options.sources.map((url) => source(url, threeDCheckedAt)),
+    notices: options.notices,
+  };
+}
+
+mesh3d('tripo/tripo-h3.5', {
+  operations: ['text-to-3d', 'image-to-3d'],
+  commonArguments: ['prompt', 'references', 'outputFormat', 'seed'],
+  modelSpecificArguments: ['geometryQuality', 'faceCount', 'texture', 'pbr', 'textureResolution'],
+  defaults: {
+    outputFormat: 'glb',
+    geometryQuality: 'standard',
+    texture: true,
+    pbr: true,
+    textureResolution: '1024',
+  },
+  maxImageRefs: 4,
+  geometryQuality: ['standard', 'high'],
+  faceCount: { minimum: 1_000, maximum: 5_000_000 },
+  texture: true,
+  pbr: true,
+  textureResolution: ['1024', '2048', '8192'],
+  promptMaximum: 1_024,
+  sources: [
+    'https://fal.ai/models/tripo3d/h3.5/text-to-3d',
+    'https://fal.ai/models/tripo3d/h3.5/image-to-3d',
+    'https://fal.ai/models/tripo3d/h3.5/multiview-to-3d',
+  ],
+  notices: [
+    'Documented Tripo H3.5 3D generation schema on fal (text-to-3d, single-view image-to-3d, and 2–4 view multi-view via references). Supports up to 5M faces, 8K (8192) textures, and detailed geometry (+$0.15). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('tripo/tripo-h3.1', {
+  operations: ['text-to-3d', 'image-to-3d'],
+  commonArguments: ['prompt', 'references', 'outputFormat', 'seed'],
+  modelSpecificArguments: [
+    'geometryQuality',
+    'topology',
+    'faceCount',
+    'texture',
+    'pbr',
+    'textureResolution',
+  ],
+  defaults: {
+    outputFormat: 'glb',
+    geometryQuality: 'standard',
+    topology: 'triangle',
+    texture: true,
+    pbr: true,
+    textureResolution: '1024',
+  },
+  maxImageRefs: 4,
+  geometryQuality: ['standard', 'high'],
+  topology: ['triangle'],
+  faceCount: { minimum: 1_000, maximum: 2_000_000 },
+  texture: true,
+  pbr: true,
+  textureResolution: ['1024', '2048'],
+  promptMaximum: 1_024,
+  sources: [
+    'https://fal.ai/models/tripo3d/h3.1/text-to-3d',
+    'https://fal.ai/models/tripo3d/h3.1/image-to-3d',
+    'https://docs.dev.runwayml.com/guides/models/',
+  ],
+  notices: [
+    'Documented Tripo H3.1 3D generation schema across fal and Runway (text-to-3d and 1–4 view image-to-3d). Restricted to triangle topology so verified output remains glTF 2.0 binary (.glb). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('meshy/meshy-7.5', {
+  operations: ['text-to-3d', 'image-to-3d'],
+  commonArguments: ['prompt', 'references', 'outputFormat'],
+  modelSpecificArguments: [
+    'geometryQuality',
+    'topology',
+    'faceCount',
+    'texture',
+    'pbr',
+    'textureResolution',
+    'pose',
+  ],
+  defaults: {
+    outputFormat: 'glb',
+    geometryQuality: 'standard',
+    texture: true,
+    pbr: false,
+    textureResolution: '4096',
+  },
+  maxImageRefs: 4,
+  geometryQuality: ['standard', 'high'],
+  topology: ['triangle', 'quad'],
+  faceCount: { minimum: 100, maximum: 300_000 },
+  texture: true,
+  pbr: true,
+  textureResolution: ['2048', '4096', '8192'],
+  pose: ['default', 'a-pose', 't-pose'],
+  promptMaximum: 1_024,
+  sources: [
+    'https://fal.ai/models/meshy/v7.5/text-to-3d',
+    'https://fal.ai/models/meshy/v7.5/image-to-3d',
+    'https://fal.ai/models/meshy/v7.5/multi-image-to-3d',
+  ],
+  notices: [
+    'Documented Meshy 7.5 3D generation schema on fal (text-to-3d and 1–4 view image-to-3d). Untextured $0.80, textured 2K/4K $1.20 (PBR included), 8K $1.40, high geometry +$0.20. Live execution remains unverified.',
+  ],
+});
+
+mesh3d('meshy/meshy-7-retexture', {
+  operations: ['3d-retexture'],
+  commonArguments: ['sourceMesh', 'prompt', 'references', 'outputFormat'],
+  modelSpecificArguments: ['textureResolution', 'pbr'],
+  defaults: { outputFormat: 'glb', textureResolution: '4096', pbr: false },
+  maxImageRefs: 1,
+  pbr: true,
+  textureResolution: ['2048', '4096', '8192'],
+  promptMaximum: 1_024,
+  sources: ['https://fal.ai/models/meshy/v7/retexture'],
+  notices: [
+    'Documented Meshy 7 Retexture 3D-to-3D schema on fal: requires sourceMesh (.glb) plus either a text style prompt or 1 reference image ($0.30 at 2K/4K, $0.45 at 8K; PBR included). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('meshy/meshy-rigging', {
+  operations: ['3d-rig'],
+  commonArguments: ['sourceMesh', 'outputFormat'],
+  defaults: { outputFormat: 'glb' },
+  sources: ['https://fal.ai/models/meshy/rigging'],
+  notices: [
+    'Documented Meshy Rigging 3D-to-3D schema on fal: accepts a source .glb humanoid mesh and outputs a rigged .glb character ($0.20 flat). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('bytedance/seed3d-3.0', {
+  operations: ['image-to-3d', '3d-retexture'],
+  commonArguments: ['references', 'sourceMesh', 'outputFormat'],
+  modelSpecificArguments: ['geometryQuality', 'faceCount', 'texture', 'textureResolution'],
+  defaults: {
+    outputFormat: 'glb',
+    geometryQuality: 'standard',
+    texture: true,
+    textureResolution: '4096',
+  },
+  maxImageRefs: 6,
+  geometryQuality: ['draft', 'standard', 'high', 'ultra'],
+  faceCount: { minimum: 10_000, maximum: 2_500_000 },
+  texture: true,
+  textureResolution: ['4096', '8192'],
+  sources: [
+    'https://fal.ai/models/bytedance/seed3d/v3',
+    'https://fal.ai/models/bytedance/seed3d/v3/texture',
+  ],
+  notices: [
+    'Documented ByteDance Seed3D 3.0 schema on fal supporting 1–6 view image-to-3d and 3d-retexture (sourceMesh <= 100 MB). Token-billed at $0.012 / 1K tokens (~$0.504 default standard+4K; ~$0.288 4K retexture) with a 15% conservative managed hold settled against FAL_BILLING_KEY usage. Live execution remains unverified.',
+  ],
+});
+
+mesh3d('tencent/hunyuan-3d-3.6', {
+  operations: ['text-to-3d', 'image-to-3d'],
+  commonArguments: ['prompt', 'references', 'outputFormat'],
+  modelSpecificArguments: ['faceCount', 'texture', 'pbr', 'textureResolution'],
+  defaults: { outputFormat: 'glb', texture: true, pbr: false },
+  maxImageRefs: 8,
+  faceCount: { minimum: 1_000, maximum: 2_000_000 },
+  texture: true,
+  pbr: true,
+  textureResolution: ['2048', '4096', '8192'],
+  promptMaximum: 1_024,
+  sources: [
+    'https://fal.ai/models/hunyuan-3d/v3.6/text-to-3d',
+    'https://fal.ai/models/hunyuan-3d/v3.6/image-to-3d',
+    'https://replicate.com/tencent/hunyuan-3d-3.6',
+  ],
+  notices: [
+    'Documented Tencent Hunyuan 3D 3.6 across fal (1–8 views, up to 2M faces, 2K/4K/8K textures; $0.60–$2.00) and Replicate (single view, 40K–1.5M faces; $0.30–$0.90). Output .glb meshes may reach ~70 MB. Live execution remains unverified.',
+  ],
+});
+
+mesh3d('tencent/hunyuan-3d-3.1-pro', {
+  operations: ['text-to-3d', 'image-to-3d'],
+  commonArguments: ['prompt', 'references', 'outputFormat', 'seed'],
+  modelSpecificArguments: ['faceCount', 'texture', 'pbr'],
+  defaults: { outputFormat: 'glb', texture: true, pbr: false },
+  maxImageRefs: 8,
+  faceCount: { minimum: 40_000, maximum: 1_500_000 },
+  texture: true,
+  pbr: true,
+  promptMaximum: 1_024,
+  sources: [
+    'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d',
+    'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/image-to-3d',
+    'https://docs.dev.runwayml.com/guides/models/',
+    'https://replicate.com/tencent/hunyuan-3d-3.1',
+  ],
+  notices: [
+    'Documented Tencent Hunyuan 3D 3.1 Pro across fal ($0.375–$0.825, 1–8 views), Runway ($0.38–$0.83, 1–8 views), and Replicate ($0.50 base single-view without PBR/custom faceCount). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('tencent/hunyuan-3d-3.1-rapid', {
+  operations: ['text-to-3d', 'image-to-3d'],
+  commonArguments: ['prompt', 'references', 'outputFormat'],
+  modelSpecificArguments: ['texture', 'pbr'],
+  defaults: { outputFormat: 'glb', texture: true, pbr: false },
+  maxImageRefs: 1,
+  texture: true,
+  pbr: true,
+  promptMaximum: 1_024,
+  sources: [
+    'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
+    'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/image-to-3d',
+  ],
+  notices: [
+    'Documented Tencent Hunyuan 3D 3.1 Rapid on fal (text-to-3d and single-view image-to-3d; $0.225 base, +$0.15 for PBR). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('hyper3d/rodin-2.5', {
+  operations: ['text-to-3d', 'image-to-3d'],
+  commonArguments: ['prompt', 'references', 'outputFormat', 'seed'],
+  modelSpecificArguments: ['geometryQuality', 'topology', 'faceCount', 'pbr', 'pose'],
+  defaults: { outputFormat: 'glb', geometryQuality: 'standard', pbr: true },
+  maxImageRefs: 5,
+  geometryQuality: ['draft', 'standard', 'high', 'ultra'],
+  topology: ['triangle', 'quad'],
+  faceCount: { minimum: 2_000, maximum: 2_000_000 },
+  pbr: true,
+  pose: ['default', 'a-pose', 't-pose'],
+  promptMaximum: 2_048,
+  sources: [
+    'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d',
+    'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5',
+  ],
+  notices: [
+    'Documented Hyper3D Rodin V2.5 on fal (text-to-3d and 1–5 view image-to-3d; $0.40 base, $1.20 with geometryQuality "ultra" / HighPack). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('hyper3d/rodin-2.5-fast', {
+  operations: ['text-to-3d', 'image-to-3d'],
+  commonArguments: ['prompt', 'references', 'outputFormat', 'seed'],
+  modelSpecificArguments: ['geometryQuality', 'topology', 'faceCount', 'pbr'],
+  defaults: { outputFormat: 'glb', geometryQuality: 'standard', pbr: true },
+  maxImageRefs: 5,
+  geometryQuality: ['draft', 'standard'],
+  topology: ['triangle', 'quad'],
+  faceCount: { minimum: 2_000, maximum: 20_000 },
+  pbr: true,
+  promptMaximum: 2_048,
+  sources: [
+    'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/text-to-3d/fast',
+    'https://fal.ai/models/fal-ai/hyper3d/rodin/v2.5/fast',
+  ],
+  notices: [
+    'Documented Hyper3D Rodin V2.5 Fast prototyping variant on fal (text-to-3d and 1–5 view image-to-3d, capped at 20K faces, $0.10 flat). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('hyper3d/rodin-2', {
+  operations: ['text-to-3d', 'image-to-3d'],
+  commonArguments: ['prompt', 'references', 'outputFormat', 'seed'],
+  modelSpecificArguments: ['geometryQuality', 'topology', 'faceCount', 'pbr', 'pose'],
+  defaults: { outputFormat: 'glb', geometryQuality: 'standard', pbr: true },
+  maxImageRefs: 5,
+  geometryQuality: ['draft', 'standard', 'high', 'ultra'],
+  topology: ['triangle', 'quad'],
+  faceCount: { minimum: 500, maximum: 1_000_000 },
+  pbr: true,
+  pose: ['default', 'a-pose', 't-pose'],
+  promptMaximum: 2_048,
+  sources: [
+    'https://fal.ai/models/fal-ai/hyper3d/rodin/v2',
+    'https://replicate.com/hyper3d/rodin',
+    'https://docs.byteplus.com/en/docs/modelark/shadoweye-create-3d-generation-task-api',
+  ],
+  notices: [
+    'Documented Hyper3D Rodin Gen-2 across fal ($0.40 base / $1.20 HighPack), Replicate ($0.40 without HighPack), and BytePlus ModelArk Singapore ($0.399 / 30K tokens; .zip output unpacked to .glb). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('hyper3d/rigging', {
+  operations: ['3d-rig'],
+  commonArguments: ['sourceMesh', 'outputFormat'],
+  defaults: { outputFormat: 'glb' },
+  sources: ['https://fal.ai/models/hyper3d/rigging'],
+  notices: [
+    'Documented Hyper3D Rigging 3D-to-3D schema on fal: auto-rigs humanoid, quadruped, bird, dragon, or kaiju .glb meshes ($0.20 flat, requesting glb export). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('microsoft/trellis-2', {
+  operations: ['image-to-3d', '3d-retexture'],
+  commonArguments: ['references', 'sourceMesh', 'resolution', 'outputFormat', 'seed'],
+  modelSpecificArguments: ['textureResolution', 'faceCount'],
+  defaults: { resolution: '1024', outputFormat: 'glb' },
+  resolutions: ['512', '1024', '1536'],
+  maxImageRefs: 1,
+  textureResolution: ['1024', '2048', '4096'],
+  faceCount: { minimum: 5_000, maximum: 2_000_000 },
+  sources: [
+    'https://fal.ai/models/fal-ai/trellis-2',
+    'https://fal.ai/models/fal-ai/trellis-2/retexture',
+    'https://docs.dev.runwayml.com/guides/models/',
+  ],
+  notices: [
+    'Documented open-weights (MIT) Microsoft TRELLIS 2 across fal (image-to-3d at 512/1024/1536 and 3d-retexture at 512/1024) and Runway (image-to-3d at 512/1024/1536). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('speridlabs/idol', {
+  operations: ['image-to-3d'],
+  commonArguments: ['references', 'outputFormat', 'seed'],
+  defaults: { outputFormat: 'glb' },
+  maxImageRefs: 1,
+  sources: ['https://fal.ai/models/speridlabs/idol'],
+  notices: [
+    'Documented open-weights (Apache-2.0) Sperid Labs Idol Gaussian splat / .glb generator on fal ($0.10 flat per generation). Live execution remains unverified.',
+  ],
+});
+
+mesh3d('speridlabs/idol-max', {
+  operations: ['image-to-3d'],
+  commonArguments: ['references', 'outputFormat', 'seed'],
+  modelSpecificArguments: ['pbr'],
+  defaults: { outputFormat: 'glb', pbr: false },
+  maxImageRefs: 1,
+  pbr: true,
+  sources: ['https://fal.ai/models/speridlabs/idol/max'],
+  notices: [
+    'Documented Sperid Labs Idol Max game-ready .glb generator on fal ($0.20 base, +$0.10 PBR). Live execution remains unverified.',
+  ],
+});
+
+// === Real-Time Interactive World Models (modality: 'world', verified 2026-12-16) ===
+function worldModel(
+  id: string,
+  options: {
+    commonArguments: readonly (keyof GenerationArguments)[];
+    modelSpecificArguments?: readonly (keyof GenerationArguments)[];
+    resolutions: readonly string[];
+    aspectRatios?: readonly string[];
+    defaults: GenerationArguments;
+    references?: GenerationCapabilities['references'];
+    frameReferenceMix?: boolean;
+    promptRequired: boolean;
+    promptMaximum: number | null;
+    session: WorldSessionCapabilities;
+    sources: readonly string[];
+    notices: readonly string[];
+  },
+) {
+  defs[id] = {
+    modality: 'world',
+    operations: ['world-session'],
+    commonArguments: options.commonArguments,
+    modelSpecificArguments: options.modelSpecificArguments ?? [],
+    defaults: options.defaults,
+    capabilities: {
+      resolutions: [...options.resolutions],
+      aspectRatios: [...(options.aspectRatios ?? [])],
+      references: options.references ?? { types: [], maximum: {} },
+      frames: {
+        first: options.session.supportsSeedImage,
+        last: false,
+        lastOnly: false,
+        keyframesMaximum: 0,
+        timed: false,
+      },
+      frameReferenceMix: options.frameReferenceMix ?? false,
+      audio: options.session.audio,
+      countMaximum: 1,
+      session: options.session,
+    },
+    promptRequired: options.promptRequired,
+    promptMaximum: options.promptMaximum,
+    verification: 'documented',
+    sources: options.sources.map((url) => source(url, threeDCheckedAt)),
+    notices: options.notices,
+  };
+}
+
+worldModel('google/genie-4', {
+  commonArguments: ['prompt', 'firstFrame', 'resolution', 'maxDurationSeconds'],
+  resolutions: ['720p'],
+  defaults: { resolution: '720p', maxDurationSeconds: 60 },
+  promptRequired: true,
+  promptMaximum: 8_000,
+  session: {
+    maxDurationSeconds: 120,
+    defaultMaxDurationSeconds: 60,
+    minBillableSeconds: 1,
+    defaultHeartbeatTimeoutSeconds: 30,
+    transports: ['webrtc', 'websocket'],
+    controls: ['keyboard', 'prompt-steering'],
+    supportsSeedImage: true,
+    audio: 'always-on',
+    fps: 24,
+  },
+  sources: [
+    'https://ai.google.dev/gemini-api/docs/genie.md.txt',
+    'https://ai.google.dev/gemini-api/docs/models/genie-4.md.txt',
+    'https://ai.google.dev/gemini-api/docs/pricing.md.txt',
+  ],
+  notices: [
+    'Documented Google DeepMind Genie 4 interactive 720p@24fps + 48 kHz stereo world session (hard 120s cap; Paid Tier; US/Western Europe/Japan serving). Executed via POST /v1/world-sessions with ephemeral auth tokens and mandatory server-side complete/cancel teardown. Token-billed ($17.50/1M video output tokens at 5,760 tok/s ≈ $0.1008/s). Live execution remains unverified.',
+  ],
+});
+
+worldModel('alibaba/abot-world-0', {
+  commonArguments: ['prompt', 'firstFrame', 'resolution', 'maxDurationSeconds'],
+  modelSpecificArguments: ['worldPreset'],
+  resolutions: ['704p'],
+  defaults: { resolution: '704p', maxDurationSeconds: 60 },
+  promptRequired: false,
+  promptMaximum: 2_000,
+  session: {
+    maxDurationSeconds: 300,
+    defaultMaxDurationSeconds: 60,
+    minBillableSeconds: 1,
+    defaultHeartbeatTimeoutSeconds: 30,
+    transports: ['webrtc'],
+    controls: ['keyboard', 'prompt-steering', 'camera', 'reset'],
+    supportsSeedImage: true,
+    audio: 'unsupported',
+    fps: 16,
+  },
+  sources: [
+    'https://fal.ai/models/alibaba/abot-world-0/llms.txt',
+    'https://fal.ai/api/apps/fal-ai/abot-world-0/asyncapi.json',
+  ],
+  notices: [
+    'Documented Apache-2.0 open-weights Alibaba ABot-World-0 walkable world session on fal Worlds WMA (1280×704@16fps, $0.00125/s). Executed via POST /v1/world-sessions with server-proxied WebRTC signaling and heartbeat teardown. Live execution remains unverified.',
+  ],
+});
+
+worldModel('vast/eden-live-14b-game', {
+  commonArguments: ['prompt', 'firstFrame', 'resolution', 'maxDurationSeconds', 'seed'],
+  modelSpecificArguments: ['worldPreset'],
+  resolutions: ['480p'],
+  defaults: { resolution: '480p', maxDurationSeconds: 60 },
+  promptRequired: false,
+  promptMaximum: 2_000,
+  session: {
+    maxDurationSeconds: 300,
+    defaultMaxDurationSeconds: 60,
+    minBillableSeconds: 10,
+    defaultHeartbeatTimeoutSeconds: 30,
+    transports: ['webrtc'],
+    controls: ['keyboard', 'pointer', 'prompt-steering', 'camera', 'reset'],
+    supportsSeedImage: true,
+    audio: 'unsupported',
+    fps: 16,
+  },
+  sources: [
+    'https://fal.ai/models/vast/eden-live-14b-game/llms.txt',
+    'https://fal.ai/api/apps/fal-ai/eden-live-14b-game/asyncapi.json',
+  ],
+  notices: [
+    'Documented VAST Eden Live 14B Game interactive world session on fal Worlds WMA (832×480@16fps, $0.01/s, 10s minimum = $0.10). Executed via POST /v1/world-sessions. Live execution remains unverified.',
+  ],
+});
+
+worldModel('vast/eden-live-5b-game', {
+  commonArguments: ['prompt', 'firstFrame', 'resolution', 'maxDurationSeconds', 'seed'],
+  modelSpecificArguments: ['worldPreset'],
+  resolutions: ['704p'],
+  defaults: { resolution: '704p', maxDurationSeconds: 60 },
+  promptRequired: false,
+  promptMaximum: 2_000,
+  session: {
+    maxDurationSeconds: 300,
+    defaultMaxDurationSeconds: 60,
+    minBillableSeconds: 10,
+    defaultHeartbeatTimeoutSeconds: 30,
+    transports: ['webrtc'],
+    controls: ['keyboard', 'pointer', 'prompt-steering', 'camera', 'reset'],
+    supportsSeedImage: true,
+    audio: 'unsupported',
+    fps: 24,
+  },
+  sources: [
+    'https://fal.ai/models/vast/eden-live-5b-game/llms.txt',
+    'https://fal.ai/api/apps/fal-ai/eden-live-5b-game/asyncapi.json',
+  ],
+  notices: [
+    'Documented VAST Eden Live 5B Game interactive world session on fal Worlds WMA (1280×704@24fps, $0.0035/s, 10s minimum = $0.035). Executed via POST /v1/world-sessions. Live execution remains unverified.',
+  ],
+});
+
+worldModel('minimax/h3-max-director', {
+  commonArguments: [
+    'prompt',
+    'firstFrame',
+    'resolution',
+    'aspectRatio',
+    'maxDurationSeconds',
+    'seed',
+  ],
+  resolutions: ['480p', '768p', '1080p'],
+  aspectRatios: ['16:9', '9:16', '1:1'],
+  defaults: { resolution: '768p', aspectRatio: '16:9', maxDurationSeconds: 60 },
+  promptRequired: true,
+  promptMaximum: 50_000,
+  session: {
+    maxDurationSeconds: 900,
+    defaultMaxDurationSeconds: 60,
+    minBillableSeconds: 60,
+    defaultHeartbeatTimeoutSeconds: 30,
+    transports: ['webrtc'],
+    controls: ['prompt-steering'],
+    supportsSeedImage: true,
+    audio: 'always-on',
+    fps: 24,
+  },
+  sources: [
+    'https://fal.ai/models/minimax/h3-max/director/llms.txt',
+    'https://fal.ai/api/apps/fal-ai/minimax-h3-max-director/asyncapi.json',
+  ],
+  notices: [
+    'Documented MiniMax H3 Max Director continuous interactive video+audio world session on fal Worlds WMA ($0.08/s at 480p/768p, $0.16/s at 1080p; 60s minimum; up to 900s). Because WebRTC configure messages flow directly from browser to runner, managed holds reserve at worst-case 1080p ($0.16/s) and release unused funds upon FAL_BILLING_KEY settlement. Live execution remains unverified.',
+  ],
+});
+
+worldModel('minimax/h3-max-reference-director', {
+  commonArguments: [
+    'prompt',
+    'firstFrame',
+    'references',
+    'resolution',
+    'aspectRatio',
+    'maxDurationSeconds',
+    'seed',
+  ],
+  resolutions: ['480p', '544p', '640p', '704p', '768p', '1080p', '1440p'],
+  aspectRatios: ['16:9', '9:16', '1:1'],
+  references: { types: ['image', 'audio'], maximum: { image: 9, audio: 3 }, totalMaximum: 12 },
+  frameReferenceMix: true,
+  defaults: { resolution: '480p', aspectRatio: '16:9', maxDurationSeconds: 60 },
+  promptRequired: true,
+  promptMaximum: 50_000,
+  session: {
+    maxDurationSeconds: 900,
+    defaultMaxDurationSeconds: 60,
+    minBillableSeconds: 60,
+    defaultHeartbeatTimeoutSeconds: 30,
+    transports: ['webrtc'],
+    controls: ['prompt-steering'],
+    supportsSeedImage: true,
+    audio: 'always-on',
+    fps: 24,
+  },
+  sources: [
+    'https://fal.ai/models/minimax/h3-max/reference-director/llms.txt',
+    'https://fal.ai/api/apps/fal-ai/minimax-h3-max-reference-director/asyncapi.json',
+  ],
+  notices: [
+    'Documented MiniMax H3 Max Reference Director on fal Worlds WMA (up to 9 image + 3 audio references, 24fps + native audio). Provisional-experiment pricing ($0.05/s base with 1.0x–1.2x resolution multiplier up to $0.06/s at 768p–1440p); managed holds reserve at worst-case 1.2x ($0.06/s) plus reference headroom. Live execution remains unverified.',
+  ],
+});
+
+worldModel('robbyant/lingbot-world-2', {
+  commonArguments: ['prompt', 'firstFrame', 'resolution', 'maxDurationSeconds'],
+  modelSpecificArguments: ['worldPreset'],
+  resolutions: ['960p'],
+  defaults: { resolution: '960p', maxDurationSeconds: 60 },
+  promptRequired: false,
+  promptMaximum: 2_000,
+  session: {
+    maxDurationSeconds: 300,
+    defaultMaxDurationSeconds: 60,
+    minBillableSeconds: 1,
+    defaultHeartbeatTimeoutSeconds: 30,
+    transports: ['webrtc'],
+    controls: ['keyboard', 'prompt-steering', 'camera', 'reset'],
+    supportsSeedImage: true,
+    audio: 'unsupported',
+    fps: 48,
+  },
+  sources: [
+    'https://fal.ai/models/robbyant/lingbot-world-2/llms.txt',
+    'https://fal.ai/api/apps/fal-ai/robbyant-lingbot-world-2/asyncapi.json',
+    'https://github.com/robbyant/lingbot-world-v2',
+  ],
+  notices: [
+    'Research / non-commercial license (CC BY-NC-SA 4.0; fal licenseType: research) — verify upstream license terms before commercial use.',
+    'Documented Robbyant LingBot World 2 interactive world session on fal Worlds WMA (1664×960@48fps, $0.00125/s). Executed via POST /v1/world-sessions. Live execution remains unverified.',
+  ],
+});
 
 export const modelDefinitions: Readonly<Record<string, ModelDefinition>> = defs;

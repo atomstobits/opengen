@@ -325,13 +325,24 @@ describe('GET /v1/pricing consistency across all APIs and MCP tools', () => {
         '?providerId=fal&modality=image',
         '?endpointRegion=ap-southeast-1&modality=video',
         '?routeId=fal-undisclosed%2Fbytedance%2Fseedream%2Fv5.5%2Ftext-to-image',
+        '?modality=3d',
+        '?modality=world',
+        '?operation=text-to-3d',
+        '?operation=image-to-3d',
+        '?operation=3d-retexture',
+        '?operation=3d-rig',
+        '?operation=world-session',
+        '?providerId=fal&modality=3d',
+        '?providerId=fal&modality=world',
       ];
       for (const qs of queries) {
         const restRes = await app.inject({ url: `/v1/pricing${qs}` });
         expect(restRes.statusCode).toBe(200);
+        const restPayload = restRes.json() as { data: RoutePricing[] };
+        expect(restPayload.data.length, `expected matching routes for ${qs}`).toBeGreaterThan(0);
         const localRes = localCatalog(new Request(`https://opengen.example/v1/pricing${qs}`));
         expect(localRes?.status).toBe(200);
-        expect(await localRes!.json()).toEqual(restRes.json());
+        expect(await localRes!.json()).toEqual(restPayload);
       }
 
       const aliasPricing = (
@@ -551,6 +562,59 @@ describe('GET /v1/pricing consistency across all APIs and MCP tools', () => {
         }),
       ),
     ).toEqual([]);
+
+    // 11. Modality-unit mismatch for 3D (`model`) and world (`session-second`) routes.
+    const tripoRoute = structuredClone(
+      catalog.routes.find((route) => route.modelId === 'tripo/tripo-h3.5')!,
+    );
+    const tripoModel = structuredClone(
+      catalog.models.find((model) => model.id === tripoRoute.modelId)!,
+    );
+    const tripoDep = structuredClone(
+      catalog.deployments.find((dep) => dep.id === tripoRoute.deploymentId)!,
+    );
+    const tripoProv = structuredClone(
+      catalog.providers.find((prov) => prov.id === tripoDep.providerId)!,
+    );
+    expect(
+      validateCatalogPricing({
+        providers: [tripoProv],
+        deployments: [tripoDep],
+        models: [tripoModel],
+        routes: [
+          {
+            ...tripoRoute,
+            rates: [{ resolution: '', unit: 'image', usdMicros: 200_000 }],
+          },
+        ],
+      }).some((err) => err.includes('does not match modality unit model')),
+    ).toBe(true);
+
+    const worldRoute = structuredClone(
+      catalog.routes.find((route) => route.modelId === 'google/genie-4')!,
+    );
+    const worldModel = structuredClone(
+      catalog.models.find((model) => model.id === worldRoute.modelId)!,
+    );
+    const worldDep = structuredClone(
+      catalog.deployments.find((dep) => dep.id === worldRoute.deploymentId)!,
+    );
+    const worldProv = structuredClone(
+      catalog.providers.find((prov) => prov.id === worldDep.providerId)!,
+    );
+    expect(
+      validateCatalogPricing({
+        providers: [worldProv],
+        deployments: [worldDep],
+        models: [worldModel],
+        routes: [
+          {
+            ...worldRoute,
+            rates: [{ resolution: '720p', unit: 'output-second', usdMicros: 15_000 }],
+          },
+        ],
+      }).some((err) => err.includes('does not match modality unit session-second')),
+    ).toBe(true);
   });
 
   it('rejects invalid pricing query parameters identically on REST and local fallback', async () => {
@@ -558,7 +622,7 @@ describe('GET /v1/pricing consistency across all APIs and MCP tools', () => {
     for (const badQs of [
       '?unknown=1',
       '?operation=not-an-operation',
-      '?modality=3d',
+      '?modality=hologram',
       '?modelId=',
       '?modelId=a&modelId=b',
     ]) {

@@ -68,7 +68,11 @@ export function SeriesCards({
                     ? 'Video'
                     : models[0]?.modality === 'audio'
                       ? 'Audio'
-                      : 'Image'}
+                      : models[0]?.modality === '3d'
+                        ? '3D'
+                        : models[0]?.modality === 'world'
+                          ? 'World'
+                          : 'Image'}
                 </span>
                 <span>
                   {models.length} {models.length === 1 ? 'variant' : 'variants'}

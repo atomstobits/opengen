@@ -15,6 +15,23 @@ import type { ComparisonModel, SearchResult } from './home-price-data';
 import { Icon } from './ui';
 import styles from './home-price-comparison.module.css';
 
+function modalityLabel(modality: 'all' | SearchResult['modality']): string {
+  switch (modality) {
+    case '3d':
+      return '3D';
+    case 'world':
+      return 'World';
+    case 'video':
+      return 'Video';
+    case 'image':
+      return 'Image';
+    case 'audio':
+      return 'Audio';
+    default:
+      return 'All';
+  }
+}
+
 export const ComparisonSearchBox = memo(function ComparisonSearchBox({
   directory,
   selectedId,
@@ -152,7 +169,7 @@ export const ComparisonSearchBox = memo(function ComparisonSearchBox({
             role="group"
             aria-label="Filter search results"
           >
-            {(['all', 'video', 'image', 'audio'] as const).map((kind) => (
+            {(['all', 'video', 'image', 'audio', '3d', 'world'] as const).map((kind) => (
               <button
                 key={kind}
                 type="button"
@@ -164,7 +181,7 @@ export const ComparisonSearchBox = memo(function ComparisonSearchBox({
                   input.current?.focus({ preventScroll: true });
                 }}
               >
-                {kind[0]!.toUpperCase() + kind.slice(1)}
+                {modalityLabel(kind)}
               </button>
             ))}
           </div>
@@ -172,7 +189,7 @@ export const ComparisonSearchBox = memo(function ComparisonSearchBox({
             {query.trim()
               ? matches.length + (matches.length === 1 ? ' match' : ' matches')
               : 'All models'}
-            <span>Video · Image · Audio</span>
+            <span>Video · Image · Audio · 3D · World</span>
           </div>
           <div role="listbox" aria-label="Search results" id={listId} ref={list}>
             {matches.map((item, i) => {
@@ -194,7 +211,7 @@ export const ComparisonSearchBox = memo(function ComparisonSearchBox({
                     <strong>{item.name}</strong>
                     <small>{item.creator}</small>
                   </span>
-                  <span className={styles.kind}>{item.modality}</span>
+                  <span className={styles.kind}>{modalityLabel(item.modality)}</span>
                   {comparable ? (
                     item.id === selectedId ? (
                       <Icon name="check" size={16} />

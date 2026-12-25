@@ -78,6 +78,16 @@ export function activityConfigurationLabel(value: Record<string, unknown>): stri
     'outputFormat',
     'size',
     'codec',
+    'geometryQuality',
+    'topology',
+    'faceCount',
+    'texture',
+    'pbr',
+    'textureResolution',
+    'symmetry',
+    'pose',
+    'maxDurationSeconds',
+    'worldPreset',
   ];
   return (
     fields

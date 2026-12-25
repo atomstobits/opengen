@@ -65,6 +65,7 @@ const labels: Record<ArgumentName, string> = {
   firstFrame: 'First frame',
   lastFrame: 'Last frame',
   sourceVideo: 'Source video',
+  sourceMesh: 'Source 3D mesh (.glb)',
   mask: 'Mask',
   references: 'References',
   duration: 'Duration',
@@ -100,17 +101,29 @@ const labels: Record<ArgumentName, string> = {
   scale: 'Upscale factor',
   voice: 'Voice',
   speed: 'Speaking speed',
+  geometryQuality: 'Geometry quality',
+  topology: 'Mesh topology',
+  faceCount: 'Target face count',
+  texture: 'Generate textures',
+  pbr: 'PBR materials',
+  textureResolution: 'Texture resolution',
+  symmetry: 'Symmetry',
+  pose: 'Character pose',
+  maxDurationSeconds: 'Max session duration (s)',
+  worldPreset: 'World preset',
 };
 const assets = new Set<ArgumentName>([
   'firstFrame',
   'lastFrame',
   'sourceVideo',
+  'sourceMesh',
   'mask',
   'targetAudio',
 ]);
 const structured = new Set<ArgumentName>(['size', 'keyframes', 'shots', 'elements']);
 const sliderNumericFields = new Set<ArgumentName>([
   'duration',
+  'maxDurationSeconds',
   'count',
   'speed',
   'outputCompression',
@@ -124,6 +137,14 @@ function detectDropMediaKind(file: File): ReferenceMediaKind | null {
   if (mime.startsWith('video/')) return 'video';
   if (mime.startsWith('audio/')) return 'audio';
   if (mime === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) return 'document';
+  if (
+    mime === 'model/gltf-binary' ||
+    mime === 'model/gltf+binary' ||
+    mime === 'application/gltf-binary' ||
+    file.name.toLowerCase().endsWith('.glb')
+  ) {
+    return 'mesh';
+  }
   return null;
 }
 
@@ -136,6 +157,7 @@ function mediaPrefixForTypes(
   if (only === 'video') return 'video/';
   if (only === 'audio') return 'audio/';
   if (only === 'document') return 'application/pdf';
+  if (only === 'mesh') return 'model/gltf-binary';
   return undefined;
 }
 
@@ -148,6 +170,7 @@ function inferReferenceTypeFromMediaType(
   if (lower.startsWith('video/') && allowed.includes('video')) return 'video';
   if (lower.startsWith('audio/') && allowed.includes('audio')) return 'audio';
   if (lower === 'application/pdf' && allowed.includes('document')) return 'document';
+  if (lower === 'model/gltf-binary' && allowed.includes('mesh')) return 'mesh';
   return allowed[0] ?? 'image';
 }
 
@@ -829,7 +852,15 @@ export function CanonicalControls({
           <MediaAssetSlot
             label={fieldLabel}
             value={current as AssetRef | undefined}
-            media={name === 'sourceVideo' ? 'video' : name === 'targetAudio' ? 'audio' : 'image'}
+            media={
+              name === 'sourceVideo'
+                ? 'video'
+                : name === 'targetAudio'
+                  ? 'audio'
+                  : name === 'sourceMesh'
+                    ? 'mesh'
+                    : 'image'
+            }
             authenticated={authenticated}
             filenames={filenames}
             assetPreviews={mergedPreviews}
@@ -1127,22 +1158,35 @@ export function CanonicalControls({
           })()
         ) : isSliderControl ? (
           (() => {
+            const sessionCaps =
+              name === 'maxDurationSeconds' ? definition?.capabilities.session : undefined;
             const min =
               field.minimum ??
-              (name === 'count' ? 1 : name === 'speed' ? 0.25 : name === 'scale' ? 1 : 0);
+              (name === 'maxDurationSeconds'
+                ? (sessionCaps?.minBillableSeconds ?? 1)
+                : name === 'count'
+                  ? 1
+                  : name === 'speed'
+                    ? 0.25
+                    : name === 'scale'
+                      ? 1
+                      : 0);
             const max =
               field.maximum ??
-              (name === 'outputCompression'
-                ? 100
-                : name === 'speed'
-                  ? 4
-                  : name === 'scale'
-                    ? 8
-                    : 1);
+              (name === 'maxDurationSeconds'
+                ? (sessionCaps?.maxDurationSeconds ?? 120)
+                : name === 'outputCompression'
+                  ? 100
+                  : name === 'speed'
+                    ? 4
+                    : name === 'scale'
+                      ? 8
+                      : 1);
             const step =
               field.schema.type === 'integer' ||
               name === 'count' ||
               name === 'outputCompression' ||
+              name === 'maxDurationSeconds' ||
               (name === 'duration' && definition?.capabilities.duration?.integer)
                 ? 1
                 : name === 'speed' || name === 'strength'
@@ -1153,12 +1197,20 @@ export function CanonicalControls({
             const fallbackNum =
               typeof field.schema.default === 'number'
                 ? field.schema.default
-                : name === 'speed'
-                  ? 1
-                  : min;
+                : name === 'maxDurationSeconds'
+                  ? (sessionCaps?.defaultMaxDurationSeconds ?? Math.min(60, max))
+                  : name === 'speed'
+                    ? 1
+                    : min;
             const numericVal = typeof current === 'number' ? current : fallbackNum;
             const durationPills =
               name === 'duration' ? (field.durationConstraint?.quickPills ?? []) : [];
+            const sessionDurationPills =
+              name === 'maxDurationSeconds'
+                ? [...new Set([min, 15, 30, 60, 120, 180, 300, max])]
+                    .filter((sec) => sec >= min && sec <= max)
+                    .sort((a, b) => a - b)
+                : [];
             const speedPills =
               name === 'speed' ? [0.75, 1, 1.25, 1.5].filter((v) => v >= min && v <= max) : [];
             return (
@@ -1201,6 +1253,7 @@ export function CanonicalControls({
                   )}
                 </div>
                 {(durationPills.length > 0 ||
+                  sessionDurationPills.length > 0 ||
                   speedPills.length > 0 ||
                   (name === 'duration' && field.durationConstraint?.supportsAuto)) && (
                   <div className={styles.chipRow}>
@@ -1224,6 +1277,17 @@ export function CanonicalControls({
                         </button>
                       );
                     })}
+                    {sessionDurationPills.map((pill) => (
+                      <button
+                        key={pill}
+                        type="button"
+                        className={`${styles.chipBtn}${numericVal === pill ? ' ph-no-deadclick' : ''}`}
+                        aria-pressed={numericVal === pill}
+                        onClick={() => set(name, pill)}
+                      >
+                        {pill}s
+                      </button>
+                    ))}
                     {name === 'duration' && field.durationConstraint?.supportsAuto && (
                       <button
                         type="button"

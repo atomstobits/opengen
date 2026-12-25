@@ -50,6 +50,22 @@ function ExampleMediaFigure({
   );
 }
 
+export function resolvePromptlessExampleFallback(example: PlaygroundExampleEntry): string {
+  const isGlbExample =
+    example.input.outputFormat === 'glb' || /\bGLB\b|\.glb\b|\b3D\b/i.test(example.settings);
+  if (isGlbExample) {
+    return example.notes || 'Attach the required reference image or .glb mesh before generating.';
+  }
+  if (
+    /\bbackground|alpha|cutout|transparent\b/i.test(
+      `${example.title} ${example.settings} ${example.notes}`,
+    )
+  ) {
+    return 'Visual subject isolation preset — attach an image reference to extract a clean alpha cutout.';
+  }
+  return example.notes || 'Attach the required input media before generating.';
+}
+
 export function ExampleDisclosure({
   example,
   onLoad,
@@ -67,6 +83,7 @@ export function ExampleDisclosure({
     (example.result ? 'Public example' : example.reference ? 'Input example' : 'Starter example');
 
   const promptText = typeof example.input.prompt === 'string' ? example.input.prompt : '';
+  const promptlessFallback = resolvePromptlessExampleFallback(example);
 
   return (
     <details className={styles.example} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -106,10 +123,7 @@ export function ExampleDisclosure({
             {promptText ? (
               <p className={styles.prompt}>{promptText}</p>
             ) : (
-              <p className={styles.prompt}>
-                Visual subject isolation preset — attach an image reference to extract a clean alpha
-                cutout.
-              </p>
+              <p className={styles.prompt}>{promptlessFallback}</p>
             )}
           </div>
           <p className={styles.source}>

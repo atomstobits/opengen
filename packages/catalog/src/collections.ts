@@ -109,6 +109,24 @@ const collectionDefinitions: readonly CollectionDefinition[] = [
     matchesOperation: (def) => def.operation === 'text-to-speech',
   },
   {
+    slug: '3d-generation',
+    name: '3D Generation & Rigging',
+    description:
+      '3D asset models supporting text-to-3D, single/multi-view image-to-3D, 3D mesh retexturing, or automated rigging with verified .glb output.',
+    criteria: 'modality === "3d" in the canonical catalog.',
+    matches: (model) => model.modality === '3d',
+  },
+  {
+    slug: 'world-models',
+    name: 'Interactive World Models',
+    description:
+      'Real-time interactive streaming world models executed via stateful /v1/world-sessions with bounded per-second managed holds.',
+    criteria:
+      'modality === "world" and documented world-session operation in the canonical generation registry.',
+    matches: (model) => model.modality === 'world',
+    matchesOperation: (def) => def.operation === 'world-session',
+  },
+  {
     slug: 'open-weights',
     name: 'Open Weights',
     description:

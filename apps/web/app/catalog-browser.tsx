@@ -3,7 +3,7 @@
 import { useMemo } from 'react';
 import type { Catalog, CatalogCollectionSummary } from '@media-router/contracts';
 import { buildPrecomputedModelsCatalog } from './catalog-slice';
-import { ModelsCatalogView } from './models-catalog-view';
+import { ModelsCatalogView, type CatalogModalityFilter } from './models-catalog-view';
 
 export function ModelsCatalog({
   catalog,
@@ -16,7 +16,7 @@ export function ModelsCatalog({
   catalog: Catalog;
   collections?: readonly CatalogCollectionSummary[];
   initialQuery?: string;
-  initialModality?: 'all' | 'image' | 'video' | 'audio';
+  initialModality?: CatalogModalityFilter;
   initialRegion?: string;
   initialCollection?: string;
 }) {

@@ -3,9 +3,9 @@ import { PublicSignupBoundary } from '../public-signup-boundary';
 import { PlaygroundScreen } from './screen';
 
 export const metadata = pageMetadata({
-  title: 'Image, Video & Audio Playground | OpenGen',
+  title: 'AI Media, 3D & World Playground | OpenGen',
   description:
-    'Choose a model, describe your idea and create an image, video, or audio generation through your OpenGen workspace.',
+    'Choose a model, describe your idea and create an image, video, audio, 3D model, or live interactive world session through your OpenGen workspace.',
   path: '/playground',
   noindex: true,
 });

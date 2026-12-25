@@ -11,6 +11,8 @@ import { Footer, SiteHeader } from '../ui';
 import { siteOrigin } from '../seo';
 
 const DEFAULT_PLAYGROUND_MODEL_ID = 'openai/gpt-image-2';
+const DEFAULT_WORLD_MODEL_ID = 'google/genie-4';
+const WORLD_SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type SearchParams = Record<string, string | string[] | undefined>;
 export async function PlaygroundScreen({ query }: { query: SearchParams }) {
@@ -21,13 +23,29 @@ export async function PlaygroundScreen({ query }: { query: SearchParams }) {
     route: routeQuery,
     sample: sampleQuery,
     example: exampleQuery,
+    worldSessionId: worldSessionIdQuery,
+    worldSession: worldSessionLegacyQuery,
   } = query;
   if (
-    [modelQuery, operationQuery, regionQuery, routeQuery, sampleQuery, exampleQuery].some(
-      Array.isArray,
-    )
+    [
+      modelQuery,
+      operationQuery,
+      regionQuery,
+      routeQuery,
+      sampleQuery,
+      exampleQuery,
+      worldSessionIdQuery,
+      worldSessionLegacyQuery,
+    ].some(Array.isArray)
   )
     notFound();
+  const rawWorldSessionId =
+    typeof worldSessionIdQuery === 'string'
+      ? worldSessionIdQuery
+      : typeof worldSessionLegacyQuery === 'string'
+        ? worldSessionLegacyQuery
+        : undefined;
+  if (rawWorldSessionId !== undefined && !WORLD_SESSION_ID_RE.test(rawWorldSessionId)) notFound();
   const resolvedRoute = typeof routeQuery === 'string' ? resolveRoute(routeQuery) : undefined;
   const route =
     resolvedRoute && resolvedRoute.route.status !== 'retired' ? resolvedRoute.route : undefined;
@@ -65,10 +83,13 @@ export async function PlaygroundScreen({ query }: { query: SearchParams }) {
     )
       notFound();
   }
-  const fresh = !modelId && !route && !operation && !region;
-  const initialModelId = fresh ? 'kling/kling-image-4.0' : (modelId ?? DEFAULT_PLAYGROUND_MODEL_ID);
+  const fresh = !modelId && !route && !operation && !region && !rawWorldSessionId;
+  const initialModelId = fresh
+    ? 'kling/kling-image-4.0'
+    : (modelId ?? (rawWorldSessionId ? DEFAULT_WORLD_MODEL_ID : DEFAULT_PLAYGROUND_MODEL_ID));
+  const initialOperation = effectiveOperation ?? (rawWorldSessionId ? 'world-session' : undefined);
   const initialTask =
-    effectiveOperation ??
+    initialOperation ??
     route?.operations[0] ??
     (fresh
       ? 'text-to-image'
@@ -114,8 +135,9 @@ export async function PlaygroundScreen({ query }: { query: SearchParams }) {
           startWithExample={fresh}
           initialModelId={initialModelId}
           initialRouteId={route?.id}
-          initialOperation={effectiveOperation}
+          initialOperation={initialOperation}
           initialRegion={route ? undefined : region}
+          initialWorldSessionId={rawWorldSessionId}
           gatewayOrigin={siteOrigin()}
         />
       </main>

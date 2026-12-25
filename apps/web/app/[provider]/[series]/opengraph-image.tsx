@@ -8,6 +8,7 @@ import {
   modelSeries,
   previewModelSeries,
 } from '@media-router/catalog';
+import type { Model } from '@media-router/contracts';
 import { discountColor } from '../../price-discount';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 
@@ -23,7 +24,7 @@ export function generateStaticParams() {
   });
 }
 
-function modalityTheme(modality: 'image' | 'video' | 'audio'): {
+function modalityTheme(modality: Model['modality']): {
   label: string;
   accent: string;
   ink: string;
@@ -33,6 +34,12 @@ function modalityTheme(modality: 'image' | 'video' | 'audio'): {
   }
   if (modality === 'audio') {
     return { label: 'AUDIO API', accent: '#cebdf7', ink: '#071e16' };
+  }
+  if (modality === '3d') {
+    return { label: '3D API', accent: '#b7f2c9', ink: '#071e16' };
+  }
+  if (modality === 'world') {
+    return { label: 'WORLD API', accent: '#f7dc88', ink: '#071e16' };
   }
   return { label: 'IMAGE API', accent: '#ffbe98', ink: '#071e16' };
 }

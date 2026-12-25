@@ -179,7 +179,7 @@ export function Field({
   value,
   onChange,
 }: {
-  label: 'Resolution' | 'Duration' | 'Text length' | 'Quality';
+  label: 'Resolution' | 'Duration' | 'Max duration' | 'Text length' | 'Quality';
   options: string[];
   value: string;
   onChange: (v: string) => void;
@@ -214,7 +214,7 @@ export function Field({
           <option key={v} value={v}>
             {label === 'Text length'
               ? Number(v).toLocaleString('en-US') + ' chars'
-              : v + (label === 'Duration' ? ' sec' : '')}
+              : v + (label === 'Duration' || label === 'Max duration' ? ' sec' : '')}
           </option>
         ))}
       </select>

@@ -177,6 +177,8 @@ describe('WS 4.1 — Curated Collections API & UI', () => {
       'reference-consistent-video',
       'text-to-audio',
       'text-to-speech',
+      '3d-generation',
+      'world-models',
       'open-weights',
     ]);
 
@@ -1124,8 +1126,10 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
         '052.sql',
         '053.sql',
         '054.sql',
+        '055.sql',
+        '056.sql',
       ]);
-      expect(applied.at(-1)).toBe('054.sql');
+      expect(applied.at(-1)).toBe('056.sql');
 
       const deliveryDb: DeliveryDatabase = {
         query: (text, values) => pool.query(text, values),

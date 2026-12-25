@@ -9,7 +9,13 @@ export interface RateLimitPolicySpec {
 }
 
 export type RateLimitPolicyKey =
-  'publicRead' | 'publicEstimate' | 'authenticatedRead' | 'write' | 'trialCredit';
+  | 'publicRead'
+  | 'publicEstimate'
+  | 'authenticatedRead'
+  | 'write'
+  | 'trialCredit'
+  | 'worldSessionCreate'
+  | 'worldSessionSignal';
 
 export interface RateLimitHeaderOptions {
   now?: () => number;
@@ -25,6 +31,8 @@ export const DEFAULT_RATE_LIMIT_POLICIES: Readonly<
   authenticatedRead: Object.freeze({ name: 'v1-read', quota: 120, windowSeconds: 60 }),
   write: Object.freeze({ name: 'v1-write', quota: 60, windowSeconds: 60 }),
   trialCredit: Object.freeze({ name: 'trial-credit', quota: 30, windowSeconds: 60 }),
+  worldSessionCreate: Object.freeze({ name: 'world-session-create', quota: 15, windowSeconds: 60 }),
+  worldSessionSignal: Object.freeze({ name: 'world-session-signal', quota: 30, windowSeconds: 60 }),
 });
 
 const SAFE_POLICY_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
@@ -87,6 +95,12 @@ function selectPolicy(
 ): RateLimitPolicySpec {
   if (pathname === '/v1/billing/trial-credit') {
     return policies.trialCredit;
+  }
+  if (pathname === '/v1/world-sessions' && method === 'POST') {
+    return policies.worldSessionCreate;
+  }
+  if (/^\/v1\/world-sessions\/[^/]+\/signal$/.test(pathname) && method === 'POST') {
+    return policies.worldSessionSignal;
   }
   if (pathname === '/v1/pricing/estimate' && method === 'POST') {
     return policies.publicEstimate;
@@ -151,6 +165,10 @@ export function registerRateLimitHeaders(
       options.policies?.authenticatedRead ?? DEFAULT_RATE_LIMIT_POLICIES.authenticatedRead,
     write: options.policies?.write ?? DEFAULT_RATE_LIMIT_POLICIES.write,
     trialCredit: options.policies?.trialCredit ?? DEFAULT_RATE_LIMIT_POLICIES.trialCredit,
+    worldSessionCreate:
+      options.policies?.worldSessionCreate ?? DEFAULT_RATE_LIMIT_POLICIES.worldSessionCreate,
+    worldSessionSignal:
+      options.policies?.worldSessionSignal ?? DEFAULT_RATE_LIMIT_POLICIES.worldSessionSignal,
   };
 
   const windows = new Map<string, AdvisoryWindow>();

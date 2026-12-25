@@ -480,6 +480,8 @@ describe('Phase 1: Filtered GET /v1/generations, comparisons parity, typed MCP t
         'jobs_list',
         'assets_list',
         'media_task_get',
+        'world_session_get',
+        'world_session_list',
       ];
       const expectedWriteTools = [
         'generate',
@@ -492,6 +494,8 @@ describe('Phase 1: Filtered GET /v1/generations, comparisons parity, typed MCP t
         'prepare_video_clip',
         'render_composition',
         'diff_video',
+        'world_session_create',
+        'world_session_end',
       ];
       expect([...fullNames].sort()).toEqual(
         [...expectedReadOnlyTools, ...expectedWriteTools].sort(),
@@ -563,7 +567,7 @@ describe('Phase 1: Filtered GET /v1/generations, comparisons parity, typed MCP t
         expect.arrayContaining(['generate-image', 'image-to-video', 'troubleshoot-job']),
       );
 
-      // Read-only /mcp/readonly endpoint exposes ONLY the 10 read-only tools and zero write tools!
+      // Read-only /mcp/readonly endpoint exposes ONLY the 12 read-only tools and zero write tools!
       expect(registeredBackendPath('/mcp/readonly', 'POST')).toBe(true);
       expect((await app.inject({ method: 'GET', url: '/mcp/readonly' })).statusCode).toBe(405);
       await readonlyClient.connect(

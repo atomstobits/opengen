@@ -112,13 +112,41 @@ const STATIC_PUBLIC_MEDIA_SOURCES = [
   '/brand/:path*',
 ];
 
-function buildPublicWebCsp(): string {
+function wsOriginFromUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return `wss://${parsed.host}`;
+    if (parsed.protocol === 'http:') return `ws://${parsed.host}`;
+    if (parsed.protocol === 'wss:' || parsed.protocol === 'ws:') return parsed.origin;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function buildPublicWebCsp(options: { allowGoogleWorldWs?: boolean } = {}): string {
   const isDevelopment = process.env.NODE_ENV === 'development';
   const isVercel = process.env.VERCEL === '1';
   const isVercelPreview = process.env.VERCEL_ENV === 'preview';
   const includeHostedBillingCsp = isEeEdition();
   const localLoopback = isVercel ? '' : ' http://127.0.0.1:* http://localhost:*';
   const localWs = isVercel ? '' : ' ws://127.0.0.1:* ws://localhost:*';
+  const relayWsOrigins = options.allowGoogleWorldWs
+    ? Array.from(
+        new Set(
+          [
+            'wss://generativelanguage.googleapis.com',
+            wsOriginFromUrl(process.env.OPENGEN_API_PUBLIC_URL),
+            wsOriginFromUrl(process.env.OPENGEN_WS_PUBLIC_URL),
+            wsOriginFromUrl(process.env.MEDIA_ROUTER_API_URL),
+            wsOriginFromUrl(process.env.OPENGEN_PUBLIC_URL),
+          ].filter((origin): origin is string => Boolean(origin)),
+        ),
+      )
+    : [];
+  const googleWorldWs = relayWsOrigins.length ? ` ${relayWsOrigins.join(' ')}` : '';
 
   const directives = [
     "default-src 'self'",
@@ -130,7 +158,7 @@ function buildPublicWebCsp(): string {
     `font-src 'self' data:${isVercelPreview ? ' https://vercel.live https://assets.vercel.com' : ''}`,
     `img-src 'self' data: blob: https:${localLoopback}`,
     `media-src 'self' blob: https:${localLoopback}`,
-    `connect-src 'self' https:${isVercelPreview ? ' wss://ws-us3.pusher.com' : ''}${localLoopback}${localWs}`,
+    `connect-src 'self' https:${googleWorldWs}${isVercelPreview ? ' wss://ws-us3.pusher.com' : ''}${localLoopback}${localWs}`,
     `frame-src 'self'${includeHostedBillingCsp ? ' https://js.stripe.com https://hooks.stripe.com' : ''}${isVercelPreview ? ' https://vercel.live' : ''}`,
     `form-action 'self'${includeHostedBillingCsp ? ' https://checkout.stripe.com' : ''}`,
     ...(isVercel ? ['upgrade-insecure-requests'] : []),
@@ -246,16 +274,25 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // Narrowly allow same-origin microphone access only on /playground where AudioRecorderControl is rendered.
+        // Narrowly allow same-origin microphone access (AudioRecorderControl) and Google Genie 4
+        // WebRTC/WebSocket signaling strictly on /playground while keeping global CSP strict.
         source: '/playground',
         headers: [
+          {
+            key: 'Content-Security-Policy',
+            value: buildPublicWebCsp({ allowGoogleWorldWs: true }),
+          },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(self), geolocation=()' },
         ],
       },
-      // Rewritten model and operation links render the same recording UI.
+      // Rewritten model and operation links render the same recording and world-session UI.
       {
         source: '/playground/selection/:selection*',
         headers: [
+          {
+            key: 'Content-Security-Policy',
+            value: buildPublicWebCsp({ allowGoogleWorldWs: true }),
+          },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(self), geolocation=()' },
         ],
       },

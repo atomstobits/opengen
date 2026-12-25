@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import {
+  worldSessionCreateRequestSchema,
+  worldSessionEndReasons,
+  worldSessionProtocols,
+  worldSessionSignalRequestSchema,
+  worldSessionStatuses,
+} from '@media-router/contracts';
 import { generationSchema } from './validation.js';
 import {
   operationTargets,
@@ -49,6 +56,13 @@ export const publicDeveloperOperationIds = new Set<string>([
   'jobs.status',
   'jobs.cancel',
   'jobs.purgeOutputs',
+  'worldSessions.create',
+  'worldSessions.list',
+  'worldSessions.lookup',
+  'worldSessions.get',
+  'worldSessions.signal',
+  'worldSessions.heartbeat',
+  'worldSessions.end',
   'assets.create',
   'assets.complete',
   'assets.get',
@@ -71,6 +85,7 @@ function publicDeveloperTag(id: string): string {
     return 'pricing';
   if (id === 'media.generate' || id.startsWith('jobs.')) return 'generations';
   if (id.startsWith('media.')) return 'media';
+  if (id.startsWith('worldSessions.')) return 'world-sessions';
   if (id.startsWith('assets.')) return 'assets';
   if (id === 'balance.get' || id === 'analytics.get') return 'account';
   return id.split('.')[0]!;
@@ -123,6 +138,17 @@ const operationSummaries: Record<string, string> = {
   'jobs.get': 'Read a private job and refresh delivery links',
   'jobs.cancel': 'Request cancellation of an existing job',
   'jobs.purgeOutputs': 'Purge archived output payloads for a generation',
+  'worldSessions.create':
+    'Create a bounded interactive world session with deferred upstream start and Idempotency-Key',
+  'worldSessions.list': 'List recent private world sessions in the authenticated workspace',
+  'worldSessions.lookup': 'Recover a world session by its original Idempotency-Key',
+  'worldSessions.get': 'Inspect one private world session, status, deadline, and settlement',
+  'worldSessions.signal':
+    'Perform WebRTC ICE/SDP offer exchange or ephemeral token activation for a world session',
+  'worldSessions.heartbeat':
+    'Extend active world session liveness and sync server deadline countdown',
+  'worldSessions.end':
+    'End an active or creating world session immediately to stop billing and release unused hold',
   'balance.get': 'Read available and reserved workspace credit',
   'analytics.get': 'Read workspace usage, spend, and latency analytics',
   'doctor.get': 'Diagnose configured access and execution',
@@ -468,7 +494,7 @@ const boolean = { type: 'boolean' };
 const generationProfile = object({
   modelId: string,
   operation: z.toJSONSchema(generationSchema.shape.operation),
-  modality: { enum: ['image', 'video', 'audio'] },
+  modality: { enum: ['image', 'video', 'audio', '3d', 'world'] },
   commonArguments: array(string),
   modelSpecificArguments: array(string),
   defaults: ref('GenerationArguments'),
@@ -484,11 +510,11 @@ const generationProfile = object({
       }),
       references: object(
         {
-          types: array({ enum: ['image', 'video', 'audio', 'document'] }),
+          types: array({ enum: ['image', 'video', 'audio', 'document', 'mesh'] }),
           maximum: {
             type: 'object',
             properties: Object.fromEntries(
-              ['image', 'video', 'audio', 'document'].map((type) => [
+              ['image', 'video', 'audio', 'document', 'mesh'].map((type) => [
                 type,
                 { type: 'integer', minimum: 0 },
               ]),
@@ -510,6 +536,18 @@ const generationProfile = object({
       audio: { enum: ['switchable', 'always-on', 'unsupported', 'unverified'] },
       quality: array(string),
       countMaximum: { type: 'integer', minimum: 1 },
+      geometryQuality: array({ enum: ['draft', 'standard', 'high', 'ultra'] }),
+      topology: array({ enum: ['triangle', 'quad'] }),
+      faceCount: object({
+        minimum: { type: 'integer', minimum: 1 },
+        maximum: { type: 'integer', minimum: 1 },
+      }),
+      texture: boolean,
+      pbr: boolean,
+      textureResolution: array({ enum: ['512', '1024', '2048', '4096', '8192'] }),
+      symmetry: array({ enum: ['off', 'auto', 'on'] }),
+      pose: array({ enum: ['default', 'a-pose', 't-pose'] }),
+      session: ref('WorldSessionCapabilities'),
     },
     [
       'resolutions',
@@ -551,7 +589,7 @@ const modelSummary = object(
     creator: string,
     authorProviderIds: array(string),
     familyId: string,
-    modality: { enum: ['image', 'video', 'audio'] },
+    modality: { enum: ['image', 'video', 'audio', '3d', 'world'] },
     aliases: array(string),
     openness: { enum: ['closed', 'open-weights'] },
     license: string,
@@ -623,6 +661,12 @@ function responseSchema(id: string): Schema {
     return ref('MediaTask');
   if (id === 'doctor.get') return ref('DoctorReport');
   if (id === 'jobs.list') return array(ref('Job'));
+  if (['worldSessions.create', 'worldSessions.lookup', 'worldSessions.get'].includes(id))
+    return ref('WorldSession');
+  if (id === 'worldSessions.list') return ref('WorldSessionListPage');
+  if (id === 'worldSessions.signal') return ref('WorldSessionSignalResponse');
+  if (id === 'worldSessions.heartbeat') return ref('WorldSessionHeartbeatResponse');
+  if (id === 'worldSessions.end') return ref('WorldSessionEndResponse');
   if (id === 'metrics.list') return envelope(routeMetrics);
   if (id === 'balance.get' || id === 'workspaces.create' || id === 'workspaces.credit')
     return ref('Balance');
@@ -712,6 +756,8 @@ const OPENAPI_TAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   pricing: 'Published per-unit route pricing and stateless dry-run cost estimation.',
   generations:
     'Idempotent media generation admission, status polling, SSE events, cancellation, and output purging.',
+  'world-sessions':
+    'Bounded real-time interactive world sessions with deferred upstream start, WebRTC/ephemeral-token signaling, heartbeats, and server-enforced teardown.',
   assets: 'Workspace-private input media uploads, imports, reuse, listing, and deletion.',
   media:
     'Server-side video inspection, clip/audio preparation, headless timeline/HTML composition rendering, and diff verification.',
@@ -802,7 +848,12 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
         | { scope: string; financialEffects: boolean; readOnly: boolean; description: string }
         | undefined,
       summary: operationSummaries[id],
-      successCode: ['keys.create', 'policies.create', 'workspaces.create'].includes(id)
+      successCode: [
+        'keys.create',
+        'policies.create',
+        'workspaces.create',
+        'worldSessions.create',
+      ].includes(id)
         ? '201'
         : [
               'media.generate',
@@ -873,7 +924,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             file: {
               type: 'string',
               format: 'binary',
-              description: `Single supported image, video, audio, or PDF file part up to ${DIRECT_ASSET_UPLOAD_LIMIT_BYTES} bytes (4 MiB).`,
+              description: `Single supported image, video, audio, PDF, or glTF binary (.glb / model/gltf-binary) file part up to ${DIRECT_ASSET_UPLOAD_LIMIT_BYTES} bytes (4 MiB).`,
             },
           }),
           additionalProperties: false,
@@ -892,6 +943,12 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
         schema: keyProps.key!,
       });
       body = z.toJSONSchema(assetKeySchema, { io: 'input' }) as Schema;
+      requestContent['application/json'] = { schema: body };
+    } else if (id === 'worldSessions.create') {
+      body = ref('WorldSessionCreateRequest');
+      requestContent['application/json'] = { schema: body };
+    } else if (id === 'worldSessions.signal') {
+      body = ref('WorldSessionSignalRequest');
       requestContent['application/json'] = { schema: body };
     } else if (method === 'GET') {
       for (const [name, schema] of Object.entries(properties))
@@ -1026,6 +1083,44 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
         content: { 'application/json': { schema: responseSchema(id) } },
       };
     }
+    if (id === 'worldSessions.create') {
+      responses['201'] = {
+        description:
+          'Interactive world session reserved in creating state with deferred upstream start. Persist the returned ID and connect via POST /v1/world-sessions/{id}/signal or playgroundUrl.',
+        headers: {
+          ...v1ResponseHeaders,
+          Location: { schema: string },
+        },
+        content: { 'application/json': { schema: responseSchema(id) } },
+      };
+    }
+    if (id === 'worldSessions.list') {
+      responses['200'] = {
+        description: 'Cursor-paginated list of private workspace world sessions.',
+        headers: {
+          ...v1ResponseHeaders,
+          'X-Next-Cursor': {
+            description: 'Opaque cursor for fetching the next page when more results exist.',
+            schema: string,
+          },
+        },
+        content: { 'application/json': { schema: responseSchema(id) } },
+      };
+    }
+    if (id === 'worldSessions.end') {
+      responses['200'] = {
+        description:
+          'Unclaimed creating session cancelled immediately with full hold released, or already terminal session returned idempotently.',
+        headers: { ...v1ResponseHeaders },
+        content: { 'application/json': { schema: responseSchema(id) } },
+      };
+      responses['202'] = {
+        description:
+          'Active upstream world session teardown initiated (status closing). Reserved credits settle against verified or observed active duration once teardown completes.',
+        headers: { ...v1ResponseHeaders },
+        content: { 'application/json': { schema: responseSchema(id) } },
+      };
+    }
     if (id === 'jobs.cancel') {
       responses['200'] = {
         description:
@@ -1118,7 +1213,47 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                             description:
                               'Bounded private workspace usage, spend (settledMicros, heldMicros, byKey, byTag), and per-model/route reliability and latency cohorts (p50Ms, p95Ms) over a date window of at most 31 days. Requires read scope.',
                           }
-                        : {}),
+                        : id === 'media.generate'
+                          ? {
+                              description:
+                                'Submit one idempotent image, video, audio, or 3D generation (requires generate scope and Idempotency-Key). Real-time interactive world sessions (operation="world-session") are rejected with 400 operation_requires_world_session and must use POST /v1/world-sessions.',
+                            }
+                          : id === 'worldSessions.create'
+                            ? {
+                                description:
+                                  'Reserve a bounded real-time interactive world session with deferred upstream start (requires generate scope and Idempotency-Key). Locks the conservative upper-bound wallet hold and concurrency slot without starting upstream GPU/token spend until POST /v1/world-sessions/{id}/signal activates the session. Unclaimed sessions expire automatically at creatingExpiresAt and release 100% of the hold.',
+                              }
+                            : id === 'worldSessions.list'
+                              ? {
+                                  description:
+                                    'List private workspace world sessions newest-first with cursor pagination and optional status, modelId, providerId, or project filters (requires read scope).',
+                                }
+                              : id === 'worldSessions.lookup'
+                                ? {
+                                    description:
+                                      'Read-only recovery for a lost POST /v1/world-sessions response using the original Idempotency-Key (requires read scope).',
+                                  }
+                                : id === 'worldSessions.get'
+                                  ? {
+                                      description:
+                                        'Inspect one private workspace world session, its lifecycle state, hard server deadline, playgroundUrl, and final settlement (requires read scope).',
+                                    }
+                                  : id === 'worldSessions.signal'
+                                    ? {
+                                        description:
+                                          'Credential-safe signaling broker (requires generate scope). Exchanges ICE configuration or a non-trickle WebRTC SDP offer/answer for fal WMA routes, or activates / refreshes a single-session ephemeral token for Google Genie 4 without ever exposing upstream provider API keys.',
+                                      }
+                                    : id === 'worldSessions.heartbeat'
+                                      ? {
+                                          description:
+                                            'Extend active world session liveness and return synchronized serverNow, deadlineAt, and remainingSeconds (requires generate scope). Missing heartbeats beyond heartbeatTimeoutSeconds trigger automatic server-side teardown and settlement.',
+                                        }
+                                      : id === 'worldSessions.end'
+                                        ? {
+                                            description:
+                                              'Immediately stop an active or unclaimed creating world session (requires generate scope). Unclaimed creating sessions settle at 0 and release 100% of the hold; active sessions invoke upstream teardown and settle unused credit back to the workspace.',
+                                          }
+                                        : {}),
       security: publicOperationIds.has(id)
         ? []
         : operatorOnly
@@ -1468,7 +1603,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       title: 'OpenGen API',
       version: '0.1.6',
       description:
-        'Regional image, video, and audio generation router. Public catalog discovery (GET /v1/models, GET /v1/pricing), stateless cost estimation (POST /v1/pricing/estimate), and zero-auth /mcp/readonly require no credentials or spend. Documented routes may not be executable; inspect route status, pricing, and privacy disclosures before submitting. Unknown provider acceptance must never trigger a blind paid retry. Non-OPTIONS responses on /v1, /v1/*, /openapi.json, and /health emit IETF RateLimit and RateLimit-Policy headers (plus Retry-After on 429). Scheduled endpoint or version retirements follow RFC 8594 / RFC 9745 (Deprecation, Sunset, and Link rel="successor-version" headers with a minimum 30-day advance notice window for non-security breaking removals); see /docs/versioning.',
+        'Regional image, video, audio, 3D, and interactive world generation router. Public catalog discovery (GET /v1/models, GET /v1/pricing), stateless cost estimation (POST /v1/pricing/estimate), and zero-auth /mcp/readonly require no credentials or spend. Documented routes may not be executable; inspect route status, pricing, and privacy disclosures before submitting. Unknown provider acceptance must never trigger a blind paid retry. Non-OPTIONS responses on /v1, /v1/*, /openapi.json, and /health emit IETF RateLimit and RateLimit-Policy headers (plus Retry-After on 429). Scheduled endpoint or version retirements follow RFC 8594 / RFC 9745 (Deprecation, Sunset, and Link rel="successor-version" headers with a minimum 30-day advance notice window for non-security breaking removals); see /docs/versioning.',
       license: { name: 'Apache-2.0', identifier: 'Apache-2.0' },
     },
     servers: [
@@ -1629,7 +1764,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             name: string,
             description: string,
             criteria: string,
-            modalities: array({ enum: ['image', 'video', 'audio'] }),
+            modalities: array({ enum: ['image', 'video', 'audio', '3d', 'world'] }),
             modelCount: { type: 'integer', minimum: 0 },
             modelIds: array(string),
           }),
@@ -1641,7 +1776,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             name: string,
             description: string,
             criteria: string,
-            modalities: array({ enum: ['image', 'video', 'audio'] }),
+            modalities: array({ enum: ['image', 'video', 'audio', '3d', 'world'] }),
             modelCount: { type: 'integer', minimum: 0 },
             modelIds: array(string),
             models: array(ref('CatalogModel')),
@@ -1652,6 +1787,257 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
         },
         GenerateInput: z.toJSONSchema(generationSchema),
         Job: job,
+        WorldSessionCapabilities: {
+          ...object(
+            {
+              maxDurationSeconds: { type: 'integer', minimum: 1, maximum: 3600 },
+              defaultMaxDurationSeconds: { type: 'integer', minimum: 1, maximum: 3600 },
+              minBillableSeconds: { type: 'integer', minimum: 0, maximum: 3600 },
+              defaultHeartbeatTimeoutSeconds: { type: 'integer', minimum: 10, maximum: 300 },
+              transports: array({ enum: ['webrtc', 'websocket'] }),
+              controls: array({
+                enum: ['keyboard', 'pointer', 'prompt-steering', 'camera', 'reset'],
+              }),
+              supportsSeedImage: boolean,
+              audio: { enum: ['switchable', 'always-on', 'unsupported'] },
+              fps: { type: 'integer', minimum: 1 },
+            },
+            [
+              'maxDurationSeconds',
+              'defaultMaxDurationSeconds',
+              'minBillableSeconds',
+              'defaultHeartbeatTimeoutSeconds',
+              'transports',
+              'controls',
+              'supportsSeedImage',
+              'audio',
+            ],
+          ),
+          additionalProperties: false,
+        },
+        WorldSessionIceServer: {
+          ...object(
+            {
+              urls: { oneOf: [string, array(string)] },
+              username: string,
+              credential: string,
+            },
+            ['urls'],
+          ),
+          additionalProperties: false,
+        },
+        WorldSession: object(
+          {
+            id: { type: 'string', format: 'uuid' },
+            workspaceId: string,
+            modelId: string,
+            operation: { const: 'world-session' },
+            routeId: string,
+            deploymentId: string,
+            status: { enum: [...worldSessionStatuses] },
+            protocol: { enum: [...worldSessionProtocols] },
+            maxDurationSeconds: { type: 'integer', minimum: 1, maximum: 3600 },
+            minBillableSeconds: { type: 'integer', minimum: 0 },
+            heartbeatTimeoutSeconds: { type: ['integer', 'null'], minimum: 10, maximum: 300 },
+            creatingExpiresAt: { type: 'string', format: 'date-time' },
+            activatedAt: { type: ['string', 'null'], format: 'date-time' },
+            deadlineAt: { type: ['string', 'null'], format: 'date-time' },
+            lastHeartbeatAt: { type: ['string', 'null'], format: 'date-time' },
+            endedAt: { type: ['string', 'null'], format: 'date-time' },
+            closedAt: { type: ['string', 'null'], format: 'date-time' },
+            settledAt: { type: ['string', 'null'], format: 'date-time' },
+            endReason: { enum: [...worldSessionEndReasons, null] },
+            reservedMicros: money,
+            settledMicros: nullableMoney,
+            billing: generationFeeView,
+            playgroundUrl: { type: 'string', format: 'uri' },
+            capabilities: ref('WorldSessionCapabilities'),
+            input: ref('GenerationArguments'),
+            attribution: {
+              type: ['object', 'null'],
+              properties: {
+                kind: { enum: ['api', 'browser', 'oauth', 'bootstrap', 'unknown'] },
+                ...Object.fromEntries(
+                  ['keyId', 'membershipId', 'grantId', 'clientId'].map((name) => [
+                    name,
+                    { type: ['string', 'null'] },
+                  ]),
+                ),
+              },
+              additionalProperties: false,
+            },
+            metadata: object(
+              {
+                project: { type: 'string', maxLength: 80 },
+                tags: {
+                  type: 'object',
+                  maxProperties: 16,
+                  additionalProperties: { type: 'string', maxLength: 160 },
+                },
+              },
+              [],
+            ),
+            error: { type: ['string', 'null'] },
+            structuredError: structuredJobError,
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+          },
+          [
+            'id',
+            'workspaceId',
+            'modelId',
+            'operation',
+            'routeId',
+            'deploymentId',
+            'status',
+            'protocol',
+            'maxDurationSeconds',
+            'minBillableSeconds',
+            'heartbeatTimeoutSeconds',
+            'creatingExpiresAt',
+            'activatedAt',
+            'deadlineAt',
+            'lastHeartbeatAt',
+            'endedAt',
+            'closedAt',
+            'settledAt',
+            'endReason',
+            'reservedMicros',
+            'settledMicros',
+            'input',
+            'error',
+            'createdAt',
+            'updatedAt',
+          ],
+        ),
+        WorldSessionCreateRequest: z.toJSONSchema(worldSessionCreateRequestSchema, { io: 'input' }),
+        WorldSessionSignalRequest: z.toJSONSchema(worldSessionSignalRequestSchema, { io: 'input' }),
+        WorldSessionSignalResponse: {
+          oneOf: [
+            object(
+              {
+                protocol: { const: 'fal-wma-webrtc-proxy' },
+                action: { const: 'ice' },
+                iceServers: array(ref('WorldSessionIceServer')),
+                status: string,
+              },
+              ['protocol', 'action', 'iceServers'],
+            ),
+            object(
+              {
+                protocol: { const: 'fal-wma-webrtc-proxy' },
+                action: { const: 'offer' },
+                answerSdp: string,
+                iceServers: array(ref('WorldSessionIceServer')),
+                activatedAt: { type: 'string', format: 'date-time' },
+                deadlineAt: { type: 'string', format: 'date-time' },
+                heartbeatIntervalSeconds: { type: 'integer', minimum: 1 },
+                configurePayload: { type: 'object', additionalProperties: true },
+              },
+              [
+                'protocol',
+                'action',
+                'answerSdp',
+                'activatedAt',
+                'deadlineAt',
+                'heartbeatIntervalSeconds',
+              ],
+            ),
+            object(
+              {
+                protocol: { const: 'google-interactions-ws' },
+                action: { const: 'activate' },
+                relayMode: { const: 'server-metered' },
+                relayPath: string,
+                relayUrl: { type: 'string', format: 'uri' },
+                relayToken: string,
+                tokenExpiresAt: { type: 'string', format: 'date-time' },
+                activatedAt: { type: 'string', format: 'date-time' },
+                deadlineAt: { type: 'string', format: 'date-time' },
+                heartbeatIntervalSeconds: { type: 'integer', minimum: 1 },
+                steeringBudget: object(
+                  {
+                    maxSteeringInputTokens: { type: 'integer', minimum: 1 },
+                    maxSteeringMessageBytes: { type: 'integer', minimum: 1 },
+                    maxUserActionEvents: { type: 'integer', minimum: 1 },
+                  },
+                  ['maxSteeringInputTokens', 'maxSteeringMessageBytes', 'maxUserActionEvents'],
+                ),
+              },
+              [
+                'protocol',
+                'action',
+                'relayMode',
+                'relayPath',
+                'relayUrl',
+                'relayToken',
+                'tokenExpiresAt',
+                'activatedAt',
+                'deadlineAt',
+                'heartbeatIntervalSeconds',
+                'steeringBudget',
+              ],
+            ),
+            object(
+              {
+                protocol: { enum: ['google-interactions-webrtc', 'google-interactions-ws'] },
+                action: { enum: ['activate', 'refresh-token'] },
+                relayMode: { const: 'byok-direct' },
+                interactionId: string,
+                ephemeralToken: string,
+                tokenExpiresAt: { type: 'string', format: 'date-time' },
+                activatedAt: { type: 'string', format: 'date-time' },
+                deadlineAt: { type: 'string', format: 'date-time' },
+                heartbeatIntervalSeconds: { type: 'integer', minimum: 1 },
+                worldSetupPayload: object(
+                  {
+                    worldPrompt: string,
+                    referenceImage: object(
+                      {
+                        mimeType: string,
+                        data: string,
+                      },
+                      ['mimeType', 'data'],
+                    ),
+                  },
+                  [],
+                ),
+              },
+              [
+                'protocol',
+                'action',
+                'relayMode',
+                'interactionId',
+                'ephemeralToken',
+                'tokenExpiresAt',
+                'activatedAt',
+                'deadlineAt',
+                'heartbeatIntervalSeconds',
+              ],
+            ),
+          ],
+        },
+        WorldSessionHeartbeatResponse: object({
+          id: { type: 'string', format: 'uuid' },
+          status: { enum: [...worldSessionStatuses] },
+          serverNow: { type: 'string', format: 'date-time' },
+          deadlineAt: { type: ['string', 'null'], format: 'date-time' },
+          remainingSeconds: { type: 'integer', minimum: 0 },
+          heartbeatIntervalSeconds: { type: 'integer', minimum: 1 },
+          alive: boolean,
+        }),
+        WorldSessionEndResponse: object({
+          id: { type: 'string', format: 'uuid' },
+          status: { enum: [...worldSessionStatuses] },
+          endReason: { enum: [...worldSessionEndReasons, null] },
+          endedAt: { type: ['string', 'null'], format: 'date-time' },
+          settledMicros: nullableMoney,
+          reservedMicros: money,
+        }),
+        WorldSessionListPage: object({
+          items: array(ref('WorldSession')),
+          nextCursor: { type: ['string', 'null'] },
+        }),
         ComparisonChild: object({
           input: ref('GenerateInput'),
           endpointRegion: string,
@@ -1959,7 +2345,16 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             {
               resolution: string,
               operation: z.toJSONSchema(generationSchema.shape.operation),
-              unit: { enum: ['image', 'output-second', 'character-1k', 'megapixel'] },
+              unit: {
+                enum: [
+                  'image',
+                  'output-second',
+                  'character-1k',
+                  'megapixel',
+                  'model',
+                  'session-second',
+                ],
+              },
               usdMicros: money,
               note: string,
             },
@@ -1972,7 +2367,16 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             {
               resolution: string,
               operation: z.toJSONSchema(generationSchema.shape.operation),
-              unit: { enum: ['image', 'output-second', 'character-1k', 'megapixel'] },
+              unit: {
+                enum: [
+                  'image',
+                  'output-second',
+                  'character-1k',
+                  'megapixel',
+                  'model',
+                  'session-second',
+                ],
+              },
               usdMicros: money,
               note: string,
               approximate: { const: true },
@@ -2012,7 +2416,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
               routeId: string,
               modelId: string,
               modelName: string,
-              modality: { enum: ['image', 'video', 'audio'] },
+              modality: { enum: ['image', 'video', 'audio', '3d', 'world'] },
               deploymentId: string,
               providerId: string,
               providerName: string,

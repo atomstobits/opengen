@@ -51,6 +51,7 @@ const accept = [
   'audio/mp4',
   'audio/webm',
   'application/pdf',
+  'model/gltf-binary',
 ].join(',');
 
 function failure(code: string, message: string): InputImportError {
@@ -157,10 +158,15 @@ export async function readPublicInput(
                 if (expectedLength < 1)
                   throw failure('invalid_input_media', 'Input media is empty.');
               }
-              const declaredType = response.headers['content-type']
+              const rawDeclaredType = response.headers['content-type']
                 ?.split(';')[0]
                 ?.trim()
                 .toLowerCase();
+              const declaredType =
+                rawDeclaredType === 'model/gltf+binary' ||
+                rawDeclaredType === 'application/gltf-binary'
+                  ? 'model/gltf-binary'
+                  : rawDeclaredType;
               if (
                 declaredType &&
                 !genericTypes.has(declaredType) &&

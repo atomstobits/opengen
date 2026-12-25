@@ -610,7 +610,7 @@ export function SkillsPlayground({
                     Run with Claude, ChatGPT, Cursor, Claude Code, or Codex
                   </h2>
                   <p className={styles.bridgeCopy}>
-                    Your assistant handles shot planning and prompts using OpenGen&apos;s 21 MCP
+                    Your assistant handles shot planning and prompts using OpenGen&apos;s 25 MCP
                     tools. No local FFmpeg, Chromium, or rendering CLI required.
                   </p>
                 </div>
@@ -803,7 +803,7 @@ export function SkillsPlayground({
             <a href={markdownTwinPath}>Page as Markdown (.md)</a>
             <a href={activeSkill.skillDocPath}>{activeSkill.slug}/SKILL.md</a>
             <AppLink href="/docs/media-processing">Media Processing API</AppLink>
-            <AppLink href="/docs/mcp">21 MCP Tools</AppLink>
+            <AppLink href="/docs/mcp">25 MCP Tools</AppLink>
             <AppLink href="/docs/clients">Connect an Agent</AppLink>
             {mode === 'detail' ? (
               <AppLink href="/skills">All MCP Skills</AppLink>
