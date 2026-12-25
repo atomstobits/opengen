@@ -920,6 +920,7 @@ export class MediaTaskService {
   private readonly mediaSigningSecret?: string;
   private readonly mediaCapabilityTtlSeconds: number;
   private readonly requireFundedWorkspace: boolean;
+  private queueTurns = 0;
   private readonly unfundedInspectLimit: number;
   private readonly unfundedInspectMaxActive: number;
   private readonly unfundedInspectMaxDurationSeconds: number;
@@ -1019,76 +1020,58 @@ export class MediaTaskService {
 
     let isUnfundedPreview = false;
     if (this.requireFundedWorkspace) {
-      const ws =
-        workspaceRow !== undefined
-          ? workspaceRow
-          : (
-              await db.query<{
-                available_micros: string | number;
-                reserved_micros: string | number;
-              }>('SELECT available_micros, reserved_micros FROM mr_workspaces WHERE id=$1', [
-                workspaceId,
-              ])
-            ).rows[0];
-      const available = ws ? Number(ws.available_micros) : 0;
-      const reserved = ws ? Number(ws.reserved_micros) : 0;
-      if (available <= 0 && reserved <= 0) {
-        const priorCredit = await db.query(
-          'SELECT 1 FROM mr_ledger WHERE workspace_id=$1 AND available_delta_micros > 0 LIMIT 1',
+      if (!(await this.workspaceHasCredit(workspaceId, db, workspaceRow))) {
+        if (kind !== 'inspect') {
+          throw new MediaTaskErrorResponse(
+            'funded_workspace_required',
+            'Included media processing tasks (prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running this operation.',
+            402,
+          );
+        }
+        if (this.unfundedInspectLimit <= 0) {
+          throw new MediaTaskErrorResponse(
+            'funded_workspace_required',
+            'Included media utility tasks (inspect_video, prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running media processing.',
+            402,
+          );
+        }
+        if (
+          inspectOverrides.explicitMaxDurationSeconds !== undefined &&
+          inspectOverrides.explicitMaxDurationSeconds > this.unfundedInspectMaxDurationSeconds
+        ) {
+          throw new MediaTaskErrorResponse(
+            'funded_workspace_required',
+            `Free inspect_video previews on unfunded workspaces support maxDurationSeconds up to ${this.unfundedInspectMaxDurationSeconds}s. Lower maxDurationSeconds or add credit at /billing (or call create_topup_link in MCP) to inspect longer videos up to ${MAX_INSPECT_DURATION_SECONDS}s.`,
+            402,
+          );
+        }
+        if (
+          inspectOverrides.explicitMaxFrames !== undefined &&
+          inspectOverrides.explicitMaxFrames > this.unfundedInspectMaxFrames
+        ) {
+          throw new MediaTaskErrorResponse(
+            'funded_workspace_required',
+            `Free inspect_video previews on unfunded workspaces support maxFrames up to ${this.unfundedInspectMaxFrames}. Lower maxFrames or add credit at /billing (or call create_topup_link in MCP) to request up to 24 frames.`,
+            402,
+          );
+        }
+        const unfundedCount = await db.query<{ count: string | number }>(
+          `SELECT COUNT(*)::int AS count
+           FROM mr_media_tasks
+           WHERE workspace_id=$1
+             AND kind='inspect'
+             AND NOT (status = 'cancelled' AND attempt_count = 0)
+             AND NOT (status = 'failed' AND COALESCE(error->>'code', '') = 'video_too_long')`,
           [workspaceId],
         );
-        if (!priorCredit.rowCount) {
-          if (kind !== 'inspect') {
-            throw new MediaTaskErrorResponse(
-              'funded_workspace_required',
-              'Included media processing tasks (prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running this operation.',
-              402,
-            );
-          }
-          if (this.unfundedInspectLimit <= 0) {
-            throw new MediaTaskErrorResponse(
-              'funded_workspace_required',
-              'Included media utility tasks (inspect_video, prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running media processing.',
-              402,
-            );
-          }
-          if (
-            inspectOverrides.explicitMaxDurationSeconds !== undefined &&
-            inspectOverrides.explicitMaxDurationSeconds > this.unfundedInspectMaxDurationSeconds
-          ) {
-            throw new MediaTaskErrorResponse(
-              'funded_workspace_required',
-              `Free inspect_video previews on unfunded workspaces support maxDurationSeconds up to ${this.unfundedInspectMaxDurationSeconds}s. Lower maxDurationSeconds or add credit at /billing (or call create_topup_link in MCP) to inspect longer videos up to ${MAX_INSPECT_DURATION_SECONDS}s.`,
-              402,
-            );
-          }
-          if (
-            inspectOverrides.explicitMaxFrames !== undefined &&
-            inspectOverrides.explicitMaxFrames > this.unfundedInspectMaxFrames
-          ) {
-            throw new MediaTaskErrorResponse(
-              'funded_workspace_required',
-              `Free inspect_video previews on unfunded workspaces support maxFrames up to ${this.unfundedInspectMaxFrames}. Lower maxFrames or add credit at /billing (or call create_topup_link in MCP) to request up to 24 frames.`,
-              402,
-            );
-          }
-          const unfundedCount = await db.query<{ count: string | number }>(
-            `SELECT COUNT(*)::int AS count
-             FROM mr_media_tasks
-             WHERE workspace_id=$1
-               AND kind='inspect'
-               AND NOT (status = 'cancelled' AND attempt_count = 0)`,
-            [workspaceId],
+        if (Number(unfundedCount.rows[0]?.count ?? 0) >= this.unfundedInspectLimit) {
+          throw new MediaTaskErrorResponse(
+            'funded_workspace_required',
+            `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add credit at /billing (or call create_topup_link in MCP) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,
+            402,
           );
-          if (Number(unfundedCount.rows[0]?.count ?? 0) >= this.unfundedInspectLimit) {
-            throw new MediaTaskErrorResponse(
-              'funded_workspace_required',
-              `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add credit at /billing (or call create_topup_link in MCP) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,
-              402,
-            );
-          }
-          isUnfundedPreview = true;
         }
+        isUnfundedPreview = true;
       }
     }
 
@@ -1160,6 +1143,52 @@ export class MediaTaskService {
       }
     }
     return { isUnfundedPreview };
+  }
+
+  /** A balance, a hold or any earlier credit. Without one of them a workspace gets free checks only. */
+  private async workspaceHasCredit(
+    workspaceId: string,
+    db: Pick<Pool, 'query'> = this.pool,
+    workspaceRow?: { available_micros: string | number; reserved_micros: string | number } | null,
+  ): Promise<boolean> {
+    const ws =
+      workspaceRow !== undefined
+        ? workspaceRow
+        : (
+            await db.query<{
+              available_micros: string | number;
+              reserved_micros: string | number;
+            }>('SELECT available_micros, reserved_micros FROM mr_workspaces WHERE id=$1', [
+              workspaceId,
+            ])
+          ).rows[0];
+    if (ws && (Number(ws.available_micros) > 0 || Number(ws.reserved_micros) > 0)) return true;
+    const priorCredit = await db.query(
+      'SELECT 1 FROM mr_ledger WHERE workspace_id=$1 AND available_delta_micros > 0 LIMIT 1',
+      [workspaceId],
+    );
+    return Boolean(priorCredit.rowCount);
+  }
+
+  /** The runner knows the limit of a task, not its reason. Only here is it known what lifts it. */
+  private async explainInspectLimit(
+    task: MediaTaskRow,
+    error: MediaTaskError,
+  ): Promise<MediaTaskError> {
+    const freeLimit = this.unfundedInspectMaxDurationSeconds;
+    if (
+      !this.requireFundedWorkspace ||
+      task.kind !== 'inspect' ||
+      error.code !== 'video_too_long' ||
+      freeLimit >= MAX_INSPECT_DURATION_SECONDS ||
+      (task.input as InspectVideoRequest).maxDurationSeconds !== freeLimit
+    ) {
+      return error;
+    }
+    const advice = (await this.workspaceHasCredit(task.workspace_id))
+      ? `This check ran with a limit of ${freeLimit}s. To check a video of up to ${MAX_INSPECT_DURATION_SECONDS}s, call inspect_video again without maxDurationSeconds and with a new idempotencyKey.`
+      : `Free checks cover videos of up to ${freeLimit}s, and this one did not use up a free check. Upload a shorter version, or add credit at /billing (or call create_topup_link in MCP) to raise the limit to ${MAX_INSPECT_DURATION_SECONDS}s. Then call inspect_video without maxDurationSeconds and with a new idempotencyKey.`;
+    return { ...error, message: `${error.message} ${advice}` };
   }
 
   private async resolveSingleAssetRef(
@@ -1673,6 +1702,26 @@ export class MediaTaskService {
 
     const leaseSeconds = Math.max(30, Math.ceil(this.leaseMs / 1000));
     const attemptLeaseOwner = `${this.workerId}:${randomUUID()}`;
+    // All workspaces share this queue. Tasks of workspaces with credit go before free checks, so
+    // that many free workspaces cannot hold up paying ones. Every fourth turn takes the oldest
+    // task of all, so that one busy paying workspace cannot hold up the free checks either.
+    // Same rule as `workspaceHasCredit`, read when a task is taken, so credit added meanwhile counts.
+    this.queueTurns += 1;
+    const creditFirst = this.requireFundedWorkspace && this.queueTurns % 4 !== 0;
+    const freeChecksLast = creditFirst
+      ? `CASE
+             WHEN t.kind <> 'inspect' THEN 0
+             WHEN EXISTS (
+               SELECT 1 FROM mr_workspaces w
+               WHERE w.id = t.workspace_id AND (w.available_micros > 0 OR w.reserved_micros > 0)
+             ) THEN 0
+             WHEN EXISTS (
+               SELECT 1 FROM mr_ledger l
+               WHERE l.workspace_id = t.workspace_id AND l.available_delta_micros > 0
+             ) THEN 0
+             ELSE 1
+           END, `
+      : '';
     const claimed = (
       await this.pool.query<MediaTaskRow>(
         `UPDATE mr_media_tasks
@@ -1682,11 +1731,11 @@ export class MediaTaskService {
              attempt_count=attempt_count + 1,
              updated_at=now()
          WHERE id = (
-           SELECT id FROM mr_media_tasks
-           WHERE (status='queued') OR (status='running' AND lease_until < now())
-           ORDER BY created_at ASC
+           SELECT t.id FROM mr_media_tasks t
+           WHERE (t.status='queued') OR (t.status='running' AND t.lease_until < now())
+           ORDER BY ${freeChecksLast}t.created_at ASC
            LIMIT 1
-           FOR UPDATE SKIP LOCKED
+           FOR UPDATE OF t SKIP LOCKED
          )
          RETURNING *`,
         [attemptLeaseOwner, String(leaseSeconds)],
@@ -1927,7 +1976,7 @@ export class MediaTaskService {
           .catch(() => {});
         return true;
       }
-      const taskError: MediaTaskError =
+      const failure: MediaTaskError =
         error instanceof MediaRunnerError
           ? { code: error.code, message: error.message, retryable: error.retryable }
           : error instanceof MediaTaskErrorResponse
@@ -1937,6 +1986,7 @@ export class MediaTaskService {
                 message: 'Media processing task failed unexpectedly.',
                 retryable: true,
               };
+      const taskError = await this.explainInspectLimit(claimed, failure).catch(() => failure);
       const wallMs = Date.now() - startedAt;
       const failedUpdate = await this.pool.query(
         `UPDATE mr_media_tasks

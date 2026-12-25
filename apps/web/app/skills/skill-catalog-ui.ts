@@ -75,7 +75,7 @@ export const SKILLS_HUB_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'Can I try Reverse Video for free?',
     answer:
-      'You can watch examples, build a brief, copy the prompt and check sample prices without an account. Running the workflow requires a connected OpenGen workspace with credit. Free image generations do not cover a complete video.',
+      'Yes, up to the plan and its price. You can watch examples, build a brief, copy the prompt and check sample prices without an account. With a free account, your agent can also inspect 10 uploaded clips of up to 2 minutes each and price the plan. Making the video needs workspace credit. Free image generations do not cover a complete video.',
   },
   {
     question: 'What can I use as a reference?',
@@ -95,7 +95,7 @@ export const SKILLS_HUB_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'How do pricing and cost approvals work for MCP skills?',
     answer:
-      'Catalog discovery, SKILL.md inspection, and batch cost quotes (estimate_cost / POST /v1/pricing/estimate/batch) are free with zero login required. On funded workspaces, media processing utilities are included under bounded fair-use quotas, and billable model generations only run after you approve the itemized batch quote and spend ceiling.',
+      'Catalog discovery, SKILL.md inspection, and batch cost quotes (estimate_cost / POST /v1/pricing/estimate/batch) are free with zero login required. With a free account and no credit, your agent can also inspect 10 uploaded videos of up to 2 minutes each. Once you have added credit, video processing is included within fair-use limits. Billable model generations only run after you approve the itemized batch quote and spend ceiling.',
   },
   {
     question: 'Which AI assistants and MCP clients work with OpenGen Skills?',
@@ -123,7 +123,7 @@ export const REVERSE_VIDEO_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'How much does Reverse Video cost, and when am I billed?',
     answer:
-      'Discovery and batch cost quotes are free ($0). Media utility steps (inspect_video, prepare_video_clip, render_composition, diff_video) are included under Option A funded-workspace quotas. You only pay standard OpenGen model rates (or $0 OpenGen markup with BYOK) for image, video, and audio generations after approving the itemized batch quote and spend cap.',
+      'Discovery and batch cost quotes are free ($0), and with a free account your agent can also inspect 10 uploaded clips of up to 2 minutes each (inspect_video). Importing a social link, trimming, rendering and comparing videos need workspace credit, but cost nothing extra within fair-use limits. You only pay standard OpenGen model rates (or $0 OpenGen markup with BYOK) for image, video, and audio generations after approving the itemized batch quote and spend cap.',
   },
   {
     question: 'Why does Reverse Video run via MCP instead of in the browser Model Playground?',
@@ -413,7 +413,7 @@ export function buildReverseVideoPipelineSteps(
       tool: state.sourceMode === 'attachment' ? 'upload_attachment' : 'upload_asset',
       restEndpoint: 'POST /v1/assets',
       title: 'Ingest reference video privately',
-      billingLabel: 'Included utility',
+      billingLabel: 'Free for files, credit for social links',
       billingKind: 'included',
       summary:
         'Imports direct HTTPS videos (MP4/WebM/MOV, up to 3 safe redirects) or supported public social URLs into workspace-private storage.',
@@ -425,7 +425,7 @@ export function buildReverseVideoPipelineSteps(
       tool: 'inspect_video',
       restEndpoint: 'POST /v1/media/inspect',
       title: 'Inspect shots, beats & contact sheet',
-      billingLabel: 'Option A included',
+      billingLabel: '10 free, then included with credit',
       billingKind: 'included',
       summary:
         'Runs on the isolated zero-secret media runner: probes exact dimensions/fps/codecs, detects shot cuts & audio beats, and generates a private keyframe contact sheet.',
@@ -510,7 +510,7 @@ export function buildReverseVideoPipelineSteps(
       tool: 'render_composition',
       restEndpoint: 'POST /v1/media/render',
       title: 'Composite final MP4 server-side',
-      billingLabel: 'Option A included',
+      billingLabel: 'Included with credit',
       billingKind: 'included',
       summary:
         'Assembles generated clips and audio tracks via Stage 2A FFmpeg timeline or Stage 2B headless HTML/CSS/SVG motion graphics (zero UI, no GSAP, noNetwork=true).',
@@ -552,7 +552,7 @@ export function buildReverseVideoPipelineSteps(
       tool: 'diff_video',
       restEndpoint: 'POST /v1/media/diff',
       title: 'Visual & metric QA comparison',
-      billingLabel: 'Option A included',
+      billingLabel: 'Included with credit',
       billingKind: 'included',
       summary:
         'Measures duration delta and aligned SSIM/PSNR metrics between the reference and rendered MP4, plus a private side-by-side comparison contact sheet.',

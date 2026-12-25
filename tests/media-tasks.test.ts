@@ -1599,4 +1599,308 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
       await engine.close();
     }
   }, 60_000);
+
+  /** Fails like the hosted runner when a video is over the limit stored in the task. */
+  const lengthCheckingRunner = (video: { seconds: number; broken?: boolean }): MediaRunner => ({
+    async execute(payload) {
+      if (video.broken) {
+        throw new MediaRunnerError('ffprobe_failed', 'The video could not be read.', 422);
+      }
+      const limit = (payload.input as { maxDurationSeconds?: number }).maxDurationSeconds ?? 180;
+      if (video.seconds > limit) {
+        throw new MediaRunnerError(
+          'video_too_long',
+          `Video duration (${video.seconds}s) exceeds maximum inspect limit (${limit}s).`,
+          422,
+        );
+      }
+      const { seconds } = video;
+      return {
+        result: {
+          probe: { durationSeconds: seconds, width: 1080, height: 1920, fps: 30, hasAudio: false },
+          shots: [
+            {
+              index: 0,
+              startSeconds: 0,
+              endSeconds: seconds,
+              durationSeconds: seconds,
+              midSeconds: seconds / 2,
+            },
+          ],
+        },
+        artifacts: [],
+        telemetry: { wallMs: 5, outputSeconds: seconds, mode: 'inspect' },
+      };
+    },
+  });
+
+  it('does not count a too-long video as a free check, and says what credit changes', async () => {
+    const video: { seconds: number; broken?: boolean } = { seconds: 150 };
+    const engine = createEngine({
+      databaseUrl: 'postgres://pglite/test',
+      pool,
+      storage: privateStorageFixture(),
+      mediaRunner: lengthCheckingRunner(video),
+      mediaTaskQuotas: {
+        requireFundedWorkspace: true,
+        unfundedInspectLimit: 2,
+        maxDailyPerWorkspace: 6,
+      },
+    });
+    try {
+      await engine.ensureWorkspace('ws-long', 0);
+      const source = await engine.ownedAssets!.registerDerivedAsset('ws-long', sampleMp4(), {
+        mediaType: 'video/mp4',
+      });
+      const inspect = async (key: string, extra: Record<string, unknown> = {}) => {
+        const task = await engine.mediaTasks.submitTask({
+          workspaceId: 'ws-long',
+          kind: 'inspect',
+          input: { asset: { assetKey: source.assetKey }, ...extra },
+          idempotencyKey: key,
+        });
+        expect(await engine.mediaTasks.workOnce()).toBe(true);
+        return (await engine.mediaTasks.getTask('ws-long', task.id))!;
+      };
+
+      // Three long videos use up none of the two free checks.
+      for (const key of ['long-1', 'long-2', 'long-3']) {
+        const long = await inspect(key);
+        expect(long.status).toBe('failed');
+        expect(long.error?.code).toBe('video_too_long');
+        expect(long.error?.message).toContain('150s');
+        expect(long.error?.message).toContain('up to 120s');
+        expect(long.error?.message).toContain('did not use up a free check');
+        expect(long.error?.message).toContain('create_topup_link');
+        expect(long.error?.message).toContain('raise the limit to 180s');
+        expect(long.error?.message).toContain('new idempotencyKey');
+      }
+
+      // A limit that the caller chose is not about credit.
+      video.seconds = 90;
+      const ownLimit = await inspect('own-limit', { maxDurationSeconds: 60 });
+      expect(ownLimit.error).toMatchObject({
+        code: 'video_too_long',
+        message: 'Video duration (90s) exceeds maximum inspect limit (60s).',
+      });
+
+      // Any other failure still counts, and so does a check that worked.
+      video.broken = true;
+      expect((await inspect('broken')).error?.code).toBe('ffprobe_failed');
+      video.broken = false;
+      expect((await inspect('short')).status).toBe('succeeded');
+      await expect(inspect('one-too-many')).rejects.toMatchObject({
+        code: 'funded_workspace_required',
+        message: expect.stringContaining('2/2'),
+      });
+
+      // With credit the same limit of 120s is no longer about credit, but about the request.
+      await db.query('UPDATE mr_workspaces SET available_micros=10000000 WHERE id=$1', ['ws-long']);
+      await db.query(`UPDATE mr_media_tasks SET created_at=now() - interval '25 hours'`);
+      video.seconds = 150;
+      expect((await inspect('paid', { maxDurationSeconds: 120 })).error).toMatchObject({
+        code: 'video_too_long',
+        message:
+          'Video duration (150s) exceeds maximum inspect limit (120s). This check ran with a limit of 120s. To check a video of up to 180s, call inspect_video again without maxDurationSeconds and with a new idempotencyKey.',
+      });
+      expect((await inspect('paid-full')).status).toBe('succeeded');
+    } finally {
+      await engine.close();
+    }
+  }, 60_000);
+
+  it('counts too-long videos in the daily limit, so they cannot be sent without end', async () => {
+    const engine = createEngine({
+      databaseUrl: 'postgres://pglite/test',
+      pool,
+      storage: privateStorageFixture(),
+      mediaRunner: lengthCheckingRunner({ seconds: 150 }),
+      mediaTaskQuotas: { requireFundedWorkspace: true, maxDailyPerWorkspace: 2 },
+    });
+    try {
+      await engine.ensureWorkspace('ws-long-daily', 0);
+      const source = await engine.ownedAssets!.registerDerivedAsset('ws-long-daily', sampleMp4(), {
+        mediaType: 'video/mp4',
+      });
+      const submit = (key: string) =>
+        engine.mediaTasks.submitTask({
+          workspaceId: 'ws-long-daily',
+          kind: 'inspect',
+          input: { asset: { assetKey: source.assetKey } },
+          idempotencyKey: key,
+        });
+      for (const key of ['long-1', 'long-2']) {
+        await submit(key);
+        expect(await engine.mediaTasks.workOnce()).toBe(true);
+      }
+      await expect(submit('long-3')).rejects.toMatchObject({ code: 'media_daily_quota_exceeded' });
+    } finally {
+      await engine.close();
+    }
+  }, 60_000);
+
+  it('keeps the words of the runner on a gateway without credit, or if the balance cannot be read', async () => {
+    let balanceFails = false;
+    const flakyPool = {
+      ...pool,
+      query: async (sql: string, values?: unknown[]) => {
+        if (balanceFails && sql.includes('FROM mr_workspaces WHERE id=$1')) {
+          throw new Error('balance lookup failed');
+        }
+        return pool.query(sql, values);
+      },
+    } as unknown as Pool;
+    for (const requireFundedWorkspace of [false, true]) {
+      const workspaceId = `ws-words-${requireFundedWorkspace}`;
+      const engine = createEngine({
+        databaseUrl: 'postgres://pglite/test',
+        pool: flakyPool,
+        storage: privateStorageFixture(),
+        mediaRunner: lengthCheckingRunner({ seconds: 150 }),
+        mediaTaskQuotas: { requireFundedWorkspace },
+      });
+      try {
+        balanceFails = false;
+        await engine.ensureWorkspace(workspaceId, 0);
+        const source = await engine.ownedAssets!.registerDerivedAsset(workspaceId, sampleMp4(), {
+          mediaType: 'video/mp4',
+        });
+        const task = await engine.mediaTasks.submitTask({
+          workspaceId,
+          kind: 'inspect',
+          input: { asset: { assetKey: source.assetKey }, maxDurationSeconds: 120 },
+          idempotencyKey: 'words',
+        });
+        balanceFails = requireFundedWorkspace;
+        expect(await engine.mediaTasks.workOnce()).toBe(true);
+        expect(await engine.mediaTasks.getTask(workspaceId, task.id)).toMatchObject({
+          status: 'failed',
+          error: {
+            code: 'video_too_long',
+            message: 'Video duration (150s) exceeds maximum inspect limit (120s).',
+          },
+        });
+      } finally {
+        await engine.close();
+      }
+    }
+  }, 60_000);
+
+  it('lets a free check through while one paying workspace keeps sending tasks', async () => {
+    const taken: string[] = [];
+    const workspaceOf = new Map<string, string>();
+    const runner = lengthCheckingRunner({ seconds: 4 });
+    const engine = createEngine({
+      databaseUrl: 'postgres://pglite/test',
+      pool,
+      storage: privateStorageFixture(),
+      mediaRunner: {
+        execute(payload, signal) {
+          taken.push(workspaceOf.get(payload.taskId)!);
+          return runner.execute(payload, signal);
+        },
+      },
+      mediaTaskQuotas: { requireFundedWorkspace: true },
+    });
+    try {
+      const assetKeys = new Map<string, string>();
+      const submit = async (workspaceId: string, key: string) => {
+        const task = await engine.mediaTasks.submitTask({
+          workspaceId,
+          kind: 'inspect',
+          input: { asset: { assetKey: assetKeys.get(workspaceId)! } },
+          idempotencyKey: key,
+        });
+        workspaceOf.set(task.id, workspaceId);
+      };
+      for (const workspaceId of ['ws-visitor', 'ws-busy']) {
+        await engine.ensureWorkspace(workspaceId, 0);
+        const source = await engine.ownedAssets!.registerDerivedAsset(workspaceId, sampleMp4(), {
+          mediaType: 'video/mp4',
+        });
+        assetKeys.set(workspaceId, source.assetKey);
+      }
+      await db.query('UPDATE mr_workspaces SET available_micros=5000000 WHERE id=$1', ['ws-busy']);
+      await submit('ws-visitor', 'waiting');
+      for (let turn = 1; turn <= 5; turn += 1) {
+        await submit('ws-busy', `busy-${turn}`);
+        expect(await engine.mediaTasks.workOnce()).toBe(true);
+      }
+      expect(taken).toEqual(['ws-busy', 'ws-busy', 'ws-busy', 'ws-visitor', 'ws-busy']);
+    } finally {
+      await engine.close();
+    }
+  }, 60_000);
+
+  it.each([
+    {
+      gateway: 'a gateway with credit',
+      requireFundedWorkspace: true,
+      order: ['ws-paid', 'ws-spent', 'ws-reserved', 'ws-free-1', 'ws-free-2'],
+    },
+    {
+      gateway: 'a gateway without credit',
+      requireFundedWorkspace: false,
+      order: ['ws-free-1', 'ws-free-2', 'ws-paid', 'ws-spent', 'ws-reserved'],
+    },
+  ])(
+    'takes the tasks of $gateway in the right order',
+    async ({ requireFundedWorkspace, order }) => {
+      const taken: string[] = [];
+      const runner = lengthCheckingRunner({ seconds: 4 });
+      const workspaceOf = new Map<string, string>();
+      const engine = createEngine({
+        databaseUrl: 'postgres://pglite/test',
+        pool,
+        storage: privateStorageFixture(),
+        mediaRunner: {
+          execute(payload, signal) {
+            taken.push(workspaceOf.get(payload.taskId)!);
+            return runner.execute(payload, signal);
+          },
+        },
+        mediaTaskQuotas: { requireFundedWorkspace },
+      });
+      try {
+        // Oldest first: two free checks, then a balance, a spent balance and a held balance.
+        const workspaces = ['ws-free-1', 'ws-free-2', 'ws-paid', 'ws-spent', 'ws-reserved'];
+        for (const [index, workspaceId] of workspaces.entries()) {
+          await engine.ensureWorkspace(workspaceId, 0);
+          if (workspaceId === 'ws-paid')
+            await db.query('UPDATE mr_workspaces SET available_micros=5000000 WHERE id=$1', [
+              workspaceId,
+            ]);
+          if (workspaceId === 'ws-reserved')
+            await db.query('UPDATE mr_workspaces SET reserved_micros=5000000 WHERE id=$1', [
+              workspaceId,
+            ]);
+          if (workspaceId === 'ws-spent')
+            await db.query(
+              `INSERT INTO mr_ledger(id,workspace_id,kind,amount_micros,available_delta_micros,reserved_delta_micros)
+               VALUES('00000000-0000-4000-8000-0000000000aa',$1,'credit',5000000,5000000,0)`,
+              [workspaceId],
+            );
+          const source = await engine.ownedAssets!.registerDerivedAsset(workspaceId, sampleMp4(), {
+            mediaType: 'video/mp4',
+          });
+          const task = await engine.mediaTasks.submitTask({
+            workspaceId,
+            kind: 'inspect',
+            input: { asset: { assetKey: source.assetKey } },
+            idempotencyKey: 'queue-order',
+          });
+          workspaceOf.set(task.id, workspaceId);
+          await db.query(
+            `UPDATE mr_media_tasks SET created_at=now() - make_interval(mins => $2) WHERE id=$1`,
+            [task.id, 60 - index],
+          );
+        }
+        while (await engine.mediaTasks.workOnce());
+        expect(taken).toEqual(order);
+      } finally {
+        await engine.close();
+      }
+    },
+    60_000,
+  );
 });
