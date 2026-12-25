@@ -1146,6 +1146,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
     const googleNextAudioTimeRef = useRef(0);
     const googleVideoSeqRef = useRef(0);
     const googleLatestRenderedSeqRef = useRef(0);
+    const googleTransportGenerationRef = useRef(0);
     const googleDecodeErrorNotifiedRef = useRef(false);
     const falPromptVersionRef = useRef(1);
     const activeSessionRef = useRef<WorldSessionView | null>(null);
@@ -1229,6 +1230,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       googleNextAudioTimeRef.current = 0;
       googleVideoSeqRef.current = 0;
       googleLatestRenderedSeqRef.current = 0;
+      googleTransportGenerationRef.current += 1;
       googleDecodeErrorNotifiedRef.current = false;
       falPromptVersionRef.current = 1;
       setGoogleCanvasActive(false);
@@ -1536,6 +1538,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       const canvas = canvasRef.current;
       if (!canvas) return;
       const seq = ++googleVideoSeqRef.current;
+      const transportGeneration = googleTransportGenerationRef.current;
       let bytes: Uint8Array;
       try {
         bytes = decodeBase64Bytes(base64Jpeg);
@@ -1548,7 +1551,13 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       const blob = new Blob([copy.buffer], { type: resolved.mimeType });
       const draw = (source: CanvasImageSource, width: number, height: number) => {
         const target = canvasRef.current;
-        if (!target || seq <= googleLatestRenderedSeqRef.current) return;
+        if (
+          !target ||
+          transportGeneration !== googleTransportGenerationRef.current ||
+          seq <= googleLatestRenderedSeqRef.current
+        ) {
+          return;
+        }
         googleLatestRenderedSeqRef.current = seq;
         if (width > 0 && height > 0 && (target.width !== width || target.height !== height)) {
           target.width = width;
@@ -1561,7 +1570,13 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         setStreamReady(true);
       };
       const notifyDecodeFailure = () => {
-        if (googleDecodeErrorNotifiedRef.current || googleLatestRenderedSeqRef.current > 0) return;
+        if (
+          transportGeneration !== googleTransportGenerationRef.current ||
+          googleDecodeErrorNotifiedRef.current ||
+          googleLatestRenderedSeqRef.current > 0
+        ) {
+          return;
+        }
         googleDecodeErrorNotifiedRef.current = true;
         if (resolved.isJpeg2000) {
           setError(
@@ -2507,7 +2522,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           </div>
         )}
 
-        {!isLiveOrConnecting && !isTerminal && example && example.kind === 'video' && (
+        {phase === 'idle' && example && example.kind === 'video' && (
           <div className={styles.previewCard} data-testid="world-session-example-preview">
             <div className={styles.previewStage}>
               <PlaygroundVideo

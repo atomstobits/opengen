@@ -122,6 +122,7 @@ export function createGoogleWorldSessionAdapter(
     const url = assertGoogleOrigin(
       `${GOOGLE_API_ORIGIN}/v1beta/interactions/${encodeURIComponent(interactionId)}`,
     );
+    let httpStatus: number | null = null;
     try {
       const response = await request(url, {
         method: 'GET',
@@ -129,6 +130,7 @@ export function createGoogleWorldSessionAdapter(
         headers: { ...headers, Accept: 'application/json' },
         signal: AbortSignal.timeout(10_000),
       });
+      httpStatus = response.status;
       if (response.status === 404) {
         await response.body?.cancel().catch(() => {});
         return { kind: 'not_found', httpStatus: 404 };
@@ -137,15 +139,15 @@ export function createGoogleWorldSessionAdapter(
         await response.body?.cancel().catch(() => {});
         return {
           kind: 'error',
-          httpStatus: response.status,
+          httpStatus,
           retryable: response.status >= 500 || response.status === 429,
         };
       }
       const body = await providerJson(response, 2_000_000);
       const status = typeof body.status === 'string' ? body.status.toLowerCase() : '';
-      return { kind: 'ok', httpStatus: response.status, status, body };
+      return { kind: 'ok', httpStatus, status, body };
     } catch {
-      return { kind: 'error', httpStatus: null, retryable: true };
+      return { kind: 'error', httpStatus, retryable: true };
     }
   }
 

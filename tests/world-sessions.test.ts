@@ -695,6 +695,55 @@ describe('createGoogleWorldSessionAdapter (Google DeepMind Genie 4)', () => {
       warnSpy.mockRestore();
     }
 
+    // 2b. Malformed HTTP 200 JSON from GET /v1beta/interactions/{id} preserves getStatus: 200 in diagnostics.
+    const malformedGetWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const malformedAdapter = createGoogleWorldSessionAdapter({
+        env,
+        fetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = init?.method ?? 'GET';
+          if (url.endsWith('/cancel') && method === 'POST')
+            return new Response('{}', { status: 400 });
+          if (url.endsWith('/inter-malformed') && method === 'GET') {
+            return new Response('not-json', {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          throw new Error(`Unexpected: ${method} ${url}`);
+        }) as typeof fetch,
+      });
+      expect(
+        await malformedAdapter.teardown({
+          sessionId: 'sess-malformed',
+          workspaceId: 'ws-1',
+          route,
+          deployment,
+          input: {
+            modelId: 'google/genie-4',
+            operation: 'world-session',
+            input: { prompt: 'Malformed GET check', maxDurationSeconds: 15 },
+          },
+          env,
+          upstreamSessionId: 'inter-malformed',
+        }),
+      ).toEqual({ confirmed: false, retryable: true });
+      const parsed = JSON.parse(String(malformedGetWarn.mock.calls[0]?.[0] ?? '{}')) as Record<
+        string,
+        unknown
+      >;
+      expect(parsed).toMatchObject({
+        event: 'world_session.google_teardown_incomplete',
+        sessionId: 'sess-malformed',
+        cancelStatus: 400,
+        getStatus: 200,
+        wsOutcome: 'skipped',
+      });
+    } finally {
+      malformedGetWarn.mockRestore();
+    }
+
     // 3. Unpriceable usage (e.g. audio modality) on an idle interaction is NEVER deleted and returns no fabricated cost.
     const audioUsageAdapter = createGoogleWorldSessionAdapter({
       env,

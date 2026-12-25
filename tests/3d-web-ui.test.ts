@@ -1403,6 +1403,37 @@ describe('Catalog modality filtering, 3D Playground controls & reuse chaining', 
     );
     expect(worldPlayerSrc).toMatch(/<PlaygroundVideo[\s\S]*suspended=\{suspendPreview\}/);
 
+    // Deep-link loading-session and failed error states must NOT render the idle example preview.
+    const loadingWorldHtml = renderToStaticMarkup(
+      createElement(web.WorldSessionPlayer, {
+        catalog,
+        model: genieModel,
+        routes: genieRoutes,
+        draft: {
+          modelId: 'google/genie-4',
+          operation: 'world-session',
+          input: { prompt: 'Coastal village', resolution: '720p', maxDurationSeconds: 30 },
+        },
+        authenticated: true,
+        canGenerate: true,
+        authorityHeaders: {},
+        initialWorldSessionId: 'ws-deep-link-1',
+        embedded: true,
+        example: {
+          id: 'google/genie-4:world-session',
+          modelId: 'google/genie-4',
+          operation: 'world-session',
+          title: 'Sunlit coastal village interactive world',
+          kind: 'video',
+          src: '/playground-examples/google-genie-4-village.mp4',
+          thumbnail: '/playground-examples/google-genie-4-village.webp',
+          publishedAt: '2026-12-25',
+          settings: '720p · 24 fps · 60s default cap (120s max) · Audio on',
+        },
+      }),
+    );
+    expect(loadingWorldHtml).not.toContain('data-testid="world-session-example-preview"');
+
     // Google Genie 4 frame MIME sniffer overrides mislabeled video/jpeg2000 on real JPEG payloads
     // and maps genuine JP2/J2K codestreams to image/jp2 with isJpeg2000=true.
     expect(
