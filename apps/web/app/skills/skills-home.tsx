@@ -733,7 +733,8 @@ export function SkillsHome({
                 </p>
               )}
               <p className={s.approval}>
-                Video processing requires workspace credit. Copying a prompt never starts a job.
+                Your agent can inspect 10 clips for free: upload files of up to 2 minutes each.
+                Social links, trims and renders need credit. Copying a prompt never starts a job.
               </p>
             </div>
           </div>
