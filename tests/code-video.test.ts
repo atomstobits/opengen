@@ -30,6 +30,7 @@ import {
   validateRouteInput,
 } from '@media-router/contracts/generation';
 import {
+  SubmissionLeaseLost,
   createCodeVideoAdapter,
   hasMediaType,
   snapshotCredentialEnvironment,
@@ -91,7 +92,7 @@ describe('what a customer can send', () => {
       'input.prompt unsupported_argument',
     );
     expect(issuesOf({ ...request(), previousJobId: 'a' })).toContain(
-      'input.previousJobId unsupported_argument',
+      'previousJobId unsupported_argument',
     );
     for (const modelId of models) expect(issuesOf(request(modelId))).toEqual([]);
     expect(issuesOf(request(writers[1], { prompt: 'Make it blue', script }))).toEqual([]);
@@ -121,6 +122,12 @@ describe('what a customer can send', () => {
       'resolution',
       'script',
     ]);
+    expect(writer.properties).toMatchObject({
+      prompt: { minLength: 1, maxLength: 20_000 },
+      duration: { type: 'integer', minimum: 1, maximum: 30, default: 5 },
+      resolution: { enum: ['480p', '720p', '1080p'], default: '1080p' },
+    });
+    expect((own.properties as Record<string, unknown>).duration).toMatchObject({ maximum: 30 });
   });
   it('gives a finished example for every model', () => {
     for (const modelId of models) {
@@ -359,6 +366,35 @@ describe('the adapter', () => {
     expect(await adapter.submit(context() as never)).toEqual({ upstreamId: runId });
     expect(calls).toHaveLength(3);
     expect(new Set(calls.map(({ init }) => init!.body))).toHaveLength(1);
+  });
+  it('sends nothing more once another worker has the job', async () => {
+    const lost = () => Promise.reject(new SubmissionLeaseLost());
+    const { adapter, calls } = setup(() => new Response('busy', { status: 503 }));
+    const submit = (renewSubmissionLease: () => Promise<void>) =>
+      adapter.submit(context(request(), { renewSubmissionLease }) as never);
+    await expect(submit(lost)).rejects.toThrow(SubmissionLeaseLost);
+    expect(calls).toHaveLength(0);
+    let renewals = 0;
+    await expect(submit(() => (++renewals < 2 ? Promise.resolve() : lost()))).rejects.toThrow(
+      SubmissionLeaseLost,
+    );
+    expect(calls).toHaveLength(1);
+  });
+  it('starts nothing it cannot confirm, and keeps the ID of what it sent', async () => {
+    const broken = () => Promise.reject(new Error('database'));
+    const { adapter, calls } = setup(() => new Response('busy', { status: 503 }));
+    const submit = (renewSubmissionLease: () => Promise<void>) =>
+      adapter.submit(context(request(), { renewSubmissionLease }) as never);
+    await expect(submit(broken)).rejects.toMatchObject({
+      name: 'SubmissionRejected',
+      verifiedZeroBill: true,
+    });
+    expect(calls).toHaveLength(0);
+    let renewals = 0;
+    expect(await submit(() => (++renewals < 2 ? Promise.resolve() : broken()))).toEqual({
+      upstreamId: runId,
+    });
+    expect(calls).toHaveLength(1);
   });
   it('hands over the reason when the service turns a script away', async () => {
     const { adapter } = setup(() => json({ error: { code: 'x', message: 'Try tomorrow.' } }, 429));

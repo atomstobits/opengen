@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { catalog, modelSeries } from '@media-router/catalog';
 import {
   catalogSearchQuerySchema,
@@ -6,6 +6,11 @@ import {
   unreleasedOperations,
 } from '@media-router/contracts';
 import { generationOperations, parseGenerationRequest } from '@media-router/contracts/generation';
+
+// The switch is read when the modules load, so a developer's own setting must not reach them.
+vi.hoisted(() => {
+  delete process.env.NEXT_PUBLIC_OPENGEN_UNRELEASED;
+});
 
 describe('an operation that is merged but not offered yet', () => {
   it('appears nowhere a customer can reach', () => {

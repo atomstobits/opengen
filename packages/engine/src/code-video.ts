@@ -13,6 +13,7 @@ import {
 } from '@media-router/contracts/code-video';
 import { OWN_SCRIPT_MODEL } from '@media-router/contracts';
 import {
+  SubmissionLeaseLost,
   adapterInputIssue,
   referenceTypeIssue,
   referenceUrls,
@@ -23,7 +24,11 @@ import {
 } from './adapters.js';
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
 import { jobError, providerFailureError, providerProgress } from './execution-telemetry.js';
-import { credentialsRejected, preflightRejected } from './failure-classification.js';
+import {
+  configurationRejected,
+  credentialsRejected,
+  preflightRejected,
+} from './failure-classification.js';
 import { fetchGcpIdentityTokenHeader } from './media-runner.js';
 import { pollProviderJsonWithResponse, providerJson, providerObject } from './provider-http.js';
 
@@ -191,6 +196,14 @@ export function createCodeVideoAdapter(
       const body = JSON.stringify(runRequest(context, id));
       // The ID belongs to this attempt and the service starts an ID once, so asking again is safe.
       for (let attempt = 1; attempt <= 3; attempt += 1) {
+        // Another worker may have taken over this attempt: then nothing more is sent.
+        try {
+          await context.renewSubmissionLease?.({ timeoutMs: 10_000 });
+        } catch (error) {
+          if (error instanceof SubmissionLeaseLost) throw error;
+          if (attempt > 1) break;
+          throw configurationRejected('Could not confirm the job before starting its render.');
+        }
         try {
           const response = await request(`${base}/v1/runs`, {
             method: 'POST',

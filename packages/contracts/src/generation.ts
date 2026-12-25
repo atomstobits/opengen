@@ -1362,11 +1362,11 @@ function inputIssues(
     if (!definition.promptRequired && !args.script?.trim())
       issue('required_argument', 'script', 'Provide the Blender script to render.');
     if (request.previousJobId)
-      issue(
-        'unsupported_argument',
-        'previousJobId',
-        'To change an earlier video, send its script as input.script with a prompt.',
-      );
+      issues.push({
+        code: 'unsupported_argument',
+        field: 'previousJobId',
+        message: 'To change an earlier video, send its script as input.script with a prompt.',
+      });
   } else if (isHappyWan(request.modelId)) {
     if (request.previousJobId)
       issue(
@@ -2021,6 +2021,16 @@ export function getGenerationSchema(
         ? 'Optional Blender Python script to change. The prompt then says what to change.'
         : 'Blender Python script that builds the scene, its camera and its animation. OpenGen sets the size, the length and the render engine.',
     };
+    if (properties.prompt && definition.promptMaximum !== null)
+      properties.prompt = { ...properties.prompt, maxLength: definition.promptMaximum };
+    properties.resolution = { ...properties.resolution, enum: caps.resolutions };
+    if (caps.duration)
+      properties.duration = {
+        type: 'integer',
+        minimum: caps.duration.minimum,
+        maximum: caps.duration.maximum,
+        default: definition.defaults.duration,
+      };
   }
   if (isAudioTask(operation)) {
     if (properties.prompt)

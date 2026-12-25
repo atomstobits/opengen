@@ -121,7 +121,7 @@ Tokens cost what the model maker lists, for a million tokens:
 
 ## If a script does not work
 
-OpenGen checks a script on a cheaper machine before it uses a GPU. If the script stops with an error, or the scene has no camera or nothing in it, the model reads the reason, repairs the script and tries again. Once the check passes, the model looks at four pictures of the scene and can improve it one time. All attempts cost tokens, and every render costs GPU time, within the hold.
+OpenGen checks a script on a cheaper machine before it uses a GPU. If the script stops with an error, or the scene has no camera or nothing in it, the model reads the reason, repairs the script and tries again. Once the check passes, the model looks at four pictures of the scene and can improve it one time. Attempts and renders add to the cost of the job, within the hold. What you pay depends on how the job ends:
 
 | What happened                                        | What you pay                                                                    |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------- |
