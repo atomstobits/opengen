@@ -494,6 +494,8 @@ export function classifyAlibabaTaskFailure(
     rawCode === 'Throttling' ||
     rawCode.startsWith('Throttling.') ||
     rawCode === 'ModelUnavailable' ||
+    rawCode === 'UnknownCapability' ||
+    rawCode.startsWith('UnknownCapability.') ||
     rawCode === 'Arrearage'
   ) {
     failureCategory = 'technical';
