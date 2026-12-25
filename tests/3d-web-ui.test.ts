@@ -1390,6 +1390,19 @@ describe('Catalog modality filtering, 3D Playground controls & reuse chaining', 
     expect(idleWorldHtml).toContain('data-testid="world-session-disclosure"');
     expect(idleWorldHtml).toContain('Idle · No hold yet');
 
+    // PrivatePlayground forwards suspendPreview to WorldSessionPlayer so opening the expanded
+    // preview dialog suspends the inline PlaygroundVideo and avoids overlapping audio.
+    const playgroundSrc = readFileSync(
+      resolve(ossDir, 'apps/web/app/private-playground.tsx'),
+      'utf8',
+    );
+    expect(playgroundSrc).toMatch(/<WorldSessionPlayer[\s\S]*suspendPreview=\{suspendPreview\}/);
+    const worldPlayerSrc = readFileSync(
+      resolve(ossDir, 'apps/web/app/world-session-player.tsx'),
+      'utf8',
+    );
+    expect(worldPlayerSrc).toMatch(/<PlaygroundVideo[\s\S]*suspended=\{suspendPreview\}/);
+
     // Google Genie 4 frame MIME sniffer overrides mislabeled video/jpeg2000 on real JPEG payloads
     // and maps genuine JP2/J2K codestreams to image/jp2 with isJpeg2000=true.
     expect(

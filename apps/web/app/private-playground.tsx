@@ -3337,6 +3337,7 @@ export function Playground({
                         initialWorldSessionId={initialWorldSessionId}
                         embedded
                         example={exactExample}
+                        suspendPreview={suspendPreview}
                         onExpandExample={exactExample ? () => openPreview(exactExample) : undefined}
                         onControlStateChange={setWorldState}
                       />

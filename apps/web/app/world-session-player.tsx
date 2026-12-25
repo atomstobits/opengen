@@ -96,6 +96,8 @@ export interface WorldSessionPlayerProps {
   embedded?: boolean;
   /** Optional curated verified session preview shown only in idle pre-start state (never auto-starts a billable session). */
   example?: GalleryExample | null;
+  /** Suspend inline verified session preview playback while an expanded modal/ideas dialog is open. */
+  suspendPreview?: boolean;
   onExpandExample?: () => void;
   onDurationChange?: (seconds: number) => void;
   onSessionStateChange?: (session: WorldSessionView | null) => void;
@@ -1057,6 +1059,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       initialSession = null,
       embedded = false,
       example = null,
+      suspendPreview = false,
       onExpandExample,
       onDurationChange: _onDurationChange,
       onSessionStateChange,
@@ -2512,6 +2515,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
                 src={example.src}
                 poster={example.thumbnail}
                 label={example.title}
+                suspended={suspendPreview}
               />
               <span className={styles.previewBadge}>
                 Verified session preview · {example.settings}
