@@ -1087,7 +1087,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
           : id === 'models.schema'
             ? {
                 description:
-                  'Inspect canonical common and model-specific arguments, defaults, exact capability bounds, evidence sources and notices before submitting. The returned inputSchema describes the nested input object; generation still requires modelId and operation in the request envelope.',
+                  'Inspect canonical common and model-specific arguments, defaults, exact capability bounds, evidence sources and notices before submitting. Accepts query parameters modelId (or case-insensitive aliases modelid, model_id, id) and operation. The returned inputSchema describes the nested input object; generation still requires modelId and operation in the request envelope.',
               }
             : id === 'pricing.list'
               ? {

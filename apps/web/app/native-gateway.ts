@@ -1,5 +1,7 @@
 import {
+  MODEL_SCHEMA_QUERY_REQUIRED_MESSAGE,
   modelGetQuerySchema,
+  normalizeModelSchemaQuery,
   pricingQuerySchema,
   readCatalogQuery,
   routesListQuerySchema,
@@ -156,26 +158,12 @@ export function localCatalog(request: Request): Response | undefined {
     return publicJson(detail, method);
   }
   if (url.pathname === '/v1/models/schema') {
-    const model = generationSchema.shape.modelId.safeParse(url.searchParams.get('modelId'));
-    const operation = generationSchema.shape.operation.safeParse(url.searchParams.get('operation'));
-    if (
-      !model.success ||
-      !operation.success ||
-      [...url.searchParams.keys()].some((key) => key !== 'modelId' && key !== 'operation') ||
-      url.searchParams.getAll('modelId').length !== 1 ||
-      url.searchParams.getAll('operation').length !== 1
-    )
-      return publicJson(
-        {
-          error: {
-            code: 'invalid_input',
-            message:
-              'Query parameters "modelId" and "operation" are required (example: /v1/models/schema?modelId=openai/gpt-image-2&operation=text-to-image).',
-          },
-        },
-        method,
-        400,
-      );
+    const normalized = normalizeModelSchemaQuery(queryOf(url));
+    if ('problem' in normalized) return invalidQuery(method, normalized.problem);
+    const model = generationSchema.shape.modelId.safeParse(normalized.modelId);
+    const operation = generationSchema.shape.operation.safeParse(normalized.operation);
+    if (!model.success || !operation.success)
+      return invalidQuery(method, MODEL_SCHEMA_QUERY_REQUIRED_MESSAGE);
     const definition = getGenerationDefinition(model.data, operation.data);
     const inputSchema = getGenerationSchema(model.data, operation.data);
     return definition && inputSchema
