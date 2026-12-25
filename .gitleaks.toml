@@ -20,3 +20,22 @@ condition = "AND"
 regexTarget = "secret"
 paths = ['''(^|/)scripts/core-activation-preflight\.mjs$''']
 regexes = ['''^qualification-sg-v1$''']
+
+[[rules.allowlists]]
+description = "Made-up provider key in the 3D adapter tests, not a credential"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''(^|/)tests/3d-engine-adapters\.test\.ts$''']
+regexes = [
+  '''^test-capability-secret-key-32bytes$''',
+]
+
+[[rules.allowlists]]
+description = "Made-up encryption key and provider key in the world session database tests, not credentials"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''(^|/)tests/world-sessions-sql\.test\.ts$''']
+regexes = [
+  '''^0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef$''',
+  '''^fal-director-1$''',
+]
