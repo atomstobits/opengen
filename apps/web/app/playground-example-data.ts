@@ -1944,15 +1944,24 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
     // === Interactive World Models ===
     'google/genie-4:world-session': {
       title: 'Sunlit coastal village interactive world',
-      settings: '720p · 24 fps · 60s default cap (120s max)',
+      settings: '720p · 24 fps · 60s default cap (120s max) · Audio on',
       input: {
         prompt:
           'Open Mediterranean coastal village with cobblestone alleys, sunlit limestone steps, gentle ocean breeze, and warm afternoon light.',
         resolution: '720p',
         maxDurationSeconds: 60,
       },
+      result: {
+        src: '/playground-examples/google-genie-4-village.mp4',
+        thumbnail: '/playground-examples/google-genie-4-village.webp',
+        publishedAt: '2026-12-25',
+        description:
+          'Verified Google Genie 4 720p interactive session clip with native stereo audio overlooking a sunlit Mediterranean coastal village terrace and turquoise sea cliffs',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'Interactive Google Genie 4 world session starter. Requires explicit click to reserve hold and start.',
+        'Verified live WebSocket session capture from google-undisclosed/google-genie-4 (2026-12-25, 1280×720 with 48 kHz stereo audio). Click Start interactive session to reserve a hold and launch your own.',
     },
     'alibaba/abot-world-0:world-session': {
       title: 'Sunlit sandstone ruins interactive world',

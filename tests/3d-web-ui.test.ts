@@ -82,6 +82,7 @@ await build({
         readPendingWorldCreate,
         reconcilePendingWorldCreateLookup,
         resolveEffectiveWorldModel,
+        resolveGoogleFrameMimeType,
         resolveWorldSessionDurationSeconds,
         shouldCaptureCanvasKeyEvent,
         shouldEndWorldSessionOnUnload,
@@ -1373,18 +1374,38 @@ describe('Catalog modality filtering, 3D Playground controls & reuse chaining', 
           operation: 'world-session',
           title: 'Sunlit coastal village interactive world',
           kind: 'video',
-          src: '/playground-examples/genie-4-village.mp4',
-          thumbnail: '/playground-examples/genie-4-village.webp',
+          src: '/playground-examples/google-genie-4-village.mp4',
+          thumbnail: '/playground-examples/google-genie-4-village.webp',
           publishedAt: '2026-12-25',
-          settings: '720p · 8s · Audio on',
+          settings: '720p · 24 fps · 60s default cap (120s max) · Audio on',
         },
         onExpandExample: () => {},
       }),
     );
     expect(idleWorldHtml).toContain('data-testid="world-session-example-preview"');
-    expect(idleWorldHtml).toContain('Verified session preview · 720p · 8s · Audio on');
+    expect(idleWorldHtml).toContain(
+      'Verified session preview · 720p · 24 fps · 60s default cap (120s max) · Audio on',
+    );
     expect(idleWorldHtml).toContain('aria-label="Expand verified session preview"');
     expect(idleWorldHtml).toContain('data-testid="world-session-disclosure"');
     expect(idleWorldHtml).toContain('Idle · No hold yet');
+
+    // Google Genie 4 frame MIME sniffer overrides mislabeled video/jpeg2000 on real JPEG payloads
+    // and maps genuine JP2/J2K codestreams to image/jp2 with isJpeg2000=true.
+    expect(
+      web.resolveGoogleFrameMimeType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), 'video/jpeg2000'),
+    ).toEqual({ mimeType: 'image/jpeg', isJpeg2000: false });
+    expect(
+      web.resolveGoogleFrameMimeType(
+        new Uint8Array([0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20, 0x0d, 0x0a, 0x87, 0x0a]),
+        'video/jpeg2000',
+      ),
+    ).toEqual({ mimeType: 'image/jp2', isJpeg2000: true });
+    expect(
+      web.resolveGoogleFrameMimeType(new Uint8Array([0xff, 0x4f, 0xff, 0x51]), 'video/jpeg2000'),
+    ).toEqual({ mimeType: 'image/jp2', isJpeg2000: true });
+    expect(
+      web.resolveGoogleFrameMimeType(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'video/jpeg2000'),
+    ).toEqual({ mimeType: 'image/png', isJpeg2000: false });
   });
 });

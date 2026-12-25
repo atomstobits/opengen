@@ -378,6 +378,14 @@ describe('createGoogleWorldSessionAdapter (Google DeepMind Genie 4)', () => {
       },
       close() {},
       async *messages() {
+        // Must wait for interaction.connected before sending interaction.complete.
+        expect(sentFrames.map((f) => JSON.parse(f))).toEqual([
+          { event_type: 'interaction.connect', id: 'inter-idle-1' },
+        ]);
+        yield {
+          type: 'text' as const,
+          data: JSON.stringify({ event_type: 'interaction.connected' }),
+        };
         // Simulate server rejecting interaction.complete on idle -> adapter falls back to interaction.cancel!
         yield {
           type: 'text' as const,
@@ -512,6 +520,16 @@ describe('createGoogleWorldSessionAdapter (Google DeepMind Genie 4)', () => {
         },
         close() {},
         async *messages() {
+          // Verify interaction.complete is NOT sent until interaction.connected arrives (even inside ServerEventBatch).
+          expect(sentFrames.map((f) => JSON.parse(f))).toEqual([
+            { event_type: 'interaction.connect', id: 'inter-live-9' },
+          ]);
+          yield {
+            type: 'text' as const,
+            data: JSON.stringify({
+              events: [{ event_type: 'interaction.connected' }],
+            }),
+          };
           yield {
             type: 'text' as const,
             data: JSON.stringify({
@@ -640,21 +658,42 @@ describe('createGoogleWorldSessionAdapter (Google DeepMind Genie 4)', () => {
         throw new WebSocketHandshakeError(404, { error: { status: 'NOT_FOUND' } });
       }),
     });
-    expect(
-      await ws404Adapter.teardown({
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(
+        await ws404Adapter.teardown({
+          sessionId: 'sess-ws-404',
+          workspaceId: 'ws-1',
+          route,
+          deployment,
+          input: {
+            modelId: 'google/genie-4',
+            operation: 'world-session',
+            input: { prompt: 'Live WS 404 check', maxDurationSeconds: 15 },
+          },
+          env,
+          upstreamSessionId: 'inter-still-live',
+        }),
+      ).toEqual({ confirmed: false, retryable: true });
+      // Incomplete teardown emits sanitized diagnostics with zero credentials/prompts.
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const diagRaw = String(warnSpy.mock.calls[0]?.[0] ?? '');
+      expect(diagRaw).not.toContain('gemini-secret');
+      expect(diagRaw).not.toContain('Live WS 404 check');
+      const diag = JSON.parse(diagRaw) as Record<string, unknown>;
+      expect(diag).toMatchObject({
+        event: 'world_session.google_teardown_incomplete',
         sessionId: 'sess-ws-404',
-        workspaceId: 'ws-1',
-        route,
-        deployment,
-        input: {
-          modelId: 'google/genie-4',
-          operation: 'world-session',
-          input: { prompt: 'Live WS 404 check', maxDurationSeconds: 15 },
-        },
-        env,
-        upstreamSessionId: 'inter-still-live',
-      }),
-    ).toEqual({ confirmed: false, retryable: true });
+        cancelStatus: 400,
+        getStatus: 200,
+        interactionStatus: 'in_progress',
+        wsOutcome: 'error',
+        recheckStatus: 200,
+        recheckInteractionStatus: 'in_progress',
+      });
+    } finally {
+      warnSpy.mockRestore();
+    }
 
     // 3. Unpriceable usage (e.g. audio modality) on an idle interaction is NEVER deleted and returns no fabricated cost.
     const audioUsageAdapter = createGoogleWorldSessionAdapter({

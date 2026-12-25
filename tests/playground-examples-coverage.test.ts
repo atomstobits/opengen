@@ -147,7 +147,7 @@ describe('99-model starter examples coverage & asset verification', () => {
       'longanhuan',
     );
 
-    // All 16 3D models and 6 fal Worlds carry live-verified preview assets (google/genie-4 stays unfabricated until verified).
+    // All 16 3D models and all 7 World models carry live-verified preview assets.
     const verified3dEntries = Object.entries(playgroundExamples).filter(
       ([, entry]) => entry?.result?.kind === '3d',
     );
@@ -164,8 +164,11 @@ describe('99-model starter examples coverage & asset verification', () => {
     const verifiedWorldEntries = Object.entries(playgroundExamples).filter(
       ([key, entry]) => key.endsWith(':world-session') && entry?.result?.kind === 'video',
     );
-    expect(verifiedWorldEntries).toHaveLength(6);
-    expect(playgroundExamples['google/genie-4:world-session']?.result).toBeUndefined();
+    expect(verifiedWorldEntries).toHaveLength(7);
+    const genieEntry = playgroundExamples['google/genie-4:world-session'];
+    expect(genieEntry?.result?.src).toBe('/playground-examples/google-genie-4-village.mp4');
+    expect(genieEntry?.result?.thumbnail).toBe('/playground-examples/google-genie-4-village.webp');
+    expect(genieEntry?.badgeLabel).toBe('Verified preview');
     expect(playgroundExamples['robbyant/lingbot-world-2:world-session']?.license).toBe(
       'CC BY-NC-SA 4.0 — non-commercial research only',
     );

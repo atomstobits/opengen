@@ -1872,6 +1872,10 @@ describe('World Sessions SQL Control Plane (PGlite 001..056, zero paid calls)', 
       async *messages() {
         yield {
           type: 'text' as const,
+          data: JSON.stringify({ event_type: 'interaction.connected' }),
+        };
+        yield {
+          type: 'text' as const,
           data: JSON.stringify({
             event_type: 'interaction.completed',
             usage: { total_input_tokens: 0, total_output_tokens: 0, total_tokens: 0 },

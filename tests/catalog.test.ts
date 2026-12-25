@@ -498,7 +498,7 @@ describe('regional quote selection', () => {
       catalog.deployments.map((deployment) => [deployment.id, deployment]),
     );
     const liveRoutes = catalog.routes.filter((route) => route.status === 'live-verified');
-    expect(liveRoutes).toHaveLength(75);
+    expect(liveRoutes).toHaveLength(76);
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
     );
@@ -946,6 +946,13 @@ describe('regional quote selection', () => {
         expectedNotice: 'Live verification covered image-to-3d.',
       },
       {
+        id: 'google-undisclosed/google-genie-4',
+        checkedAt: '2026-12-25',
+        operation: 'world-session',
+        resolution: '720p',
+        expectedNotice: 'Live verification covered world-session at 720p.',
+      },
+      {
         id: 'fal-undisclosed/alibaba-abot-world-0',
         checkedAt: '2026-12-25',
         operation: 'world-session',
@@ -1104,7 +1111,6 @@ describe('regional quote selection', () => {
       'fal-undisclosed/hyper3d-rodin-2',
       'replicate-undisclosed/hyper3d-rodin-2',
       'runway-undisclosed/microsoft-trellis-2',
-      'google-undisclosed/google-genie-4',
     ]) {
       const route = catalog.routes.find((entry) => entry.id === unverifiedSibling)!;
       expect(route.status).toBe('documented');

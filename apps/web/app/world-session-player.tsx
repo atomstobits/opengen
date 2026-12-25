@@ -774,6 +774,71 @@ export function buildWorldSessionCreatePayload({
 }
 
 /**
+ * Sniff image magic bytes on Google Genie 4 `step.delta` video frames before constructing a Blob.
+ *
+ * Official `genie.md.txt` publishes no video-codec override parameter on `world_setup` and
+ * documents `image/jpeg` frames over WebSocket, yet live Genie 4 servers have been observed
+ * tagging frames with `mime_type: "video/jpeg2000"`. Magic-byte sniffing lets Chromium decode
+ * JPEG/PNG/WebP frames even when mislabeled, maps genuine JP2/J2K codestreams to `image/jp2`
+ * (natively decodable in Safari), and flags JPEG 2000 so unsupported browsers surface an honest
+ * decode hint instead of failing silently.
+ */
+export function resolveGoogleFrameMimeType(
+  bytes: Uint8Array,
+  declaredMimeType?: string,
+): { mimeType: string; isJpeg2000: boolean } {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { mimeType: 'image/jpeg', isJpeg2000: false };
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return { mimeType: 'image/png', isJpeg2000: false };
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { mimeType: 'image/webp', isJpeg2000: false };
+  }
+  const isJp2Box =
+    bytes.length >= 12 &&
+    bytes[0] === 0x00 &&
+    bytes[1] === 0x00 &&
+    bytes[2] === 0x00 &&
+    bytes[3] === 0x0c &&
+    bytes[4] === 0x6a &&
+    bytes[5] === 0x50 &&
+    bytes[6] === 0x20 &&
+    bytes[7] === 0x20;
+  const isJ2kCodestream =
+    bytes.length >= 4 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0x4f &&
+    bytes[2] === 0xff &&
+    bytes[3] === 0x51;
+  if (isJp2Box || isJ2kCodestream) {
+    return { mimeType: 'image/jp2', isJpeg2000: true };
+  }
+  const normalized = (declaredMimeType ?? '').trim().toLowerCase();
+  if (normalized.includes('jpeg2000') || normalized.includes('jp2') || normalized.includes('j2k')) {
+    return { mimeType: 'image/jp2', isJpeg2000: true };
+  }
+  return { mimeType: normalized || 'image/jpeg', isJpeg2000: false };
+}
+
+/**
  * Whether tab close / navigation / unmount should attempt a keepalive `POST /end` to release
  * holds and concurrency slots — including after `/signal` fails while `session.status === 'creating'`.
  */
@@ -1078,6 +1143,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
     const googleNextAudioTimeRef = useRef(0);
     const googleVideoSeqRef = useRef(0);
     const googleLatestRenderedSeqRef = useRef(0);
+    const googleDecodeErrorNotifiedRef = useRef(false);
     const falPromptVersionRef = useRef(1);
     const activeSessionRef = useRef<WorldSessionView | null>(null);
     const phaseRef = useRef<WorldSessionPlayerPhase>(phase);
@@ -1160,6 +1226,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       googleNextAudioTimeRef.current = 0;
       googleVideoSeqRef.current = 0;
       googleLatestRenderedSeqRef.current = 0;
+      googleDecodeErrorNotifiedRef.current = false;
       falPromptVersionRef.current = 1;
       setGoogleCanvasActive(false);
       setStreamReady(false);
@@ -1474,7 +1541,8 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       }
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
-      const blob = new Blob([copy.buffer], { type: mimeType || 'image/jpeg' });
+      const resolved = resolveGoogleFrameMimeType(copy, mimeType);
+      const blob = new Blob([copy.buffer], { type: resolved.mimeType });
       const draw = (source: CanvasImageSource, width: number, height: number) => {
         const target = canvasRef.current;
         if (!target || seq <= googleLatestRenderedSeqRef.current) return;
@@ -1489,6 +1557,15 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         setGoogleCanvasActive(true);
         setStreamReady(true);
       };
+      const notifyDecodeFailure = () => {
+        if (googleDecodeErrorNotifiedRef.current || googleLatestRenderedSeqRef.current > 0) return;
+        googleDecodeErrorNotifiedRef.current = true;
+        if (resolved.isJpeg2000) {
+          setError(
+            'Google Genie 4 streamed JPEG 2000 (video/jpeg2000) WebSocket frames, which this browser cannot decode natively. Open this session in Safari or connect via the API/CLI WebSocket client.',
+          );
+        }
+      };
 
       if (typeof createImageBitmap === 'function') {
         void createImageBitmap(blob)
@@ -1499,7 +1576,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
               bitmap.close();
             }
           })
-          .catch(() => {});
+          .catch(notifyDecodeFailure);
         return;
       }
       if (typeof Image !== 'undefined' && typeof URL !== 'undefined') {
@@ -1512,7 +1589,10 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
             URL.revokeObjectURL(objectUrl);
           }
         };
-        img.onerror = () => URL.revokeObjectURL(objectUrl);
+        img.onerror = () => {
+          URL.revokeObjectURL(objectUrl);
+          notifyDecodeFailure();
+        };
         img.src = objectUrl;
       }
     }, []);

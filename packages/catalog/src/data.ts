@@ -7381,7 +7381,7 @@ route(
   },
 );
 
-// === Real-Time Interactive World Model Routes (verified 2026-12-16; 6 fal Worlds live-verified 2026-12-25) ===
+// === Real-Time Interactive World Model Routes (verified 2026-12-16; all 7 live-verified 2026-12-25) ===
 route(
   'google/genie-4',
   'google-undisclosed',
@@ -7392,13 +7392,18 @@ route(
   [],
   {
     adapter: 'google',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: threeDWorldVerifiedAt,
+      operation: 'world-session',
+      resolution: '720p',
+    },
     providerModelName: 'Genie 4',
     rates: [],
     source: source(
       'https://ai.google.dev/gemini-api/docs/genie.md.txt',
-      'Documented official Google Gemini Interactions API Genie 4 world-session route (720p@24fps + 48 kHz stereo audio, 120s hard cap, Paid Tier; served in US, Western Europe, and Japan; endpoint remains global). Live execution remains unverified.',
-      threeDWorldCheckedAt,
+      'Official Google Gemini Interactions API Genie 4 world-session route (720p@24fps + 48 kHz stereo audio, 120s hard cap, Paid Tier; served in US, Western Europe, and Japan; endpoint remains global); hosted live-verified on 2026-12-25 for 720p interactive WebSocket session streaming with 48 kHz stereo audio.',
+      threeDWorldVerifiedAt,
     ),
     pricingSource: source(
       'https://ai.google.dev/gemini-api/docs/pricing.md.txt',
