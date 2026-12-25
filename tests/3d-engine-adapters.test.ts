@@ -4,6 +4,11 @@ import type { Pool } from 'pg';
 import { afterEach, describe, expect, it } from 'vitest';
 import { catalog } from '@media-router/catalog';
 import type { GenerateInput, Job, Operation, Route } from '@media-router/contracts';
+import {
+  getGenerationDefinition,
+  getGenerationSchema,
+  parseGenerationRequest,
+} from '@media-router/contracts/generation';
 import { inspectGlbHeader, isValidGlb } from '../packages/engine/src/glb.js';
 import { detectedMediaType } from '../packages/engine/src/output.js';
 import {
@@ -1006,7 +1011,67 @@ describe('fal 3D adapter (all 17 routes, multiview switching, output quirks & bi
       },
     ]);
 
-    // Hunyuan 3D 3.1 Rapid preflight gates: 200-char prompt cap + fail-closed textured/PBR OBJ modes
+    // Shared contract, discovery schema & Unicode prompt counting parity for Hunyuan 3D 3.1 Rapid
+    const rapidDef = getGenerationDefinition('tencent/hunyuan-3d-3.1-rapid', 'text-to-3d')!;
+    expect(rapidDef.capabilities.texture).toBe(false);
+    expect(rapidDef.capabilities.pbr).toBe(false);
+    expect(rapidDef.modelSpecificArguments).toEqual([]);
+    expect(rapidDef.promptMaximum).toBe(200);
+    const rapidSchemaProps = getGenerationSchema('tencent/hunyuan-3d-3.1-rapid', 'text-to-3d')!
+      .properties as Record<string, unknown>;
+    expect(rapidSchemaProps.texture).toBeUndefined();
+    expect(rapidSchemaProps.pbr).toBeUndefined();
+
+    // Shared contract rejects texture:true / pbr:true while still accepting explicit false no-ops
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'tencent/hunyuan-3d-3.1-rapid',
+        operation: 'text-to-3d',
+        input: { prompt: 'canvas backpack', texture: true },
+      }),
+    ).toThrow(/texture is not a supported argument/);
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'tencent/hunyuan-3d-3.1-rapid',
+        operation: 'text-to-3d',
+        input: { prompt: 'canvas backpack', pbr: true },
+      }),
+    ).toThrow(/pbr is not a supported argument/);
+    expect(
+      parseGenerationRequest({
+        modelId: 'tencent/hunyuan-3d-3.1-rapid',
+        operation: 'text-to-3d',
+        input: { prompt: 'canvas backpack', texture: false, pbr: false },
+      }).input.prompt,
+    ).toBe('canvas backpack');
+
+    // Supplementary-plane Unicode characters (101 dragon emojis = 202 UTF-16 code units, 101 code points)
+    // pass BOTH shared contract validation and adapter preflight; 201 code points fail BOTH!
+    const emojiPrompt101 = '🐉'.repeat(101);
+    expect(emojiPrompt101.length).toBe(202);
+    expect(
+      parseGenerationRequest({
+        modelId: 'tencent/hunyuan-3d-3.1-rapid',
+        operation: 'text-to-3d',
+        input: { prompt: emojiPrompt101 },
+      }).input.prompt,
+    ).toBe(emojiPrompt101);
+    expect(
+      adapter.preflight!(makeContext(rapidRoute, 'text-to-3d', { prompt: emojiPrompt101 })),
+    ).toBeNull();
+    const emojiPrompt201 = '🐉'.repeat(201);
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'tencent/hunyuan-3d-3.1-rapid',
+        operation: 'text-to-3d',
+        input: { prompt: emojiPrompt201 },
+      }),
+    ).toThrow(/ceiling/);
+    expect(
+      adapter.preflight!(makeContext(rapidRoute, 'text-to-3d', { prompt: emojiPrompt201 })),
+    ).toMatch(/200 characters/);
+
+    // Hunyuan 3D 3.1 Rapid adapter preflight gates (defense-in-depth): 200-char prompt cap + fail-closed OBJ modes
     expect(
       adapter.preflight!(
         makeContext(rapidRoute, 'text-to-3d', {

@@ -3,6 +3,7 @@ import {
   type GenerationArguments,
   type Operation,
 } from '@media-router/contracts';
+import { promptCharacterCount } from '@media-router/contracts/generation';
 import {
   adapterInputIssue,
   assetReferenceUrl,
@@ -690,7 +691,7 @@ export function fal3dInput(context: Omit<AdapterContext, 'jobId'>): Fal3dInputRe
     if (op === 'text-to-3d') {
       if (!args.prompt?.trim())
         return { error: 'fal Hunyuan 3D 3.1 Rapid text-to-3d requires a prompt.' };
-      if (Array.from(args.prompt).length > 200)
+      if (promptCharacterCount('tencent/hunyuan-3d-3.1-rapid', 'text-to-3d', args.prompt) > 200)
         return { error: 'fal Hunyuan 3D 3.1 Rapid prompt exceeds 200 characters.' };
       return { body: { prompt: args.prompt, ...shared } };
     }

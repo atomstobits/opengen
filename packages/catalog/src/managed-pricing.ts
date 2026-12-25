@@ -3406,13 +3406,12 @@ function model3dManagedQuote(route: Route, input: GenerateInput): BoundedTokenEs
   }
 
   if (route.modelId === 'tencent/hunyuan-3d-3.1-rapid' && route.adapter === 'fal') {
-    const pbrAdd = args.pbr === true && args.texture !== false ? 150_000 : 0;
-    const unitMicros = 225_000 + pbrAdd;
+    const unitMicros = 225_000;
     return makeEstimate(
       route,
       input,
       safeIntegerMicros(unitMicros * count),
-      `Published fal Hunyuan 3D 3.1 Rapid tariff ($${(unitMicros / 1_000_000).toFixed(3)} / model).`,
+      `Published fal Hunyuan 3D 3.1 Rapid geometry-only GLB tariff ($${(unitMicros / 1_000_000).toFixed(3)} / model).`,
     );
   }
 

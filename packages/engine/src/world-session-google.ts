@@ -2,11 +2,7 @@ import type { Deployment, Route } from '@media-router/contracts';
 import { SubmissionRejected, SubmissionUnknown } from './adapters.js';
 import { observedGoogleWorldCostMicros } from './google-usage.js';
 import { pollProviderJson, providerJson, submitProviderJson } from './provider-http.js';
-import {
-  createPublicPinnedWebSocket,
-  WebSocketHandshakeError,
-  type PublicWebSocketConnector,
-} from './public-websocket.js';
+import { createPublicPinnedWebSocket, type PublicWebSocketConnector } from './public-websocket.js';
 import type {
   WorldSessionAdapter,
   WorldSessionAdapterContext,
@@ -32,7 +28,6 @@ const TERMINAL_INTERACTION_STATUSES = new Set([
   'incomplete',
   'budget_exceeded',
 ]);
-const UNSTARTED_INTERACTION_STATUSES = new Set(['idle', 'queued']);
 const TERMINAL_LIVE_EVENT_TYPES = new Set([
   'interaction.completed',
   'interaction.cancelled',
@@ -70,31 +65,15 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isUnstartedZeroBillGoogleWorldInteraction(
-  body: Record<string, unknown>,
-  status: string,
-): boolean {
-  if (!UNSTARTED_INTERACTION_STATUSES.has(status)) return false;
-  if (body.usage !== undefined && body.usage !== null) return false;
-  if (Array.isArray(body.steps) && body.steps.length > 0) return false;
-  return true;
-}
-
-function extractTerminalLiveEvent(rawText: string): Record<string, unknown> | null {
+function parseLiveFrameEvents(rawText: string): Record<string, unknown>[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    return null;
+    return [];
   }
-  if (!isPlainRecord(parsed)) return null;
-  const events = Array.isArray(parsed.events) ? parsed.events.filter(isPlainRecord) : [parsed];
-  for (const event of events) {
-    if (typeof event.event_type === 'string' && TERMINAL_LIVE_EVENT_TYPES.has(event.event_type)) {
-      return event;
-    }
-  }
-  return null;
+  if (!isPlainRecord(parsed)) return [];
+  return Array.isArray(parsed.events) ? parsed.events.filter(isPlainRecord) : [parsed];
 }
 
 /**
@@ -104,10 +83,10 @@ function extractTerminalLiveEvent(rawText: string): Record<string, unknown> | nu
  * - Creates interactions and mints single-session ephemeral `auth_tokens` strictly server-side
  *   using frozen `GEMINI_API_KEY` / workspace BYOK keys — the browser NEVER sees the API key.
  * - Binds a hard `expire_time` onto minted ephemeral auth tokens.
- * - Enforces explicit server-side teardown across REST `/cancel`, authoritative `GET` status
- *   inspection, `DELETE` for unstarted idle interactions, and Live WebSocket `interaction.connect`
- *   + `interaction.complete` fallback for live sessions because closing a browser tab or WebRTC
- *   connection does NOT halt Genie 4 server-side frame billing.
+ * - Enforces explicit non-destructive server-side teardown across REST `/cancel`, authoritative
+ *   `GET` status inspection, and Live WebSocket `interaction.connect` + `interaction.complete`
+ *   (falling back to `interaction.cancel` on WS error) so billing evidence stays intact on Google
+ *   while halting Genie 4 server-side frame billing even after browser tab or WebRTC disconnect.
  * - Settles authoritatively via `GET /v1beta/interactions/{id}` + `observedGoogleWorldCostMicros`.
  */
 export function createGoogleWorldSessionAdapter(
@@ -166,38 +145,12 @@ export function createGoogleWorldSessionAdapter(
     }
   }
 
-  async function deleteInteraction(
-    interactionId: string,
-    headers: Record<string, string>,
-  ): Promise<'deleted' | 'retryable' | 'rejected'> {
-    const url = assertGoogleOrigin(
-      `${GOOGLE_API_ORIGIN}/v1beta/interactions/${encodeURIComponent(interactionId)}`,
-    );
-    try {
-      const response = await request(url, {
-        method: 'DELETE',
-        redirect: 'error',
-        headers: { ...headers, Accept: 'application/json' },
-        signal: AbortSignal.timeout(10_000),
-      });
-      await response.body?.cancel().catch(() => {});
-      if (response.ok || response.status === 404) return 'deleted';
-      if (response.status >= 500 || response.status === 429) return 'retryable';
-      return 'rejected';
-    } catch {
-      return 'retryable';
-    }
-  }
-
   async function completeViaLiveWebSocket(
     interactionId: string,
     headers: Record<string, string>,
     upstreamModelId: string,
   ): Promise<
-    | { kind: 'terminal'; billedCostMicros: number | null }
-    | { kind: 'not_found' }
-    | { kind: 'closed' }
-    | { kind: 'error' }
+    { kind: 'terminal'; billedCostMicros: number | null } | { kind: 'closed' } | { kind: 'error' }
   > {
     const ackAbort = new AbortController();
     let ws: Awaited<ReturnType<PublicWebSocketConnector>>;
@@ -207,10 +160,10 @@ export function createGoogleWorldSessionAdapter(
         { ...headers },
         { timeoutMs: GOOGLE_WS_TEARDOWN_CONNECT_TIMEOUT_MS, signal: ackAbort.signal },
       );
-    } catch (error) {
-      if (error instanceof WebSocketHandshakeError && error.status === 404) {
-        return { kind: 'not_found' };
-      }
+    } catch {
+      // /v1beta/interactions/live is a shared endpoint (interaction ID travels in interaction.connect),
+      // so any handshake failure — including 404 — cannot confirm interaction disappearance; fall back
+      // to interaction-specific GET recheck.
       return { kind: 'error' };
     }
 
@@ -218,6 +171,7 @@ export function createGoogleWorldSessionAdapter(
     try {
       ws.sendText(JSON.stringify({ event_type: 'interaction.connect', id: interactionId }));
       ws.sendText(JSON.stringify({ event_type: 'interaction.complete' }));
+      let cancelFallbackSent = false;
 
       const timeoutPromise = new Promise<'timeout'>((resolve) => {
         ackTimer = setTimeout(() => {
@@ -247,10 +201,25 @@ export function createGoogleWorldSessionAdapter(
                 }
               })();
         if (rawText === null) continue;
-        const terminalEvent = extractTerminalLiveEvent(rawText);
-        if (terminalEvent) {
-          const cost = observedGoogleWorldCostMicros(terminalEvent, upstreamModelId);
-          return { kind: 'terminal', billedCostMicros: cost };
+        const events = parseLiveFrameEvents(rawText);
+        let sawErrorEvent = false;
+        for (const event of events) {
+          const eventType = typeof event.event_type === 'string' ? event.event_type : '';
+          if (TERMINAL_LIVE_EVENT_TYPES.has(eventType)) {
+            const cost = observedGoogleWorldCostMicros(event, upstreamModelId);
+            return { kind: 'terminal', billedCostMicros: cost };
+          }
+          if (eventType === 'error') {
+            sawErrorEvent = true;
+          }
+        }
+        if (sawErrorEvent && !cancelFallbackSent) {
+          cancelFallbackSent = true;
+          try {
+            ws.sendText(JSON.stringify({ event_type: 'interaction.cancel' }));
+          } catch {
+            return { kind: 'closed' };
+          }
         }
       }
     } catch {
@@ -455,41 +424,15 @@ export function createGoogleWorldSessionAdapter(
         };
       }
 
-      // Unstarted (idle/queued) interaction that never streamed frames: permanently DELETE it
-      // so no subsequent connect can occur and release held credits cleanly.
-      let triedDelete = false;
-      if (UNSTARTED_INTERACTION_STATUSES.has(inspected.status)) {
-        triedDelete = true;
-        const deleted = await deleteInteraction(interactionId, headers);
-        if (deleted === 'deleted') {
-          if (observedCost !== null) {
-            return {
-              confirmed: true,
-              billedCostMicros: observedCost,
-              supplierCostMicros: observedCost,
-            };
-          }
-          if (isUnstartedZeroBillGoogleWorldInteraction(inspected.body, inspected.status)) {
-            return { confirmed: true, billedCostMicros: 0, supplierCostMicros: 0 };
-          }
-          return { confirmed: true };
-        }
-        if (deleted === 'retryable') {
-          return { confirmed: false, retryable: true };
-        }
-      }
-
-      // Step 3: Live interaction (in_progress/active/requires_action or non-deletable idle):
-      // dial /v1beta/interactions/live, send interaction.connect + interaction.complete, wait
-      // briefly for terminal ack, and re-verify via GET if needed.
+      // Step 3: Non-terminal interaction (idle/queued/in_progress/active/requires_action):
+      // dial /v1beta/interactions/live, send interaction.connect + interaction.complete (falling back
+      // to interaction.cancel on WS error), wait briefly for terminal ack, and re-verify via GET.
+      // Never call destructive DELETE here so Google's interaction & usage evidence stays intact.
       const wsResult = await completeViaLiveWebSocket(
         interactionId,
         headers,
         context.route.upstreamModelId,
       );
-      if (wsResult.kind === 'not_found') {
-        return { confirmed: true };
-      }
       if (wsResult.kind === 'terminal') {
         if (wsResult.billedCostMicros !== null) {
           return {
@@ -531,22 +474,6 @@ export function createGoogleWorldSessionAdapter(
               ? { billedCostMicros: recheckCost, supplierCostMicros: recheckCost }
               : {}),
           };
-        }
-        if (!triedDelete && UNSTARTED_INTERACTION_STATUSES.has(recheck.status)) {
-          const deleted = await deleteInteraction(interactionId, headers);
-          if (deleted === 'deleted') {
-            if (recheckCost !== null) {
-              return {
-                confirmed: true,
-                billedCostMicros: recheckCost,
-                supplierCostMicros: recheckCost,
-              };
-            }
-            if (isUnstartedZeroBillGoogleWorldInteraction(recheck.body, recheck.status)) {
-              return { confirmed: true, billedCostMicros: 0, supplierCostMicros: 0 };
-            }
-            return { confirmed: true };
-          }
         }
       }
       return { confirmed: false, retryable: true };

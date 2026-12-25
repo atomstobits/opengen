@@ -2002,18 +2002,18 @@ mesh3d('tencent/hunyuan-3d-3.1-pro', {
 mesh3d('tencent/hunyuan-3d-3.1-rapid', {
   operations: ['text-to-3d', 'image-to-3d'],
   commonArguments: ['prompt', 'references', 'outputFormat'],
-  modelSpecificArguments: ['texture', 'pbr'],
-  defaults: { outputFormat: 'glb', texture: false, pbr: false },
+  modelSpecificArguments: [],
+  defaults: { outputFormat: 'glb' },
   maxImageRefs: 1,
-  texture: true,
-  pbr: true,
+  texture: false,
+  pbr: false,
   promptMaximum: 200,
   sources: [
     'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
     'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/image-to-3d',
   ],
   notices: [
-    'Documented Tencent Hunyuan 3D 3.1 Rapid on fal (text-to-3d max 200 UTF-8 characters and single-view image-to-3d; $0.225 base). OpenGen delivers .glb only, so Hunyuan 3D 3.1 Rapid defaults to and requires geometry-only mode (texture: false / enable_geometry: true); textured and PBR modes return OBJ on fal—use tencent/hunyuan-3d-3.1-pro for textured .glb.',
+    'Documented Tencent Hunyuan 3D 3.1 Rapid on fal (text-to-3d max 200 Unicode characters and single-view image-to-3d; $0.225 flat). OpenGen delivers .glb only, so Hunyuan 3D 3.1 Rapid runs in geometry-only mode (enable_geometry: true); textured and PBR modes return OBJ on fal—use tencent/hunyuan-3d-3.1-pro for textured .glb.',
   ],
 });
 

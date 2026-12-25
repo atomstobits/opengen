@@ -1714,7 +1714,6 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       input: {
         prompt: 'Canvas trail backpack with leather straps and brass buckles, stylized game asset.',
         outputFormat: 'glb',
-        texture: false,
       },
       notes: 'Original OpenGen starter prompt for Hunyuan 3D 3.1 Rapid (geometry-only GLB mode).',
     },

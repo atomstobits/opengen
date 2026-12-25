@@ -1,7 +1,12 @@
 import { PGlite } from '@electric-sql/pglite';
 import type { Pool } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createEngine } from '@media-router/engine';
+import {
+  createDefaultWorldSessionAdapters,
+  createEngine,
+  type PublicWebSocketConnector,
+  type WorldSessionAdapter,
+} from '@media-router/engine';
 
 const VAULT_KEY = '00'.repeat(32);
 
@@ -33,6 +38,7 @@ afterEach(async () => {
 async function setupEngine(options: {
   providerEnv?: Record<string, string>;
   providerFetch?: typeof fetch;
+  worldSessionAdapters?: WorldSessionAdapter[];
   storage?: Parameters<typeof createEngine>[0]['storage'];
   inputDownloader?: Parameters<typeof createEngine>[0]['inputDownloader'];
   initialTimeIso?: string;
@@ -62,6 +68,7 @@ async function setupEngine(options: {
       GEMINI_API_KEY: 'test-gemini-secret',
     },
     providerFetch: options.providerFetch,
+    ...(options.worldSessionAdapters ? { worldSessionAdapters: options.worldSessionAdapters } : {}),
     worldSessionClock: () => new Date(nowMs),
     worldSessionCreatingTtlMs: options.creatingTtlMs ?? 60_000,
     ...(options.byokUnknownSubmissionTimeoutMs !== undefined
@@ -1826,38 +1833,62 @@ describe('World Sessions SQL Control Plane (PGlite 001..056, zero paid calls)', 
     await engine.endWorldSession('ws-world', byokSeeded.id);
   });
 
-  it('settles $0 and releases 100% hold when an unstarted Genie 4 interaction fails before WS connect and /cancel returns 400', async () => {
+  it('settles $0 and releases 100% hold via non-destructive Live WS teardown when an unstarted Genie 4 interaction returns 400 on /cancel', async () => {
+    const providerEnv = {
+      FAL_KEY: 'test-fal-secret',
+      FAL_BILLING_KEY: 'test-fal-billing-secret',
+      GEMINI_API_KEY: 'test-gemini-secret',
+    };
+    const providerFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      expect(method).not.toBe('DELETE');
+      if (url.endsWith('/v1beta/interactions') && method === 'POST') {
+        return new Response(JSON.stringify({ id: 'genie-unstarted-400' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/cancel') && method === 'POST') {
+        return new Response(JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT' } }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/genie-unstarted-400') && method === 'GET') {
+        return new Response(JSON.stringify({ id: 'genie-unstarted-400', status: 'idle' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected upstream call: ${method} ${url}`);
+    }) as typeof fetch;
+    const wsFrames: string[] = [];
+    const connectWebSocket: PublicWebSocketConnector = vi.fn(async () => ({
+      sendText(data: string) {
+        wsFrames.push(data);
+      },
+      close() {},
+      async *messages() {
+        yield {
+          type: 'text' as const,
+          data: JSON.stringify({
+            event_type: 'interaction.completed',
+            usage: { total_input_tokens: 0, total_output_tokens: 0, total_tokens: 0 },
+          }),
+        };
+      },
+    }));
+
     const { engine, pool } = await setupEngine({
       openingBalanceMicros: 10_000_000,
-      providerFetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = init?.method ?? 'GET';
-        if (url.endsWith('/v1beta/interactions') && method === 'POST') {
-          return new Response(JSON.stringify({ id: 'genie-unstarted-400' }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          });
-        }
-        if (url.endsWith('/cancel') && method === 'POST') {
-          return new Response(
-            JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT' } }),
-            {
-              status: 400,
-              headers: { 'content-type': 'application/json' },
-            },
-          );
-        }
-        if (url.endsWith('/genie-unstarted-400') && method === 'GET') {
-          return new Response(JSON.stringify({ id: 'genie-unstarted-400', status: 'idle' }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          });
-        }
-        if (url.endsWith('/genie-unstarted-400') && method === 'DELETE') {
-          return new Response(null, { status: 204 });
-        }
-        throw new Error(`Unexpected upstream call: ${method} ${url}`);
-      }) as typeof fetch,
+      providerEnv,
+      providerFetch,
+      worldSessionAdapters: createDefaultWorldSessionAdapters({
+        env: providerEnv,
+        fetch: providerFetch,
+        connectWebSocket,
+      }),
     });
 
     const created = await engine.createWorldSession({
@@ -1879,6 +1910,10 @@ describe('World Sessions SQL Control Plane (PGlite 001..056, zero paid calls)', 
     const ended = await engine.endWorldSession('ws-world', created.id);
     expect(ended.status).toBe('settled');
     expect(ended.settledMicros).toBe(0);
+    expect(wsFrames.map((f) => JSON.parse(f))).toEqual([
+      { event_type: 'interaction.connect', id: 'genie-unstarted-400' },
+      { event_type: 'interaction.complete' },
+    ]);
 
     const dbRow = (
       await pool.query<{

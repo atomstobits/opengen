@@ -3976,9 +3976,11 @@ const published: Record<string, PublishedPricing> = {
     outputRates('model', [['', 500_000]]),
   ),
   'fal-undisclosed|tencent/hunyuan-3d-3.1-rapid': tariff(
-    '$0.225 / 3D model base (+$0.15 PBR = $0.375).',
+    '$0.225 / 3D model flat (geometry-only GLB mode; textured/PBR modes return OBJ on fal).',
     'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
-    ['Text-to-3D and single-view image-to-3D fast variant.'],
+    [
+      'Text-to-3D (max 200 Unicode characters) and single-view image-to-3D geometry-only GLB fast variant.',
+    ],
     threeDWorldCheckedAt,
     outputRates('model', [['', 225_000]]),
   ),
