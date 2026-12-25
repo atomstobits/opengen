@@ -705,6 +705,21 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
           message: 'internal worker stacktrace',
         },
       },
+      'hw-unknown-capability': {
+        output: {
+          task_status: 'FAILED',
+          code: 'UnknownCapability',
+          message: 'UnknownCapability',
+        },
+      },
+      'hw-unknown-capability-with-usage': {
+        output: {
+          task_status: 'FAILED',
+          code: 'UnknownCapability',
+          message: 'UnknownCapability',
+        },
+        usage: { output_video_duration: 4, input_video_duration: 0 },
+      },
       'hw-policy-with-usage': {
         output: { task_status: 'FAILED', code: 'DataInspectionFailed' },
         usage: { output_video_duration: 4, input_video_duration: 0 },
@@ -801,6 +816,27 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
         billedCostMicros: 0,
       });
       expect(technical.error).not.toMatch(/InternalError|stacktrace/i);
+
+      const unknownCapability = await adapter.poll({ ...ctx, upstreamId: 'hw-unknown-capability' });
+      expect(unknownCapability).toMatchObject({
+        status: 'failed',
+        failureCategory: 'technical',
+        structuredError: { code: 'provider_failed', providerCode: 'internal_error' },
+        billedCostMicros: 0,
+        verifiedZeroBill: true,
+      });
+      expect(unknownCapability.error).not.toMatch(/UnknownCapability/i);
+
+      const unknownCapabilityWithUsage = await adapter.poll({
+        ...ctx,
+        upstreamId: 'hw-unknown-capability-with-usage',
+      });
+      expect(unknownCapabilityWithUsage).toMatchObject({
+        status: 'failed',
+        failureCategory: 'technical',
+        billedCostMicros: null,
+      });
+      expect(unknownCapabilityWithUsage.verifiedZeroBill).toBeUndefined();
 
       // Fail closed on billing (null) if provider reports billable usage or output URL alongside FAILED,
       // while still preserving the classified failureCategory so policy failures are not mislabeled unknown.

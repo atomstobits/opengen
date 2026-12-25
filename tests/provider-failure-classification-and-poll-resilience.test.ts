@@ -869,6 +869,29 @@ describe('Cross-provider failure classification & poll resilience', () => {
       billedCostMicros: 0,
       verifiedZeroBill: true,
     });
+    expect(
+      classifyAlibabaTaskFailure({ code: 'UnknownCapability', message: 'UnknownCapability' }, {}),
+    ).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      structuredError: { code: 'provider_failed', providerCode: 'internal_error' },
+      billedCostMicros: 0,
+      verifiedZeroBill: true,
+    });
+    expect(
+      classifyAlibabaTaskFailure(
+        {
+          code: 'UnknownCapability',
+          message: 'UnknownCapability',
+          video_url: 'https://dashscope-result.example.com/partial.mp4',
+        },
+        {},
+      ),
+    ).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+    });
 
     // Alibaba Qwen/Wan SUCCEEDED missing URL terminates fail-closed
     const qwenCtx = routeContext('alibaba', 'qwen-image-3.0-pro', {
