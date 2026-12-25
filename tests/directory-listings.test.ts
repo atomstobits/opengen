@@ -64,7 +64,7 @@ describe('catalog counts', () => {
     for (const claim of [
       `description: Discover ${catalog.models.length} exact`,
       `${catalog.routes.length} regional routes across ${providers} providers.`,
-      `summary: OpenGen catalogs ${catalog.models.length} exact image, video, and audio model variants across ${modelSeries.length} series, ${providers} serving providers, and ${catalog.routes.length} regional routes.`,
+      `summary: OpenGen catalogs ${catalog.models.length} exact image, video, audio, 3D, and interactive world model variants across ${modelSeries.length} series, ${providers} serving providers, and ${catalog.routes.length} regional routes.`,
       `OpenGen catalogs **${catalog.models.length}** exact variants`,
       `(${modelSeries.length} series across `,
       `(${catalog.deployments.length} deployments across ${providers} serving providers:`,

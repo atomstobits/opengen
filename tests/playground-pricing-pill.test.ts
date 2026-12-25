@@ -361,6 +361,64 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
     });
     expect(ttsSummary.estimatedCostMicros).toBeNull();
   });
+
+  it('estimates image-to-3d, 3d-retexture, and 3d-rig prices immediately before source media upload', () => {
+    const tripo = catalog.models.find((m) => m.id === 'tripo/tripo-h3.5')!;
+    const tripoRoutes = catalog.routes.filter(
+      (route) => route.modelId === tripo.id && route.status !== 'retired',
+    );
+    const tripoDraft = initialPlaygroundRequest(tripo, tripoRoutes, undefined, 'image-to-3d');
+    expect(tripoDraft.input.references).toBeUndefined();
+
+    const tripoSummary = computePlaygroundCostSummary({
+      modelId: tripo.id,
+      operation: 'image-to-3d',
+      routes: tripoRoutes,
+      input: tripoDraft.input,
+      catalog,
+    });
+    expect(tripoSummary.estimatedCostMicros).toBe(400_000);
+    expect(tripoSummary.unpricedReason).toBeNull();
+
+    const html = renderToStaticMarkup(
+      createElement(PlaygroundPricing, {
+        catalog,
+        model: tripo,
+        routes: tripoRoutes,
+        draft: tripoDraft,
+        job: null,
+        readiness: 'Add a source image',
+        mobileStatus: 'Add a source image',
+        busy: false,
+        canGenerate: false,
+        onGenerate: () => {},
+        error: '',
+      }),
+    );
+    expect(html).toContain('$0.40');
+    expect(html).not.toContain('Unpriced mode — inspect route table');
+
+    for (const [modelId, op] of [
+      ['meshy/meshy-7-retexture', '3d-retexture'],
+      ['microsoft/trellis-2', '3d-retexture'],
+      ['meshy/meshy-rigging', '3d-rig'],
+    ] as const) {
+      const model = catalog.models.find((m) => m.id === modelId)!;
+      const routes = catalog.routes.filter(
+        (route) => route.modelId === model.id && route.status !== 'retired',
+      );
+      const draft = initialPlaygroundRequest(model, routes, undefined, op);
+      const summary = computePlaygroundCostSummary({
+        modelId: model.id,
+        operation: op,
+        routes,
+        input: draft.input,
+        catalog,
+      });
+      expect(summary.estimatedCostMicros, `${modelId} ${op}`).toBeGreaterThan(0);
+      expect(summary.unpricedReason, `${modelId} ${op}`).toBeNull();
+    }
+  });
 });
 
 describe('Compare Cheapest vs. Fastest route resolution', () => {

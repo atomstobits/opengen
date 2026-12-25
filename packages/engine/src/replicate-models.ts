@@ -29,6 +29,12 @@ const GPT_IMAGE_MODELS = new Set([
   'openai/gpt-image-2',
 ]);
 
+const THREE_D_MODELS = new Set([
+  'tencent/hunyuan-3d-3.6',
+  'tencent/hunyuan-3d-3.1',
+  'hyper3d/rodin',
+]);
+
 const EXTENDED_MODELS = new Set([
   ...SEEDANCE2_MODELS,
   'kwaivgi/kling-v4.5-preview',
@@ -44,6 +50,7 @@ const EXTENDED_MODELS = new Set([
   'xai/grok-imagine-image-2',
   'alibaba/qwen-image-3-pro',
   'bria/remove-background',
+  ...THREE_D_MODELS,
 ]);
 
 const seedance2Ratios = new Set(['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', '9:21']);
@@ -206,6 +213,9 @@ export function replicateExtendedOutputSpec(
   }
   if (upstream === 'bria/remove-background') {
     return { isArray: false, count: 1, mediaType: 'image/png' };
+  }
+  if (THREE_D_MODELS.has(upstream)) {
+    return { isArray: false, count: 1, mediaType: 'model/gltf-binary' };
   }
   if (upstream === 'xai/grok-imagine-image-2' || upstream === 'alibaba/qwen-image-3-pro') {
     return { isArray: false, count: 1, mediaType: null };
@@ -374,6 +384,41 @@ export function replicateExtendedFields(
       ...(op === 'image-edit' ? ['references' as const] : []),
     ];
   }
+  if (upstream === 'tencent/hunyuan-3d-3.6') {
+    return [
+      ...(op === 'text-to-3d' ? (['prompt'] as const) : (['references'] as const)),
+      'outputFormat',
+      'count',
+      'faceCount',
+      'texture',
+      'pbr',
+    ];
+  }
+  if (upstream === 'tencent/hunyuan-3d-3.1') {
+    return [
+      ...(op === 'text-to-3d' ? (['prompt'] as const) : (['references'] as const)),
+      'outputFormat',
+      'seed',
+      'count',
+      'faceCount',
+      'texture',
+      'pbr',
+    ];
+  }
+  if (upstream === 'hyper3d/rodin') {
+    return [
+      'prompt',
+      ...(op === 'image-to-3d' ? (['references'] as const) : []),
+      'outputFormat',
+      'seed',
+      'count',
+      'geometryQuality',
+      'topology',
+      'faceCount',
+      'pbr',
+      'pose',
+    ];
+  }
   // bria/remove-background
   return ['references', 'outputFormat'];
 }
@@ -418,6 +463,200 @@ export function replicateExtendedInput(
         preserve_alpha: true,
         preserve_partial_alpha: true,
         content_moderation: false,
+      },
+    };
+  }
+
+  // 3D 1: Tencent Hunyuan 3D 3.6
+  if (upstream === 'tencent/hunyuan-3d-3.6') {
+    if (op !== 'text-to-3d' && op !== 'image-to-3d') {
+      return {
+        error: 'Replicate tencent/hunyuan-3d-3.6 supports text-to-3d and image-to-3d only.',
+      };
+    }
+    if (input.previousJobId) {
+      return { error: 'Replicate 3D models do not support previousJobId continuation.' };
+    }
+    if (args.count !== undefined && args.count !== 1) {
+      return { error: 'Replicate tencent/hunyuan-3d-3.6 produces one .glb model per job.' };
+    }
+    if (args.outputFormat !== undefined && args.outputFormat !== 'glb') {
+      return { error: 'Replicate tencent/hunyuan-3d-3.6 outputs glTF 2.0 binary (.glb).' };
+    }
+    if (args.pbr === true && args.texture === false) {
+      return { error: 'PBR materials require texture generation to remain enabled.' };
+    }
+    if (
+      args.faceCount !== undefined &&
+      (!Number.isInteger(args.faceCount) || args.faceCount < 40_000 || args.faceCount > 1_500_000)
+    ) {
+      return {
+        error: 'Replicate tencent/hunyuan-3d-3.6 supports faceCount between 40,000 and 1,500,000.',
+      };
+    }
+    const textureEnabled = args.texture !== false;
+    const shared: Record<string, unknown> = {
+      generate_type: textureEnabled ? 'Normal' : 'Geometry',
+      enable_pbr: textureEnabled ? (args.pbr ?? false) : false,
+      ...(args.faceCount !== undefined ? { face_count: args.faceCount } : {}),
+    };
+    if (op === 'text-to-3d') {
+      if (!args.prompt?.trim()) {
+        return { error: 'Replicate tencent/hunyuan-3d-3.6 text-to-3d requires a prompt.' };
+      }
+      if (args.prompt.length > 1_024) {
+        return { error: 'Replicate tencent/hunyuan-3d-3.6 prompt exceeds 1,024 characters.' };
+      }
+      return { body: { prompt: args.prompt, ...shared } };
+    }
+    if (referenceTypeIssue(input, ['image'])) {
+      return {
+        error: 'Replicate tencent/hunyuan-3d-3.6 image-to-3d accepts image references only.',
+      };
+    }
+    const imageRefs = referenceUrls(input, 'image');
+    if (imageRefs.length !== 1) {
+      return {
+        error:
+          'Replicate tencent/hunyuan-3d-3.6 image-to-3d supports a single image reference; route via fal for multi-view.',
+      };
+    }
+    return { body: { image: imageRefs[0]!, ...shared } };
+  }
+
+  // 3D 2: Tencent Hunyuan 3D 3.1 (base unit only; PBR & custom faceCount gated pending multiplier docs)
+  if (upstream === 'tencent/hunyuan-3d-3.1') {
+    if (op !== 'text-to-3d' && op !== 'image-to-3d') {
+      return {
+        error: 'Replicate tencent/hunyuan-3d-3.1 supports text-to-3d and image-to-3d only.',
+      };
+    }
+    if (input.previousJobId) {
+      return { error: 'Replicate 3D models do not support previousJobId continuation.' };
+    }
+    if (args.count !== undefined && args.count !== 1) {
+      return { error: 'Replicate tencent/hunyuan-3d-3.1 produces one .glb model per job.' };
+    }
+    if (args.outputFormat !== undefined && args.outputFormat !== 'glb') {
+      return { error: 'Replicate tencent/hunyuan-3d-3.1 outputs glTF 2.0 binary (.glb).' };
+    }
+    if (args.pbr === true) {
+      return {
+        error:
+          'Replicate tencent/hunyuan-3d-3.1 PBR billing multiplier is undocumented; route via fal or Runway for PBR.',
+      };
+    }
+    if (args.faceCount !== undefined && args.faceCount !== 500_000) {
+      return {
+        error:
+          'Replicate tencent/hunyuan-3d-3.1 custom faceCount billing multiplier is undocumented; omit faceCount (500,000 default) or route via fal or Runway.',
+      };
+    }
+    if (args.seed !== undefined && (!Number.isInteger(args.seed) || args.seed < -1)) {
+      return { error: 'Seed must be an integer >= -1.' };
+    }
+    const shared: Record<string, unknown> = {
+      generate_type: args.texture === false ? 'Geometry' : 'Normal',
+      enable_pbr: false,
+      face_count: 500_000,
+      ...(args.seed !== undefined && args.seed >= 0 ? { seed: args.seed } : {}),
+    };
+    if (op === 'text-to-3d') {
+      if (!args.prompt?.trim()) {
+        return { error: 'Replicate tencent/hunyuan-3d-3.1 text-to-3d requires a prompt.' };
+      }
+      if (args.prompt.length > 1_024) {
+        return { error: 'Replicate tencent/hunyuan-3d-3.1 prompt exceeds 1,024 characters.' };
+      }
+      return { body: { prompt: args.prompt, ...shared } };
+    }
+    if (referenceTypeIssue(input, ['image'])) {
+      return {
+        error: 'Replicate tencent/hunyuan-3d-3.1 image-to-3d accepts image references only.',
+      };
+    }
+    const imageRefs = referenceUrls(input, 'image');
+    if (imageRefs.length !== 1) {
+      return {
+        error:
+          'Replicate tencent/hunyuan-3d-3.1 image-to-3d supports a single image reference; route via fal or Runway for multi-view.',
+      };
+    }
+    return { body: { image: imageRefs[0]!, ...shared } };
+  }
+
+  // 3D 3: Hyper3D Rodin Gen-2
+  if (upstream === 'hyper3d/rodin') {
+    if (op !== 'text-to-3d' && op !== 'image-to-3d') {
+      return { error: 'Replicate hyper3d/rodin supports text-to-3d and image-to-3d only.' };
+    }
+    if (input.previousJobId) {
+      return { error: 'Replicate 3D models do not support previousJobId continuation.' };
+    }
+    if (args.count !== undefined && args.count !== 1) {
+      return { error: 'Replicate hyper3d/rodin produces one .glb model per job.' };
+    }
+    if (args.outputFormat !== undefined && args.outputFormat !== 'glb') {
+      return { error: 'Replicate hyper3d/rodin outputs glTF 2.0 binary (.glb).' };
+    }
+    if (args.geometryQuality === 'ultra') {
+      return {
+        error:
+          'Replicate hyper3d/rodin HighPack (ultra) surcharge is unverified; use draft, standard, or high on Replicate or route via fal.',
+      };
+    }
+    if (args.geometryQuality && !['draft', 'standard', 'high'].includes(args.geometryQuality)) {
+      return {
+        error: 'Replicate hyper3d/rodin supports draft, standard, or high geometryQuality.',
+      };
+    }
+    if (args.topology && !['triangle', 'quad'].includes(args.topology)) {
+      return { error: 'Replicate hyper3d/rodin supports triangle or quad topology.' };
+    }
+    if (
+      args.faceCount !== undefined &&
+      (!Number.isInteger(args.faceCount) || args.faceCount < 500 || args.faceCount > 1_000_000)
+    ) {
+      return { error: 'Replicate hyper3d/rodin supports faceCount between 500 and 1,000,000.' };
+    }
+    if (args.pose && !['default', 'a-pose', 't-pose'].includes(args.pose)) {
+      return { error: 'Replicate hyper3d/rodin supports default, a-pose, or t-pose.' };
+    }
+    if (args.seed !== undefined && (!Number.isInteger(args.seed) || args.seed < -1)) {
+      return { error: 'Seed must be an integer >= -1.' };
+    }
+    if (args.prompt && args.prompt.length > 2_048) {
+      return { error: 'Replicate hyper3d/rodin prompt exceeds 2,048 characters.' };
+    }
+    const qualityMap = { draft: 'low', standard: 'medium', high: 'high' } as const;
+    const shared: Record<string, unknown> = {
+      tier: 'Gen-2',
+      geometry_file_format: 'glb',
+      quality: qualityMap[(args.geometryQuality ?? 'standard') as 'draft' | 'standard' | 'high'],
+      material: args.pbr === false ? 'Shaded' : 'PBR',
+      ...(args.topology ? { mesh_mode: args.topology === 'quad' ? 'Quad' : 'Raw' } : {}),
+      ...(args.faceCount !== undefined ? { quality_override: args.faceCount } : {}),
+      ...(args.pose && args.pose !== 'default' ? { tapose: true } : {}),
+      ...(args.seed !== undefined && args.seed >= 0 ? { seed: args.seed } : {}),
+    };
+    if (op === 'text-to-3d') {
+      if (!args.prompt?.trim()) {
+        return { error: 'Replicate hyper3d/rodin text-to-3d requires a prompt.' };
+      }
+      return { body: { prompt: args.prompt, ...shared } };
+    }
+    if (referenceTypeIssue(input, ['image'])) {
+      return { error: 'Replicate hyper3d/rodin image-to-3d accepts image references only.' };
+    }
+    const imageRefs = referenceUrls(input, 'image');
+    if (imageRefs.length < 1 || imageRefs.length > 5) {
+      return { error: 'Replicate hyper3d/rodin image-to-3d requires 1–5 image references.' };
+    }
+    return {
+      body: {
+        images: imageRefs,
+        ...(args.prompt?.trim() ? { prompt: args.prompt } : {}),
+        ...shared,
       },
     };
   }

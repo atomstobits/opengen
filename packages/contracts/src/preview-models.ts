@@ -98,7 +98,7 @@ export interface PreviewModelSeries {
   badgeLabel: string;
   status: PreviewModelStatus;
   apiAvailability: PreviewApiAvailability;
-  modality: 'image' | 'video' | 'audio';
+  modality: 'image' | 'video' | 'audio' | '3d' | 'world';
   /** One-sentence editorial tagline for cards, hero subtitle, and SEO descriptions. */
   tagline: string;
   /** Factual overview shown on the preview page and Markdown twins. */

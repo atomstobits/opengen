@@ -49,11 +49,12 @@ const assetStates = new Set<OwnedAssetState>([
   'expired',
   'deleted',
 ]);
-const assetMediaPrefixes = new Set<OwnedAssetMediaPrefix>([
+export const assetMediaPrefixes = new Set<OwnedAssetMediaPrefix>([
   'image/',
   'video/',
   'audio/',
   'application/pdf',
+  'model/gltf-binary',
 ]);
 const genericUploadTypes = new Set(['application/octet-stream', 'binary/octet-stream']);
 const cursorTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
@@ -208,6 +209,7 @@ function view(row: AssetRow): OwnedAssetView {
   };
 }
 function matchesRole(mediaType: string, role: ReferenceType): boolean {
+  if (role === 'mesh') return mediaType === 'model/gltf-binary';
   return role === 'document'
     ? /^(application|text)\//.test(mediaType)
     : mediaType.startsWith(`${role}/`);
@@ -786,7 +788,7 @@ export class OwnedAssetService {
   async importAsset(
     workspaceId: string,
     url: string,
-    type: 'image' | 'video' | 'audio' | 'document',
+    type: 'image' | 'video' | 'audio' | 'document' | 'mesh',
     idempotencyKey: string,
   ) {
     if (!idempotencyKey || idempotencyKey.length > 200)

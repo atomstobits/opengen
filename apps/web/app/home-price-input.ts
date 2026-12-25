@@ -11,24 +11,33 @@ const narration = [
 export interface SampleSettings {
   resolution?: string;
   duration?: number;
+  maxDurationSeconds?: number;
   characters?: number;
   quality?: string;
 }
 
 export function homePriceInput(
   sample: GenerateInput['input'] & { prompt: string },
-  { resolution, duration, characters, quality }: SampleSettings,
+  { resolution, duration, maxDurationSeconds, characters, quality }: SampleSettings,
 ) {
   if (characters) return { ...sample, prompt: narration.slice(0, characters) };
   return {
     ...sample,
     ...(resolution ? { resolution } : {}),
     ...(duration ? { duration } : {}),
+    ...(maxDurationSeconds ? { maxDurationSeconds } : {}),
     ...(quality ? { quality } : {}),
   };
 }
 
 // A stable public preset reference, never the prompt, credentials or a draft.
-export function priceSampleId({ resolution, duration, quality, characters }: SampleSettings) {
-  return ['v1', resolution, duration, quality, characters].join(':');
+export function priceSampleId({
+  resolution,
+  duration,
+  maxDurationSeconds,
+  quality,
+  characters,
+}: SampleSettings) {
+  const base = ['v1', resolution, duration, quality, characters].join(':');
+  return maxDurationSeconds !== undefined ? `${base}:w${maxDurationSeconds}` : base;
 }

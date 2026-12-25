@@ -83,12 +83,14 @@ function primaryOperationForModel(modelId: string): Operation {
   const model = catalog.models.find((item) => item.id === modelId);
   if (model?.modality === 'audio') return 'text-to-speech';
   if (model?.modality === 'video') return 'text-to-video';
+  if (model?.modality === '3d') return 'text-to-3d';
+  if (model?.modality === 'world') return 'world-session';
   return 'text-to-image';
 }
 
-describe('76-model starter examples coverage & asset verification', () => {
-  it('covers 100% of all 76 catalog models via getPlaygroundExample', () => {
-    expect(catalog.models).toHaveLength(76);
+describe('99-model starter examples coverage & asset verification', () => {
+  it('covers 100% of all 99 catalog models via getPlaygroundExample', () => {
+    expect(catalog.models).toHaveLength(99);
     for (const model of catalog.models) {
       const op = primaryOperationForModel(model.id);
       const example = getPlaygroundExample(model.id, op);
@@ -148,7 +150,7 @@ describe('76-model starter examples coverage & asset verification', () => {
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {
     const entries = Object.entries(playgroundExamples);
-    expect(entries.length).toBeGreaterThanOrEqual(71);
+    expect(entries.length).toBeGreaterThanOrEqual(94);
 
     for (const [key, example] of entries) {
       expect(example).toBeDefined();
@@ -169,6 +171,12 @@ describe('76-model starter examples coverage & asset verification', () => {
         !input.elements?.length
       ) {
         input.references = [{ type: 'image', asset: { assetKey: 'inputs/test/sample.png' } }];
+      }
+      if (operation === 'image-to-3d' && !input.references?.length) {
+        input.references = [{ type: 'image', asset: { assetKey: 'inputs/test/sample.png' } }];
+      }
+      if ((operation === '3d-retexture' || operation === '3d-rig') && !input.sourceMesh) {
+        input.sourceMesh = { assetKey: 'inputs/test/sample.glb' };
       }
 
       expect(() =>

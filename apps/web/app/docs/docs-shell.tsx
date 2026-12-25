@@ -57,6 +57,11 @@ const groups: readonly (readonly [string, readonly Item[]])[] = [
       ['video-translation', 'Video translation', 'activity'],
       ['audio-separation', 'Stem separation', 'activity'],
       ['text-to-dialogue', 'Multi-speaker dialogue', 'activity'],
+      ['text-to-3d', 'Text to 3D', 'box'],
+      ['image-to-3d', 'Image to 3D', 'box'],
+      ['3d-retexture', 'Retexture a 3D model', 'box'],
+      ['3d-rig', 'Rig a 3D model', 'box'],
+      ['world-session', 'Interactive world session', 'globe'],
     ],
   ],
   [
@@ -71,6 +76,7 @@ const groups: readonly (readonly [string, readonly Item[]])[] = [
     'Build & ship',
     [
       ['generations', 'Job lifecycle', 'activity'],
+      ['world-sessions', 'World sessions', 'globe'],
       ['assets', 'Private files', 'layers'],
       ['webhooks', 'Webhooks', 'link'],
       ['guides/webhooks-nextjs', 'Next.js webhooks', 'code'],
@@ -114,7 +120,7 @@ function Navigation({ activePath }: { activePath: string }) {
         <div key={name} className={styles.group}>
           <span className={styles.groupTitle}>{name}</span>
           {name === 'Generation guides'
-            ? (['grid', 'play', 'activity'] as const).map((icon, i) => {
+            ? (['grid', 'play', 'activity', 'box', 'globe'] as const).map((icon, i) => {
                 const children = items.filter((row) => row[2] === icon);
                 return (
                   <details
@@ -123,7 +129,7 @@ function Navigation({ activePath }: { activePath: string }) {
                   >
                     <summary className={styles.navLink}>
                       <Icon name={icon} size={17} />
-                      {['Image', 'Video', 'Speech'][i]}
+                      {['Image', 'Video', 'Speech', '3D', 'World'][i]}
                       <Icon name="chevron" size={15} />
                     </summary>
                     <div className={styles.nested}>

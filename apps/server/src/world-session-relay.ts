@@ -1,0 +1,706 @@
+import { createHash } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
+import type { FastifyInstance } from 'fastify';
+import { maxTextTokens } from '@media-router/catalog';
+import type { WorldSessionSteeringBudget } from '@media-router/contracts';
+import {
+  createPublicPinnedWebSocket,
+  type ManagedGoogleRelayClaim,
+  type PublicWebSocketConnector,
+} from '@media-router/engine';
+
+const WS_MAGIC_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const RELAY_PATH_PATTERN =
+  /^\/v1\/world-sessions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/relay$/i;
+export const WORLD_SESSION_RELAY_SUBPROTOCOL = 'opengen-relay-v1';
+export const WORLD_SESSION_RELAY_TICKET_PREFIX = 'opengen-ticket.';
+const RELAY_TICKET_PATTERN = /^[a-f0-9]{64}$/i;
+const MAX_CLIENT_MESSAGE_BYTES = 4_096;
+const MAX_CONTROL_PAYLOAD_BYTES = 125;
+const MAX_CLIENT_BUFFER_DROP_VIDEO_BYTES = 2 * 1024 * 1024;
+const MAX_CLIENT_BUFFER_CLOSE_BYTES = 8 * 1024 * 1024;
+
+const ALLOWED_USER_ACTION_KINDS = new Set(['key_down', 'key_up', 'key_click']);
+const ALLOWED_USER_ACTION_INPUTS = new Set([
+  'key_w',
+  'key_a',
+  'key_s',
+  'key_d',
+  'arrow_up',
+  'arrow_down',
+  'arrow_left',
+  'arrow_right',
+]);
+
+export interface ManagedGenieRelayState {
+  usedSteeringInputTokens: number;
+  userActionCount: number;
+}
+
+export type ManagedGenieRelayEvaluation =
+  | {
+      ok: true;
+      kind: 'forward' | 'terminate';
+      payload: string;
+      remainingSteeringInputTokens?: number;
+    }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+      remainingSteeringInputTokens?: number;
+    };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value))
+  );
+}
+
+/**
+ * Extracts session ID and single-use relay ticket from the WebSocket upgrade request.
+ * Tickets are passed via Sec-WebSocket-Protocol (`opengen-relay-v1, opengen-ticket.<hex>`)
+ * so credentials never appear in URL query strings, HTTP access logs, or referrers.
+ */
+export function parseRelayUpgradeRequest(
+  rawUrl: string | undefined,
+  protocolHeader: string | string[] | undefined,
+): { sessionId: string; relayToken: string } | null {
+  if (!rawUrl) return null;
+  let pathname: string;
+  try {
+    pathname = new URL(rawUrl, 'http://localhost').pathname;
+  } catch {
+    return null;
+  }
+  const match = RELAY_PATH_PATTERN.exec(pathname);
+  if (!match) return null;
+  const sessionId = match[1]!;
+
+  const headerValue = Array.isArray(protocolHeader) ? protocolHeader.join(',') : protocolHeader;
+  if (!headerValue) return null;
+  const tokens = headerValue
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!tokens.includes(WORLD_SESSION_RELAY_SUBPROTOCOL)) return null;
+  const ticketTokens = tokens.filter((part) => part.startsWith(WORLD_SESSION_RELAY_TICKET_PREFIX));
+  if (ticketTokens.length !== 1) return null;
+  const relayToken = ticketTokens[0]!.slice(WORLD_SESSION_RELAY_TICKET_PREFIX.length);
+  if (!RELAY_TICKET_PATTERN.test(relayToken)) return null;
+  return { sessionId, relayToken };
+}
+
+/**
+ * Validates and meters one client-to-upstream Genie 4 JSON event against the exact
+ * server-enforced steering & user-action ceilings used by `googleGenie4BoundedQuote`.
+ */
+export function evaluateManagedGenieClientEvent(
+  rawText: string,
+  state: ManagedGenieRelayState,
+  budget: WorldSessionSteeringBudget,
+): ManagedGenieRelayEvaluation {
+  if (Buffer.byteLength(rawText, 'utf8') > MAX_CLIENT_MESSAGE_BYTES) {
+    return {
+      ok: false,
+      code: 'relay_message_too_large',
+      message: `Client event exceeds the ${MAX_CLIENT_MESSAGE_BYTES}-byte managed relay limit.`,
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return {
+      ok: false,
+      code: 'invalid_relay_json',
+      message: 'Client relay frames must contain valid JSON objects.',
+    };
+  }
+  if (!isPlainObject(parsed)) {
+    return {
+      ok: false,
+      code: 'invalid_relay_event',
+      message: 'Client relay frames must contain a JSON object with event_type.',
+    };
+  }
+  const eventType = parsed.event_type;
+  if (eventType === 'user_action') {
+    const keys = Object.keys(parsed);
+    if (keys.some((k) => k !== 'event_type' && k !== 'action' && k !== 'input')) {
+      return {
+        ok: false,
+        code: 'invalid_user_action',
+        message: 'user_action events may only include event_type, action, and input.',
+      };
+    }
+    const action = parsed.action;
+    const input = parsed.input;
+    if (
+      typeof action !== 'string' ||
+      !ALLOWED_USER_ACTION_KINDS.has(action) ||
+      typeof input !== 'string' ||
+      !ALLOWED_USER_ACTION_INPUTS.has(input)
+    ) {
+      return {
+        ok: false,
+        code: 'invalid_user_action',
+        message: 'Unsupported user_action action or key input.',
+      };
+    }
+    if (state.userActionCount + 1 > budget.maxUserActionEvents) {
+      return {
+        ok: false,
+        code: 'user_action_budget_exceeded',
+        message: `Session reached its managed limit of ${budget.maxUserActionEvents} keyboard/camera actions.`,
+      };
+    }
+    state.userActionCount += 1;
+    return {
+      ok: true,
+      kind: 'forward',
+      payload: JSON.stringify({ event_type: 'user_action', action, input }),
+    };
+  }
+
+  if (eventType === 'input') {
+    const keys = Object.keys(parsed);
+    if (keys.some((k) => k !== 'event_type' && k !== 'content')) {
+      return {
+        ok: false,
+        code: 'invalid_steering_event',
+        message: 'Steering input events may only include event_type and text content.',
+      };
+    }
+    const content = parsed.content;
+    if (!Array.isArray(content) || content.length !== 1 || !isPlainObject(content[0])) {
+      return {
+        ok: false,
+        code: 'invalid_steering_event',
+        message: 'Managed steering input must provide exactly one text content item.',
+      };
+    }
+    const part = content[0];
+    const partKeys = Object.keys(part);
+    if (
+      partKeys.some((k) => k !== 'type' && k !== 'text') ||
+      part.type !== 'text' ||
+      typeof part.text !== 'string'
+    ) {
+      return {
+        ok: false,
+        code: 'invalid_steering_event',
+        message: 'Managed steering input supports text content only (no images or binary parts).',
+      };
+    }
+    const trimmed = part.text.trim();
+    if (!trimmed) {
+      return {
+        ok: false,
+        code: 'invalid_steering_event',
+        message: 'Steering prompt text must be non-empty.',
+      };
+    }
+    const byteLength = Buffer.byteLength(trimmed, 'utf8');
+    if (byteLength > budget.maxSteeringMessageBytes) {
+      return {
+        ok: false,
+        code: 'steering_message_too_long',
+        message: `Steering prompt exceeds the ${budget.maxSteeringMessageBytes}-byte single-message ceiling.`,
+        remainingSteeringInputTokens: Math.max(
+          0,
+          budget.maxSteeringInputTokens - state.usedSteeringInputTokens,
+        ),
+      };
+    }
+    // Use the exact conservative UTF-8 byte-fallback token ceiling used by googleGenie4BoundedQuote.
+    const tokenCost = maxTextTokens(trimmed);
+    if (state.usedSteeringInputTokens + tokenCost > budget.maxSteeringInputTokens) {
+      return {
+        ok: false,
+        code: 'steering_budget_exceeded',
+        message: `Steering prompt exceeds the remaining managed steering token budget (${Math.max(0, budget.maxSteeringInputTokens - state.usedSteeringInputTokens)}/${budget.maxSteeringInputTokens} tokens remaining).`,
+        remainingSteeringInputTokens: Math.max(
+          0,
+          budget.maxSteeringInputTokens - state.usedSteeringInputTokens,
+        ),
+      };
+    }
+    state.usedSteeringInputTokens += tokenCost;
+    return {
+      ok: true,
+      kind: 'forward',
+      payload: JSON.stringify({
+        event_type: 'input',
+        content: [{ type: 'text', text: trimmed }],
+      }),
+      remainingSteeringInputTokens: budget.maxSteeringInputTokens - state.usedSteeringInputTokens,
+    };
+  }
+
+  if (eventType === 'interaction.complete' || eventType === 'interaction.cancel') {
+    if (Object.keys(parsed).length !== 1) {
+      return {
+        ok: false,
+        code: 'invalid_relay_event',
+        message: 'Lifecycle termination events may not include extra properties.',
+      };
+    }
+    return {
+      ok: true,
+      kind: 'terminate',
+      payload: JSON.stringify({ event_type: eventType }),
+    };
+  }
+
+  return {
+    ok: false,
+    code: 'unsupported_relay_event',
+    message:
+      eventType === 'world_setup'
+        ? 'world_setup is sent automatically by OpenGen and cannot be sent by managed relay clients.'
+        : 'Unsupported client event_type for managed Genie 4 relay.',
+  };
+}
+
+function encodeServerFrame(opcode: number, payload: Buffer): Buffer {
+  const length = payload.byteLength;
+  let header: Buffer;
+  if (length < 126) {
+    header = Buffer.allocUnsafe(2);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = length;
+  } else if (length <= 0xffff) {
+    header = Buffer.allocUnsafe(4);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = 126;
+    header.writeUInt16BE(length, 2);
+  } else {
+    header = Buffer.allocUnsafe(10);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(length), 2);
+  }
+  return Buffer.concat([header, payload]);
+}
+
+function sendServerText(socket: Duplex, text: string): void {
+  if (socket.destroyed || !socket.writable) return;
+  socket.write(encodeServerFrame(0x1, Buffer.from(text, 'utf8')));
+}
+
+function sendServerClose(socket: Duplex, code = 1000, reason = ''): void {
+  if (socket.destroyed || !socket.writable) return;
+  const reasonBuf = Buffer.from(reason, 'utf8').subarray(0, 120);
+  const payload = Buffer.allocUnsafe(2 + reasonBuf.byteLength);
+  payload.writeUInt16BE(code, 0);
+  reasonBuf.copy(payload, 2);
+  socket.write(encodeServerFrame(0x8, payload));
+}
+
+function writeHttpRejection(socket: Duplex, status: number, text: string): void {
+  if (!socket.destroyed && socket.writable) {
+    socket.end(
+      `HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n`,
+    );
+  } else {
+    socket.destroy();
+  }
+}
+
+interface ParsedClientCallbacks {
+  onText: (text: string) => void;
+  onPing: (payload: Buffer) => void;
+  onClose: (code: number) => void;
+  onProtocolError: (code: number, reason: string) => void;
+}
+
+function createClientFrameParser(callbacks: ParsedClientCallbacks) {
+  const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+  let buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+  let fragmentedOpcode: number | null = null;
+  let fragmentedChunks: Buffer[] = [];
+  let fragmentedBytes = 0;
+
+  return (chunk: Buffer) => {
+    buffer = buffer.byteLength ? Buffer.concat([buffer, chunk]) : chunk;
+    while (buffer.byteLength >= 2) {
+      const b0 = buffer[0]!;
+      const b1 = buffer[1]!;
+      const fin = (b0 & 0x80) !== 0;
+      const rsv = b0 & 0x70;
+      const opcode = b0 & 0x0f;
+      const masked = (b1 & 0x80) !== 0;
+      let length = b1 & 0x7f;
+      let offset = 2;
+
+      if (rsv !== 0 || !masked) {
+        callbacks.onProtocolError(1002, 'Invalid WebSocket frame framing.');
+        return;
+      }
+      const isControl = opcode >= 0x8;
+      if (isControl && (!fin || length > MAX_CONTROL_PAYLOAD_BYTES)) {
+        callbacks.onProtocolError(1002, 'Invalid WebSocket control frame.');
+        return;
+      }
+      if (length === 126) {
+        if (buffer.byteLength < offset + 2) return;
+        length = buffer.readUInt16BE(offset);
+        offset += 2;
+      } else if (length === 127) {
+        if (buffer.byteLength < offset + 8) return;
+        const bigLen = buffer.readBigUInt64BE(offset);
+        offset += 8;
+        if (bigLen > BigInt(MAX_CLIENT_MESSAGE_BYTES)) {
+          callbacks.onProtocolError(1009, 'Client message exceeds relay frame limit.');
+          return;
+        }
+        length = Number(bigLen);
+      }
+
+      if (!isControl && length > MAX_CLIENT_MESSAGE_BYTES) {
+        callbacks.onProtocolError(1009, 'Client message exceeds relay frame limit.');
+        return;
+      }
+
+      if (buffer.byteLength < offset + 4 + length) return;
+      const maskKey = buffer.subarray(offset, offset + 4);
+      offset += 4;
+      const payload = Buffer.allocUnsafe(length);
+      for (let i = 0; i < length; i += 1) {
+        payload[i] = buffer[offset + i]! ^ maskKey[i & 3]!;
+      }
+      buffer = buffer.subarray(offset + length);
+
+      if (opcode === 0x8) {
+        const code = payload.byteLength >= 2 ? payload.readUInt16BE(0) : 1000;
+        callbacks.onClose(code);
+        return;
+      }
+      if (opcode === 0x9) {
+        callbacks.onPing(payload);
+        continue;
+      }
+      if (opcode === 0xa) {
+        continue;
+      }
+      if (opcode === 0x2) {
+        callbacks.onProtocolError(1003, 'Binary frames are unsupported on the Genie 4 relay.');
+        return;
+      }
+      if (opcode !== 0x0 && opcode !== 0x1) {
+        callbacks.onProtocolError(1002, 'Unsupported WebSocket opcode.');
+        return;
+      }
+      if (opcode === 0x0) {
+        if (fragmentedOpcode === null) {
+          callbacks.onProtocolError(1002, 'Unexpected continuation frame.');
+          return;
+        }
+        fragmentedBytes += payload.byteLength;
+        if (fragmentedBytes > MAX_CLIENT_MESSAGE_BYTES) {
+          callbacks.onProtocolError(1009, 'Fragmented message exceeds relay limit.');
+          return;
+        }
+        fragmentedChunks.push(payload);
+        if (fin) {
+          const full = Buffer.concat(fragmentedChunks, fragmentedBytes);
+          fragmentedOpcode = null;
+          fragmentedChunks = [];
+          fragmentedBytes = 0;
+          try {
+            callbacks.onText(utf8Decoder.decode(full));
+          } catch {
+            callbacks.onProtocolError(1007, 'Invalid UTF-8 text payload.');
+            return;
+          }
+        }
+        continue;
+      }
+      if (fragmentedOpcode !== null) {
+        callbacks.onProtocolError(1002, 'Expected continuation frame.');
+        return;
+      }
+      if (!fin) {
+        fragmentedOpcode = opcode;
+        fragmentedChunks = [payload];
+        fragmentedBytes = payload.byteLength;
+        continue;
+      }
+      try {
+        callbacks.onText(utf8Decoder.decode(payload));
+      } catch {
+        callbacks.onProtocolError(1007, 'Invalid UTF-8 text payload.');
+        return;
+      }
+    }
+  };
+}
+
+function isDropEligibleVideoDelta(rawText: string): boolean {
+  return rawText.includes('"step.delta"') && rawText.includes('"video"');
+}
+
+export interface ManagedWorldSessionRelayBackend {
+  claimManagedGoogleRelay?(
+    sessionId: string,
+    relayToken: string,
+  ): Promise<ManagedGoogleRelayClaim | null>;
+  endWorldSession?(workspaceId: string, id: string): Promise<unknown>;
+}
+
+export function attachManagedWorldSessionRelay(
+  app: FastifyInstance,
+  options: {
+    engine?: ManagedWorldSessionRelayBackend;
+    connectUpstream?: PublicWebSocketConnector;
+  },
+): void {
+  const activeSockets = new Set<Duplex>();
+  const connectUpstream = options.connectUpstream ?? createPublicPinnedWebSocket();
+
+  const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const rawUrl = req.url ?? '';
+    let pathname = '';
+    try {
+      pathname = new URL(rawUrl, 'http://localhost').pathname;
+    } catch {
+      return;
+    }
+    if (!RELAY_PATH_PATTERN.test(pathname)) return;
+
+    void (async () => {
+      const upgradeHeader = String(req.headers.upgrade ?? '').toLowerCase();
+      const wsVersion = String(req.headers['sec-websocket-version'] ?? '');
+      const wsKey =
+        typeof req.headers['sec-websocket-key'] === 'string'
+          ? req.headers['sec-websocket-key'].trim()
+          : '';
+      if (upgradeHeader !== 'websocket' || wsVersion !== '13' || !wsKey) {
+        writeHttpRejection(socket, 400, 'Bad Request');
+        return;
+      }
+      const parsed = parseRelayUpgradeRequest(rawUrl, req.headers['sec-websocket-protocol']);
+      if (!parsed) {
+        writeHttpRejection(socket, 401, 'Unauthorized');
+        return;
+      }
+      if (!options.engine?.claimManagedGoogleRelay) {
+        writeHttpRejection(socket, 503, 'Service Unavailable');
+        return;
+      }
+
+      let claim: ManagedGoogleRelayClaim | null;
+      try {
+        claim = await options.engine.claimManagedGoogleRelay(parsed.sessionId, parsed.relayToken);
+      } catch {
+        writeHttpRejection(socket, 502, 'Bad Gateway');
+        return;
+      }
+      if (!claim) {
+        writeHttpRejection(socket, 401, 'Unauthorized');
+        return;
+      }
+
+      const abortController = new AbortController();
+      const onEarlyClose = () => abortController.abort();
+      socket.once('close', onEarlyClose);
+      let upstream: Awaited<ReturnType<PublicWebSocketConnector>>;
+      try {
+        upstream = await connectUpstream(
+          claim.upstreamWsUrl,
+          { 'Api-Revision': '2026-05-20' },
+          { timeoutMs: 20_000, signal: abortController.signal },
+        );
+      } catch {
+        socket.off('close', onEarlyClose);
+        await options.engine.endWorldSession?.(claim.workspaceId, claim.sessionId).catch(() => {});
+        writeHttpRejection(socket, 502, 'Bad Gateway');
+        return;
+      }
+      socket.off('close', onEarlyClose);
+      if (socket.destroyed || !socket.writable) {
+        try {
+          upstream.sendText(JSON.stringify({ event_type: 'interaction.complete' }));
+        } catch {
+          // Ignore close send error.
+        }
+        try {
+          upstream.close(1000);
+        } catch {
+          // Ignore close error.
+        }
+        await options.engine.endWorldSession?.(claim.workspaceId, claim.sessionId).catch(() => {});
+        return;
+      }
+
+      const acceptKey = createHash('sha1').update(`${wsKey}${WS_MAGIC_GUID}`).digest('base64');
+      socket.write(
+        [
+          'HTTP/1.1 101 Switching Protocols',
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          `Sec-WebSocket-Accept: ${acceptKey}`,
+          `Sec-WebSocket-Protocol: ${WORLD_SESSION_RELAY_SUBPROTOCOL}`,
+          'Cache-Control: no-store',
+          '',
+          '',
+        ].join('\r\n'),
+      );
+      activeSockets.add(socket);
+
+      const relayState: ManagedGenieRelayState = {
+        usedSteeringInputTokens: 0,
+        userActionCount: 0,
+      };
+      let closed = false;
+      let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const teardownRelay = (closeCode = 1000, reason = '', notifyUpstreamComplete = true) => {
+        if (closed) return;
+        closed = true;
+        if (deadlineTimer) {
+          clearTimeout(deadlineTimer);
+          deadlineTimer = null;
+        }
+        activeSockets.delete(socket);
+        if (notifyUpstreamComplete) {
+          try {
+            upstream.sendText(JSON.stringify({ event_type: 'interaction.complete' }));
+          } catch {
+            // Upstream may already be closing.
+          }
+        }
+        try {
+          upstream.close(1000);
+        } catch {
+          // Ignore close errors.
+        }
+        abortController.abort();
+        sendServerClose(socket, closeCode, reason);
+        socket.end();
+        void options.engine?.endWorldSession?.(claim.workspaceId, claim.sessionId).catch(() => {});
+      };
+
+      const msUntilDeadline = Math.max(0, claim.deadlineAt.getTime() - Date.now());
+      deadlineTimer = setTimeout(() => {
+        sendServerText(
+          socket,
+          JSON.stringify({
+            event_type: 'error',
+            error: {
+              code: 'deadline_reached',
+              message: 'World session reached its reserved duration limit.',
+            },
+          }),
+        );
+        teardownRelay(1000, 'deadline_reached', true);
+      }, msUntilDeadline);
+      deadlineTimer.unref?.();
+
+      // Server sends the validated initial world_setup ONCE (prompt + resolved reference_image).
+      if (claim.worldSetupEvent) {
+        try {
+          upstream.sendText(JSON.stringify(claim.worldSetupEvent));
+        } catch {
+          teardownRelay(1011, 'upstream_setup_failed', false);
+          return;
+        }
+      }
+
+      const feedClientBytes = createClientFrameParser({
+        onText: (rawText) => {
+          if (closed) return;
+          const decision = evaluateManagedGenieClientEvent(
+            rawText,
+            relayState,
+            claim.steeringBudget,
+          );
+          if (!decision.ok) {
+            sendServerText(
+              socket,
+              JSON.stringify({
+                event_type: 'error',
+                error: {
+                  code: decision.code,
+                  message: decision.message,
+                  ...(decision.remainingSteeringInputTokens !== undefined
+                    ? { remainingSteeringInputTokens: decision.remainingSteeringInputTokens }
+                    : {}),
+                },
+              }),
+            );
+            return;
+          }
+          try {
+            upstream.sendText(decision.payload);
+          } catch {
+            teardownRelay(1011, 'upstream_send_failed', false);
+            return;
+          }
+          if (decision.kind === 'terminate') {
+            teardownRelay(1000, 'client_ended', false);
+          }
+        },
+        onPing: (payload) => {
+          if (!socket.destroyed && socket.writable) {
+            socket.write(encodeServerFrame(0xa, payload));
+          }
+        },
+        onClose: () => {
+          teardownRelay(1000, 'client_closed', true);
+        },
+        onProtocolError: (code, reason) => {
+          teardownRelay(code, reason, true);
+        },
+      });
+
+      socket.on('data', feedClientBytes);
+      socket.on('error', () => teardownRelay(1011, 'socket_error', true));
+      socket.on('close', () => teardownRelay(1000, 'socket_closed', true));
+
+      if (head && head.byteLength > 0) {
+        feedClientBytes(head);
+      }
+
+      try {
+        for await (const msg of upstream.messages()) {
+          if (closed) break;
+          if (msg.type !== 'text') continue;
+          if (socket.writableLength > MAX_CLIENT_BUFFER_CLOSE_BYTES) {
+            teardownRelay(1008, 'client_backpressure_exceeded', true);
+            break;
+          }
+          if (
+            socket.writableLength > MAX_CLIENT_BUFFER_DROP_VIDEO_BYTES &&
+            isDropEligibleVideoDelta(msg.data)
+          ) {
+            continue;
+          }
+          sendServerText(socket, msg.data);
+          if (msg.data.includes('"interaction.completed"')) {
+            teardownRelay(1000, 'interaction_completed', false);
+            break;
+          }
+        }
+      } catch {
+        // Upstream stream error -> close & settle cleanly.
+      } finally {
+        teardownRelay(1000, 'upstream_closed', false);
+      }
+    })();
+  };
+
+  app.server.on('upgrade', onUpgrade);
+  app.addHook('onClose', async () => {
+    app.server.off('upgrade', onUpgrade);
+    for (const socket of activeSockets) {
+      socket.destroy();
+    }
+    activeSockets.clear();
+  });
+}

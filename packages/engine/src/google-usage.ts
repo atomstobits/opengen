@@ -141,6 +141,12 @@ const googleVideoOutputNanoUsd: Record<string, bigint> = {
   'gemini-omni-1.2-flash': 12_000n,
 };
 
+// Published Genie 4 interactive world rates (2026-12-16): $1.50/1M input (1,500 nano/tok),
+// $9.00/1M text output (9,000 nano/tok), $17.50/1M video+audio output (17,500 nano/tok).
+const googleWorldOutputNanoUsd: Record<string, bigint> = {
+  'genie-4': 17_500n,
+};
+
 /** Exact Gemini Developer API standard image token rates per model checkpoint. */
 export function observedGoogleImageCostMicros(
   body: Record<string, unknown>,
@@ -203,4 +209,20 @@ export function isGooglePreGenerationZeroBillFailure(
     return false;
   }
   return sawUserInput;
+}
+
+/** Google DeepMind Genie 4 interactive world token rates ($1.50/1M in, $9/1M text out, $17.50/1M video out). */
+export function observedGoogleWorldCostMicros(
+  body: Record<string, unknown>,
+  upstreamModelId = 'genie-4',
+): number | null {
+  const videoNano = googleWorldOutputNanoUsd[upstreamModelId];
+  if (videoNano === undefined) return null;
+  const parsed = parseGoogleInteractionTokens(body, 'video');
+  if (!parsed) return null;
+  const nanoUsd =
+    BigInt(parsed.inputTokens) * 1_500n +
+    BigInt(parsed.textAndThoughtTokens) * 9_000n +
+    BigInt(parsed.mediaOutputTokens) * videoNano;
+  return nanoToMicrosCeil(nanoUsd);
 }

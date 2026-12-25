@@ -181,7 +181,8 @@ export function Icon({
     | 'shield'
     | 'user'
     | 'layers'
-    | 'plug';
+    | 'plug'
+    | 'box';
   size?: number;
 }) {
   const paths: Record<typeof name, React.ReactNode> = {
@@ -255,6 +256,12 @@ export function Icon({
         <path d="M9 8V2" />
         <path d="M15 8V2" />
         <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+      </>
+    ),
+    box: (
+      <>
+        <path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z" />
+        <path d="M12 12 4 7.5M12 12l8-4.5M12 12v9" />
       </>
     ),
   };
@@ -1406,7 +1413,8 @@ export function HomeHero({
     >
       <div className="hero-copy">
         <h1 id="home-title">
-          <span className="hero-hl hero-hl--price">Cheapest</span> image, video &amp; audio <br />
+          <span className="hero-hl hero-hl--price">Cheapest</span> image, video, audio, 3D &amp;
+          world <br />
           MCP &amp; API. <span className="hero-hl hero-hl--payg">Pay as you go.</span>
         </h1>
         <p>
@@ -1716,7 +1724,15 @@ function ProviderPrice({
   );
   const checked = `Checked ${source.checkedAt}`;
   const hoverDetails = [published?.summary, ...conditions, checked].filter(Boolean).join('\n');
-  const unitLabel = rate ? formatRateUnitShort(rate.unit) : modality === 'image' ? 'image' : 'sec';
+  const unitLabel = rate
+    ? formatRateUnitShort(rate.unit)
+    : modality === 'image'
+      ? 'image'
+      : modality === '3d'
+        ? 'model'
+        : modality === 'world'
+          ? 'session sec'
+          : 'sec';
   return (
     <details className="price-details" data-cheapest={isCheapest ? 'true' : undefined}>
       <summary
@@ -2554,7 +2570,7 @@ export function Footer() {
           <AppLink className="brand" href="/">
             <img src="/brand/opengen-wordmark-on-dark.svg" width="142" height="34" alt="OpenGen" />
           </AppLink>
-          <p>Open-source image &amp; video generation gateway.</p>
+          <p>Open-source image, video, audio, 3D &amp; world generation gateway.</p>
           <span className="footer-license">Apache 2.0</span>
         </div>
         <div className="footer-col">

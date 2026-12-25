@@ -47,7 +47,7 @@ export const MCP_TOOLS: readonly McpToolSummary[] = [
     name: 'find_models',
     title: 'Find Media Models',
     description:
-      'Search exact catalog variants or inspect curated factual image, video, and audio collections.',
+      'Search exact catalog variants or inspect curated factual image, video, audio, 3D, and world collections.',
     access: 'public',
     endpoints: ['/mcp/readonly', '/mcp'],
   },
@@ -129,10 +129,26 @@ export const MCP_TOOLS: readonly McpToolSummary[] = [
     endpoints: ['/mcp/readonly', '/mcp'],
   },
   {
+    name: 'world_session_get',
+    title: 'Get or Recover World Session',
+    description:
+      'Read customer-safe status, deadline, playgroundUrl, and settlement for a workspace world session by ID or idempotencyKey.',
+    access: 'read',
+    endpoints: ['/mcp/readonly', '/mcp'],
+  },
+  {
+    name: 'world_session_list',
+    title: 'List World Sessions',
+    description:
+      'List recent workspace-private interactive world sessions newest-first with cursor pagination.',
+    access: 'read',
+    endpoints: ['/mcp/readonly', '/mcp'],
+  },
+  {
     name: 'generate',
     title: 'Submit Media Generation',
     description:
-      'Submit one idempotent image, video, or audio generation job with explicit routing and spend bounds.',
+      'Submit one idempotent image, video, audio, or 3D generation job with explicit routing and spend bounds.',
     access: 'generate',
     endpoints: ['/mcp'],
   },
@@ -203,6 +219,22 @@ export const MCP_TOOLS: readonly McpToolSummary[] = [
     title: 'Diff Reference vs Candidate Video',
     description:
       'Compare a candidate video against a reference video with duration delta, SSIM/PSNR metrics, and a comparison sheet.',
+    access: 'generate',
+    endpoints: ['/mcp'],
+  },
+  {
+    name: 'world_session_create',
+    title: 'Create Interactive World Session',
+    description:
+      'Create a bounded interactive world session in deferred-start status with a maxDurationSeconds wallet hold and clickable playgroundUrl.',
+    access: 'generate',
+    endpoints: ['/mcp'],
+  },
+  {
+    name: 'world_session_end',
+    title: 'End Interactive World Session',
+    description:
+      'Stop an active or creating interactive world session immediately to halt upstream billing and release unused hold.',
     access: 'generate',
     endpoints: ['/mcp'],
   },

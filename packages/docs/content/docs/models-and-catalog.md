@@ -5,14 +5,22 @@ section: concepts
 order: 1
 title: Models, Variants, Schemas & Collections | OpenGen
 h1: Models & Catalog
-description: Discover 76 exact image, video, and audio model variants, 10 curated collections, effective JSON input schemas, and 317 regional routes across 15 providers.
-summary: OpenGen catalogs 76 exact image, video, and audio model variants across 50 series, 15 serving providers, and 317 regional routes. Every variant retains its exact execution identity without merging derivatives by name. Discover models via compact GET /v1/models summaries, curated collections, or single-call GET /v1/models/{provider}/{model} detail responses.
+description: Discover 99 exact image, video, audio, 3D, and world model variants, 12 collections, effective JSON input schemas, and 347 regional routes across 15 providers.
+summary: OpenGen catalogs 99 exact image, video, audio, 3D, and interactive world model variants across 68 series, 15 serving providers, and 347 regional routes. Every variant retains its exact execution identity without merging derivatives by name. Discover models via compact GET /v1/models summaries, curated collections, or single-call GET /v1/models/{provider}/{model} detail responses.
 agentPrompt: |
   Discover and inspect exact OpenGen model contracts using {{ORIGIN}}/docs/models-and-catalog:
   1. Search compact model summaries via GET {{ORIGIN}}/v1/models (filters: q, modality, providerId, region, familyId, operation, inputRole, collection; omit expand=schemas unless bulk schemas are needed) or MCP find_models on {{ORIGIN}}/mcp/readonly.
   2. Inspect one exact variant, its effective generationProfiles (JSON input schema, defaults, bounds), regional routes with privacy disclosures, and published pricing in one call via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=<op> (or MCP get_model with detail="full"; omit detail for a compact summary).
   3. Never substitute a derivative or sibling variant by marketing name, and never assume a documented route is live-verified — inspect route.status and call POST {{ORIGIN}}/v1/pricing/estimate before asking the user to confirm spend and submitting with an Idempotency-Key.
-keywords: [models, catalog, collections, schemas, routes, variants, input roles, operations]
+keywords:
+  - models
+  - catalog
+  - collections
+  - schemas
+  - routes
+  - variants
+  - input roles
+  - operations
 schemaType: TechArticle
 reviewedAt: 2026-12-18
 mcpTopic: models
@@ -22,10 +30,10 @@ mcpTopic: models
 
 OpenGen separates four concepts so execution choices stay explicit and auditable:
 
-- **Exact model variant (`modelId`)**: A fixed `<creator>/<variant>` execution identity (for example `openai/gpt-image-2`, `bytedance/seedance-2.6`, `bytedance/seedance-2.5`, `meta/muse-video-2`, `kling/kling-4.5-preview`, `alibaba/wan-3.0`, `alibaba/happy-wan`, `google/nano-banana-3`, `kling/kling-image-4.0`, or `minimax/h3-max`). OpenGen catalogs **76** exact variants (**8** published with `open-weights`, each retaining its own license). Derivatives and speed tiers (`Fast`, `Flash`, `Lite`, `Mini`, `Turbo`, `Prime`, `Klein`) are never merged by marketing name. Where equivalence is explicitly confirmed — such as `minimax/h3-max` served by MiniMax and fal — legacy aliases (`fal/h3-max`) resolve cleanly without merging distinct derivatives (`fal/h3-max-turbo`, `pika/h3-flex`).
-- **Model series**: A public grouping of closely related variants for browsing (50 series across 13 model providers — for example [GPT Image 2](/openai/gpt-image-2), [Seedance 2.6](/bytedance/seedance-2.6), [Seedance 2.5](/bytedance/seedance-2.5), [Muse Video 2](/meta/muse-video-2), [Kling 4.5](/kling/kling-4.5), [HappyWan](/alibaba/happy-wan), [Wan 3.0](/alibaba/wan-3.0), [Kling 4.0](/kling/kling-4.0), [Kling Image 4](/kling/kling-image-4), [Nano Banana 3](/google/nano-banana-3), [FLUX 3 Image](/bfl/flux-3-image), [MiniMax H3](/minimax/h3), [Eleven v4](/elevenlabs/eleven-v4), [Eleven Flash v2.5](/elevenlabs/flash-v2.5), [MiniMax Speech 2.8](/minimax/speech-2.8), [Seed TTS 3.0](/bytedance/seed-tts-3.0), [Seed Audio 1.5](/bytedance/seed-audio-1.5), and [GPT-4o mini TTS](/openai/gpt-4o-mini-tts)).
+- **Exact model variant (`modelId`)**: A fixed `<creator>/<variant>` execution identity (for example `openai/gpt-image-2`, `bytedance/seedance-2.6`, `bytedance/seedance-2.5`, `meta/muse-video-2`, `kling/kling-4.5-preview`, `alibaba/wan-3.0`, `alibaba/happy-wan`, `google/nano-banana-3`, `kling/kling-image-4.0`, `tripo/tripo-h3.5`, `tencent/hunyuan-3d-3.6`, `bytedance/seed3d-3.0`, `google/genie-4`, or `minimax/h3-max`). OpenGen catalogs **99** exact variants (**14** published with `open-weights`, each retaining its own license — including research-only licenses like `robbyant/lingbot-world-2` under `CC BY-NC-SA 4.0`). Derivatives and speed tiers (`Fast`, `Flash`, `Lite`, `Mini`, `Turbo`, `Prime`, `Klein`) are never merged by marketing name. Where equivalence is explicitly confirmed — such as `minimax/h3-max` served by MiniMax and fal — legacy aliases (`fal/h3-max`) resolve cleanly without merging distinct derivatives (`fal/h3-max-turbo`, `pika/h3-flex`).
+- **Model series**: A public grouping of closely related variants for browsing (68 series across 21 model providers — for example [GPT Image 2](/openai/gpt-image-2), [Seedance 2.6](/bytedance/seedance-2.6), [Seedance 2.5](/bytedance/seedance-2.5), [Muse Video 2](/meta/muse-video-2), [Kling 4.5](/kling/kling-4.5), [HappyWan](/alibaba/happy-wan), [Wan 3.0](/alibaba/wan-3.0), [Kling 4.0](/kling/kling-4.0), [Kling Image 4](/kling/kling-image-4), [Nano Banana 3](/google/nano-banana-3), [FLUX 3 Image](/bfl/flux-3-image), [MiniMax H3](/minimax/h3), [Eleven v4](/elevenlabs/eleven-v4), [Eleven Flash v2.5](/elevenlabs/flash-v2.5), [MiniMax Speech 2.8](/minimax/speech-2.8), [Seed TTS 3.0](/bytedance/seed-tts-3.0), [Seed Audio 1.5](/bytedance/seed-audio-1.5), [GPT-4o mini TTS](/openai/gpt-4o-mini-tts), 3D mesh families like [Tripo H3.5](/tripo/tripo-h3.5), [Meshy 7.5](/meshy/meshy-7.5), [Seed3D 3.0](/bytedance/seed3d-3.0), [Hunyuan 3D 3.6](/tencent/hunyuan-3d-3.6), [Rodin V2.5](/hyper3d/rodin-2.5), [TRELLIS 2](/microsoft/trellis-2), and [Sperid Labs Idol](/speridlabs/idol), plus interactive world series like [Genie 4](/google/genie-4), [ABot-World-0](/alibaba/abot-world-0), [Eden Live](/vast/eden-live), [MiniMax H3 Max Director](/minimax/h3-max-director), and [LingBot World 2](/robbyant/lingbot-world-2)).
 - **Regional deployment (`deploymentId`)**: A serving provider's specific API endpoint region and scope (28 deployments across 15 serving providers: Alibaba Cloud, Atlas Cloud, Black Forest Labs, BytePlus, ElevenLabs, fal, Google, Kling AI, Meta, MiniMax, OpenAI, Pika, Replicate, Runway, and xAI).
-- **Regional route (`routeId`)**: One exact `modelId` served on one `deploymentId` with explicit supported operations, resolutions, durations, single-source pricing, privacy disclosure, and verification status (317 total routes: **53** `live-verified` with scoped `liveVerification` metadata and **264** `documented`).
+- **Regional route (`routeId`)**: One exact `modelId` served on one `deploymentId` with explicit supported operations, resolutions, durations, single-source pricing, privacy disclosure, and verification status (347 total routes: **53** `live-verified` with scoped `liveVerification` metadata and **294** `documented`).
 
 > [!IMPORTANT]
 > A `documented` catalog listing is **not** a claim of live execution availability or live-verified behavior on this gateway ({{ORIGIN}}). Check `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting.
@@ -37,14 +45,14 @@ OpenGen separates four concepts so execution choices stay explicit and auditable
 
 All six endpoints under the `models` OpenAPI tag are unauthenticated, CORS-enabled (`Access-Control-Allow-Origin: *`), and served with `Cache-Control: public, max-age=60, s-maxage=300` (`Vary: Authorization, Cookie`) on unauthenticated `200 OK` responses:
 
-| Endpoint                            | Operation ID       | Purpose & Key Query Parameters                                                                                                                                                                                                                                                                                               |
-| ----------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/models`                    | `models.list`      | Compact list/search of exact variants (~25 KB default without `generationProfiles`). Filters: `q`, `modality` (`image\|video\|audio`), `familyId`, `providerId`, `region`, `operation`, `inputRole`, `collection`, `sort=price`, `limit` (1–999, no pages), and optional `expand=schemas` to embed full `generationProfiles` |
-| `GET /v1/models/{provider}/{model}` | `models.get`       | **Recommended single-call inspection**: returns `model` (with `generationProfiles`), `series`, `routes` (with `privacyDisclosure`), `pricing`, and `deployments`. Optional `?operation=<op>` narrows schemas, routes, and pricing                                                                                            |
-| `GET /v1/models/schema`             | `models.schema`    | Returns one exact `GenerationProfile` (`?modelId=<id>&operation=<op>`, also accepting case-insensitive `modelid` / `model_id` / `id` aliases), including `commonArguments`, `modelSpecificArguments`, `defaults`, `capabilities`, `inputSchema`, `sources`, `notices`, and validated `examples`                              |
-| `GET /v1/collections`               | `collections.list` | Lists all 10 curated factual model collections with slugs, factual selection criteria, modalities, and `modelIds`                                                                                                                                                                                                            |
-| `GET /v1/collections/{slug}`        | `collections.get`  | Returns full collection detail including constituent `models` (with `generationProfiles`), `series`, and privacy-disclosed `routes`                                                                                                                                                                                          |
-| `GET /v1/routes`                    | `routes.list`      | Lists documented and live-verified regional routes with `privacyDisclosure`, `rates`, `publishedPricing`, and `pricingSource`. Filters: `?modelId=` and `?operation=`                                                                                                                                                        |
+| Endpoint                            | Operation ID       | Purpose & Key Query Parameters                                                                                                                                                                                                                                                                                                                        |
+| ----------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/models`                    | `models.list`      | Compact list/search of exact variants (~25 KB default without `generationProfiles`). Filters: `q`, `modality` (`image\|video\|audio\|3d\|world`), `familyId`, `providerId`, `region`, `operation`, `inputRole`, `capability`, `collection`, `sort=price`, `limit` (1–999, no pages), and optional `expand=schemas` to embed full `generationProfiles` |
+| `GET /v1/models/{provider}/{model}` | `models.get`       | **Recommended single-call inspection**: returns `model` (with `generationProfiles`), `series`, `routes` (with `privacyDisclosure`), `pricing`, and `deployments`. Optional `?operation=<op>` narrows schemas, routes, and pricing                                                                                                                     |
+| `GET /v1/models/schema`             | `models.schema`    | Returns one exact `GenerationProfile` (`?modelId=<id>&operation=<op>`, also accepting case-insensitive `modelid` / `model_id` / `id` aliases), including `commonArguments`, `modelSpecificArguments`, `defaults`, `capabilities`, `inputSchema`, `sources`, `notices`, and validated `examples`                                                       |
+| `GET /v1/collections`               | `collections.list` | Lists all 12 curated factual model collections with slugs, factual selection criteria, modalities, and `modelIds`                                                                                                                                                                                                                                     |
+| `GET /v1/collections/{slug}`        | `collections.get`  | Returns full collection detail including constituent `models` (with `generationProfiles`), `series`, and privacy-disclosed `routes`                                                                                                                                                                                                                   |
+| `GET /v1/routes`                    | `routes.list`      | Lists documented and live-verified regional routes with `privacyDisclosure`, `rates`, `publishedPricing`, and `pricingSource`. Filters: `?modelId=` and `?operation=`                                                                                                                                                                                 |
 
 > [!NOTE]
 > Free-text model search uses REST query param `q` (or alias `query`) on `GET /v1/models` and MCP `find_models` argument `query`; single-model inspection uses `GET /v1/models/{provider}/{model}` on REST and argument `id` (or alias `modelId`) on MCP `get_model` (compact by default; pass `detail: "full"` for complete raw JSON Schemas and full pricing/privacy matrices).
@@ -137,30 +145,35 @@ opengen collections image-to-video
 
 ## Supported operations and input roles
 
-Every generation request declares an exact `operation` from the 18 canonical operations in `@media-router/contracts`. Each operation has a dedicated walkthrough guide with live supported-model tables:
+Every generation or world-session request declares an exact `operation` from the **23** canonical operations in `@media-router/contracts`. Each operation has a dedicated walkthrough guide with live supported-model tables:
 
-| Operation            | Modality      | Primary Input Roles                                             | Guide                                                   |
-| -------------------- | ------------- | --------------------------------------------------------------- | ------------------------------------------------------- |
-| `text-to-image`      | Image         | `prompt`                                                        | [Text to Image](/docs/guides/text-to-image)             |
-| `image-edit`         | Image         | `prompt`, `references.image`, optional `mask`                   | [Image Edit](/docs/guides/image-edit)                   |
-| `image-upscale`      | Image         | `references.image`, `scale`                                     | [Image Upscale](/docs/guides/image-upscale)             |
-| `background-remove`  | Image         | `references.image`                                              | [Background Remove](/docs/guides/background-remove)     |
-| `text-to-video`      | Video         | `prompt`                                                        | [Text to Video](/docs/guides/text-to-video)             |
-| `image-to-video`     | Video         | `firstFrame`, optional `lastFrame`, `keyframes`                 | [Image to Video](/docs/guides/image-to-video)           |
-| `reference-to-video` | Video         | `references.image` / `video` / `audio` / `document`, `elements` | [Reference to Video](/docs/guides/reference-to-video)   |
-| `video-edit`         | Video         | `sourceVideo`, `prompt`, optional `references` / `elements`     | [Video Edit](/docs/guides/video-edit)                   |
-| `video-extend`       | Video         | `sourceVideo` or `previousJobId`                                | [Video Extend](/docs/guides/video-extend)               |
-| `voice-cloning`      | Audio         | `references.audio`                                              | [Voice cloning](/docs/guides/voice-cloning)             |
-| `voice-design`       | Audio         | `systemPrompt`                                                  | [Voice design](/docs/guides/voice-design)               |
-| `image-to-audio`     | Audio         | `references.image`                                              | [Image to audio](/docs/guides/image-to-audio)           |
-| `video-dubbing`      | Audio         | `sourceVideo`                                                   | [Video dubbing](/docs/guides/video-dubbing)             |
-| `video-translation`  | Video + audio | `sourceVideo`                                                   | [Video translation](/docs/guides/video-translation)     |
-| `audio-separation`   | Audio         | `references.audio`                                              | [Stem separation](/docs/guides/audio-separation)        |
-| `text-to-dialogue`   | Audio         | `prompt`                                                        | [Multi-speaker dialogue](/docs/guides/text-to-dialogue) |
-| `text-to-audio`      | Audio         | `prompt`, optional audio or image references                    | [Text to Audio](/docs/guides/text-to-audio)             |
-| `text-to-speech`     | Audio         | `prompt`, `voice`, `speed`, optional `references.audio`         | [Text to Speech](/docs/guides/text-to-speech)           |
+| Operation            | Modality      | Primary Input Roles                                                  | Guide                                                   |
+| -------------------- | ------------- | -------------------------------------------------------------------- | ------------------------------------------------------- |
+| `text-to-image`      | Image         | `prompt`                                                             | [Text to Image](/docs/guides/text-to-image)             |
+| `image-edit`         | Image         | `prompt`, `references.image`, optional `mask`                        | [Image Edit](/docs/guides/image-edit)                   |
+| `image-upscale`      | Image         | `references.image`, `scale`                                          | [Image Upscale](/docs/guides/image-upscale)             |
+| `background-remove`  | Image         | `references.image`                                                   | [Background Remove](/docs/guides/background-remove)     |
+| `text-to-video`      | Video         | `prompt`                                                             | [Text to Video](/docs/guides/text-to-video)             |
+| `image-to-video`     | Video         | `firstFrame`, optional `lastFrame`, `keyframes`                      | [Image to Video](/docs/guides/image-to-video)           |
+| `reference-to-video` | Video         | `references.image` / `video` / `audio` / `document`, `elements`      | [Reference to Video](/docs/guides/reference-to-video)   |
+| `video-edit`         | Video         | `sourceVideo`, `prompt`, optional `references` / `elements`          | [Video Edit](/docs/guides/video-edit)                   |
+| `video-extend`       | Video         | `sourceVideo` or `previousJobId`                                     | [Video Extend](/docs/guides/video-extend)               |
+| `voice-cloning`      | Audio         | `references.audio`                                                   | [Voice cloning](/docs/guides/voice-cloning)             |
+| `voice-design`       | Audio         | `systemPrompt`                                                       | [Voice design](/docs/guides/voice-design)               |
+| `image-to-audio`     | Audio         | `references.image`                                                   | [Image to audio](/docs/guides/image-to-audio)           |
+| `video-dubbing`      | Audio         | `sourceVideo`                                                        | [Video dubbing](/docs/guides/video-dubbing)             |
+| `video-translation`  | Video + audio | `sourceVideo`                                                        | [Video translation](/docs/guides/video-translation)     |
+| `audio-separation`   | Audio         | `references.audio`                                                   | [Stem separation](/docs/guides/audio-separation)        |
+| `text-to-dialogue`   | Audio         | `prompt`                                                             | [Multi-speaker dialogue](/docs/guides/text-to-dialogue) |
+| `text-to-audio`      | Audio         | `prompt`, optional audio or image references                         | [Text to Audio](/docs/guides/text-to-audio)             |
+| `text-to-speech`     | Audio         | `prompt`, `voice`, `speed`, optional `references.audio`              | [Text to Speech](/docs/guides/text-to-speech)           |
+| `text-to-3d`         | 3D            | `prompt`, optional `geometryQuality`, `topology`, `faceCount`, `pbr` | [Text to 3D](/docs/guides/text-to-3d)                   |
+| `image-to-3d`        | 3D            | `references.image` (`1`–`8` views), optional `prompt` & 3D controls  | [Image to 3D](/docs/guides/image-to-3d)                 |
+| `3d-retexture`       | 3D            | `sourceMesh` (`.glb`), `prompt` and/or `references.image`, `pbr`     | [3D Retexturing](/docs/guides/3d-retexture)             |
+| `3d-rig`             | 3D            | `sourceMesh` (`.glb`)                                                | [3D Auto-Rigging](/docs/guides/3d-rig)                  |
+| `world-session`      | World         | `maxDurationSeconds`, optional `prompt`, `firstFrame`, `references`  | [Interactive World Session](/docs/guides/world-session) |
 
-Filter `GET /v1/models` or MCP `find_models` by any of the **11** canonical `inputRole` values: `firstFrame`, `lastFrame`, `keyframes`, `sourceVideo`, `references.image`, `references.video`, `references.audio`, `references.document`, `mask`, `elements`, and `targetAudio`.
+Filter `GET /v1/models` or MCP `find_models` by any of the **13** canonical `inputRole` values: `firstFrame`, `lastFrame`, `keyframes`, `sourceVideo`, `sourceMesh`, `references.image`, `references.video`, `references.audio`, `references.document`, `references.mesh`, `mask`, `elements`, and `targetAudio`.
 
 ## Discover capabilities for a shot
 
@@ -168,7 +181,7 @@ Filter `GET /v1/models` or MCP `find_models` by `capability`, and optionally by 
 
 Check the exact generation profile, `capabilities.audioTasks`, `capabilities.audio`, available routes, lifecycle and effective input schema before planning. A provider feature may be unavailable on a partner route. Use `estimate_cost` with real inputs to verify execution and the required hold.
 
-## Curated factual collections (10 slugs)
+## Curated factual collections (12 slugs)
 
 Collections are computed deterministically from live catalog metadata via `GET /v1/collections` and `GET /v1/collections/{slug}` (or MCP `find_models({ listCollections: true })` / `find_models({ collection: "<slug>" })`). REST returns full detail. MCP returns one short row per model, so an assistant can read the whole list:
 
@@ -181,14 +194,16 @@ Collections are computed deterministically from live catalog metadata via `GET /
 - `reference-consistent-video` — Video models supporting `reference-to-video`.
 - `text-to-audio` — Music, effects, ambience and dialogue from a written prompt.
 - `text-to-speech` — Audio speech synthesis models supporting `text-to-speech`.
-- `open-weights` — Exact catalog variants published with open weights (each with its own license).
+- `3d-generation` — 3D asset generation, multi-view reconstruction, retexturing, and auto-rigging models producing verified `.glb` meshes.
+- `world-models` — Real-time interactive streaming World Models executed through `/v1/world-sessions`.
+- `open-weights` — Exact catalog variants published with open weights across all modalities (each retaining its own license).
 
 ## Reading `GenerationProfile` and `examples`
 
 `GET /v1/models/{provider}/{model}` and `GET /v1/models/schema` return `GenerationProfile` objects containing:
 
 - `commonArguments` and `modelSpecificArguments`: exact allowlisted keys for `input`. Unknown or unsupported fields fail fast with `400 invalid_generation` before hitting any provider.
-- `capabilities`: exact `resolutions`, `aspectRatios`, `duration` (`minimum`, `maximum`, `integer`, `auto`), `references` (`types`, per-type `maximum`, `totalMaximum`), `frames` (`first`, `last`, `lastOnly`, `keyframesMaximum`, `timed`), `frameReferenceMix`, `audio` (`switchable | always-on | unsupported | unverified`), `quality`, and `countMaximum`.
+- `capabilities`: exact `resolutions`, `aspectRatios`, `duration` (`minimum`, `maximum`, `integer`, `auto`), `references` (`types`, per-type `maximum`, `totalMaximum`), `frames` (`first`, `last`, `lastOnly`, `keyframesMaximum`, `timed`), `frameReferenceMix`, `audio` (`switchable | always-on | unsupported | unverified`), `quality`, `countMaximum`, 3D bounds (`geometryQuality`, `topology`, `faceCount`, `texture`, `pbr`, `textureResolution`, `pose`), and `session` (`WorldSessionCapabilities` for interactive world models: `maxDurationSeconds`, `defaultMaxDurationSeconds`, `minBillableSeconds`, `defaultHeartbeatTimeoutSeconds`, `transports`, `controls`, `supportsSeedImage`, `audio`, `fps`).
 - `inputSchema`: JSON Schema for the nested `input` object.
 - `examples`: ready-to-edit `request`, `generate` envelope, `cli` command, `placeholders` (asset keys to replace after uploading), and `notices`.
 
@@ -208,7 +223,7 @@ Model series pages such as `/openai/gpt-image-2` and `/bytedance/seedance-2.5` u
 - Under **Setup & guides**, select **Set up your agent** to copy the model instructions or **Code templates** to copy the active language. The plus button previews the content without copying it. Templates use their own sample inputs.
 - A copyable **Agent Prompt** box tailored to the selected exact variant and operation (with zero-auth `GET /v1/models/{provider}/{model}` / MCP `get_model`, dry-run `POST /v1/pricing/estimate`, private `/v1/assets` upload when required, and persisted `Idempotency-Key` safety).
 - Step-by-step connection checklists and synced 5-tab copy-paste examples (`cURL`, `TypeScript`, `Python`, `MCP`, and `CLI`) backed by live `GenerationProfile` schemas.
-- Direct backlinks to the matching `/docs/guides/<operation>` page and core platform docs (`/docs/quickstart`, `/docs/mcp`, `/docs/clients`, `/docs/authentication`, `/docs/generations`, `/docs/regional-routing`, `/docs/pricing-and-analytics`, `/docs/webhooks`, and `/docs/api`).
+- Direct backlinks to the matching `/docs/guides/<operation>` page and core platform docs (`/docs/quickstart`, `/docs/mcp`, `/docs/clients`, `/docs/authentication`, `/docs/generations`, `/docs/world-sessions`, `/docs/regional-routing`, `/docs/pricing-and-analytics`, `/docs/webhooks`, and `/docs/api`).
 - A full Markdown twin at `/[provider]/[series].md` (and via `Accept: text/markdown`) including `## Pricing at a Glance`, `## Agent Prompt`, and optional `?variant=<modelId>&operation=<operation>` selection.
 
 > [!TIP]

@@ -5,6 +5,7 @@ export {
   boolean,
   coerce,
   config,
+  discriminatedUnion,
   enum,
   iso,
   literal,
@@ -14,6 +15,7 @@ export {
   string,
   toJSONSchema,
   union,
+  unknown,
   url,
   uuid,
 } from 'zod';

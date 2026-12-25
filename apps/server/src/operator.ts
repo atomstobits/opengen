@@ -186,6 +186,7 @@ export async function registerOperator(
     const columns = [
       'id',
       'job_id',
+      'world_session_id',
       'kind',
       'amount_micros',
       'available_delta_micros',

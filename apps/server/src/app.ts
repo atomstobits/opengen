@@ -94,6 +94,7 @@ import { registerEvents } from './events.js';
 import { registerDoctor } from './doctor.js';
 import type { EventStore } from '@media-router/engine';
 import { registerComparison, type ComparisonEngine } from './comparison.js';
+import { registerWorldSessions, type WorldSessionsEngine } from './world-sessions.js';
 import {
   collectExtensionRouteOffers,
   composeAuthProviderExtensions,
@@ -103,7 +104,8 @@ import {
   type ServerExtension,
 } from './extensions.js';
 
-export interface EngineLike extends AccountsEngine, Partial<ComparisonEngine> {
+export interface EngineLike
+  extends AccountsEngine, Partial<ComparisonEngine>, Partial<WorldSessionsEngine> {
   catalog?: Catalog;
   jobStatus?: Pick<JobStatusStore, 'wait'>;
   events?: EventStore;
@@ -174,6 +176,8 @@ export interface AppOptions {
   workspaceId?: string;
   logger?: boolean;
   publicUrl?: string;
+  relayPublicUrl?: string;
+  connectWorldSessionRelayUpstream?: import('@media-router/engine').PublicWebSocketConnector;
   sseMaxDurationMs?: number;
   sseHeartbeatIntervalMs?: number;
   env?: Readonly<Record<string, string | undefined>>;
@@ -513,7 +517,7 @@ export async function buildApp(options: AppOptions = {}) {
     if (
       request.headers.authorization ||
       request.cookies.og_session ||
-      /^\/(auth|v1\/(session|keys|policies|connections|assets|generations|comparisons|ledger|balance|analytics|activity|workspaces))/.test(
+      /^\/(auth|v1\/(session|keys|policies|connections|assets|generations|world-sessions|comparisons|ledger|balance|analytics|activity|workspaces))/.test(
         request.url,
       )
     ) {
@@ -623,6 +627,18 @@ export async function buildApp(options: AppOptions = {}) {
     if (own) refusal.message = `${refusal.message} ${own.note}`;
   };
   registerComparison(app, authenticate, options.engine, explainCreditRefusal);
+  registerWorldSessions(app, {
+    engine: options.engine,
+    publicUrl,
+    relayPublicUrl:
+      options.relayPublicUrl ??
+      options.env?.OPENGEN_API_PUBLIC_URL ??
+      options.env?.OPENGEN_WS_PUBLIC_URL ??
+      publicUrl,
+    connectWorldSessionRelayUpstream: options.connectWorldSessionRelayUpstream,
+    authenticate,
+    beforeRefusal: explainCreditRefusal,
+  });
   const parseInput = (input: unknown): GenerateInput => parseGenerationRequest(input);
   app.get('/openapi.json', async () =>
     openApiDocument({ billing: billingAvailable, extensions: options.extensions, publicUrl }),
@@ -869,6 +885,14 @@ export async function buildApp(options: AppOptions = {}) {
         code: 'idempotency_conflict',
       });
     }
+    if (input.operation === 'world-session') {
+      throw Object.assign(
+        new Error(
+          'Real-time interactive world sessions use POST /v1/world-sessions (or MCP world_session_create), not POST /v1/generations.',
+        ),
+        { statusCode: 400, code: 'operation_requires_world_session' },
+      );
+    }
     if (typeof key !== 'string' || key.length < 1 || key.length > 200)
       throw Object.assign(new Error('An Idempotency-Key header of 1–200 characters is required.'), {
         statusCode: 400,
@@ -1066,7 +1090,7 @@ export async function buildApp(options: AppOptions = {}) {
           '## When to use OpenGen',
           '',
           '- **Compare regional pricing and privacy disclosures before generating:** inspect exact model variants, endpoint regions, inference scopes, storage residency disclosures, billing units, and dated provider sources before committing spend.',
-          '- **Run exact image, video, and audio variants across providers with one canonical schema:** invoke different serving providers through one `{ modelId, operation, input }` contract with durable job IDs and safe idempotent resume.',
+          '- **Run exact image, video, audio, 3D, and world variants across providers with one canonical schema:** invoke different serving providers through one `{ modelId, operation, input }` contract with durable job IDs (`POST /v1/generations`) or bounded real-time interactive world sessions (`POST /v1/world-sessions`) and safe idempotent resume.',
           '- **Estimate request cost before spending:** run dry-run single or batch (1–20 requests) cost estimates with MCP `estimate_cost`, `POST /v1/pricing/estimate`, or `POST /v1/pricing/estimate/batch` before submitting managed credit or BYOK work.',
           '- **Manage private workspace assets and outputs:** upload, import, reuse, list, and delete workspace-private media (`POST /v1/assets`, `GET /v1/assets`, `DELETE /v1/assets?key=`, and MCP `upload_asset` / `delete_asset` / `purge_job_outputs`); all user generations stay private to the owning workspace.',
           '- **Inspect, prepare, composite, and diff private videos server-side:** run zero-local-install media tasks (`POST /v1/media/inspect`, `POST /v1/media/prepare-clip`, `POST /v1/media/render`, `POST /v1/media/diff`, `GET /v1/media/tasks/lookup`, `GET /v1/media/tasks/{id}`, and MCP `inspect_video`, `prepare_video_clip`, `render_composition`, `diff_video`, `media_task_get`) for reverse-video workflows.',

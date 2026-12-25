@@ -60,6 +60,11 @@ export function serializeCommandError(error: unknown, options: { baseUrl?: strin
       error.recoveryOperation === 'media.lookupTask' ||
       error.recoveryOperation === 'media.getTask' ||
       error.recoveryPath.startsWith('/v1/media/tasks'));
+  const isWorldSessionUncertain =
+    uncertain &&
+    (error.operation === 'worldSessions.create' ||
+      error.recoveryOperation === 'worldSessions.lookup' ||
+      error.recoveryPath === '/v1/world-sessions/lookup');
   const code = uncertain
     ? 'submission_unknown'
     : error instanceof JobWaitTimeoutError
@@ -109,16 +114,20 @@ export function serializeCommandError(error: unknown, options: { baseUrl?: strin
                   ? error.jobId
                     ? ['media', 'task', error.jobId]
                     : ['media', 'recover', '--idempotency-key', error.idempotencyKey]
-                  : error.jobId
-                    ? ['job', 'resume', error.jobId, '--timeout-ms', '900000']
-                    : ['job', 'recover', '--idempotency-key', error.idempotencyKey],
+                  : isWorldSessionUncertain
+                    ? ['world', 'recover', '--idempotency-key', error.idempotencyKey]
+                    : error.jobId
+                      ? ['job', 'resume', error.jobId, '--timeout-ms', '900000']
+                      : ['job', 'recover', '--idempotency-key', error.idempotencyKey],
               options.baseUrl,
             ),
             nextAction: isComparisonUncertain
               ? 'Retain the exact original input and key. This command performs read-only comparison lookup (GET /v1/comparisons/lookup). A missing lookup is not proof of rejection; repeat lookup later or ask the operator to reconcile. Never switch keys or automatically submit again.'
               : isMediaTaskUncertain
                 ? `Retain the exact original input and key. This command performs read-only media task recovery (${error.jobId ? `GET /v1/media/tasks/${error.jobId}` : 'GET /v1/media/tasks/lookup'}). A missing lookup is not proof of rejection; repeat lookup later before starting a new key.`
-                : 'Keep the exact original input and key. This command only looks the job up. If it finds no job, run the same generate command again with the same input and key: one key never makes two jobs. Never use a new key to recover.',
+                : isWorldSessionUncertain
+                  ? 'Retain the exact original input and key. This command performs read-only world session lookup (GET /v1/world-sessions/lookup). A missing lookup is not proof of rejection; repeat lookup later or ask the operator to reconcile. Never switch keys or automatically submit again.'
+                  : 'Keep the exact original input and key. This command only looks the job up. If it finds no job, run the same generate command again with the same input and key: one key never makes two jobs. Never use a new key to recover.',
           }
         : {}),
     },

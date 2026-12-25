@@ -38,6 +38,7 @@ function transformAssets(
     ['lastFrame', 'image'],
     ['mask', 'image'],
     ['sourceVideo', 'video'],
+    ['sourceMesh', 'mesh'],
     ['targetAudio', 'audio'],
   ] as const) {
     const asset = input[name];

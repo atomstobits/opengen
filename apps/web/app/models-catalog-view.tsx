@@ -18,10 +18,27 @@ function routeCountLabel(count: number, region: string): string {
   return count === 1 ? 'matching route' : 'matching routes';
 }
 
-function modalityLabel(modality: Model['modality']): string {
+export function modalityLabel(modality: Model['modality']): string {
   if (modality === 'video') return 'Video';
   if (modality === 'audio') return 'Audio';
+  if (modality === '3d') return '3D';
+  if (modality === 'world') return 'World';
   return 'Image';
+}
+
+export type CatalogModalityFilter = 'all' | Model['modality'];
+
+export function parseCatalogModalityParam(param: string | null): CatalogModalityFilter {
+  if (
+    param === 'image' ||
+    param === 'video' ||
+    param === 'audio' ||
+    param === '3d' ||
+    param === 'world'
+  ) {
+    return param;
+  }
+  return 'all';
 }
 
 function modelProviderIconId(modelId: string, providerId?: string): string {
@@ -149,7 +166,7 @@ export function ModelsCatalogView({
   previewItems?: readonly PreviewModelCardItem[];
   previewMediaBaseUrl?: string;
   initialQuery?: string;
-  initialModality?: 'all' | 'image' | 'video' | 'audio';
+  initialModality?: CatalogModalityFilter;
   initialRegion?: string;
   initialCollection?: string;
   syncUrlParams?: boolean;
@@ -168,11 +185,7 @@ export function ModelsCatalogView({
       const regionParam = params.get('region');
       const collectionParam = params.get('collection');
       setQuery(qParam ?? '');
-      setModality(
-        modalityParam === 'image' || modalityParam === 'video' || modalityParam === 'audio'
-          ? modalityParam
-          : 'all',
-      );
+      setModality(parseCatalogModalityParam(modalityParam));
       setRegion(
         regionParam && isDisclosedRegion(regionParam) && regions.includes(regionParam)
           ? regionParam
@@ -234,7 +247,7 @@ export function ModelsCatalogView({
           />
         </label>
         <div className="segmented" aria-label="Model type">
-          {(['all', 'video', 'image', 'audio'] as const).map((value) => (
+          {(['all', 'video', 'image', 'audio', '3d', 'world'] as const).map((value) => (
             <button
               key={value}
               type="button"
@@ -243,13 +256,7 @@ export function ModelsCatalogView({
               aria-label={value === 'all' ? 'All models' : undefined}
               onClick={() => setModality(value)}
             >
-              {value === 'all'
-                ? 'All'
-                : value === 'video'
-                  ? 'Video'
-                  : value === 'audio'
-                    ? 'Audio'
-                    : 'Image'}
+              {value === 'all' ? 'All' : modalityLabel(value)}
             </button>
           ))}
         </div>

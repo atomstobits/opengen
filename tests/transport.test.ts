@@ -18,7 +18,7 @@ describe('hosted native API routing', () => {
     const response = await nativeGateway(new Request('https://opengen.example/v1/models'));
     expect(response.status).toBe(200);
     const modelsText = await response.text();
-    expect(Buffer.byteLength(modelsText, 'utf8')).toBeLessThan(50_000);
+    expect(Buffer.byteLength(modelsText, 'utf8')).toBeLessThan(65_000);
     const defaultModels = JSON.parse(modelsText).data as Array<{
       id: string;
       generationProfiles?: unknown[];

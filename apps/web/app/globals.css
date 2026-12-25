@@ -11,6 +11,8 @@
   --surface-video: #0a2a2a;
   --surface-image: #251e18;
   --surface-agent: #191c2b;
+  --surface-3d: #0c2f24;
+  --surface-world: #102436;
   /* High-contrast 3-tier Cloud Dancer ink ladder (AAA across all dark surfaces) */
   --ink: #faf8f2;
   --muted: #e2dfd6;
@@ -35,6 +37,8 @@
   --panel-video: #8ee5ea;
   --panel-image: #ffbe98;
   --panel-agent: #cebdf7;
+  --panel-3d: #b7f2c9;
+  --panel-world: #9cc9ff;
   /* Shared razor-sharp deep forest ink on all 5 light/pastel panels (AAA on ALL 5!) */
   --on-light: #071e16;
   --muted-on-light: #193c30;
@@ -4050,10 +4054,12 @@ select option {
     border-bottom: 1px solid var(--line-subtle);
   }
   .segmented {
-    flex: 1;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    max-width: 100%;
   }
   .segmented button {
-    flex: 1;
+    flex: 1 1 auto;
   }
   .region-filter {
     border-left: 0;
@@ -4315,7 +4321,7 @@ select option {
   }
   .segmented button {
     font-size: 13px;
-    padding-inline: 10px;
+    padding-inline: 8px;
   }
   .region-filter {
     padding-left: 0;
@@ -6871,6 +6877,14 @@ select option {
   --model-panel: var(--panel-agent);
   --model-surface: var(--surface-agent);
 }
+[data-media='3d'] {
+  --model-panel: var(--panel-3d);
+  --model-surface: var(--surface-3d);
+}
+[data-media='world'] {
+  --model-panel: var(--panel-world);
+  --model-surface: var(--surface-world);
+}
 .model-glyph.video {
   background: var(--model-panel, var(--panel-video));
   color: var(--on-light);
@@ -6883,6 +6897,18 @@ select option {
 }
 .model-glyph.audio {
   background: var(--model-panel, var(--panel-agent));
+  color: var(--on-light);
+  border: 0;
+}
+.model-glyph.\33 d,
+[data-media='3d'] .model-glyph {
+  background: var(--model-panel, var(--panel-3d));
+  color: var(--on-light);
+  border: 0;
+}
+.model-glyph.world,
+[data-media='world'] .model-glyph {
+  background: var(--model-panel, var(--panel-world));
   color: var(--on-light);
   border: 0;
 }

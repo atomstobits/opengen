@@ -96,7 +96,8 @@ export interface OwnedAssetView {
   durationSeconds?: number;
 }
 
-export type OwnedAssetMediaPrefix = 'image/' | 'video/' | 'audio/' | 'application/pdf';
+export type OwnedAssetMediaPrefix =
+  'image/' | 'video/' | 'audio/' | 'application/pdf' | 'model/gltf-binary';
 
 export interface OwnedAssetListQuery {
   state?: OwnedAssetState;
@@ -139,23 +140,35 @@ export interface CancellationUnconfirmedDetails {
   readonly nextAction: string;
 }
 
-export function inferModalityFromOperation(operation?: string | null): 'image' | 'video' | 'audio' {
+export function inferModalityFromOperation(
+  operation?: string | null,
+): 'image' | 'video' | 'audio' | '3d' | 'world' {
   if (
     operation &&
     ['voice-design', 'voice-cloning', 'video-dubbing', 'text-to-dialogue'].includes(operation)
   )
     return 'audio';
+  if (operation === 'world-session') return 'world';
+  if (operation && operation.includes('3d')) return '3d';
   if (operation && operation.includes('video')) return 'video';
   if (operation === 'text-to-speech' || (operation && operation.includes('audio'))) return 'audio';
   return 'image';
 }
 
-export function typicalDurationForModality(modality: 'image' | 'video' | 'audio'): {
+export function typicalDurationForModality(
+  modality: 'image' | 'video' | 'audio' | '3d' | 'world',
+): {
   typicalDurationSeconds: JobTypicalDurationSeconds;
   recommendedWaitMs: number;
 } {
   if (modality === 'video') {
     return { typicalDurationSeconds: { min: 120, max: 240 }, recommendedWaitMs: 40_000 };
+  }
+  if (modality === '3d') {
+    return { typicalDurationSeconds: { min: 30, max: 120 }, recommendedWaitMs: 25_000 };
+  }
+  if (modality === 'world') {
+    return { typicalDurationSeconds: { min: 5, max: 30 }, recommendedWaitMs: 10_000 };
   }
   if (modality === 'audio') {
     return { typicalDurationSeconds: { min: 10, max: 45 }, recommendedWaitMs: 15_000 };

@@ -21,6 +21,7 @@ import {
   skillBySlug,
   skillCatalog,
   typicalDurationForModality,
+  worldSessionStatuses,
   type ActiveJobPollGuidance,
   catalogModelsSortSchema,
   type CatalogModelsSort,
@@ -668,16 +669,218 @@ const previewToolMeta = {
 };
 // Claude Code hides most tools behind a search. This loads the two that a first image needs at once.
 // https://code.claude.com/docs/en/mcp#for-mcp-server-authors
+function formatWorldMicros(micros: number): string {
+  return `$${(micros / 1_000_000).toFixed(micros % 10_000 === 0 ? 2 : 4)}`;
+}
+
+function formatWorldSessionPlainLine(session: Record<string, unknown>): string {
+  const id = typeof session.id === 'string' ? session.id : 'unknown';
+  const modelId = typeof session.modelId === 'string' ? session.modelId : 'world-session';
+  const status = typeof session.status === 'string' ? session.status : 'unknown';
+  const maxDur =
+    typeof session.maxDurationSeconds === 'number' ? `${session.maxDurationSeconds}s max` : null;
+  const reserved =
+    typeof session.reservedMicros === 'number'
+      ? `hold ${formatWorldMicros(session.reservedMicros)}`
+      : null;
+  const settled =
+    typeof session.settledMicros === 'number'
+      ? `settled ${formatWorldMicros(session.settledMicros)}`
+      : null;
+  const endReason = typeof session.endReason === 'string' ? `reason ${session.endReason}` : null;
+  const details = [modelId, status, maxDur, reserved, settled, endReason]
+    .filter(Boolean)
+    .join(', ');
+  const playground =
+    typeof session.playgroundUrl === 'string' && session.playgroundUrl
+      ? ` Open: ${session.playgroundUrl}`
+      : '';
+  return `World session ${id} (${details}).${playground}`;
+}
+
+const WORLD_SESSION_LIST_MAX_LIMIT = 25;
+const WORLD_SESSION_LIST_DEFAULT_LIMIT = 20;
+const WORLD_PROMPT_PREVIEW_MAX_BYTES = 256;
+const WORLD_ERROR_MAX_BYTES = 512;
+
+function truncateUtf8Bytes(value: string, maxBytes: number): { text: string; truncated: boolean } {
+  if (Buffer.byteLength(value, 'utf8') <= maxBytes) return { text: value, truncated: false };
+  let bytes = 0;
+  let out = '';
+  for (const ch of value) {
+    const chBytes = Buffer.byteLength(ch, 'utf8');
+    if (bytes + chBytes > maxBytes) break;
+    out += ch;
+    bytes += chBytes;
+  }
+  return { text: out, truncated: true };
+}
+
+function projectWorldSessionInput(rawInput: unknown): Record<string, unknown> | undefined {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) return undefined;
+  const input = rawInput as Record<string, unknown>;
+  const projected: Record<string, unknown> = {};
+  if (typeof input.prompt === 'string' && input.prompt.length > 0) {
+    const { text, truncated } = truncateUtf8Bytes(input.prompt, WORLD_PROMPT_PREVIEW_MAX_BYTES);
+    projected.prompt = text;
+    if (truncated) {
+      projected.promptLength = input.prompt.length;
+      projected.promptTruncated = true;
+    }
+  }
+  if (typeof input.maxDurationSeconds === 'number') {
+    projected.maxDurationSeconds = input.maxDurationSeconds;
+  }
+  if (typeof input.resolution === 'string') projected.resolution = input.resolution;
+  if (typeof input.aspectRatio === 'string') projected.aspectRatio = input.aspectRatio;
+  if (typeof input.seed === 'number') projected.seed = input.seed;
+  if (typeof input.worldPreset === 'string') {
+    projected.worldPreset = truncateUtf8Bytes(input.worldPreset, 128).text;
+  }
+  if (input.firstFrame !== undefined && input.firstFrame !== null) {
+    projected.hasFirstFrame = true;
+  }
+  if (Array.isArray(input.references) && input.references.length > 0) {
+    projected.referenceCount = input.references.length;
+  }
+  return projected;
+}
+
+function projectWorldSessionMetadata(rawMetadata: unknown): Record<string, unknown> | undefined {
+  if (!rawMetadata || typeof rawMetadata !== 'object' || Array.isArray(rawMetadata)) {
+    return undefined;
+  }
+  const meta = rawMetadata as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (typeof meta.project === 'string' && meta.project) {
+    out.project = truncateUtf8Bytes(meta.project, 80).text;
+  }
+  if (meta.tags && typeof meta.tags === 'object' && !Array.isArray(meta.tags)) {
+    out.tagCount = Object.keys(meta.tags as Record<string, unknown>).length;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function projectWorldSessionDetail(data: Record<string, unknown>): Record<string, unknown> {
+  const projectedInput = projectWorldSessionInput(data.input);
+  const projectedMeta = projectWorldSessionMetadata(data.metadata);
+  const error =
+    typeof data.error === 'string'
+      ? truncateUtf8Bytes(data.error, WORLD_ERROR_MAX_BYTES).text
+      : data.error;
+  const structuredError =
+    data.structuredError && typeof data.structuredError === 'object'
+      ? {
+          code: (data.structuredError as Record<string, unknown>).code,
+          category: (data.structuredError as Record<string, unknown>).category,
+          message:
+            typeof (data.structuredError as Record<string, unknown>).message === 'string'
+              ? truncateUtf8Bytes(
+                  (data.structuredError as Record<string, unknown>).message as string,
+                  WORLD_ERROR_MAX_BYTES,
+                ).text
+              : undefined,
+        }
+      : data.structuredError;
+  return {
+    id: data.id,
+    ...(typeof data.workspaceId === 'string' ? { workspaceId: data.workspaceId } : {}),
+    ...(typeof data.modelId === 'string' ? { modelId: data.modelId } : {}),
+    ...(typeof data.operation === 'string' ? { operation: data.operation } : {}),
+    ...(typeof data.routeId === 'string' ? { routeId: data.routeId } : {}),
+    ...(typeof data.deploymentId === 'string' ? { deploymentId: data.deploymentId } : {}),
+    ...(typeof data.providerId === 'string' ? { providerId: data.providerId } : {}),
+    status: data.status,
+    ...(typeof data.protocol === 'string' ? { protocol: data.protocol } : {}),
+    ...(typeof data.maxDurationSeconds === 'number'
+      ? { maxDurationSeconds: data.maxDurationSeconds }
+      : {}),
+    ...(typeof data.minBillableSeconds === 'number'
+      ? { minBillableSeconds: data.minBillableSeconds }
+      : {}),
+    ...(data.heartbeatTimeoutSeconds !== undefined
+      ? { heartbeatTimeoutSeconds: data.heartbeatTimeoutSeconds }
+      : {}),
+    ...(typeof data.creatingExpiresAt === 'string'
+      ? { creatingExpiresAt: data.creatingExpiresAt }
+      : {}),
+    ...(data.activatedAt !== undefined ? { activatedAt: data.activatedAt } : {}),
+    ...(data.deadlineAt !== undefined ? { deadlineAt: data.deadlineAt } : {}),
+    ...(data.lastHeartbeatAt !== undefined ? { lastHeartbeatAt: data.lastHeartbeatAt } : {}),
+    ...(data.endedAt !== undefined ? { endedAt: data.endedAt } : {}),
+    ...(data.closedAt !== undefined ? { closedAt: data.closedAt } : {}),
+    ...(data.settledAt !== undefined ? { settledAt: data.settledAt } : {}),
+    ...(data.endReason !== undefined ? { endReason: data.endReason } : {}),
+    ...(typeof data.reservedMicros === 'number' ? { reservedMicros: data.reservedMicros } : {}),
+    ...(data.settledMicros !== undefined ? { settledMicros: data.settledMicros } : {}),
+    ...(data.billing !== undefined ? { billing: data.billing } : {}),
+    ...(typeof data.playgroundUrl === 'string' ? { playgroundUrl: data.playgroundUrl } : {}),
+    ...(data.capabilities !== undefined ? { capabilities: data.capabilities } : {}),
+    ...(projectedInput !== undefined ? { input: projectedInput } : {}),
+    ...(projectedMeta !== undefined ? { metadata: projectedMeta } : {}),
+    ...(error !== undefined ? { error } : {}),
+    ...(structuredError !== undefined ? { structuredError } : {}),
+    ...(typeof data.createdAt === 'string' ? { createdAt: data.createdAt } : {}),
+    ...(typeof data.updatedAt === 'string' ? { updatedAt: data.updatedAt } : {}),
+  };
+}
+
+const worldSessionListNext =
+  'Call world_session_get with id for session summary, capabilities, and error details.';
+
+function compactWorldSessionRow(item: Record<string, unknown>) {
+  return {
+    id: item.id,
+    modelId: item.modelId,
+    ...(typeof item.routeId === 'string' ? { routeId: item.routeId } : {}),
+    ...(typeof item.providerId === 'string' ? { providerId: item.providerId } : {}),
+    status: item.status,
+    ...(typeof item.protocol === 'string' ? { protocol: item.protocol } : {}),
+    ...(typeof item.maxDurationSeconds === 'number'
+      ? { maxDurationSeconds: item.maxDurationSeconds }
+      : {}),
+    ...(typeof item.reservedMicros === 'number' ? { reservedMicros: item.reservedMicros } : {}),
+    ...(item.settledMicros !== undefined ? { settledMicros: item.settledMicros } : {}),
+    ...(item.endReason !== undefined ? { endReason: item.endReason } : {}),
+    ...(typeof item.playgroundUrl === 'string' ? { playgroundUrl: item.playgroundUrl } : {}),
+    ...(typeof item.createdAt === 'string' ? { createdAt: item.createdAt } : {}),
+    ...(typeof item.creatingExpiresAt === 'string'
+      ? { creatingExpiresAt: item.creatingExpiresAt }
+      : {}),
+    ...(item.activatedAt !== undefined ? { activatedAt: item.activatedAt } : {}),
+    ...(item.deadlineAt !== undefined ? { deadlineAt: item.deadlineAt } : {}),
+    ...(item.endedAt !== undefined ? { endedAt: item.endedAt } : {}),
+    ...(item.settledAt !== undefined ? { settledAt: item.settledAt } : {}),
+  };
+}
+
+function formatWorldToolReply(
+  reply: CallToolResult,
+  format: (data: Record<string, unknown>) => string,
+  project?: (data: Record<string, unknown>) => Record<string, unknown>,
+): CallToolResult {
+  const data = reply.structuredContent as Record<string, unknown> | undefined;
+  if (!data || typeof data !== 'object') return reply;
+  if (reply.isError) {
+    const err = data.error as { message?: unknown } | undefined;
+    const message =
+      typeof err?.message === 'string' ? err.message : 'World session request failed.';
+    return { ...compactResult(data, message), isError: true };
+  }
+  const structured = project ? project(data) : data;
+  return compactResult(structured, format(structured));
+}
+
 const loadUpfront = { 'anthropic/alwaysLoad': true };
 
 // Some clients cut this text at 2,048 characters, and an operator's own lines come before it. Keep
 // what an assistant must know before it calls anything, and put the rest in each tool's description.
 const fullInstructions = [
-  'Find an exact model with find_models, read its inputs and routes with get_model, and price the request with estimate_cost.',
-  'Unless billing is managed and maxCostMicros is 0, confirm the route, price and maxCostMicros with the user before generate. Use recommendedMaxCostMicros as the cap, not estimatedCostMicros.',
-  'If the user asked to generate and estimate_cost returns a selectedRouteId with recommendedMaxCostMicros 0, submit with managed billing and maxCostMicros 0: no credit needed. Otherwise, when balance reports availableMicros === 0 or generate returns insufficient_balance, and the user has no provider key (BYOK), call the tool named in topUpTool. Use billingUrl only without a topUpTool.',
-  'Save one idempotencyKey per generate call. To wait for a job, call job_get with id. If the reply was lost, call it with idempotencyKey. If it finds no job, repeat the same generate call with the same key. Never recover with a new key. If a job fails with structuredError.alternativeRoute, you may offer that route: confirm its cap and use a new key.',
-  'Give the user every output link in your reply, even beside a preview card. To add input files, see upload_asset.',
+  'Find a model with find_models, read inputs and routes with get_model, and price the request with estimate_cost.',
+  'Unless billing is managed and maxCostMicros is 0, confirm the route, price and maxCostMicros with the user before generate; use recommendedMaxCostMicros, not estimatedCostMicros.',
+  'If the user asked to generate and estimate_cost returns selectedRouteId with recommendedMaxCostMicros 0, submit managed with maxCostMicros 0: no credit needed. Otherwise, when balance has availableMicros === 0 or generate returns insufficient_balance without BYOK, call the tool named in topUpTool. Use billingUrl only without a topUpTool.',
+  'Save one idempotencyKey per generate call. To wait, call job_get with id. If the reply was lost, pass idempotencyKey. If it finds no job, repeat the same generate call with the same key. Never recover with a new key. On structuredError.alternativeRoute, confirm its cap and use a new key.',
+  'For world-session use world_session_create and share playgroundUrl. Give the user every output link in your reply. See upload_asset for inputs.',
 ].join('\n');
 
 function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): string {
@@ -688,10 +891,10 @@ function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): s
   const credit =
     'A request that estimate_cost prices at $0 needs no credit. For paid requests, add prepaid credit or configure BYOK at 0% markup.';
   const upgradeGuidance = signInEnabled
-    ? `Ready to generate media, upload files, or use a workspace? Connect your client to ${mcpUrl} (supports automatic OAuth 2.1 DCR + PKCE browser sign-in — creates a free workspace with no manual API key; setup guides at ${clientsUrl}) or create a scoped workspace API key at ${keysUrl}. ${credit}`
-    : `Ready to generate media, upload files, or use a workspace? Connect your client to ${mcpUrl} with a scoped workspace API key from ${keysUrl} (setup guides at ${clientsUrl}). ${credit}`;
+    ? `Ready to generate media, start interactive world sessions, upload files, or use a workspace? Connect your client to ${mcpUrl} (supports automatic OAuth 2.1 DCR + PKCE browser sign-in — creates a free workspace with no manual API key; setup guides at ${clientsUrl}) or create a scoped workspace API key at ${keysUrl}. ${credit}`
+    : `Ready to generate media, start interactive world sessions, upload files, or use a workspace? Connect your client to ${mcpUrl} with a scoped workspace API key from ${keysUrl} (setup guides at ${clientsUrl}). ${credit}`;
   return (
-    'Read-only OpenGen MCP server — helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and other supported exact image, video, and audio models across official and partner providers (keeping unknown or usage-dependent rates explicit; purely pay-as-you-go, no subscription, 0% direct markup). Public catalog discovery (find_models, get_model, estimate_cost, search_docs, and opengen:// resources) works with zero authentication — unauthenticated tools/list advertises only those 4 public tools. Supply an OpenGen Bearer token or OAuth grant with read scope to unlock all 11 read-only tools (adding balance, analytics, job_get, job_preview, jobs_list, assets_list, and media_task_get); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. ' +
+    'Read-only OpenGen MCP server — helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, Tripo, Meshy, Hunyuan 3D, Genie 4, and other supported exact image, video, audio, 3D, and world models across official and partner providers (keeping unknown or usage-dependent rates explicit; purely pay-as-you-go, no subscription, 0% direct markup). Public catalog discovery (find_models, get_model, estimate_cost, search_docs, and opengen:// resources) works with zero authentication — unauthenticated tools/list advertises only those 4 public tools. Supply an OpenGen Bearer token or OAuth grant with read scope to unlock all 13 read-only tools (adding balance, analytics, job_get, job_preview, jobs_list, assets_list, media_task_get, world_session_get, and world_session_list); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. ' +
     upgradeGuidance
   );
 }
@@ -704,6 +907,8 @@ const workspaceReadOnlyToolNames = new Set([
   'jobs_list',
   'assets_list',
   'media_task_get',
+  'world_session_get',
+  'world_session_list',
 ]);
 
 function hasUnsupportedMcpProtocolVersion(header: string | string[] | undefined): boolean {
@@ -795,6 +1000,7 @@ const supportedAssetMediaTypes = [
   'audio/mp4',
   'audio/webm',
   'application/pdf',
+  'model/gltf-binary',
 ] as const;
 
 function storagePreviewOrigins(env: Readonly<Record<string, string | undefined>>): string[] {
@@ -1083,14 +1289,20 @@ function jobResult(
   response: CallToolResult,
   storageOrigins: string[],
   firstParty?: { publicOrigin: string; secret: string },
-  options: { attachUi?: boolean } = {},
+  options: { attachUi?: boolean; publicOrigin?: string } = {},
 ): CallToolResult {
   if (response.isError) return response;
   const job = response.structuredContent as PreviewJobLike | undefined;
   if (typeof job?.id !== 'string' || job.id.toLowerCase() !== jobId.toLowerCase()) return response;
   const attachUi = options.attachUi ?? true;
   const rawOutputs = Array.isArray(job.outputs) ? job.outputs : [];
-  const outputs = [];
+  const outputs: Array<{
+    url: string;
+    downloadUrl?: string;
+    mediaType: string;
+    expiresAt: string;
+    byteLength?: number;
+  }> = [];
   const delivered = job.deliveryStatus === 'available' || job.deliveryStatus === 'partial';
   const status = delivered
     ? job.deliveryStatus!
@@ -1112,11 +1324,18 @@ function jobResult(
         'image/webp',
         'audio/mpeg',
         'audio/wav',
+        'model/gltf-binary',
       ].includes(output.mediaType) ||
       !output.expiresAt ||
       !(Date.parse(output.expiresAt) > Date.now())
     )
       continue;
+    const byteLength =
+      typeof output.byteLength === 'number' &&
+      Number.isSafeInteger(output.byteLength) &&
+      output.byteLength > 0
+        ? output.byteLength
+        : undefined;
     try {
       const verifiedFirstParty = firstParty
         ? parseMediaCapabilityUrl(output.url, firstParty.publicOrigin, firstParty.secret)
@@ -1133,6 +1352,7 @@ function jobResult(
           expiresAt: new Date(
             Math.min(Date.parse(output.expiresAt), verifiedFirstParty.expiresAtMs),
           ).toISOString(),
+          ...(byteLength !== undefined ? { byteLength } : {}),
         });
         continue;
       }
@@ -1149,6 +1369,7 @@ function jobResult(
           url: url.href,
           mediaType: output.mediaType,
           expiresAt: output.expiresAt,
+          ...(byteLength !== undefined ? { byteLength } : {}),
         });
     } catch {
       // An invalid capability is never promoted to a link or preview.
@@ -1177,6 +1398,19 @@ function jobResult(
     job.progress.percent <= 100
       ? Math.round(job.progress.percent)
       : undefined;
+  let playgroundUrl: string | undefined;
+  if (outputs.some((item) => item.mediaType === 'model/gltf-binary') && options.publicOrigin) {
+    try {
+      const parsedOrigin = new URL(options.publicOrigin);
+      if (parsedOrigin.protocol === 'https:' && !parsedOrigin.username && !parsedOrigin.password) {
+        const target = new URL('/playground', parsedOrigin.origin);
+        if (modelId) target.searchParams.set('model', modelId);
+        playgroundUrl = target.href;
+      }
+    } catch {
+      playgroundUrl = undefined;
+    }
+  }
   return {
     ...response,
     content: [
@@ -1184,7 +1418,7 @@ function jobResult(
       ...outputs.map(({ url, mediaType }, index) => ({
         type: 'resource_link' as const,
         uri: url,
-        name: `Open private ${mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'audio' : 'image'} ${index + 1}`,
+        name: `Open private ${mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'audio' : mediaType === 'model/gltf-binary' ? '3D model' : 'image'} ${index + 1}`,
         mimeType: mediaType,
       })),
     ],
@@ -1204,6 +1438,7 @@ function jobResult(
         ...(hasUnknownOutcome(job) ? { outcomeUnknown: true } : {}),
         ...(providerPhase ? { providerPhase } : {}),
         ...(percent !== undefined ? { percent } : {}),
+        ...(playgroundUrl ? { playgroundUrl } : {}),
         media: outputs,
       },
     },
@@ -2380,7 +2615,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Find Media Models'),
           description:
-            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-audio (music, ambience, effects and dialogue), text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole/capability to search models. Returns one short row per model with its operations and lowest starting price, as estimate_cost would give it for a small request at the resolution and quality it names. Call get_model with an id for inputs, routes and privacy facts. When nothing matches, suggestion names what to use instead. Read-only.',
+            'Discover exact image, video, audio, 3D, and world models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-audio (music, ambience, effects and dialogue), text-to-speech, 3d-generation, world-models, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole/capability to search models. Returns one short row per model with its operations and lowest starting price, as estimate_cost would give it for a small request at the resolution and quality it names. Call get_model with an id for inputs, routes and privacy facts. When nothing matches, suggestion names what to use instead. Read-only.',
           inputSchema: {
             query: z
               .string()
@@ -2520,7 +2755,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             operation: generationSchema.shape.operation
               .optional()
               .describe(
-                'Optional exact generation operation (e.g. "text-to-image", "image-to-video") to filter schemas, routes, and pricing.',
+                'Optional exact generation operation (e.g. "text-to-image", "image-to-video", "text-to-3d", "image-to-3d", "world-session") to filter schemas, routes, and pricing.',
               ),
             detail: z
               .enum(['compact', 'full'])
@@ -2997,7 +3232,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .looseObject({})
               .optional()
               .describe(
-                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, ... }; single-request mode). Optional provider watermarks default to off.',
+                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, geometryQuality, pbr, maxDurationSeconds, ... }; single-request mode). Optional provider watermarks default to off.',
               ),
             billing: z.enum(['managed', 'byok']).optional().describe('Billing mode.'),
             routeId: z.string().min(1).max(200).optional().describe('Optional pinned route ID.'),
@@ -3115,7 +3350,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       );
 
       // =========================================================================
-      // Workspace-private read-only tools (6 tools — registered on /mcp, and on
+      // Workspace-private read-only tools (9 tools — registered on /mcp, and on
       // /mcp/readonly only when authenticated with read scope)
       // =========================================================================
 
@@ -3308,6 +3543,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               if (!lookup.isError && typeof found?.id === 'string') {
                 return jobResult(found.id, await withAdvice(lookup), storageOrigins, firstParty, {
                   attachUi: false,
+                  publicOrigin,
                 });
               }
               return lookup;
@@ -3319,7 +3555,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 await withAdvice(await invoke('jobs.get', { id: id! })),
                 storageOrigins,
                 firstParty,
-                { attachUi: false },
+                { attachUi: false, publicOrigin },
               );
             }
             const parsed = jobStatusQuerySchema.safeParse({
@@ -3448,7 +3684,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                       timedOut: finalSnapshot.timedOut,
                     }),
                   );
-                  return jobResult(id!, enriched, storageOrigins, firstParty, { attachUi: false });
+                  return jobResult(id!, enriched, storageOrigins, firstParty, {
+                    attachUi: false,
+                    publicOrigin,
+                  });
                 }
               }
               return jobResult(
@@ -3463,7 +3702,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ),
                 storageOrigins,
                 firstParty,
-                { attachUi: false },
+                { attachUi: false, publicOrigin },
               );
             } catch (error) {
               return formatStatusError(error);
@@ -3488,7 +3727,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               await withOutcomeAdvice(await invoke('jobs.get', { id })),
               storageOrigins,
               firstParty,
-              { attachUi: true },
+              { attachUi: true, publicOrigin },
             ),
         );
 
@@ -3508,7 +3747,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('List Workspace Assets'),
             description:
-              'List private workspace-owned uploaded/imported input assets with cursor pagination, filtered by state (default "ready") and optional mediaTypePrefix ("image/", "video/", "audio/", "application/pdf"). Read-only.',
+              'List private workspace-owned uploaded/imported input assets with cursor pagination, filtered by state (default "ready") and optional mediaTypePrefix ("image/", "video/", "audio/", "application/pdf", "model/gltf-binary"). Read-only.',
             inputSchema: {
               state: z
                 .enum([
@@ -3523,10 +3762,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 .optional()
                 .describe('Asset lifecycle state filter (defaults to "ready").'),
               mediaTypePrefix: z
-                .enum(['image/', 'video/', 'audio/', 'application/pdf'])
+                .enum(['image/', 'video/', 'audio/', 'application/pdf', 'model/gltf-binary'])
                 .optional()
                 .describe(
-                  'Optional media category prefix ("image/", "video/", "audio/", or "application/pdf").',
+                  'Optional media category prefix ("image/", "video/", "audio/", "application/pdf", or "model/gltf-binary").',
                 ),
               limit: z
                 .number()
@@ -3632,10 +3871,131 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           },
           async (args) => executeOperation('media.getTask', args, undefined, true),
         );
+
+        server.registerTool(
+          'world_session_get',
+          {
+            ...readOnlyTool('Get or Recover World Session'),
+            description:
+              'Inspect one private interactive world session by id (GET /v1/world-sessions/:id) or recover a session by idempotencyKey (GET /v1/world-sessions/lookup) without starting or modifying billing. Returns status, deadlineAt, playgroundUrl, reservedMicros, and settledMicros. Read-only.',
+            inputSchema: {
+              id: z.string().optional().describe('Existing world session UUID.'),
+              idempotencyKey: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe(
+                  'Original Idempotency-Key for read-only recovery when no session ID was received.',
+                ),
+            },
+          },
+          async ({ id, idempotencyKey }) => {
+            if (id && idempotencyKey) {
+              return invalidArgsError('Provide either id or idempotencyKey, not both.');
+            }
+            if (!id && !idempotencyKey) {
+              return invalidArgsError('Provide either id (world session UUID) or idempotencyKey.');
+            }
+            const res = idempotencyKey
+              ? await executeOperation('worldSessions.lookup', { idempotencyKey }, undefined, true)
+              : await executeOperation('worldSessions.get', { id: id! }, undefined, true);
+            return formatWorldToolReply(
+              res,
+              formatWorldSessionPlainLine,
+              projectWorldSessionDetail,
+            );
+          },
+        );
+
+        server.registerTool(
+          'world_session_list',
+          {
+            ...readOnlyTool('List World Sessions'),
+            description:
+              'List private interactive world sessions in the authenticated workspace newest-first with cursor pagination (up to 25 per page) and optional status, modelId, providerId, or project filters. Read-only.',
+            inputSchema: {
+              cursor: z
+                .string()
+                .min(1)
+                .max(2048)
+                .optional()
+                .describe('Opaque pagination cursor from a previous world_session_list response.'),
+              limit: z
+                .number()
+                .int()
+                .min(1)
+                .max(WORLD_SESSION_LIST_MAX_LIMIT)
+                .optional()
+                .describe('Maximum items per page (1–25, default 20).'),
+              modelId: z
+                .string()
+                .min(1)
+                .max(160)
+                .optional()
+                .describe('Optional exact world model ID filter.'),
+              providerId: z
+                .string()
+                .min(1)
+                .max(160)
+                .optional()
+                .describe('Optional serving provider ID filter.'),
+              status: z
+                .enum(worldSessionStatuses)
+                .optional()
+                .describe('Optional session lifecycle status filter.'),
+              project: z
+                .string()
+                .min(1)
+                .max(80)
+                .optional()
+                .describe('Optional private metadata.project filter.'),
+            },
+          },
+          async (args) => {
+            const boundedLimit = Math.min(
+              args.limit ?? WORLD_SESSION_LIST_DEFAULT_LIMIT,
+              WORLD_SESSION_LIST_MAX_LIMIT,
+            );
+            const res = await executeOperation(
+              'worldSessions.list',
+              { ...args, limit: boundedLimit },
+              undefined,
+              true,
+            );
+            return formatWorldToolReply(
+              res,
+              (data) => {
+                const items = Array.isArray(data.items)
+                  ? (data.items as Array<Record<string, unknown>>)
+                  : [];
+                if (items.length === 0) return 'No world sessions found.';
+                const lines = items.map((item) => `- ${formatWorldSessionPlainLine(item)}`);
+                if (typeof data.nextCursor === 'string' && data.nextCursor) {
+                  lines.push('More world sessions are available; pass nextCursor to continue.');
+                }
+                lines.push(worldSessionListNext);
+                return lines.join('\n');
+              },
+              (data) => {
+                const items = Array.isArray(data.items)
+                  ? (data.items as Array<Record<string, unknown>>)
+                      .slice(0, boundedLimit)
+                      .map(compactWorldSessionRow)
+                  : [];
+                return {
+                  items,
+                  nextCursor: data.nextCursor ?? null,
+                  next: worldSessionListNext,
+                };
+              },
+            );
+          },
+        );
       }
 
       // =========================================================================
-      // Write / billable tools (6 tools — registered ONLY on /mcp)
+      // Write / billable tools (12 core tools — registered ONLY on /mcp)
       // =========================================================================
 
       if (mode === 'full') {
@@ -3648,7 +4008,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               openWorldHint: true,
             }),
             description:
-              'Submit one image, video, or audio generation with a new idempotencyKey. Unless billing is managed and maxCostMicros is 0, first check get_model and estimate_cost, then confirm the route, price and maxCostMicros with the user. With billing byok the user’s provider charges them and maxCostMicros does not limit it, so always confirm. Use recommendedMaxCostMicros as the cap, not estimatedCostMicros. A new image from words alone, with no model named, needs no price check or second question with managed billing and maxCostMicros 0: a request that is not free is refused with budget_exceeded, makes no job and charges nothing. After a free result, say which model and route made it and that it was free. Attaches one live-updating inline MCP App preview card (which auto-refreshes in place while running in compatible hosts). Pass optional waitMs (0–40000, e.g. 40000 for images; omit or keep short for 1–4 min video models and follow with headless job_get) to wait in the same call and return signed download URLs immediately when complete. Always give the user a clickable Open or Download link for each output (with expiresAt and job ID) in your reply, because a host can hide the card. If the reply was lost, call job_get with the same idempotencyKey. If it finds no job, repeat the same generate call with the same key. Never recover with a new key. If a job fails before the provider accepts it and returns structuredError.alternativeRoute, you may offer that routeId: confirm its cap with the user and use a fresh idempotencyKey.',
+              'Submit one image, video, audio, or 3D generation with a new idempotencyKey. Real-time interactive world sessions (operation="world-session") are rejected here — call world_session_create instead. Unless billing is managed and maxCostMicros is 0, first check get_model and estimate_cost, then confirm the route, price and maxCostMicros with the user. With billing byok the user’s provider charges them and maxCostMicros does not limit it, so always confirm. Use recommendedMaxCostMicros as the cap, not estimatedCostMicros. A new image from words alone, with no model named, needs no price check or second question with managed billing and maxCostMicros 0: a request that is not free is refused with budget_exceeded, makes no job and charges nothing. After a free result, say which model and route made it and that it was free. Attaches one live-updating inline MCP App preview card (which auto-refreshes in place while running in compatible hosts). Pass optional waitMs (0–40000, e.g. 40000 for images; omit or keep short for 1–4 min video/3D models and follow with headless job_get) to wait in the same call and return signed download URLs immediately when complete. Always give the user a clickable Open or Download link for each output (with expiresAt and job ID) in your reply, because a host can hide the card. If the reply was lost, call job_get with the same idempotencyKey. If it finds no job, repeat the same generate call with the same key. Never recover with a new key. If a job fails before the provider accepts it and returns structuredError.alternativeRoute, you may offer that routeId: confirm its cap with the user and use a fresh idempotencyKey.',
             inputSchema: {
               modelId: z.string().min(1).max(160).describe('Exact model ID.'),
               reverseVideo: generationSchema.shape.reverseVideo.describe(
@@ -3735,6 +4095,17 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 return undefined;
               }
             };
+            if (payload.operation === 'world-session') {
+              const message =
+                'Real-time interactive world sessions cannot run on generate. Call world_session_create with modelId, input (including maxDurationSeconds), and idempotencyKey instead.';
+              return {
+                ...compactResult(
+                  { error: { code: 'operation_requires_world_session', message } },
+                  message,
+                ),
+                isError: true,
+              };
+            }
             // What to answer when the time is up. It says more as the request gets further.
             let known = (): CallToolResult => {
               const nextAction =
@@ -3759,7 +4130,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   withActiveJobPollGuidance(submitted, safeEngine()),
                   storageOrigins,
                   firstParty,
-                  { attachUi: true },
+                  { attachUi: true, publicOrigin },
                 );
               const finished = async (response: CallToolResult) =>
                 jobResult(
@@ -3767,7 +4138,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   await withOutcomeAdvice(withActiveJobPollGuidance(response, safeEngine())),
                   storageOrigins,
                   firstParty,
-                  { attachUi: true },
+                  { attachUi: true, publicOrigin },
                 );
               known = accepted;
               if (isJobReadyForSyncReturn(created as Job)) return finished(submitted);
@@ -3947,10 +4318,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 .optional()
                 .describe('Public HTTPS media URL (required when source="url").'),
               type: z
-                .enum(['image', 'video', 'audio', 'document'])
+                .enum(['image', 'video', 'audio', 'document', 'mesh'])
                 .optional()
                 .describe(
-                  'Expected media category ("image", "video", "audio", or "document"; required when source="url").',
+                  'Expected media category ("image", "video", "audio", "document", or "mesh" for .glb; required when source="url").',
                 ),
               sourceJobId: z
                 .uuid()
@@ -4186,8 +4557,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 })
                 .describe('Hosted chat file reference parameter.'),
               type: z
-                .enum(['image', 'video', 'audio', 'document'])
-                .describe('Expected media category ("image", "video", "audio", or "document").'),
+                .enum(['image', 'video', 'audio', 'document', 'mesh'])
+                .describe(
+                  'Expected media category ("image", "video", "audio", "document", or "mesh" for .glb).',
+                ),
               idempotencyKey: z
                 .string()
                 .min(1)
@@ -4416,6 +4789,109 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ? { prefer: `wait=${Math.max(1, Math.ceil(waitMs / 1000))}` }
                 : undefined,
             ),
+        );
+
+        server.registerTool(
+          'world_session_create',
+          {
+            ...writeTool('Create Interactive World Session', {
+              destructiveHint: true,
+              idempotentHint: false,
+              openWorldHint: true,
+            }),
+            description:
+              'Reserve a bounded real-time interactive world session with deferred upstream start after checking get_model and estimate_cost (requires generate scope and explicit idempotencyKey). Reserves the conservative upper-bound wallet hold and concurrency slot without starting upstream GPU/token spend until the human opens the returned playgroundUrl (or connects via POST /v1/world-sessions/:id/signal). Unclaimed sessions expire at creatingExpiresAt and release 100% of the hold. Always include the returned playgroundUrl, reservedMicros, maxDurationSeconds, and creatingExpiresAt in your reply.',
+            inputSchema: {
+              modelId: z
+                .string()
+                .min(1)
+                .max(160)
+                .describe(
+                  'Exact world model ID (e.g. "google/genie-4", "alibaba/abot-world-0", "minimax/h3-max-director").',
+                ),
+              input: z
+                .looseObject({})
+                .describe(
+                  'Canonical world-session input object ({ prompt, maxDurationSeconds, resolution, firstFrame, references, worldPreset, ... }).',
+                ),
+              idempotencyKey: z
+                .string()
+                .min(1)
+                .max(200)
+                .describe(
+                  'Stable caller-generated unique key (1–200 chars). Reuse only for the identical request.',
+                ),
+              billing: z
+                .enum(['managed', 'byok'])
+                .optional()
+                .describe('Billing mode ("managed" or "byok").'),
+              routeId: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe('Optional exact regional route ID.'),
+              routing: z
+                .looseObject({})
+                .optional()
+                .describe(
+                  'Optional routing constraints ({ providerIds, endpointRegions, fallback, preference }).',
+                ),
+              maxCostMicros: z
+                .number()
+                .int()
+                .nonnegative()
+                .optional()
+                .describe('Maximum managed spend ceiling in integer micro-USD.'),
+              heartbeatTimeoutSeconds: z
+                .number()
+                .int()
+                .min(10)
+                .max(300)
+                .optional()
+                .describe('Optional idle heartbeat timeout in seconds (10–300, default 30).'),
+              metadata: z
+                .looseObject({})
+                .optional()
+                .describe('Optional private project/tags metadata ({ project?, tags? }).'),
+            },
+          },
+          async ({ idempotencyKey, ...payload }) => {
+            const res = await executeOperation(
+              'worldSessions.create',
+              { ...payload, operation: 'world-session' },
+              idempotencyKey,
+            );
+            return formatWorldToolReply(
+              res,
+              formatWorldSessionPlainLine,
+              projectWorldSessionDetail,
+            );
+          },
+        );
+
+        server.registerTool(
+          'world_session_end',
+          {
+            ...writeTool('End Interactive World Session', {
+              destructiveHint: true,
+              idempotentHint: true,
+              openWorldHint: true,
+            }),
+            description:
+              'Immediately end an active or unclaimed creating interactive world session (POST /v1/world-sessions/:id/end) to stop upstream billing and release unused reserved credit back to the workspace (requires generate scope).',
+            inputSchema: {
+              id: z.string().uuid().describe('Existing world session UUID.'),
+            },
+          },
+          async ({ id }) => {
+            const res = await executeOperation('worldSessions.end', { id });
+            return formatWorldToolReply(
+              res,
+              formatWorldSessionPlainLine,
+              projectWorldSessionDetail,
+            );
+          },
         );
       }
 

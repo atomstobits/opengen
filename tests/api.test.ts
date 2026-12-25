@@ -63,7 +63,7 @@ describe('public catalog API', () => {
         ['get', 'post', 'put', 'patch', 'delete'].includes(method),
       ),
     );
-    expect(publicOps).toHaveLength(31);
+    expect(publicOps).toHaveLength(38);
     expect(spec.paths).not.toHaveProperty('/v1/companies');
     expect(spec.paths).not.toHaveProperty('/v1/companies/{company}');
     expect(fullSpec.paths).not.toHaveProperty('/v1/companies');
@@ -91,7 +91,7 @@ describe('public catalog API', () => {
     const validateModels = compile(modelsGet.responses['200'].content['application/json'].schema);
     const defaultRes = await app.inject({ url: '/v1/models' });
     expect(defaultRes.statusCode).toBe(200);
-    expect(Buffer.byteLength(defaultRes.body, 'utf8')).toBeLessThan(50_000);
+    expect(Buffer.byteLength(defaultRes.body, 'utf8')).toBeLessThan(65_000);
     const defaultPayload = defaultRes.json();
     expect(validateModels(defaultPayload), JSON.stringify(validateModels.errors)).toBe(true);
     expect(
@@ -153,7 +153,7 @@ describe('public catalog API', () => {
   it('lists one H3 Max variant while retaining independent provider routes', async () => {
     const app = await setup();
     const models = (await app.inject({ url: '/v1/models' })).json().data;
-    expect(models).toHaveLength(76);
+    expect(models).toHaveLength(99);
     expect(models.filter((model: { id: string }) => model.id === 'minimax/h3-max')).toHaveLength(1);
     expect(models.some((model: { id: string }) => model.id === 'fal/h3-max')).toBe(false);
     const routes = (await app.inject({ url: '/v1/routes?modelId=minimax%2Fh3-max' })).json().data;
@@ -293,6 +293,10 @@ describe('MCP shares the catalog contract', () => {
         'search_docs',
         'upload_asset',
         'upload_attachment',
+        'world_session_create',
+        'world_session_end',
+        'world_session_get',
+        'world_session_list',
       ]);
       const entry = await client.callTool({ name: 'get_model', arguments: { id: 'minimax/h3' } });
       const detail = entry.structuredContent as {

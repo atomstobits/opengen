@@ -5,16 +5,25 @@ section: concepts
 order: 4
 title: Private Workspace Assets & Media Uploads | OpenGen
 h1: Private Assets
-description: Upload, import, reuse, list, and delete workspace-private input images, video, audio, and PDF documents via OpenGen's unified 4-route /v1/assets API and MCP tools.
-summary: OpenGen manages private workspace input media through four REST endpoints (POST /v1/assets, POST /v1/assets/complete, GET /v1/assets, DELETE /v1/assets) and four MCP tools. Choose direct multipart (<= 4 MiB), JSON base64 (<= 3 MiB), MCP inline base64 (<= 64 KiB), or presigned single-PUT and public HTTPS import (<= 100 MiB) to obtain reusable assetKey handles.
+description: Upload, import, reuse, list, and delete workspace-private images, video, audio, PDF documents, and .glb 3D meshes via OpenGen's 4-route /v1/assets API and MCP.
+summary: OpenGen manages private workspace input media — including images, video, audio, PDFs, and verified .glb 3D meshes (model/gltf-binary) — through four REST endpoints (POST /v1/assets, POST /v1/assets/complete, GET /v1/assets, DELETE /v1/assets) and four MCP tools. Choose direct multipart (<= 4 MiB), JSON base64 (<= 3 MiB), MCP inline base64 (<= 64 KiB), or presigned single-PUT and public HTTPS import (<= 100 MiB) to obtain reusable assetKey handles.
 agentPrompt: |
   Ingest and manage private input media safely using {{ORIGIN}}/docs/assets:
-  1. Never pass raw binary files through LLM tokens when a direct or presigned path exists. Over MCP, prefer upload_asset with source="url" (public HTTPS), source="job_output" (prior OpenGen job output), upload_attachment (ChatGPT chat attachment), or an advertised browser upload link tool for hosted chat clients (Claude Desktop/Mobile); use source="presign_prepare"+"presign_complete" ONLY in local/shell agents with outbound HTTP PUT access (Cursor, Claude Code, CLI), and keep source="base64" (standard or URL-safe, optional data URI prefix) strictly <= 64 KiB as a last resort.
-  2. Over REST, call POST {{ORIGIN}}/v1/assets using multipart/form-data (<= 4 MiB), JSON base64 (<= 3 MiB), JSON { source: "url", url, type } with Idempotency-Key, JSON { source: "job_output", sourceJobId, outputIndex } with Idempotency-Key, or JSON { mediaType, size } followed by PUT to uploadUrl and POST {{ORIGIN}}/v1/assets/complete (<= 100 MiB).
-  3. Reference the returned ready key as { "assetKey": "<key>" } inside canonical generation input roles (firstFrame, references, sourceVideo, mask), then run POST {{ORIGIN}}/v1/pricing/estimate before confirming spend and submitting with an Idempotency-Key.
-keywords: [assets, upload, presigned put, multipart, base64, url import, assetKey]
+  1. Never pass raw binary files through LLM tokens when a direct or presigned path exists. Over MCP, prefer upload_asset with source="url" (public HTTPS), source="job_output" (prior OpenGen job output), upload_attachment (ChatGPT chat attachment), or an advertised browser upload link tool for hosted chat clients (Claude Desktop/Mobile); use source="presign_prepare"+"presign_complete" ONLY in local/shell agents with outbound HTTP PUT access (Cursor, Claude Code, CLI; up to 100 MiB including .glb 3D meshes as model/gltf-binary), and keep source="base64" (standard or URL-safe, optional data URI prefix) strictly <= 64 KiB as a last resort.
+  2. Over REST, call POST {{ORIGIN}}/v1/assets using multipart/form-data (<= 4 MiB), JSON base64 (<= 3 MiB), JSON { source: "url", url, type } with Idempotency-Key (type: image, video, audio, document, or mesh), JSON { source: "job_output", sourceJobId, outputIndex } with Idempotency-Key, or JSON { mediaType, size } followed by PUT to uploadUrl and POST {{ORIGIN}}/v1/assets/complete (<= 100 MiB).
+  3. Reference the returned ready key as { "assetKey": "<key>" } inside canonical generation input roles (firstFrame, references, sourceVideo, sourceMesh, mask), then run POST {{ORIGIN}}/v1/pricing/estimate before confirming spend and submitting with an Idempotency-Key.
+keywords:
+  - assets
+  - upload
+  - presigned put
+  - multipart
+  - base64
+  - url import
+  - assetKey
+  - glb
+  - model/gltf-binary
 schemaType: TechArticle
-reviewedAt: 2026-12-02
+reviewedAt: 2026-12-16
 mcpTopic: assets
 ---
 
@@ -47,12 +56,13 @@ Choose the upload path that matches your file size and runtime environment:
 
 ### Supported media types and container validation
 
-OpenGen validates actual file magic bytes and container structure (not just file extensions or `Content-Type` headers) across **12** supported MIME types:
+OpenGen validates actual file magic bytes and container structure (not just file extensions or `Content-Type` headers) across **14** supported MIME types:
 
 - **Images**: `image/png`, `image/jpeg`, `image/webp`
 - **Video**: `video/mp4`, `video/quicktime` (`.mov`), `video/webm`
 - **Audio**: `audio/mpeg`, `audio/wav`, `audio/ogg`, `audio/flac`, `audio/mp4`, `audio/webm`
 - **Documents**: `application/pdf` (strict `%PDF-` magic-byte verification, up to the shared `100 MiB` storage limit via presigned PUT or URL import — `4 MiB` multipart, `3 MiB` JSON base64, `64 KiB` MCP inline base64; route-specific adapters may enforce stricter reference-size caps, such as Google Direct's `20 MiB` total reference limit, for models supporting PDF/document references like `alibaba/wan-3.0` and `google/nano-banana-2.1`)
+- **3D Meshes**: `model/gltf-binary` (`.glb` — strict Khronos glTF 2.0 binary container validation checking `glTF` magic `0x46546c67`, version `2`, exact total byte length, 4-byte-aligned chunks, and JSON chunk `0`; rejects plain JSON `.gltf` files that could reference external buffer URIs; supports up to `100 MiB` via presigned PUT or public HTTPS URL import with `type: "mesh"`, `4 MiB` multipart, `3 MiB` JSON base64, and `64 KiB` MCP inline base64; filterable via `?mediaTypePrefix=model/gltf-binary`)
 
 ### Public HTTPS URL import security (`source: "url"`)
 
@@ -255,7 +265,7 @@ opengen upload clip.mp4 --media-type video/mp4
 
 ### Hosted chat attachments over MCP (`upload_attachment`)
 
-Hosted chat assistants that support file parameter references (`_meta['openai/fileParams']`) call `upload_attachment` with `{ "file": { "download_url", "file_id", "mime_type?", "file_name?" }, "type": "image" | "video" | "audio" | "document", "idempotencyKey": "..." }`. OpenGen downloads the attachment directly via its SSRF-safe HTTPS importer into private workspace storage and returns a reusable `assetKey` without passing binary bytes through model context tokens.
+Hosted chat assistants that support file parameter references (`_meta['openai/fileParams']`) call `upload_attachment` with `{ "file": { "download_url", "file_id", "mime_type?", "file_name?" }, "type": "image" | "video" | "audio" | "document" | "mesh", "idempotencyKey": "..." }`. OpenGen downloads the attachment directly via its SSRF-safe HTTPS importer into private workspace storage and returns a reusable `assetKey` without passing binary bytes through model context tokens.
 
 ## Listing, inspecting, and deleting assets
 
@@ -328,4 +338,4 @@ opengen call assets.delete --input - <<< '{"key":"inputs/workspace_demo/00000000
 
 ## Referencing assets in generation payloads
 
-Pass `{ "assetKey": "<returned key>" }` inside any canonical media field (`firstFrame`, `lastFrame`, `keyframes[].image`, `sourceVideo`, `mask`, `references[].asset`, `elements[].images[]`, `elements[].video`, `elements[].voice`, or `targetAudio`). See [Image to Video](/docs/guides/image-to-video), [Image Edit](/docs/guides/image-edit), and [Reference to Video](/docs/guides/reference-to-video) for complete runnable examples.
+Pass `{ "assetKey": "<returned key>" }` inside any canonical media field (`firstFrame`, `lastFrame`, `keyframes[].image`, `sourceVideo`, `sourceMesh`, `mask`, `references[].asset`, `elements[].images[]`, `elements[].video`, `elements[].voice`, or `targetAudio`). Use `?mediaTypePrefix=model/gltf-binary` on `GET /v1/assets` (or `opengen assets list --media-type-prefix model/gltf-binary`) to filter uploaded `.glb` meshes. See [Image to Video](/docs/guides/image-to-video), [Image Edit](/docs/guides/image-edit), [Reference to Video](/docs/guides/reference-to-video), [Image to 3D](/docs/guides/image-to-3d), [3D Retexturing](/docs/guides/3d-retexture), and [3D Auto-Rigging](/docs/guides/3d-rig) for complete runnable examples.

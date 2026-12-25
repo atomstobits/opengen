@@ -5,6 +5,7 @@ export const API_TAG_ORDER = [
   'models',
   'pricing',
   'generations',
+  'world-sessions',
   'assets',
   'media',
   'webhooks',
@@ -15,6 +16,7 @@ export const API_TAG_LABELS: Record<string, string> = {
   models: 'Models & Catalog',
   pricing: 'Pricing & Estimates',
   generations: 'Generations & Jobs',
+  'world-sessions': 'World Sessions',
   assets: 'Private Assets',
   media: 'Media Processing',
   webhooks: 'Webhooks',
@@ -51,6 +53,13 @@ const PUBLIC_DEVELOPER_OPERATIONS: readonly OperationId[] = [
   'jobs.status',
   'jobs.cancel',
   'jobs.purgeOutputs',
+  'worldSessions.create',
+  'worldSessions.list',
+  'worldSessions.lookup',
+  'worldSessions.get',
+  'worldSessions.signal',
+  'worldSessions.heartbeat',
+  'worldSessions.end',
   'assets.create',
   'assets.complete',
   'assets.get',
@@ -69,7 +78,8 @@ const OPERATION_SUMMARIES: Partial<Record<OperationId, string>> = {
   'models.list': 'List and search exact model variants (compact default; ?expand=schemas)',
   'models.get': 'Inspect one exact model, its schemas, regional routes, and published pricing',
   'models.schema': 'Read canonical JSON input schema and limits for a model and operation',
-  'collections.list': 'List curated capability collections across image, video, and audio',
+  'collections.list':
+    'List curated capability collections across image, video, audio, 3D, and world models',
   'collections.get': 'Inspect one capability collection and its member variants',
   'routes.list': 'List regional serving routes with privacy and residency disclosures',
   'pricing.list': 'List source-linked published micro-USD tariffs per route',
@@ -83,6 +93,17 @@ const OPERATION_SUMMARIES: Partial<Record<OperationId, string>> = {
   'jobs.status': 'Poll or long-poll compact job status (?afterRevision, ?waitMs)',
   'jobs.cancel': 'Request cancellation of an in-flight generation job',
   'jobs.purgeOutputs': 'Permanently purge archived output media bytes for a terminal job',
+  'worldSessions.create':
+    'Create a bounded interactive world session with deferred upstream start and Idempotency-Key',
+  'worldSessions.list': 'List recent private world sessions in the authenticated workspace',
+  'worldSessions.lookup': 'Recover a world session by its original Idempotency-Key',
+  'worldSessions.get': 'Inspect one private world session, status, deadline, and settlement',
+  'worldSessions.signal':
+    'Perform WebRTC ICE/SDP offer exchange or ephemeral token activation for a world session',
+  'worldSessions.heartbeat':
+    'Extend active world session liveness and sync server deadline countdown',
+  'worldSessions.end':
+    'End an active or creating world session immediately to stop billing and release unused hold',
   'assets.create': 'Upload, import by HTTPS URL, reuse a job output, or prepare a presigned PUT',
   'assets.complete': 'Finalize a presigned single-PUT input asset upload',
   'assets.get': 'List workspace-owned input assets or inspect one asset by key',
@@ -113,6 +134,7 @@ const PUBLIC_OPERATIONS = new Set<string>([
 
 const IDEMPOTENT_OPERATIONS = new Set<string>([
   'media.generate',
+  'worldSessions.create',
   'media.inspect',
   'media.prepareClip',
   'media.render',
@@ -120,7 +142,11 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
 ]);
 const OPTIONAL_IDEMPOTENT_OPERATIONS = new Set<string>(['assets.create']);
 
-const BODYLESS_OPERATIONS = new Set<string>(['jobs.cancel']);
+const BODYLESS_OPERATIONS = new Set<string>([
+  'jobs.cancel',
+  'worldSessions.heartbeat',
+  'worldSessions.end',
+]);
 
 const BASELINE_QUERY_PARAMS: Partial<Record<OperationId, ExplorerEndpoint['parameters']>> = {
   'models.schema': [
@@ -146,6 +172,15 @@ const BASELINE_QUERY_PARAMS: Partial<Record<OperationId, ExplorerEndpoint['param
       required: true,
       schemaType: 'string',
       description: 'Original Idempotency-Key persisted prior to submission.',
+    },
+  ],
+  'worldSessions.lookup': [
+    {
+      name: 'idempotencyKey',
+      in: 'query',
+      required: true,
+      schemaType: 'string',
+      description: 'Original Idempotency-Key persisted prior to session creation.',
     },
   ],
   'media.lookupTask': [
@@ -178,6 +213,7 @@ function inferGroup(operationId: string): string {
     return 'models';
   if (operationId.startsWith('pricing.')) return 'pricing';
   if (operationId === 'media.generate' || operationId.startsWith('jobs.')) return 'generations';
+  if (operationId.startsWith('worldSessions.')) return 'world-sessions';
   if (operationId.startsWith('media.')) return 'media';
   if (operationId.startsWith('assets.')) return 'assets';
   if (operationId.startsWith('webhooks.')) return 'webhooks';

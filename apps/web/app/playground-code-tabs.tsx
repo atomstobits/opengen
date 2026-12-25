@@ -59,6 +59,10 @@ export function buildCurlSnippet(gatewayOrigin: string, request: GenerateInput):
   const origin = trimTrailingSlash(gatewayOrigin);
   const json = JSON.stringify(request, null, 2);
   const eof = heredocDelimiter(json);
+  const isWorld = request.operation === 'world-session';
+  const endpointPath = isWorld ? '/v1/world-sessions' : '/v1/generations';
+  const idVar = isWorld ? 'OPENGEN_SESSION_ID' : 'OPENGEN_JOB_ID';
+  const resourceLabel = isWorld ? 'world session' : 'job';
   return [
     `export OPENGEN_API_URL="\${OPENGEN_API_URL:-${origin}}"`,
     '',
@@ -67,15 +71,15 @@ export function buildCurlSnippet(gatewayOrigin: string, request: GenerateInput):
     json,
     eof,
     '',
-    '# 2. Submit when ready (billable — save OPENGEN_REQUEST_ID for retries)',
-    'curl -sS "${OPENGEN_API_URL}/v1/generations" \\',
+    `# 2. ${isWorld ? 'Create a bounded world session (deferred start — save OPENGEN_REQUEST_ID)' : 'Submit when ready (billable — save OPENGEN_REQUEST_ID for retries)'}`,
+    `curl -sS "\${OPENGEN_API_URL}${endpointPath}" \\`,
     '  -H "Authorization: Bearer ${OPENGEN_API_KEY:?Set OPENGEN_API_KEY privately}" \\',
     '  -H "Idempotency-Key: ${OPENGEN_REQUEST_ID:?Set and save a unique ID}" \\',
     "  -H 'Content-Type: application/json' \\",
     '  --data-binary @request.json',
     '',
-    '# 3. Poll the returned job ID',
-    'curl -sS "${OPENGEN_API_URL}/v1/generations/${OPENGEN_JOB_ID:?Set the returned job ID}" \\',
+    `# 3. Inspect the returned ${resourceLabel} ID`,
+    `curl -sS "\${OPENGEN_API_URL}${endpointPath}/\${${idVar}:?Set the returned ${resourceLabel} ID}" \\`,
     '  -H "Authorization: Bearer ${OPENGEN_API_KEY:?Set OPENGEN_API_KEY privately}"',
   ].join('\n');
 }
@@ -83,6 +87,8 @@ export function buildCurlSnippet(gatewayOrigin: string, request: GenerateInput):
 export function buildJavaScriptSnippet(gatewayOrigin: string, request: GenerateInput): string {
   const origin = trimTrailingSlash(gatewayOrigin);
   const payload = JSON.stringify(request, null, 2);
+  const isWorld = request.operation === 'world-session';
+  const endpointPath = isWorld ? '/v1/world-sessions' : '/v1/generations';
   return [
     `const apiUrl = (process.env.OPENGEN_API_URL ?? ${JSON.stringify(origin)}).replace(/\\/+$/, '');`,
     'const apiKey = process.env.OPENGEN_API_KEY;',
@@ -93,7 +99,7 @@ export function buildJavaScriptSnippet(gatewayOrigin: string, request: GenerateI
     '// Submit when ready (billable — generate and persist OPENGEN_REQUEST_ID before running)',
     'const idempotencyKey = process.env.OPENGEN_REQUEST_ID?.trim();',
     "if (!idempotencyKey) throw new Error('Set and save a unique OPENGEN_REQUEST_ID before submitting.');",
-    'const jobResponse = await fetch(`${apiUrl}/v1/generations`, {',
+    `const response = await fetch(\`\${apiUrl}${endpointPath}\`, {`,
     "  method: 'POST',",
     '  headers: {',
     '    Authorization: `Bearer ${apiKey}`,',
@@ -102,9 +108,11 @@ export function buildJavaScriptSnippet(gatewayOrigin: string, request: GenerateI
     '  },',
     '  body: JSON.stringify(request),',
     '});',
-    'if (!jobResponse.ok) throw new Error(`Submit failed: ${jobResponse.status}`);',
-    'const job = await jobResponse.json();',
-    "console.log('Job:', job.id, job.status);",
+    'if (!response.ok) throw new Error(`Submit failed: ${response.status}`);',
+    'const result = await response.json();',
+    isWorld
+      ? "console.log('World session:', result.id, result.status, result.playgroundUrl);"
+      : "console.log('Job:', result.id, result.status);",
   ].join('\n');
 }
 
@@ -115,6 +123,11 @@ export function buildPythonSnippet(
 ): string {
   const origin = trimTrailingSlash(gatewayOrigin);
   const payload = toPythonLiteral(request);
+  const isWorld = request.operation === 'world-session';
+  const endpointPath = isWorld ? '/v1/world-sessions' : '/v1/generations';
+  const printLine = isWorld
+    ? 'print("World session:", result["id"], result["status"], result.get("playgroundUrl"))'
+    : 'print("Job:", result["id"], result["status"])';
   if (client === 'httpx') {
     return [
       'import os',
@@ -131,14 +144,14 @@ export function buildPythonSnippet(
       '    idempotency_key = os.environ.get("OPENGEN_REQUEST_ID", "").strip()',
       '    if not idempotency_key:',
       '        raise SystemExit("Set and save a unique OPENGEN_REQUEST_ID before submitting.")',
-      '    job_res = client.post(',
-      '        f"{api_url}/v1/generations",',
+      '    res = client.post(',
+      `        f"{api_url}${endpointPath}",`,
       '        headers={**headers, "Idempotency-Key": idempotency_key},',
       '        json=payload,',
       '    )',
-      '    job_res.raise_for_status()',
-      '    job = job_res.json()',
-      '    print("Job:", job["id"], job["status"])',
+      '    res.raise_for_status()',
+      '    result = res.json()',
+      `    ${printLine}`,
     ].join('\n');
   }
   return [
@@ -156,8 +169,8 @@ export function buildPythonSnippet(
     'idempotency_key = os.environ.get("OPENGEN_REQUEST_ID", "").strip()',
     'if not idempotency_key:',
     '    raise SystemExit("Set and save a unique OPENGEN_REQUEST_ID before submitting.")',
-    'job_req = urllib.request.Request(',
-    '    f"{api_url}/v1/generations",',
+    'req = urllib.request.Request(',
+    `    f"{api_url}${endpointPath}",`,
     '    data=body,',
     '    method="POST",',
     '    headers={',
@@ -166,14 +179,37 @@ export function buildPythonSnippet(
     '        "Idempotency-Key": idempotency_key,',
     '    },',
     ')',
-    'with urllib.request.urlopen(job_req, timeout=60) as response:',
-    '    job = json.loads(response.read().decode("utf-8"))',
-    '    print("Job:", job["id"], job["status"])',
+    'with urllib.request.urlopen(req, timeout=60) as response:',
+    '    result = json.loads(response.read().decode("utf-8"))',
+    `    ${printLine}`,
   ].join('\n');
 }
 
 export function buildMcpSnippet(gatewayOrigin: string, request: GenerateInput): string {
   const origin = trimTrailingSlash(gatewayOrigin);
+  if (request.operation === 'world-session') {
+    return JSON.stringify(
+      {
+        mcpEndpoint: `${origin}/mcp`,
+        steps: [
+          {
+            tool: 'world_session_create',
+            arguments: {
+              idempotencyKey: '<save-unique-request-id>',
+              modelId: request.modelId,
+              input: request.input,
+              ...(request.routeId ? { routeId: request.routeId } : {}),
+              ...(request.maxCostMicros !== undefined
+                ? { maxCostMicros: request.maxCostMicros }
+                : {}),
+            },
+          },
+        ],
+      },
+      null,
+      2,
+    );
+  }
   return JSON.stringify(
     {
       mcpEndpoint: `${origin}/mcp`,
@@ -196,6 +232,9 @@ export function buildMcpSnippet(gatewayOrigin: string, request: GenerateInput): 
 export function buildAgentBrief(gatewayOrigin: string, request: GenerateInput): string {
   const origin = trimTrailingSlash(gatewayOrigin);
   const requestJson = JSON.stringify(request, null, 2);
+  if (request.operation === 'world-session') {
+    return `Read ${origin}/llms.txt and connect to ${origin}/mcp using my authorized OpenGen workspace. Inspect the world model schema, session limits, and published per-second route pricing for this request. Show me the provider, endpoint region, maximum credit hold, and billing source, and ask before calling world_session_create. Return the session ID and playgroundUrl so I can connect interactively in my browser, and call world_session_end when finished.\n\n${requestJson}`;
+  }
   return `Read ${origin}/llms.txt and connect to ${origin}/mcp using my authorized OpenGen workspace. Inspect the model schema and published route pricing for this request. Show me the provider, endpoint region, billing source and spend cap, and ask before submitting a billable generation. Keep the returned job ID and poll it; never blindly replace an unresolved submission.\n\n${requestJson}`;
 }
 
@@ -377,7 +416,11 @@ export function PlaygroundCodeTabs({
             </div>
             <div className={styles.codeBox}>
               <div className={styles.codeBoxBar}>
-                <span>MCP Streamable HTTP · call (media.generate)</span>
+                <span>
+                  {request?.operation === 'world-session'
+                    ? 'MCP Streamable HTTP · world_session_create'
+                    : 'MCP Streamable HTTP · call (media.generate)'}
+                </span>
                 <CopyButton text={code} label={copyLabel} />
               </div>
               <Snippet text={code} />

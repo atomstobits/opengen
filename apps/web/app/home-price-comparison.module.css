@@ -1032,9 +1032,11 @@
 }
 .searchFilters[data-filtered='true'] {
   display: flex;
+  flex-wrap: wrap;
 }
 .searchFilters button {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   height: 36px;
   border-radius: 7px;
   font: 550 13px var(--sans);
@@ -1082,6 +1084,7 @@
   }
   .searchFilters {
     display: flex;
+    flex-wrap: wrap;
   }
   .searchStatus {
     padding: 6px 9px;

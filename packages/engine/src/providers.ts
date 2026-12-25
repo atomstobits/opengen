@@ -10,6 +10,15 @@ import {
 } from './byteplus-tts.js';
 import { createBytePlusAudioAdapter, isBytePlusAudioModel } from './byteplus-audio.js';
 import {
+  createBytePlus3dAdapter,
+  extractGlbFromZip,
+  isBytePlus3dModel,
+  settledBytePlus3dCostMicros,
+} from './byteplus-3d.js';
+import { isFal3dEndpoint } from './fal-3d.js';
+import { isRunway3dModel } from './runway-3d.js';
+import { inspectGlbHeader, isValidGlb } from './glb.js';
+import {
   alibabaCosyVoiceWebSocketUrl,
   createAlibabaTtsAdapter,
   isAlibabaTtsModel,
@@ -55,6 +64,14 @@ export {
   isBytePlusTtsModel,
   createBytePlusAudioAdapter,
   isBytePlusAudioModel,
+  createBytePlus3dAdapter,
+  isBytePlus3dModel,
+  extractGlbFromZip,
+  settledBytePlus3dCostMicros,
+  isFal3dEndpoint,
+  isRunway3dModel,
+  isValidGlb,
+  inspectGlbHeader,
   createFalAdapter,
   observedFalBillingEventCostMicros,
   observedFalBillingEventCosts,

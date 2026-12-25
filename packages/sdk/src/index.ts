@@ -42,6 +42,19 @@ import type {
   RoutePricing,
   RoutingPolicy,
   Source,
+  WorldSessionCapabilities,
+  WorldSessionCreateRequest,
+  WorldSessionEndReason,
+  WorldSessionEndResponse,
+  WorldSessionHeartbeatResponse,
+  WorldSessionIceServer,
+  WorldSessionListPage,
+  WorldSessionListQuery,
+  WorldSessionProtocol,
+  WorldSessionSignalRequest,
+  WorldSessionSignalResponse,
+  WorldSessionStatus,
+  WorldSessionView,
 } from '@media-router/contracts';
 
 export type {
@@ -70,8 +83,22 @@ export type {
   PrivacyEvidence,
   PrivacyFact,
   PublicPrivacyDisclosure,
+  ReferenceType,
   RoutePricing,
   RoutingPolicy,
+  WorldSessionCapabilities,
+  WorldSessionCreateRequest,
+  WorldSessionEndReason,
+  WorldSessionEndResponse,
+  WorldSessionHeartbeatResponse,
+  WorldSessionIceServer,
+  WorldSessionListPage,
+  WorldSessionListQuery,
+  WorldSessionProtocol,
+  WorldSessionSignalRequest,
+  WorldSessionSignalResponse,
+  WorldSessionStatus,
+  WorldSessionView,
 } from '@media-router/contracts';
 export type ModelSummary = Model & { generationProfiles?: GenerationProfile[] };
 export interface ModelProviderDetail {
@@ -159,7 +186,11 @@ const MEDIA_SUBMIT_OPERATIONS = new Set<string>([
 ]);
 
 export type SubmissionRecoveryOperation =
-  'jobs.lookup' | 'comparisons.lookup' | 'media.lookupTask' | 'media.getTask';
+  | 'jobs.lookup'
+  | 'comparisons.lookup'
+  | 'media.lookupTask'
+  | 'media.getTask'
+  | 'worldSessions.lookup';
 
 export interface SubmissionUncertainContext {
   operation?: RegisteredOperation | string;
@@ -187,12 +218,18 @@ export class SubmissionUncertainError extends Error {
       context.recoveryOperation === 'media.lookupTask' ||
       context.recoveryOperation === 'media.getTask' ||
       Boolean(context.recoveryPath?.startsWith('/v1/media/tasks'));
+    const isWorldSession =
+      context.operation === 'worldSessions.create' ||
+      context.recoveryOperation === 'worldSessions.lookup' ||
+      context.recoveryPath === '/v1/world-sessions/lookup';
     super(
       isComparison
         ? 'Comparison acceptance is unknown. Retain this idempotency key and original input; recover the existing comparison before creating another submission.'
         : isMediaTask
           ? 'Media task acceptance is unknown. Retain this idempotency key and original input; recover the existing media task before creating another submission.'
-          : 'Generation acceptance is unknown. Retain this idempotency key and original input; recover the existing job before creating another submission.',
+          : isWorldSession
+            ? 'World session acceptance is unknown. Retain this idempotency key and original input; recover the existing session before creating another submission.'
+            : 'Generation acceptance is unknown. Retain this idempotency key and original input; recover the existing job before creating another submission.',
       { cause },
     );
     this.name = 'SubmissionUncertainError';
@@ -205,7 +242,9 @@ export class SubmissionUncertainError extends Error {
           ? jobId
             ? 'media.getTask'
             : 'media.lookupTask'
-          : 'jobs.lookup');
+          : isWorldSession
+            ? 'worldSessions.lookup'
+            : 'jobs.lookup');
     this.recoveryPath =
       context.recoveryPath ??
       (isComparison
@@ -214,7 +253,9 @@ export class SubmissionUncertainError extends Error {
           ? jobId
             ? `/v1/media/tasks/${jobId}`
             : '/v1/media/tasks/lookup'
-          : '/v1/generations/lookup');
+          : isWorldSession
+            ? '/v1/world-sessions/lookup'
+            : '/v1/generations/lookup');
   }
 }
 export class JobWaitTimeoutError extends Error {
@@ -292,7 +333,7 @@ export interface OperationInputs {
   'metrics.list': Empty;
   'assets.create':
     | { source?: 'presign'; mediaType: string; size: number }
-    | { source: 'url'; url: string; type: 'image' | 'video' | 'audio' | 'document' }
+    | { source: 'url'; url: string; type: 'image' | 'video' | 'audio' | 'document' | 'mesh' }
     | { source: 'job_output'; sourceJobId: string; outputIndex: number }
     | { source: 'base64'; mediaType: string; dataBase64: string };
   'assets.get': { key: string } | OwnedAssetListQuery;
@@ -303,6 +344,13 @@ export interface OperationInputs {
   'jobs.get': { id: string };
   'jobs.cancel': { id: string };
   'jobs.purgeOutputs': { id: string };
+  'worldSessions.create': WorldSessionCreateRequest;
+  'worldSessions.list': WorldSessionListQuery;
+  'worldSessions.lookup': { idempotencyKey: string };
+  'worldSessions.get': { id: string };
+  'worldSessions.signal': WorldSessionSignalRequest & { id: string };
+  'worldSessions.heartbeat': { id: string };
+  'worldSessions.end': { id: string };
   'comparisons.list': Empty;
   'comparisons.create': { prompt: string; routeIds: [string, string] };
   'comparisons.lookup': { idempotencyKey: string };
@@ -384,6 +432,13 @@ export interface OperationOutputs extends Record<RegisteredOperation, unknown> {
   'jobs.get': Job;
   'jobs.cancel': Job;
   'jobs.purgeOutputs': JobOutputsPurgeResult;
+  'worldSessions.create': WorldSessionView;
+  'worldSessions.list': WorldSessionListPage;
+  'worldSessions.lookup': WorldSessionView;
+  'worldSessions.get': WorldSessionView;
+  'worldSessions.signal': WorldSessionSignalResponse;
+  'worldSessions.heartbeat': WorldSessionHeartbeatResponse;
+  'worldSessions.end': WorldSessionEndResponse;
   'comparisons.list': { data: ComparisonSummary[] };
   'comparisons.create': ComparisonRun;
   'comparisons.lookup': ComparisonRun;
@@ -553,7 +608,7 @@ export class OpenGen {
         meta,
       };
     const acceptedResourceId =
-      /^\/v1\/(?:generations|media\/tasks)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(
+      /^\/v1\/(?:generations|media\/tasks|world-sessions)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(
         meta.location ?? '',
       )?.[1];
     let data: unknown;
@@ -718,6 +773,53 @@ export class OpenGen {
   purgeJobOutputs(id: string, options?: RequestOptions) {
     return this.call('jobs.purgeOutputs', { id }, options);
   }
+  createWorldSession(
+    input: WorldSessionCreateRequest,
+    options: SubmitOptions,
+  ): Promise<WorldSessionView> {
+    return this.call('worldSessions.create', input, options);
+  }
+  listWorldSessions(
+    query: WorldSessionListQuery = {},
+    options?: RequestOptions,
+  ): Promise<WorldSessionListPage> {
+    return this.call('worldSessions.list', query, options);
+  }
+  lookupWorldSession(idempotencyKey: string, options?: RequestOptions): Promise<WorldSessionView> {
+    return this.call('worldSessions.lookup', { idempotencyKey }, options);
+  }
+  getWorldSession(id: string, options?: RequestOptions): Promise<WorldSessionView> {
+    return this.call('worldSessions.get', { id }, options);
+  }
+  signalWorldSession(
+    id: string,
+    signal: WorldSessionSignalRequest,
+    options?: RequestOptions,
+  ): Promise<WorldSessionSignalResponse> {
+    return this.call('worldSessions.signal', { ...signal, id }, options);
+  }
+  heartbeatWorldSession(
+    id: string,
+    options?: RequestOptions,
+  ): Promise<WorldSessionHeartbeatResponse> {
+    return this.call('worldSessions.heartbeat', { id }, options);
+  }
+  endWorldSession(id: string, options?: RequestOptions): Promise<WorldSessionEndResponse> {
+    return this.call('worldSessions.end', { id }, options);
+  }
+  readonly worldSessions = {
+    create: (input: WorldSessionCreateRequest, options: SubmitOptions) =>
+      this.createWorldSession(input, options),
+    list: (query: WorldSessionListQuery = {}, options?: RequestOptions) =>
+      this.listWorldSessions(query, options),
+    lookup: (idempotencyKey: string, options?: RequestOptions) =>
+      this.lookupWorldSession(idempotencyKey, options),
+    get: (id: string, options?: RequestOptions) => this.getWorldSession(id, options),
+    signal: (id: string, signal: WorldSessionSignalRequest, options?: RequestOptions) =>
+      this.signalWorldSession(id, signal, options),
+    heartbeat: (id: string, options?: RequestOptions) => this.heartbeatWorldSession(id, options),
+    end: (id: string, options?: RequestOptions) => this.endWorldSession(id, options),
+  };
   listAssets(
     query: OwnedAssetListQuery = {},
     options?: RequestOptions,
@@ -739,7 +841,7 @@ export class OpenGen {
   }
   importAsset(
     url: string,
-    type: 'image' | 'video' | 'audio' | 'document',
+    type: 'image' | 'video' | 'audio' | 'document' | 'mesh',
     options: SubmitOptions,
   ): Promise<OwnedAssetView> {
     return this.call(
@@ -780,7 +882,8 @@ export class OpenGen {
   call<K extends RegisteredOperation, I extends OperationInputs[K] = OperationInputs[K]>(
     operationId: K,
     input: I,
-    ...options: K extends 'media.generate' | MediaSubmitOperation | 'comparisons.create'
+    ...options: K extends
+      'media.generate' | MediaSubmitOperation | 'comparisons.create' | 'worldSessions.create'
       ? [SubmitOptions]
       : K extends 'assets.create'
         ? I extends { source: 'url' | 'job_output' }
@@ -793,7 +896,8 @@ export class OpenGen {
   callWithMeta<K extends RegisteredOperation, I extends OperationInputs[K] = OperationInputs[K]>(
     operationId: K,
     input: I,
-    ...options: K extends 'media.generate' | MediaSubmitOperation | 'comparisons.create'
+    ...options: K extends
+      'media.generate' | MediaSubmitOperation | 'comparisons.create' | 'worldSessions.create'
       ? [SubmitOptions]
       : K extends 'assets.create'
         ? I extends { source: 'url' | 'job_output' }
@@ -812,6 +916,7 @@ export class OpenGen {
       'media.render',
       'media.diff',
       'comparisons.create',
+      'worldSessions.create',
     ].includes(operationId);
     const requiresIdempotencyKey =
       paidAdmission ||

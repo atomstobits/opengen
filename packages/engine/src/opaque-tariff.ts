@@ -6,6 +6,7 @@ import {
   type Rate,
   type Route,
 } from '@media-router/contracts';
+import { getGenerationDefinition } from '@media-router/contracts/generation';
 import {
   billableCharacterCount,
   boundedManagedRouteQuote,
@@ -66,7 +67,7 @@ export interface OpaquePublishedTariffQuote {
   readonly routeId: string;
   readonly operation: GenerateInput['operation'];
   readonly resolution: string | null;
-  readonly unit: 'output-second' | 'image' | 'character-1k';
+  readonly unit: 'output-second' | 'image' | 'character-1k' | 'model' | 'session-second';
   readonly unitRateMicros: number;
   readonly quantity: number;
   readonly amountMicros: number;
@@ -144,11 +145,35 @@ function isAtlasSequentialSeedream(
   );
 }
 
+const OPTION_TIERED_3D_MODELS = new Set([
+  'tripo/tripo-h3.5',
+  'tripo/tripo-h3.1',
+  'meshy/meshy-7.5',
+  'meshy/meshy-7-retexture',
+  'bytedance/seed3d-3.0',
+  'tencent/hunyuan-3d-3.6',
+  'tencent/hunyuan-3d-3.1-pro',
+  'tencent/hunyuan-3d-3.1-rapid',
+  'hyper3d/rodin-2.5',
+  'hyper3d/rodin-2',
+  'speridlabs/idol-max',
+]);
+
+function isThreeDOp(operation: GenerateInput['operation']): boolean {
+  return (
+    operation === 'text-to-3d' ||
+    operation === 'image-to-3d' ||
+    operation === '3d-retexture' ||
+    operation === '3d-rig'
+  );
+}
+
 function hasUnpricedModelExtras(route: Route, input: GenerateInput): boolean {
   const args = input.input;
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
   const count = args.count ?? 1;
   return Boolean(
+    (isThreeDOp(input.operation) && OPTION_TIERED_3D_MODELS.has(route.modelId)) ||
     args.draft ||
     args.draftJobId ||
     args.targetAudio ||
@@ -239,12 +264,22 @@ export function publishedTariffQuote(
     input.operation === 'reference-to-video' &&
     Boolean(args.references?.length) &&
     args.references!.every((ref) => ref.type === 'image' || ref.type === 'audio');
+  const standard3dInput =
+    isThreeDOp(input.operation) &&
+    !OPTION_TIERED_3D_MODELS.has(route.modelId) &&
+    (input.operation === 'image-to-3d' ||
+      input.operation === '3d-retexture' ||
+      input.operation === '3d-rig');
+  const isWorldSession = input.operation === 'world-session';
   const extraInputs = Boolean(
     (args.references?.length &&
       !singleUtilityImageInput &&
       !freeVoiceCloneAudioInput &&
-      !freeMuseImageAudioRefs) ||
+      !freeMuseImageAudioRefs &&
+      !standard3dInput &&
+      !isWorldSession) ||
     args.sourceVideo ||
+    (args.sourceMesh && !standard3dInput) ||
     args.mask ||
     args.elements?.length ||
     args.keyframes?.length ||
@@ -276,7 +311,7 @@ export function publishedTariffQuote(
   }
 
   let quantity: number | null;
-  let unit: 'output-second' | 'image';
+  let unit: 'output-second' | 'image' | 'model' | 'session-second';
   if (rate.unit === 'output-second') {
     unit = 'output-second';
     const requested =
@@ -289,8 +324,24 @@ export function publishedTariffQuote(
       typeof observed === 'number' && Number.isFinite(observed) && observed > requested
         ? observed
         : requested;
+  } else if (rate.unit === 'session-second') {
+    unit = 'session-second';
+    // Never floor short world sessions to maxDurationSeconds when observed active seconds are absent.
+    const observed = options.observedQuantity;
+    if (typeof observed !== 'number' || !Number.isFinite(observed) || observed <= 0) return null;
+    const sessionCaps = getGenerationDefinition(route.modelId, 'world-session')?.capabilities
+      .session;
+    const minSeconds = sessionCaps?.minBillableSeconds ?? 1;
+    const maxSeconds = Math.min(
+      sessionCaps?.maxDurationSeconds ?? 3600,
+      args.maxDurationSeconds ?? sessionCaps?.maxDurationSeconds ?? 3600,
+    );
+    quantity = Math.max(minSeconds, Math.min(maxSeconds, Math.ceil(observed)));
   } else if (rate.unit === 'image') {
     unit = 'image';
+    quantity = Number.isInteger(count) && count > 0 ? count : null;
+  } else if (rate.unit === 'model') {
+    unit = 'model';
     quantity = Number.isInteger(count) && count > 0 ? count : null;
   } else {
     return null;
@@ -846,9 +897,33 @@ export function opaquePublishedTariffQuote(
       amountMicros: 80_000 * totalSeconds,
     };
   }
-  return (
-    publishedTariffQuote(route, input) ?? atlasCompositePublishedTariffQuote(route, input, options)
-  );
+  const direct =
+    publishedTariffQuote(route, input) ?? atlasCompositePublishedTariffQuote(route, input, options);
+  if (direct) return direct;
+  if (isThreeDOp(input.operation) && (input.billing ?? 'managed') === 'managed') {
+    const bounded = boundedManagedRouteQuote(route, input, options);
+    const count = input.input.count ?? 1;
+    if (
+      bounded &&
+      Number.isInteger(count) &&
+      count > 0 &&
+      (bounded.reservationMicros === undefined ||
+        bounded.reservationMicros === bounded.estimatedCostMicros) &&
+      Number.isSafeInteger(bounded.estimatedCostMicros) &&
+      bounded.estimatedCostMicros > 0
+    ) {
+      return {
+        routeId: route.id,
+        operation: input.operation,
+        resolution: input.input.resolution ?? null,
+        unit: 'model',
+        unitRateMicros: Math.ceil(bounded.estimatedCostMicros / count),
+        quantity: count,
+        amountMicros: bounded.estimatedCostMicros,
+      };
+    }
+  }
+  return null;
 }
 
 export function opaquePublishedTariffChargeMicros(

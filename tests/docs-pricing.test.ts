@@ -11,7 +11,14 @@ describe('docs estimates', () => {
   it('shares exact public inputs between MCP and REST and restores only catalog-owned presets', () => {
     const models = docsPriceModels();
     expect(new Set(models.map((m) => m.operation))).toEqual(
-      new Set(['text-to-image', 'text-to-video', 'text-to-audio', 'text-to-speech']),
+      new Set([
+        'text-to-image',
+        'text-to-video',
+        'text-to-audio',
+        'text-to-speech',
+        'text-to-3d',
+        'world-session',
+      ]),
     );
     for (const m of models) {
       const [series] = seriesPriceModels([m.id]);

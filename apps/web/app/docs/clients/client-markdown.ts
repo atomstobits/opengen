@@ -66,7 +66,7 @@ export function renderClientsHubMarkdown(origin: string): string {
     '',
     UNTESTED_APPS_NOTE,
     '',
-    `Remote MCP endpoint: ${cleanOrigin}/mcp (all ${mcpTools().length} tools, OAuth) · ${cleanOrigin}/mcp/readonly (4 public zero-auth tools when unauthenticated; all 11 read-only tools with read auth).`,
+    `Remote MCP endpoint: ${cleanOrigin}/mcp (all ${mcpTools().length} tools, OAuth) · ${cleanOrigin}/mcp/readonly (4 public zero-auth tools when unauthenticated; all 13 read-only tools with read auth).`,
   ];
   const articles = relatedArticlesMarkdown('/docs/clients', cleanOrigin);
   if (articles) lines.push('', articles);

@@ -15,7 +15,7 @@ import { AppLink, Icon } from '../ui';
 import { modelPriceLabel } from './model-price-label';
 import styles from './console.module.css';
 
-type ModalityFilter = 'all' | 'video' | 'image' | 'audio';
+type ModalityFilter = 'all' | Model['modality'];
 
 interface SearchEntry {
   model: Model;
@@ -73,12 +73,22 @@ const MODALITY_TABS: { id: ModalityFilter; label: string }[] = [
   { id: 'video', label: 'Video' },
   { id: 'image', label: 'Image' },
   { id: 'audio', label: 'Audio' },
+  { id: '3d', label: '3D' },
+  { id: 'world', label: 'World' },
 ];
 
 function modalityBadgeClass(modality: Model['modality']): string {
   if (modality === 'video') return `${styles.searchModality} ${styles.searchModalityVideo}`;
   if (modality === 'image') return `${styles.searchModality} ${styles.searchModalityImage}`;
+  if (modality === '3d') return `${styles.searchModality} ${styles.searchModality3d}`;
+  if (modality === 'world') return `${styles.searchModality} ${styles.searchModalityWorld}`;
   return `${styles.searchModality} ${styles.searchModalityAudio}`;
+}
+
+function modalityBadgeLabel(modality: Model['modality']): string {
+  if (modality === '3d') return '3D';
+  if (modality === 'world') return 'World';
+  return modality;
 }
 
 export function DashboardModelSearch() {
@@ -267,7 +277,7 @@ export function DashboardModelSearch() {
                     onClick={() => setOpen(false)}
                   >
                     <span className={modalityBadgeClass(entry.model.modality)}>
-                      {entry.model.modality}
+                      {modalityBadgeLabel(entry.model.modality)}
                     </span>
                     <span className={styles.searchResultText}>
                       <strong>{entry.model.name}</strong>

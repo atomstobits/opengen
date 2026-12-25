@@ -135,6 +135,7 @@ const extensions: Record<string, string> = {
   'video/mp4': 'mp4',
   'audio/mpeg': 'mp3',
   'audio/wav': 'wav',
+  'model/gltf-binary': 'glb',
 };
 const maxSlots = 20;
 export interface DeliveryReceipt {
@@ -292,7 +293,7 @@ export class DeliveryStore {
           throw safeError('invalid_delivery_receipt');
       } else if (
         !source.storageKey.startsWith(`outputs/${scope.jobId}/`) ||
-        !/^outputs\/[a-f0-9-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mp3|wav)$/.test(source.storageKey)
+        !/^outputs\/[a-f0-9-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mp3|wav|glb)$/.test(source.storageKey)
       )
         throw safeError('invalid_delivery_receipt');
     }

@@ -114,4 +114,74 @@ export const replicateInputRules: readonly RouteInputRule[] = [
       'Replicate keeps the shape of the source video in Gemini Omni 1.1 Flash edits and ignores aspectRatio. Leave it out, or choose another route.',
     ),
   },
+  {
+    modelIds: ['tencent/hunyuan-3d-3.6'],
+    source: source(
+      'tencent/hunyuan-3d-3.6',
+      'Single image input, face_count 40,000-1,500,000, no textureResolution override.',
+    ),
+    references: { image: 1 },
+    refuse: {
+      textureResolution:
+        'Replicate Hunyuan 3D 3.6 does not expose textureResolution. Leave it out, or route via fal for 2K/4K/8K texture control.',
+    },
+    check: ({ faceCount }) =>
+      faceCount !== undefined && (faceCount < 40_000 || faceCount > 1_500_000)
+        ? {
+            code: 'invalid_value',
+            field: 'input.faceCount',
+            message:
+              'Replicate Hunyuan 3D 3.6 supports faceCount between 40,000 and 1,500,000. Adjust faceCount or route via fal.',
+            limit: '40000..1500000',
+            received: faceCount,
+          }
+        : undefined,
+  },
+  {
+    modelIds: ['tencent/hunyuan-3d-3.1-pro'],
+    source: source(
+      'tencent/hunyuan-3d-3.1',
+      'Single image input; add-on PBR and custom face_count pricing multipliers are undocumented on Replicate.',
+    ),
+    references: { image: 1 },
+    check: ({ pbr, faceCount }) => {
+      if (pbr === true) {
+        return {
+          code: 'unsupported_argument',
+          field: 'input.pbr',
+          message:
+            'Replicate Hunyuan 3D 3.1 add-on PBR billing multiplier is undocumented. Set pbr to false, or route via fal or Runway for PBR generation.',
+        };
+      }
+      if (faceCount !== undefined && faceCount !== 500_000) {
+        return {
+          code: 'invalid_value',
+          field: 'input.faceCount',
+          message:
+            'Replicate Hunyuan 3D 3.1 custom faceCount add-on billing multiplier is undocumented. Omit faceCount (500,000 default) or route via fal or Runway.',
+          limit: 500_000,
+          received: faceCount,
+        };
+      }
+      return undefined;
+    },
+  },
+  {
+    modelIds: ['hyper3d/rodin-2'],
+    source: source(
+      'hyper3d/rodin',
+      'HighPack (ultra) surcharge is unverified on Replicate; standard/high/draft supported.',
+    ),
+    check: ({ geometryQuality }) =>
+      geometryQuality === 'ultra'
+        ? {
+            code: 'invalid_value',
+            field: 'input.geometryQuality',
+            message:
+              'Replicate Rodin Gen-2 HighPack (ultra) surcharge is unverified. Use draft, standard, or high on Replicate, or route via fal for HighPack.',
+            limit: 'draft,standard,high',
+            received: geometryQuality,
+          }
+        : undefined,
+  },
 ];

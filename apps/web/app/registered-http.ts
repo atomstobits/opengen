@@ -1,5 +1,21 @@
-import { operationTargets } from '@media-router/contracts';
+import { operationTargets, type OperationId } from '@media-router/contracts';
 import { webEdition } from '@opengen/web-edition';
+export { worldSessionPaths } from './world-session-paths';
+
+export const WORLD_SESSION_OPERATION_IDS = [
+  'worldSessions.create',
+  'worldSessions.list',
+  'worldSessions.lookup',
+  'worldSessions.get',
+  'worldSessions.signal',
+  'worldSessions.heartbeat',
+  'worldSessions.end',
+] as const satisfies readonly OperationId[];
+
+export function isWorldSessionPath(pathname: string): boolean {
+  const segments = pathSegments(pathname);
+  return Boolean(segments && segments[0] === 'v1' && segments[1] === 'world-sessions');
+}
 
 const coreProtocolTargets = [
   { method: 'GET', path: '/v1/operator/reconciliations/pending' },

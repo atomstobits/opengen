@@ -62,8 +62,8 @@ describe('source-backed catalog', () => {
         }),
       ]),
     );
-    expect(catalog.models).toHaveLength(76);
-    expect(catalog.routes).toHaveLength(317);
+    expect(catalog.models).toHaveLength(99);
+    expect(catalog.routes).toHaveLength(347);
   });
   it('resolves Omni Flash as a search alias without creating duplicate live releases', () => {
     expect(searchCatalog('Gemini Omni Flash').map((model) => model.id)).toEqual([
@@ -165,18 +165,51 @@ describe('source-backed catalog', () => {
         model.authorProviderIds.includes(deployments.get(route.deploymentId)?.providerId ?? ''),
       );
     });
-    // Every closed model whose author is an onboarded serving provider must carry at least one official route.
-    // Only open-weights / partner-only models without an author host (qwen/image-2.1, clarity, bria, qwen/qwen3-tts) remain listed explicitly.
+    // Every closed model whose author is an onboarded serving provider must carry at least one official route,
+    // except explicitly verified partner-only API offerings whose author exposes no public REST endpoint for that model:
+    // - bytedance/seed3d-3.0: Seed3D Studio allowlist-only on BytePlus; fal is the verified public REST host
+    // - minimax/h3-max-director & minimax/h3-max-reference-director: fal Worlds WMA interactive director routes
     expect(
-      missingOfficial.filter(
-        (model) => model.openness === 'closed' && model.authorProviderIds.length > 0,
-      ),
-    ).toEqual([]);
-    expect(missingOfficial.map((model) => model.id)).toEqual([
-      'qwen/image-2.1',
+      missingOfficial
+        .filter((model) => model.openness === 'closed' && model.authorProviderIds.length > 0)
+        .map((model) => model.id),
+    ).toEqual([
+      'bytedance/seed3d-3.0',
+      'minimax/h3-max-director',
+      'minimax/h3-max-reference-director',
+    ]);
+    // Open-weights models authored by an onboarded serving provider that are hosted via partners only.
+    expect(
+      missingOfficial
+        .filter((model) => model.openness === 'open-weights' && model.authorProviderIds.length > 0)
+        .map((model) => model.id),
+    ).toEqual(['qwen/image-2.1', 'qwen/qwen3-tts', 'alibaba/abot-world-0']);
+    // Models whose creator is not one of OpenGen's 13 direct serving providers (authorProviderIds: []).
+    expect(
+      missingOfficial
+        .filter((model) => model.authorProviderIds.length === 0)
+        .map((model) => model.id),
+    ).toEqual([
       'clarity/clarity-upscaler',
       'bria/remove-background',
-      'qwen/qwen3-tts',
+      'tripo/tripo-h3.5',
+      'tripo/tripo-h3.1',
+      'meshy/meshy-7.5',
+      'meshy/meshy-7-retexture',
+      'meshy/meshy-rigging',
+      'tencent/hunyuan-3d-3.6',
+      'tencent/hunyuan-3d-3.1-pro',
+      'tencent/hunyuan-3d-3.1-rapid',
+      'hyper3d/rodin-2.5',
+      'hyper3d/rodin-2.5-fast',
+      'hyper3d/rodin-2',
+      'hyper3d/rigging',
+      'microsoft/trellis-2',
+      'speridlabs/idol',
+      'speridlabs/idol-max',
+      'vast/eden-live-14b-game',
+      'vast/eden-live-5b-game',
+      'robbyant/lingbot-world-2',
     ]);
 
     expect(getModelRoutes('kling/kling-4.0')[0]).toMatchObject({

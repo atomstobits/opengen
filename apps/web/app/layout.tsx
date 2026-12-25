@@ -10,7 +10,7 @@ import { webEdition } from '@opengen/web-edition';
 export const metadata: Metadata = {
   metadataBase: new URL(siteOrigin()),
   applicationName: 'OpenGen',
-  title: 'OpenGen — image, video & audio generation API providers',
+  title: 'OpenGen — image, video, audio, 3D & world generation APIs',
   description: SITE_DESCRIPTION,
   alternates: {
     types: {

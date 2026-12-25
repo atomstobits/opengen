@@ -26,7 +26,7 @@ export type CustomerJob = Omit<Job, 'deliveryStatus'> & {
 export type OutputSigner = Pick<AssetStore, 'sign'> &
   Partial<Pick<AssetStore, 'assertOutputAvailable'>>;
 const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
-const keyPattern = new RegExp(`^outputs/(${uuid})/(${uuid})\\.(png|jpg|webp|mp4|mp3|wav)$`);
+const keyPattern = new RegExp(`^outputs/(${uuid})/(${uuid})\\.(png|jpg|webp|mp4|mp3|wav|glb)$`);
 const mediaTypes: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -34,6 +34,7 @@ const mediaTypes: Record<string, string> = {
   mp4: 'video/mp4',
   mp3: 'audio/mpeg',
   wav: 'audio/wav',
+  glb: 'model/gltf-binary',
 };
 const hash = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -95,8 +96,25 @@ function request(value: GenerateInput): GenerateInput {
     'scale',
     'voice',
     'speed',
+    'geometryQuality',
+    'topology',
+    'faceCount',
+    'texture',
+    'pbr',
+    'textureResolution',
+    'symmetry',
+    'pose',
+    'maxDurationSeconds',
+    'worldPreset',
   ]);
-  for (const field of ['firstFrame', 'lastFrame', 'sourceVideo', 'mask', 'targetAudio'] as const)
+  for (const field of [
+    'firstFrame',
+    'lastFrame',
+    'sourceVideo',
+    'sourceMesh',
+    'mask',
+    'targetAudio',
+  ] as const)
     if (value.input[field]) input[field] = asset(value.input[field]!);
   if (value.input.size) input.size = pick(value.input.size, ['width', 'height']);
   if (value.input.references)

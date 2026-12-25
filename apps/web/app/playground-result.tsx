@@ -11,6 +11,7 @@ import {
 } from '@media-router/contracts';
 import { AudioWaveformPlayer, buildMediaDownloadUrl } from './audio-waveform-player';
 import { BeforeAfterSlider, supportsBeforeAfterComparison } from './before-after-slider';
+import { LazyModel3dViewer } from './model-3d-viewer-lazy';
 import { PlaygroundHistory } from './playground-history';
 import { PlaygroundVideo } from './playground-video';
 import { routeIdentity } from './playground-pricing';
@@ -27,7 +28,7 @@ import {
 import { moneyMicros } from './dashboard/activity-view';
 import { formatDeploymentLabel, formatRouteLabel } from './route-identity';
 import { pageError, RequestError } from './sign-in-expired';
-import { OutputCredentials } from './ui';
+import { Icon, OutputCredentials } from './ui';
 import baseStyles from './private-playground.module.css';
 import studioStyles from './playground-result.module.css';
 
@@ -158,6 +159,8 @@ function mediaExtension(mediaType: string): string {
       return 'm4a';
     case 'audio/webm':
       return 'weba';
+    case 'model/gltf-binary':
+      return 'glb';
     default:
       return 'bin';
   }
@@ -597,7 +600,7 @@ function OutputPreview({
   );
 
   function resolveMediaStageAspectRatio(job: Job, mediaType: string): string | undefined {
-    if (mediaType.startsWith('audio/')) return undefined;
+    if (mediaType.startsWith('audio/') || mediaType === 'model/gltf-binary') return undefined;
     const raw = job.input.input.aspectRatio;
     if (typeof raw === 'string') {
       const match = /^(\d{1,2}):(\d{1,2})$/.exec(raw.trim());
@@ -628,7 +631,9 @@ function OutputPreview({
               ? 'video'
               : output.mediaType.startsWith('image/')
                 ? 'image'
-                : 'audio'
+                : output.mediaType === 'model/gltf-binary'
+                  ? '3d'
+                  : 'audio'
           }
           style={stageAspectRatio ? { aspectRatio: stageAspectRatio } : undefined}
         >
@@ -664,6 +669,16 @@ function OutputPreview({
                   : `Generated audio output ${index + 1}`
               }
               downloadName={buildOutputDownloadFilename(job, output, index)}
+              downloading={downloading}
+              onDownload={onDownload}
+            />
+          ) : output.mediaType === 'model/gltf-binary' ? (
+            <LazyModel3dViewer
+              src={output.url}
+              title={`Generated 3D model ${index + 1}`}
+              downloadName={buildOutputDownloadFilename(job, output, index)}
+              byteLength={output.byteLength}
+              showDownload={false}
               downloading={downloading}
               onDownload={onDownload}
             />
@@ -925,7 +940,8 @@ export function PlaygroundResult({
       const asset = await registerJobOutputAsOwnedAsset({
         sourceJobId: startJobId,
         outputIndex: slot,
-        expectedMediaPrefix: `${action.mediaType}/`,
+        expectedMediaPrefix:
+          action.mediaType === 'mesh' ? 'model/gltf-binary' : `${action.mediaType}/`,
         recoveryNamespace: resultKey ?? `studio:${job.workspaceId}`,
         expectedHeaders,
       });
@@ -1143,7 +1159,9 @@ export function PlaygroundResult({
   const canLightbox = Boolean(
     activeOutput &&
     activeLinkUsable &&
-    (activeOutput.mediaType.startsWith('image/') || activeOutput.mediaType.startsWith('video/')),
+    (activeOutput.mediaType.startsWith('image/') ||
+      activeOutput.mediaType.startsWith('video/') ||
+      activeOutput.mediaType === 'model/gltf-binary'),
   );
   const hasActionBarControls = Boolean(
     activeLinkUsable ||
@@ -1235,6 +1253,21 @@ export function PlaygroundResult({
                         />
                       ) : linkValid && output.mediaType.startsWith('video/') ? (
                         <video src={output.url} muted playsInline preload="metadata" />
+                      ) : output.mediaType === 'model/gltf-binary' ? (
+                        <span
+                          aria-label={`3D model output ${index + 1}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontFamily: 'var(--mono)',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                          }}
+                        >
+                          <Icon name="box" size={16} />
+                          3D
+                        </span>
                       ) : (
                         <span>#{index + 1}</span>
                       )}
@@ -1523,6 +1556,17 @@ export function PlaygroundResult({
                 key={activeOutput.url}
                 src={activeOutput.url}
                 label={`Full screen video ${selectedOutputIdx + 1}`}
+              />
+            ) : activeOutput.mediaType === 'model/gltf-binary' ? (
+              <LazyModel3dViewer
+                src={activeOutput.url}
+                title={`Full screen 3D model ${selectedOutputIdx + 1}`}
+                downloadName={buildOutputDownloadFilename(job, activeOutput, selectedOutputIdx)}
+                byteLength={activeOutput.byteLength}
+                variant="expanded"
+                showDownload={false}
+                downloading={downloading}
+                onDownload={() => void triggerDownload(activeOutput, selectedOutputIdx)}
               />
             ) : null}
           </div>

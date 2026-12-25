@@ -92,6 +92,27 @@ const tasks: Record<Operation, [string, ComponentProps<typeof Icon>['name'], str
     'Upload a 2–360 second WAV or MP3. Split the mix into separate tracks such as vocals, effects and music.',
   ],
   'text-to-speech': ['Text to speech', 'activity', 'Turn a written script into spoken audio.'],
+  'text-to-3d': [
+    'Text to 3D',
+    'box',
+    'Describe an object or character to generate a downloadable .glb 3D mesh.',
+  ],
+  'image-to-3d': [
+    'Image to 3D',
+    'box',
+    'Convert one or more reference images (up to 8 multi-view angles) into a .glb 3D mesh.',
+  ],
+  '3d-retexture': [
+    'Retexture',
+    'layers',
+    'Apply new PBR materials or styles onto an existing .glb 3D mesh.',
+  ],
+  '3d-rig': ['Auto-rig', 'box', 'Generate a skeletal rig for an existing character .glb 3D mesh.'],
+  'world-session': [
+    'Interactive world',
+    'globe',
+    'Launch a bounded real-time streaming world session you can explore live.',
+  ],
 };
 
 type Props = {
@@ -139,8 +160,10 @@ function operationFacts(model: Model, operation: Operation, route: Route) {
     inputs.push('Audio reference');
   if (operation === 'image-to-audio') inputs.push('Image');
   if (field('sourceVideo')) inputs.push('Source video');
+  if (field('sourceMesh')) inputs.push('Source .glb mesh');
   if (operation === 'reference-to-video')
     inputs.push(field('elements') ? 'Reference media or a subject element' : 'Reference media');
+  if (operation === 'image-to-3d') inputs.push('Reference image(s)');
   if (['image-upscale', 'image-edit', 'background-remove'].includes(operation))
     inputs.push('Source image');
   const prompt = field('prompt');
@@ -160,7 +183,10 @@ function operationFacts(model: Model, operation: Operation, route: Route) {
           model.id === 'google/nano-banana-3' && type !== 'image'
             ? 1
             : caps.references.maximum[type];
-        return (type === 'document' ? 'PDF' : type) + (max ? ' × ' + max : '');
+        return (
+          (type === 'document' ? 'PDF' : type === 'mesh' ? '.glb mesh' : type) +
+          (max ? ' × ' + max : '')
+        );
       });
     if (refs.length)
       details.push([
@@ -193,11 +219,15 @@ function operationFacts(model: Model, operation: Operation, route: Route) {
             : 'Speech recording'
           : model.modality === 'video'
             ? 'Video clip'
-            : operation === 'background-remove'
-              ? 'Transparent image'
-              : maxCount > 1
-                ? '1–' + maxCount + ' images'
-                : 'Image';
+            : model.modality === '3d'
+              ? '3D mesh (.glb)'
+              : model.modality === 'world'
+                ? 'Interactive live world stream'
+                : operation === 'background-remove'
+                  ? 'Transparent image'
+                  : maxCount > 1
+                    ? '1–' + maxCount + ' images'
+                    : 'Image';
   const outputs: [string, string][] = [['Result', result]];
   const resolutions = routeResolutionsForOperation(route, operation);
   if (field('resolution')) outputs.push(['Resolution', resolutions.join(' · ') || 'From source']);
@@ -230,6 +260,12 @@ function operationFacts(model: Model, operation: Operation, route: Route) {
   if (model.modality === 'video' && caps.audio === 'always-on') outputs.push(['Sound', 'Included']);
   else if (model.modality === 'video' && field('audio') && caps.audio === 'switchable')
     outputs.push(['Sound', 'On or off']);
+  if (operation === 'world-session' && caps.session) {
+    outputs.push([
+      'Session cap',
+      `${caps.session.minBillableSeconds}–${caps.session.maxDurationSeconds} sec (default ${caps.session.defaultMaxDurationSeconds}s)`,
+    ]);
+  }
   const formats = field('outputFormat')?.choices;
   if (formats?.length) outputs.push(['Format', formats.join(' · ').toUpperCase()]);
   return { inputs, optional, details, outputs };

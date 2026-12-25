@@ -44,6 +44,7 @@ import {
   useHeaderSession,
 } from './header-session';
 import { PlaygroundAuthority } from './playground-authority';
+import { PlaygroundHistory } from './playground-history';
 import {
   PlaygroundResult,
   canRefreshJobMedia,
@@ -80,6 +81,13 @@ import {
   promptIdeas,
   type GalleryExample,
 } from './example-library-core';
+import {
+  buildWorldPricingDraft,
+  canStartWorldSession,
+  WorldSessionPlayer,
+  type WorldSessionControlSnapshot,
+  type WorldSessionPlayerHandle,
+} from './world-session-player';
 import { McpIcon } from './brand-icons';
 
 const PlaygroundCodeTabs = dynamic(
@@ -365,6 +373,60 @@ const starterPromptsByOperation: Record<Operation, readonly { label: string; pro
         'Extend the scene seamlessly as sunlight warms across the frame and background details continue moving naturally.',
     },
   ],
+  'text-to-3d': [
+    {
+      label: 'Ceramic mug',
+      prompt:
+        'Hand-crafted matte blue stoneware ceramic mug with a gently curved handle, clean studio game asset topology.',
+    },
+    {
+      label: 'Brass lantern',
+      prompt:
+        'Vintage weathered brass camp lantern with clear glass panes and detailed handle, clean PBR product mesh.',
+    },
+    {
+      label: 'Stylized robot',
+      prompt:
+        'Compact friendly utility robot character standing in neutral rest pose, smooth enamel panels and dark matte joints.',
+    },
+  ],
+  'image-to-3d': [
+    {
+      label: 'Clean studio asset',
+      prompt:
+        'Faithful 3D reconstruction of the reference views with crisp silhouettes and balanced PBR materials.',
+    },
+  ],
+  '3d-retexture': [
+    {
+      label: 'Brushed bronze',
+      prompt:
+        'Weathered brushed bronze metal surface with subtle patina and realistic PBR roughness maps.',
+    },
+    {
+      label: 'Glazed porcelain',
+      prompt:
+        'Warm cream glazed porcelain with fine cobalt botanical linework and glossy specular finish.',
+    },
+  ],
+  '3d-rig': [],
+  'world-session': [
+    {
+      label: 'Coastal village',
+      prompt:
+        'Open Mediterranean coastal village with cobblestone alleys, sunlit limestone steps, gentle ocean breeze, and warm afternoon light.',
+    },
+    {
+      label: 'Emerald conservatory',
+      prompt:
+        'Grand glass botanical conservatory filled with ferns, stone walkways, misted skylights, and dappled morning sunbeams.',
+    },
+    {
+      label: 'Alpine train station',
+      prompt:
+        'Quiet snow-dusted timber alpine station overlooking a pine valley at twilight with warm lantern glow.',
+    },
+  ],
 };
 
 const isSensitiveMediaUrl = (value: string) => {
@@ -571,6 +633,7 @@ export function Playground({
   initialRouteId,
   initialOperation,
   initialRegion,
+  initialWorldSessionId,
   initialSample,
   initialExampleId,
   extraExamples,
@@ -589,6 +652,7 @@ export function Playground({
   initialRegion?: string;
   initialExampleId?: string;
   extraExamples?: readonly GalleryExample[];
+  initialWorldSessionId?: string;
   initialSample?: PlaygroundPromptPrefill;
   startWithExample?: boolean;
   gatewayOrigin: string;
@@ -2104,40 +2168,6 @@ export function Playground({
     setNotice('Inputs reset to model defaults.');
   };
 
-  const handleWorkspaceKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (
-      event.defaultPrevented ||
-      event.repeat ||
-      event.nativeEvent.isComposing ||
-      event.altKey ||
-      event.shiftKey ||
-      !(event.metaKey || event.ctrlKey) ||
-      event.key !== 'Enter' ||
-      workspaceTab !== 'playground' ||
-      mode === 'json' ||
-      busy ||
-      (event.target instanceof Element && event.target.closest('a[href], dialog'))
-    ) {
-      return;
-    }
-    if (signInNotice) {
-      event.preventDefault();
-      trackClientEvent('playground_signin_clicked', {
-        model_id: model.id,
-        operation: draft.operation,
-        source: 'playground_shortcut',
-      });
-      keepDraftForSignIn();
-      trackSignInClick('playground_shortcut');
-      window.location.assign(signInNotice.loginHref);
-      return;
-    }
-    if (canGenerate || canRecoverSubmission) {
-      event.preventDefault();
-      void submitGeneration();
-    }
-  };
-
   const canReadWorkspace = !authorityPending && !!context?.scopes.includes('read');
   const showResult = canReadWorkspace && !!job;
   const modelOperations = sortOperations(routes.flatMap((route) => route.operations));
@@ -2195,8 +2225,161 @@ export function Playground({
   const exactExample = examples.find((item) => item.id === exampleId) ?? examples[0];
   const [previewId, setPreviewId] = useState<string>();
   const [ideasOpen, setIdeasOpen] = useState(false);
+  const isWorldSession = draft.operation === 'world-session' || Boolean(initialWorldSessionId);
+  const worldPlayerRef = useRef<WorldSessionPlayerHandle | null>(null);
+  const [worldState, setWorldState] = useState<WorldSessionControlSnapshot | null>(null);
+  useEffect(() => {
+    if (!isWorldSession) setWorldState(null);
+  }, [isWorldSession, model.id, initialWorldSessionId]);
   const showHistory = canReadWorkspace && resultTab === 'history';
-  const side = Boolean(showResult || showHistory || exactExample);
+  const side = Boolean(isWorldSession || showResult || showHistory || exactExample);
+
+  const worldEffectiveModel = isWorldSession && worldState ? worldState.effectiveModel : model;
+  const worldEffectiveRoutes =
+    isWorldSession && worldState ? [...worldState.effectiveRoutes] : routes;
+  const worldPricingDraft = useMemo(
+    () =>
+      isWorldSession && worldState?.session
+        ? buildWorldPricingDraft({
+            draft,
+            effectiveModel: worldEffectiveModel,
+            effectiveRoutes: worldEffectiveRoutes,
+            session: worldState.session,
+          })
+        : draft,
+    [isWorldSession, worldState?.session, draft, worldEffectiveModel, worldEffectiveRoutes],
+  );
+  const worldPhase = worldState?.phase ?? (initialWorldSessionId ? 'loading-session' : 'idle');
+  const worldBusy =
+    worldPhase === 'loading-session' ||
+    worldPhase === 'creating' ||
+    worldPhase === 'signaling' ||
+    worldPhase === 'stopping';
+  const worldIsLive = worldPhase === 'live';
+  const worldUnclaimedCreating = worldState?.session?.status === 'creating';
+  const worldDefinition = isWorldSession
+    ? getGenerationDefinition(worldEffectiveModel.id, 'world-session')
+    : undefined;
+  const worldFallbackGate = isWorldSession
+    ? canStartWorldSession({
+        phase: worldPhase,
+        authenticated: session.authenticated,
+        canGenerate: Boolean(context?.scopes.includes('generate')),
+        existingSession: worldUnclaimedCreating ? (worldState?.session ?? null) : null,
+        promptRequired: Boolean(worldDefinition?.promptRequired),
+        prompt: draft.input.prompt,
+      })
+    : { allowed: false, reason: null };
+  const worldCanStart = Boolean(
+    isWorldSession &&
+    !authorityPending &&
+    !jsonDirty &&
+    controlsValid &&
+    !missingByokConnection &&
+    loadedKey === contextKey &&
+    (worldState ? worldState.canStart : worldFallbackGate.allowed),
+  );
+  const worldSubmissionLabel = worldIsLive
+    ? 'Session live'
+    : worldUnclaimedCreating
+      ? 'Connect & Start World Session'
+      : 'Start World Session';
+  const worldBusyLabel =
+    worldPhase === 'loading-session'
+      ? 'Loading session…'
+      : worldPhase === 'creating'
+        ? 'Reserving hold…'
+        : worldPhase === 'signaling'
+          ? 'Connecting WebRTC…'
+          : worldPhase === 'stopping'
+            ? 'Stopping session…'
+            : 'Starting…';
+  const worldDurationSec =
+    worldState?.preStartQuote.effectiveDurationSeconds ??
+    draft.input.maxDurationSeconds ??
+    worldDefinition?.capabilities.session?.defaultMaxDurationSeconds ??
+    60;
+  const worldMinBillableSec =
+    worldState?.preStartQuote.minBillableSeconds ??
+    worldDefinition?.capabilities.session?.minBillableSeconds ??
+    1;
+  const worldHoldCaption = worldUnclaimedCreating
+    ? `Active hold · up to ${worldState?.session?.maxDurationSeconds ?? worldDurationSec}s`
+    : `Max hold · up to ${worldDurationSec}s (min ${worldMinBillableSec}s)`;
+  const worldError = worldState?.error || error || (signInExpired ? signInExpiredMessage : '');
+  const worldReadiness = signInNotice
+    ? readiness
+    : worldError
+      ? worldError
+      : worldIsLive
+        ? 'World session is live — use Stop Session in the right pane to end and settle.'
+        : worldBusy
+          ? worldBusyLabel
+          : worldUnclaimedCreating
+            ? 'Unclaimed session loaded — click Connect & Start World Session when ready.'
+            : !worldCanStart
+              ? (worldState?.startReason ?? worldFallbackGate.reason ?? readiness)
+              : 'Sessions never auto-start. Review the maximum hold below and click Start World Session when ready.';
+  const worldMobileStatus = signInNotice
+    ? mobileStatus
+    : worldError
+      ? 'Session needs attention · See details'
+      : worldIsLive
+        ? 'Session live'
+        : worldBusy
+          ? worldBusyLabel
+          : worldUnclaimedCreating
+            ? 'Ready to connect'
+            : !worldCanStart
+              ? 'Input or access required'
+              : 'Ready to start session';
+  const triggerWorldStart = () => {
+    setHasInteracted(true);
+    setResultTab('output');
+    setMobilePane('result');
+    void worldPlayerRef.current?.startSession();
+  };
+
+  const handleWorkspaceKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.repeat ||
+      event.nativeEvent.isComposing ||
+      event.altKey ||
+      event.shiftKey ||
+      !(event.metaKey || event.ctrlKey) ||
+      event.key !== 'Enter' ||
+      workspaceTab !== 'playground' ||
+      mode === 'json' ||
+      (isWorldSession ? worldBusy : busy) ||
+      (event.target instanceof Element && event.target.closest('a[href], dialog'))
+    ) {
+      return;
+    }
+    if (signInNotice) {
+      event.preventDefault();
+      trackClientEvent('playground_signin_clicked', {
+        model_id: model.id,
+        operation: draft.operation,
+        source: 'playground_shortcut',
+      });
+      keepDraftForSignIn();
+      trackSignInClick('playground_shortcut');
+      window.location.assign(signInNotice.loginHref);
+      return;
+    }
+    if (isWorldSession) {
+      if (worldCanStart && !worldBusy && !worldIsLive) {
+        event.preventDefault();
+        triggerWorldStart();
+      }
+      return;
+    }
+    if (canGenerate || canRecoverSubmission) {
+      event.preventDefault();
+      void submitGeneration();
+    }
+  };
   const ideas = useMemo(
     () => promptIdeas(catalog, gallery, model.id, draft.operation),
     [catalog, gallery, model.id, draft.operation],
@@ -2484,7 +2667,7 @@ export function Playground({
             >
               Input
             </button>
-            {(showResult || Boolean(exactExample)) && (
+            {(isWorldSession || showResult || Boolean(exactExample)) && (
               <button
                 type="button"
                 className={mobilePane === 'result' ? 'ph-no-deadclick' : undefined}
@@ -2494,11 +2677,11 @@ export function Playground({
                   setMobilePane('result');
                 }}
               >
-                {showResult ? 'Result' : 'Examples'}
-                {job && (
+                {isWorldSession ? 'World' : showResult ? 'Result' : 'Examples'}
+                {(job || (isWorldSession && worldIsLive)) && (
                   <span
                     className={studio.mobileStatusDot}
-                    data-status={job.status}
+                    data-status={isWorldSession && worldIsLive ? 'running' : job?.status}
                     aria-hidden="true"
                   />
                 )}
@@ -3059,24 +3242,39 @@ export function Playground({
             <div className={styles.stickyFooter} ref={observePricingHeight}>
               <PlaygroundPricing
                 catalog={catalog}
-                model={model}
-                routes={routes}
-                draft={draft}
-                job={session.authenticated ? job : null}
+                model={worldEffectiveModel}
+                routes={worldEffectiveRoutes}
+                draft={worldPricingDraft}
+                job={!isWorldSession && session.authenticated ? job : null}
                 workspaceId={context?.workspaceId}
-                readiness={readiness}
-                mobileStatus={mobileStatus}
-                busy={busy}
-                canGenerate={canGenerate || canRecoverSubmission}
-                submissionLabel={submissionLabel}
-                error={error || (signInExpired ? signInExpiredMessage : '')}
-                freeOfferAction={freeOfferAction}
+                readiness={isWorldSession ? worldReadiness : readiness}
+                mobileStatus={isWorldSession ? worldMobileStatus : mobileStatus}
+                busy={isWorldSession ? worldBusy : busy}
+                canGenerate={isWorldSession ? worldCanStart : canGenerate || canRecoverSubmission}
+                submissionLabel={isWorldSession ? worldSubmissionLabel : submissionLabel}
+                busyLabel={isWorldSession ? worldBusyLabel : undefined}
+                primaryActionTestId={isWorldSession ? 'start-world-session-btn' : undefined}
+                holdCaption={isWorldSession ? worldHoldCaption : undefined}
+                worldSessionHoldMicros={
+                  isWorldSession && worldUnclaimedCreating
+                    ? (worldState?.session?.reservedMicros ?? null)
+                    : undefined
+                }
+                resultJumpLabel={isWorldSession ? 'World' : undefined}
+                error={
+                  isWorldSession ? worldError : error || (signInExpired ? signInExpiredMessage : '')
+                }
+                freeOfferAction={isWorldSession ? undefined : freeOfferAction}
                 creditNotice={creditNotice}
                 signInNotice={signInNotice}
                 metrics={routeMetrics}
                 onSelectProvider={selectProvider}
-                showResult={showResult || showHistory}
+                showResult={isWorldSession || showResult || showHistory}
                 onGenerate={() => {
+                  if (isWorldSession) {
+                    triggerWorldStart();
+                    return;
+                  }
                   setHasInteracted(true);
                   void submitGeneration();
                 }}
@@ -3086,7 +3284,71 @@ export function Playground({
 
           {side && (
             <div className={studio.side} id="playground-result" tabIndex={-1}>
-              {exactExample && !showResult && !showHistory ? (
+              {isWorldSession ? (
+                <div className="job-panel">
+                  <div className={styles.paneHeader}>
+                    <h2>{showHistory ? 'History' : 'World Session'}</h2>
+                    {canReadWorkspace ? (
+                      <div className={styles.modeToggle} role="group" aria-label="World pane view">
+                        <button
+                          type="button"
+                          aria-pressed={!showHistory}
+                          className={!showHistory ? 'ph-no-deadclick' : undefined}
+                          onClick={() => setResultTab('output')}
+                        >
+                          Live session
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={showHistory}
+                          className={showHistory ? 'ph-no-deadclick' : undefined}
+                          onClick={() => setResultTab('history')}
+                        >
+                          History
+                        </button>
+                      </div>
+                    ) : (
+                      <span className={styles.privateBadge}>Private</span>
+                    )}
+                  </div>
+                  <div className={styles.resultBody}>
+                    <div hidden={showHistory}>
+                      <WorldSessionPlayer
+                        ref={worldPlayerRef}
+                        catalog={catalog}
+                        model={model}
+                        routes={routes}
+                        draft={draft}
+                        authenticated={session.authenticated}
+                        canGenerate={Boolean(context?.scopes.includes('generate'))}
+                        authorityHeaders={context ? authorityHeaders(context) : {}}
+                        initialWorldSessionId={initialWorldSessionId}
+                        embedded
+                        onControlStateChange={setWorldState}
+                      />
+                    </div>
+                    {showHistory && canReadWorkspace && context && (
+                      <PlaygroundHistory
+                        catalog={catalog}
+                        activeModelId={model.id}
+                        activeOperation={draft.operation}
+                        expectedHeaders={authorityHeaders(context)}
+                        onReuseJob={(selectedJob) => {
+                          if (selectedJob.input.modelId !== model.id && !onModelDraft) {
+                            setResultError(
+                              'Cross-model reuse is unavailable in this single-model playground view.',
+                            );
+                            return;
+                          }
+                          setWorkspaceTab('playground');
+                          setMobilePane('input');
+                          copyResultSettings(selectedJob, false);
+                        }}
+                      />
+                    )}
+                  </div>
+                </div>
+              ) : exactExample && !showResult && !showHistory ? (
                 <ExampleGallery
                   key={model.id + draft.operation}
                   example={exactExample}

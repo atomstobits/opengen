@@ -266,9 +266,9 @@ describe('Sitewide .md twins and Accept: text/markdown negotiation', () => {
       expect(htmlRes.headers.get('vary')).toContain('Accept');
     }
 
-    // All 31 OpenAPI endpoints appear in /docs/api.md.
+    // All 38 OpenAPI endpoints appear in /docs/api.md.
     const apiMd = renderApiReferenceMarkdown('https://opengen.dev');
-    expect(apiMd).toContain('31 Public Developer REST API endpoints across 7 tags');
+    expect(apiMd).toContain('38 Public Developer REST API endpoints across 8 tags');
   });
 
   it('serves provider and series .md twins, passes native .md routes through, and 404s retired/unknown paths', async () => {
@@ -827,6 +827,7 @@ describe('RFC RateLimit & RateLimit-Policy headers on REST API and web proxy', (
       'models',
       'pricing',
       'generations',
+      'world-sessions',
       'assets',
       'media',
       'webhooks',

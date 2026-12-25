@@ -1584,7 +1584,7 @@ describe('RFC 9728/8707 /mcp/readonly OAuth 2.1 end-to-end flow and audience/sco
     );
     await unauthBatch.body?.cancel();
 
-    // Authenticated read OAuth token unlocks all 11 read-only tools on /mcp/readonly.
+    // Authenticated read OAuth token unlocks all 13 read-only tools on /mcp/readonly.
     const authRoList = await fetch(`${app.listeningOrigin}/mcp/readonly`, {
       method: 'POST',
       headers: {
@@ -1610,6 +1610,8 @@ describe('RFC 9728/8707 /mcp/readonly OAuth 2.1 end-to-end flow and audience/sco
       'jobs_list',
       'media_task_get',
       'search_docs',
+      'world_session_get',
+      'world_session_list',
     ]);
 
     // 5. Readonly OAuth token works for private read tools on /mcp/readonly...

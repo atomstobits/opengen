@@ -21,7 +21,7 @@ import {
 export const revalidate = 3600;
 
 const { alternates: _homeAlternates, ...homeMetadata } = pageMetadata({
-  title: 'Cheapest Image, Video & Audio API & MCP — Pay-as-You-Go | OpenGen',
+  title: 'Cheapest Image, Video, Audio, 3D & World API & MCP | OpenGen',
   description: SITE_DESCRIPTION,
   path: '/',
 });
@@ -110,7 +110,9 @@ function HomeContent() {
             <div className="section-heading">
               <div>
                 <span className="eyebrow">LATEST MODELS</span>
-                <h2 id="featured-models-title">Latest video, image &amp; audio models.</h2>
+                <h2 id="featured-models-title">
+                  Latest video, image, audio, 3D &amp; world models.
+                </h2>
               </div>
               <a className="text-link" href="/models">
                 Explore all {catalog.models.length} models <Icon name="arrow" size={16} />
@@ -131,8 +133,8 @@ function HomeContent() {
                 </h2>
                 <p className="home-providers-lead">
                   Side-by-side published pricing, regional disclosures, and observed speed &amp;
-                  reliability for Seedance, GPT Image, Nano Banana, MiniMax, Gemini, Kling, Wan, and
-                  FLUX.
+                  reliability for Seedance, GPT Image, Nano Banana, MiniMax, Gemini, Kling, Wan,
+                  FLUX, Tripo, and Genie.
                 </p>
               </div>
               <a className="text-link" href="/providers">

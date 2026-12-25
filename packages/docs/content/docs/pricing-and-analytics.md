@@ -33,7 +33,7 @@ keywords:
   - cheapest
   - payment methods
 schemaType: TechArticle
-reviewedAt: 2026-12-22
+reviewedAt: 2026-12-24
 mcpTopic: analytics
 mcpTopics: [pricing, analytics]
 ---
@@ -58,8 +58,9 @@ Compare providers for the same model, operation and settings through MCP `estima
 OpenGen represents every price, reservation, settlement, and balance as an exact **integer in micro-USD**, where **`1 USD = 1,000,000 micro-USD`** (`$0.01 = 10,000` micro-USD; `$0.00598 = 5,980` micro-USD).
 
 - **Single source of truth**: All per-unit `rates`, `publishedPricing`, and dated credential-free HTTPS `pricingSource` links are defined once in `@media-router/catalog` and projected identically across `GET /v1/pricing`, `GET /v1/routes`, `GET /v1/models/{provider}/{model}`, MCP `get_model` / `opengen://pricing`, `@opengen-dev/cli`, [/pricing](/pricing), and every `/[provider]/[series]` page (plus its `.md` twin).
-- **Modality-matched billing units**: `image`, `output-second`, `character-1k`, and `megapixel`.
+- **Modality-matched billing units**: `image` and `megapixel` (images), `output-second` (video and duration-billed audio), `character-1k` (speech synthesis), `model` (3D `.glb` asset generation, retexturing, and auto-rigging), and `session-second` (real-time interactive world sessions).
 - **Honest unknowns**: When a provider does not publish a deterministic per-request formula or a route has media-dependent token billing, OpenGen keeps prices `null` or omitted — **never** `$0` or "free".
+- **Bounded world-session holds**: For `operation: "world-session"`, `POST /v1/pricing/estimate` quotes the full `maxDurationSeconds` budget hold (including teardown/steering headroom on token-billed `google/genie-4` or worst-case resolution ceiling on `minimax/h3-max-director`), while actual settlement charges only active usage (subject to `minBillableSeconds`) and refunds every unused micro-USD on early stop. See [Real-Time World Sessions](/docs/world-sessions).
 
 ## Interpreting series-page Pricing at a Glance
 
@@ -68,7 +69,7 @@ On a model series page, **Quick estimate** compares supported text-only samples 
 The Markdown page (`/[provider]/[series].md` or `Accept: text/markdown`) summarizes published list rates in **Pricing at a Glance**. Its `Provider | Unit Price | Cost per 1,000 ... | Region` table uses the following rules.
 
 - **Starting list rate per provider**: Each provider row reports that provider's lowest published starting rate across active (non-retired) routes in the series, labeled with the exact variant and default resolution/quality tier it represents. Rates marked with `≈` are approximate or token-derived estimates; providers with unpriced or mixed-unit routes show `Unknown` (`—` for per-1,000 cost) rather than `$0`.
-- **Exact-unit per-1,000 column**: The per-1,000 column (`Cost per 1,000 images`, `Cost per 1,000 sec`, `Cost per 1,000 MP`, or `Cost per 1,000 (1M chars)`) is computed only when all priced variants in the series share a common billing unit and the provider row matches that unit; mixed-unit or unpriced rows fall back to `Cost per 1,000` with `—` and are never cross-unit sorted.
+- **Exact-unit per-1,000 column**: The per-1,000 column (`Cost per 1,000 images`, `Cost per 1,000 sec`, `Cost per 1,000 MP`, `Cost per 1,000 (1M chars)`, `Cost per 1,000 models`, or `Cost per 1,000 session sec`) is computed only when all priced variants in the series share a common billing unit and the provider row matches that unit; mixed-unit or unpriced rows fall back to `Cost per 1,000` with `—` and are never cross-unit sorted.
 - **Exact variant boundaries**: `Lowest` badges and cross-provider savings percentages compare only providers serving the **same exact `modelId` and billing unit** when at least two providers quote different positive rates — never across distinct derivatives (such as `Fast` vs `Standard`).
 - **Regional spread and unified review date**: Region cells show disclosed endpoint regions for the provider's lowest rate and distinguish higher-priced regions (`+SG higher`), regions serving other variants (`+... other variants`), and unpriced regions (`+... unpriced`) without implying data residency. The `Checked YYYY-MM-DD` / `Latest catalog source check` date is unified across the HTML summary, Markdown twin, JSON-LD, and sitemap.
 - **Not an executable quote or spend cap**: Summary starting rates include `documented` catalog routes and lowest default tiers. Higher resolutions, audio-on tiers, edit operations, or regional pins can cost more, and route executability depends on the target gateway and workspace policy. Always inspect `GET /v1/models/{provider}/{model}?operation=<op>` (or MCP `get_model`) and run stateless `POST /v1/pricing/estimate` (or MCP `estimate_cost`) with the exact canonical request before approving spend or setting `maxCostMicros`.

@@ -28,6 +28,7 @@ export default function robots(): MetadataRoute.Robots {
             '/oauth/',
             '/media/',
             '/v1/generations',
+            '/v1/world-sessions',
             '/v1/keys',
             '/v1/assets',
             '/v1/balance',

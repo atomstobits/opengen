@@ -11,7 +11,7 @@ import { JsonLd, providerDirectoryStructuredData, pageMetadata } from '../seo';
 export const metadata: Metadata = pageMetadata({
   title: 'AI Model Providers & Generation API Directory | OpenGen',
   description:
-    'Browse image, video, and audio model providers on OpenGen. Explore model series, exact variants, and independently listed regional API routes.',
+    'Browse image, video, audio, 3D, and world model providers on OpenGen. Explore model series, exact variants, and independently listed regional API routes.',
   path: '/providers',
   markdownPath: '/providers.md',
 });

@@ -4,6 +4,7 @@ export const DEFAULT_WORKER_CONCURRENCY = 4;
 export const MAX_WORKER_CONCURRENCY = 16;
 export const DEFAULT_WORKER_IDLE_MS = 500;
 export const DEFAULT_WORKER_MAINTENANCE_MS = 2_000;
+export const DEFAULT_WORLD_REAPER_INTERVAL_MS = 1_000;
 const MAX_MAINTENANCE_DRAIN_PER_TICK = 16;
 
 export interface WorkerLoopConfiguration {
@@ -18,6 +19,13 @@ export type WorkerTurnEngine = Pick<Engine, 'workOnce' | 'events'> & {
     isConfigured?(): boolean;
     workOnce(signal?: AbortSignal): Promise<boolean>;
   };
+  workWorldSessionsOnce?: () => Promise<boolean>;
+  reapWorldSessionDeadlinesOnce?: (options?: {
+    dispatchTeardown?: (task: Promise<void>) => void;
+    maxConcurrentTeardowns?: number;
+    activeTeardowns?: number;
+  }) => Promise<boolean>;
+  workWorldSessionSettlementsOnce?: () => Promise<boolean>;
 };
 
 export interface WorkerLoopOptions {
@@ -25,6 +33,7 @@ export interface WorkerLoopOptions {
   concurrency?: number;
   idleDelayMs?: number;
   maintenanceIntervalMs?: number;
+  worldReaperIntervalMs?: number;
   billing?: { workOnce(): Promise<void> };
   onError?: (error: unknown) => void;
 }
@@ -75,6 +84,18 @@ export function readWorkerLoopConfiguration(
   };
 }
 
+export function readWorldReaperIntervalMs(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): number {
+  return parseBoundedIntEnv(
+    env,
+    'OPENGEN_WORLD_REAPER_INTERVAL_MS',
+    DEFAULT_WORLD_REAPER_INTERVAL_MS,
+    250,
+    10_000,
+  );
+}
+
 function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted || ms <= 0) return Promise.resolve();
   return new Promise((resolve) => {
@@ -103,6 +124,7 @@ export async function workServerOnce(
     if (!(error instanceof EngineError) || error.code !== 'execution_scope_transition_required')
       throw error;
   }
+  await engine.workWorldSessionsOnce?.();
   await engine.events.workOnce();
   await engine.events.scanAlerts();
   await engine.notificationEmail?.workOnce();
@@ -141,12 +163,15 @@ export async function runWorkerLoop(
   const concurrency = options.concurrency ?? DEFAULT_WORKER_CONCURRENCY;
   const idleDelayMs = options.idleDelayMs ?? DEFAULT_WORKER_IDLE_MS;
   const maintenanceIntervalMs = options.maintenanceIntervalMs ?? DEFAULT_WORKER_MAINTENANCE_MS;
+  const worldReaperIntervalMs = options.worldReaperIntervalMs ?? DEFAULT_WORLD_REAPER_INTERVAL_MS;
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > MAX_WORKER_CONCURRENCY)
     throw new Error(`Worker concurrency must be 1–${MAX_WORKER_CONCURRENCY}.`);
   if (!Number.isInteger(idleDelayMs) || idleDelayMs < 0)
     throw new Error('Worker idleDelayMs must be a non-negative integer.');
   if (!Number.isInteger(maintenanceIntervalMs) || maintenanceIntervalMs < 0)
     throw new Error('Worker maintenanceIntervalMs must be a non-negative integer.');
+  if (!Number.isInteger(worldReaperIntervalMs) || worldReaperIntervalMs < 0)
+    throw new Error('Worker worldReaperIntervalMs must be a non-negative integer.');
 
   const generationLane = async () => {
     while (!signal.aborted) {
@@ -217,9 +242,77 @@ export async function runWorkerLoop(
     }
   };
 
+  // Keep hard deadline / idle-heartbeat cancellation completely independent of slow
+  // billing polls (20s timeout) and slow closing-session teardown retries so one stalled
+  // upstream request can never delay another active world session's deadline cancellation.
+  const MAX_CONCURRENT_WORLD_TEARDOWNS = 16;
+
+  const worldSessionDeadlineLane = async () => {
+    if (!engine.reapWorldSessionDeadlinesOnce && !engine.workWorldSessionsOnce) return;
+    const inFlightTeardowns = new Set<Promise<void>>();
+    const dispatchTeardown = (task: Promise<void>) => {
+      const tracked = task
+        .catch((error) => {
+          onError?.(error);
+        })
+        .finally(() => {
+          inFlightTeardowns.delete(tracked);
+        });
+      inFlightTeardowns.add(tracked);
+    };
+    try {
+      while (!signal.aborted) {
+        let worked = false;
+        try {
+          if (engine.reapWorldSessionDeadlinesOnce) {
+            worked = Boolean(
+              await engine.reapWorldSessionDeadlinesOnce({
+                dispatchTeardown,
+                maxConcurrentTeardowns: MAX_CONCURRENT_WORLD_TEARDOWNS,
+                activeTeardowns: inFlightTeardowns.size,
+              }),
+            );
+          } else {
+            worked = Boolean(await engine.workWorldSessionsOnce?.());
+          }
+        } catch (error) {
+          onError?.(error);
+          await sleepAbortable(worldReaperIntervalMs, signal);
+          continue;
+        }
+        if (!worked) {
+          await sleepAbortable(worldReaperIntervalMs, signal);
+        }
+      }
+    } finally {
+      if (inFlightTeardowns.size > 0) {
+        await Promise.allSettled([...inFlightTeardowns]);
+      }
+    }
+  };
+
+  const worldSessionSettlementLane = async () => {
+    if (!engine.workWorldSessionSettlementsOnce) return;
+    while (!signal.aborted) {
+      let worked = false;
+      try {
+        worked = Boolean(await engine.workWorldSessionSettlementsOnce());
+      } catch (error) {
+        onError?.(error);
+        await sleepAbortable(worldReaperIntervalMs, signal);
+        continue;
+      }
+      if (!worked) {
+        await sleepAbortable(worldReaperIntervalMs, signal);
+      }
+    }
+  };
+
   await Promise.all([
     ...Array.from({ length: concurrency }, () => generationLane()),
     ...(engine.mediaTasks?.isConfigured?.() ? [mediaTaskLane()] : []),
     maintenanceLane(),
+    worldSessionDeadlineLane(),
+    worldSessionSettlementLane(),
   ]);
 }

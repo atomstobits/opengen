@@ -35,6 +35,10 @@ const inputs: Partial<Record<Operation, string>> = {
   'background-remove': 'Choose a source image in Playground to remove its background.',
   'video-edit': 'Choose the source clip you want to edit in Playground.',
   'video-extend': 'Choose a source clip or a supported previous job in Playground.',
+  'image-to-3d': 'Upload 1 to 8 reference views in Playground to generate a .glb 3D mesh.',
+  '3d-retexture': 'Upload a source .glb mesh in Playground to retexture it.',
+  '3d-rig': 'Upload a source .glb mesh in Playground to auto-rig it.',
+  'world-session': 'Configure max duration and launch an interactive world session in Playground.',
 };
 
 function ModelField({

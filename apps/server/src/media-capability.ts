@@ -362,7 +362,9 @@ export async function registerMediaCapabilityRoutes(
     }
 
     const canInlineMedia =
-      (verified.mediaType.startsWith('image/') || verified.mediaType.startsWith('audio/')) &&
+      (verified.mediaType.startsWith('image/') ||
+        verified.mediaType.startsWith('audio/') ||
+        verified.mediaType === 'model/gltf-binary') &&
       request.headers.range === undefined &&
       hasStorageClient;
 

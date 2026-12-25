@@ -28,7 +28,16 @@ export function playgroundTargets() {
 }
 
 export function playgroundDestination(query: URLSearchParams): string | undefined {
-  const keys = ['model', 'operation', 'route', 'region', 'sample', 'example'];
+  const keys = [
+    'model',
+    'operation',
+    'route',
+    'region',
+    'sample',
+    'example',
+    'worldSession',
+    'worldSessionId',
+  ];
   if (!keys.some((key) => query.has(key))) return;
   if (query.getAll('model').length === 1 && !keys.slice(2).some((key) => query.has(key))) {
     const model = query.get('model');
