@@ -2157,7 +2157,10 @@ export class WorldSessionController {
         steeringBudget: managedGoogleSteeringBudget(),
       };
     } catch (error) {
-      await this.endWorldSession(claimed.workspace_id, claimed.id).catch(() => {});
+      // The relay never reached Google, so its service ended when it began.
+      await this.endWorldSession(claimed.workspace_id, claimed.id, { endedAt: now }).catch(
+        () => {},
+      );
       throw error;
     }
   }
@@ -2277,7 +2280,7 @@ export class WorldSessionController {
     const decision = await this.transaction(
       async (client): Promise<{ mode: 'return' | 'closing'; row: WorldSessionRow }> => {
         await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspaceId]);
-        const row = (
+        let row = (
           await client.query<WorldSessionRow>(
             'SELECT * FROM mr_world_sessions WHERE id=$1 AND workspace_id=$2 FOR UPDATE',
             [id, workspaceId],
@@ -2287,6 +2290,18 @@ export class WorldSessionController {
 
         if (row.status === 'settled' || row.status === 'failed') {
           return { mode: 'return', row };
+        }
+        // The deadline or another caller may have closed the row while the relay was waiting for
+        // the provider. The relay knows when it really stopped serving.
+        if (relay && (row.status === 'closing' || row.status === 'ended')) {
+          row = (
+            await client.query<WorldSessionRow>(
+              `UPDATE mr_world_sessions SET ended_at=LEAST(ended_at, $3), updated_at=$4
+                WHERE id=$1 AND workspace_id=$2
+              RETURNING *`,
+              [id, workspaceId, relay.endedAt, now],
+            )
+          ).rows[0]!;
         }
         // The provider's own word that the session ended also resolves one that is held or that
         // another teardown already closed without learning its cost.
@@ -2475,10 +2490,13 @@ export class WorldSessionController {
     tariff?: { resolution?: string; unitRateMicros: number; quantity: number };
   } {
     if ((row.input.billing ?? 'managed') === 'byok') return { micros: 0 };
-    const activatedAt = toDate(row.activated_at);
+    // A managed Genie 4 world only starts once the relay connects. Before that nothing was served.
+    const servedFrom = toDate(
+      row.protocol === 'google-interactions-ws' ? row.relay_connected_at : row.activated_at,
+    );
     const endedAt = toDate(row.ended_at);
-    if (!activatedAt || !endedAt) return { micros: 0 };
-    const elapsedMs = Math.max(0, endedAt.getTime() - activatedAt.getTime());
+    if (!servedFrom || !endedAt) return { micros: 0 };
+    const elapsedMs = Math.max(0, endedAt.getTime() - servedFrom.getTime());
     if (elapsedMs === 0) return { micros: 0 };
     const observedSeconds = Math.ceil(elapsedMs / 1000);
     const billableSeconds = Math.max(

@@ -1553,6 +1553,8 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
     expect(serializedLogs).not.toContain(leakedSecret);
     expect(serializedLogs).not.toContain(ticket);
     expect(serializedLogs).not.toContain('auth_token=');
-    expect(mock.engine.endWorldSession).toHaveBeenCalledWith('ws-a', SESSION_ID);
+    expect(mock.engine.endWorldSession).toHaveBeenCalledWith('ws-a', SESSION_ID, {
+      endedAt: expect.any(Date),
+    });
   });
 });

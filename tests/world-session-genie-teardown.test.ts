@@ -1,3 +1,6 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer, request as httpRequest } from 'node:http';
+import { connect, type AddressInfo } from 'node:net';
 import { PGlite } from '@electric-sql/pglite';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
@@ -7,6 +10,7 @@ import {
   createDefaultWorldSessionAdapters,
   createEngine,
   createGoogleWorldSessionAdapter,
+  createPublicPinnedWebSocket,
   type PublicWebSocketConnector,
   type WorldSessionAdapter,
 } from '@media-router/engine';
@@ -69,6 +73,63 @@ function liveSocket(events: Record<string, unknown>[], sent: string[] = []) {
 const refusedLiveSocket: PublicWebSocketConnector = async () => {
   throw new Error('connection refused');
 };
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** A local stand-in for Google's live endpoint, reached through the real connector. */
+async function fakeGoogleServer() {
+  const received: string[] = [];
+  const server = createServer();
+  server.on('upgrade', (req, socket) => {
+    const accept = createHash('sha1')
+      .update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64');
+    socket.on('error', () => {});
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    );
+    let buffer = Buffer.alloc(0);
+    socket.on('data', (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      // Client frames here are masked and shorter than 126 bytes.
+      while (buffer.length >= 6 && buffer.length >= 6 + (buffer[1]! & 0x7f)) {
+        const length = buffer[1]! & 0x7f;
+        const mask = buffer.subarray(2, 6);
+        const payload = buffer.subarray(6, 6 + length).map((byte, i) => byte ^ mask[i % 4]!);
+        const isText = (buffer[0]! & 0x0f) === 1;
+        buffer = buffer.subarray(6 + length);
+        if (!isText) continue;
+        const type = (JSON.parse(Buffer.from(payload).toString()) as { event_type: string })
+          .event_type;
+        received.push(type);
+        if (type !== 'interaction.complete') continue;
+        const answer = Buffer.from(JSON.stringify(completedEvent(TEN_SECOND_USAGE)));
+        socket.write(
+          Buffer.concat([
+            Buffer.from([0x81, 126, answer.length >> 8, answer.length & 255]),
+            answer,
+          ]),
+        );
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  cleanups.push(async () => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const { port } = server.address() as AddressInfo;
+  const connector = createPublicPinnedWebSocket({
+    resolve: async () => [{ address: '142.250.72.10', family: 4 }],
+    httpsRequest: ((_url: URL, options: { headers: Record<string, string> }) =>
+      httpRequest({
+        host: '127.0.0.1',
+        port,
+        headers: options.headers,
+      })) as never,
+  });
+  return { received, connector };
+}
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -193,7 +254,11 @@ async function setup(options: {
     advanceSeconds: (seconds: number) => {
       nowMs += seconds * 1_000;
     },
-    async startGenie(maxDurationSeconds = 10) {
+    /** Starts a session and, unless told otherwise, connects its relay as the player does. */
+    async startGenie(
+      maxDurationSeconds = 10,
+      options: { connect?: boolean; connectAfterSeconds?: number } = {},
+    ) {
       started += 1;
       const created = await engine.createWorldSession({
         workspaceId: 'ws-world',
@@ -203,10 +268,14 @@ async function setup(options: {
           input: { prompt: 'Misty castle', maxDurationSeconds },
         },
       });
-      await engine.signalWorldSession('ws-world', created.id, {
+      const signal = (await engine.signalWorldSession('ws-world', created.id, {
         action: 'activate',
         transport: 'websocket',
-      });
+      })) as { relayToken: string };
+      nowMs += (options.connectAfterSeconds ?? 0) * 1_000;
+      if (options.connect !== false) {
+        await engine.claimManagedGoogleRelay(created.id, signal.relayToken);
+      }
       return created.id;
     },
     async state(id: string) {
@@ -390,6 +459,98 @@ describe('ending a managed Genie 4 session', () => {
   });
 });
 
+describe('what a managed Genie 4 session without reported usage costs', () => {
+  /** Lets the provider cap and the billing wait pass, then returns the settled cost. */
+  async function settle(world: Awaited<ReturnType<typeof setup>>, id: string) {
+    world.advanceSeconds(400);
+    await world.work();
+    world.advanceSeconds(601);
+    await world.work();
+    return world.state(id);
+  }
+
+  async function silentGoogle(fetch = googleWithUnreadableStatus()) {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    return setup({ fetch, connectWebSocket: refusedLiveSocket });
+  }
+
+  it('is nothing when the player never connected, because no world was started', async () => {
+    const world = await silentGoogle();
+    const id = await world.startGenie(60, { connect: false });
+    world.advanceSeconds(30);
+    await world.engine.endWorldSession('ws-world', id);
+    expect(await settle(world, id)).toMatchObject({ status: 'settled', settledMicros: 0 });
+    expect(await world.engine.getBalance('ws-world')).toMatchObject({
+      availableMicros: 50_000_000,
+      reservedMicros: 0,
+    });
+  });
+
+  it('is nothing when the relay could not get a connection token', async () => {
+    const google = googleWithUnreadableStatus();
+    const world = await silentGoogle((async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/auth_tokens')
+        ? json({}, 403)
+        : google(input, init)) as typeof fetch);
+    await expect(world.startGenie(60, { connectAfterSeconds: 3 })).rejects.toThrow();
+    const id = (await world.pool.query('SELECT id FROM mr_world_sessions')).rows[0]!.id as string;
+    expect(await settle(world, id)).toMatchObject({ status: 'settled', settledMicros: 0 });
+  });
+
+  it('counts from the moment the relay connected, not from activation', async () => {
+    const world = await silentGoogle();
+    const id = await world.startGenie(60, { connectAfterSeconds: 3 });
+    world.advanceSeconds(2);
+    await world.engine.endWorldSession('ws-world', id);
+    // 2 s * 100,800 micro-USD + 3 prompt tokens * 1.5, rounded up.
+    expect(await settle(world, id)).toMatchObject({ status: 'settled', settledMicros: 201_605 });
+  });
+
+  it('leaves out the relay’s wait even when the deadline passes during it', async () => {
+    const world = await silentGoogle();
+    const id = await world.startGenie(10);
+    world.advanceSeconds(6);
+    const stoppedAt = world.now();
+    world.advanceSeconds(4);
+    await world.work();
+    expect(await world.state(id)).toMatchObject({ status: 'closing' });
+    await world.engine.endWorldSession('ws-world', id, { endedAt: stoppedAt });
+    expect(await settle(world, id)).toMatchObject({ status: 'settled', settledMicros: 604_805 });
+  });
+
+  it('is settled exactly when the completed event arrives after the place was freed', async () => {
+    const world = await silentGoogle();
+    const id = await world.startGenie(10);
+    world.advanceSeconds(10);
+    const stoppedAt = world.now();
+    await world.engine.endWorldSession('ws-world', id);
+    world.advanceSeconds(180);
+    await world.work();
+    expect(await world.state(id)).toMatchObject({ status: 'ended' });
+    await world.engine.endWorldSession('ws-world', id, {
+      endedAt: stoppedAt,
+      terminalEvent: completedEvent(TEN_SECOND_USAGE),
+    });
+    expect(await world.state(id)).toMatchObject({
+      status: 'settled',
+      settledMicros: TEN_SECOND_COST,
+    });
+  });
+
+  it('keeps the place until a session started at the last moment must be over', async () => {
+    const world = await silentGoogle();
+    const id = await world.startGenie(120);
+    world.advanceSeconds(5);
+    await world.engine.endWorldSession('ws-world', id);
+    world.advanceSeconds(294);
+    await world.work();
+    expect(await world.state(id)).toMatchObject({ status: 'closing', slot: 'occupied' });
+    world.advanceSeconds(1);
+    await world.work();
+    expect(await world.state(id)).toMatchObject({ status: 'ended', slot: 'released' });
+  });
+});
+
 describe('a held session at a provider without a published hard cap', () => {
   it('is never freed unconfirmed, is retried every 15 minutes, and settles once confirmed', async () => {
     let tries = 0;
@@ -457,13 +618,18 @@ describe('a held session at a provider without a published hard cap', () => {
 describe('the managed relay hands Google’s last word to the engine', () => {
   const TICKET = 'ab'.repeat(32);
 
-  async function openRelay(
-    options: {
-      deadlineMs?: number;
-      terminalEventGraceMs?: number;
-      onUpstreamText?: (type: string, push: (event: Record<string, unknown>) => void) => void;
-    } = {},
-  ) {
+  interface RelayOptions {
+    deadlineMs?: number;
+    terminalEventGraceMs?: number;
+    onUpstreamText?: (type: string, push: (event: Record<string, unknown>) => void) => void;
+    connectUpstream?: PublicWebSocketConnector;
+    connectTimeoutMs?: number;
+    connectDelayMs?: number;
+    claimDelayMs?: number;
+    sessionStatus?: () => string;
+  }
+
+  async function startRelay(options: RelayOptions = {}) {
     const sent: string[] = [];
     const queue: (string | null)[] = [];
     let wake: (() => void) | null = null;
@@ -478,47 +644,83 @@ describe('the managed relay hands Google’s last word to the engine', () => {
     const app: FastifyInstance = Fastify();
     attachManagedWorldSessionRelay(app, {
       engine: {
-        claimManagedGoogleRelay: async () => ({
-          sessionId: SESSION_ID,
-          workspaceId: 'ws-a',
-          upstreamSessionId: 'inter-1',
-          upstreamWsUrl: 'wss://generativelanguage.googleapis.com/v1beta/interactions/live',
-          upstreamHeaders: {},
-          deadlineAt: new Date(Date.now() + (options.deadlineMs ?? 60_000)),
-          worldSetupEvent: null,
-          steeringBudget: {
-            maxSteeringInputTokens: 160,
-            maxSteeringMessageBytes: 400,
-            maxUserActionEvents: 2,
-          },
-        }),
+        claimManagedGoogleRelay: async () => {
+          if (options.claimDelayMs) await sleep(options.claimDelayMs);
+          return {
+            sessionId: SESSION_ID,
+            workspaceId: 'ws-a',
+            upstreamSessionId: 'inter-1',
+            upstreamWsUrl: 'wss://generativelanguage.googleapis.com/v1beta/interactions/live',
+            upstreamHeaders: {},
+            deadlineAt: new Date(Date.now() + (options.deadlineMs ?? 60_000)),
+            worldSetupEvent: null,
+            steeringBudget: {
+              maxSteeringInputTokens: 160,
+              maxSteeringMessageBytes: 400,
+              maxUserActionEvents: 2,
+            },
+          };
+        },
         endWorldSession: ended,
+        getWorldSession: async () => ({ status: options.sessionStatus?.() ?? 'active' }),
       },
       terminalEventGraceMs: options.terminalEventGraceMs ?? 2_000,
-      connectUpstream: async () => ({
-        sendText(data: string) {
-          const type = (JSON.parse(data) as { event_type: string }).event_type;
-          sent.push(type);
-          options.onUpstreamText?.(type, push);
-        },
-        close() {
-          upstreamClosedAt ??= Date.now();
-          enqueue(null);
-        },
-        async *messages() {
-          while (true) {
-            while (queue.length === 0) await new Promise<void>((resolve) => (wake = resolve));
-            const next = queue.shift()!;
-            if (next === null) return;
-            yield { type: 'text' as const, data: next };
-          }
-        },
-      }),
+      connectTimeoutMs: options.connectTimeoutMs,
+      connectUpstream:
+        options.connectUpstream ??
+        (async (_url, _headers, connectOptions) => {
+          if (options.connectDelayMs) await sleep(options.connectDelayMs);
+          connectOptions?.signal?.throwIfAborted();
+          return {
+            sendText(data: string) {
+              const type = (JSON.parse(data) as { event_type: string }).event_type;
+              sent.push(type);
+              options.onUpstreamText?.(type, push);
+            },
+            close() {
+              upstreamClosedAt ??= Date.now();
+              enqueue(null);
+            },
+            async *messages() {
+              while (true) {
+                while (queue.length === 0) await new Promise<void>((resolve) => (wake = resolve));
+                const next = queue.shift()!;
+                if (next === null) return;
+                yield { type: 'text' as const, data: next };
+              }
+            },
+          };
+        }),
     });
     cleanups.push(() => app.close());
     const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    return { app, address, sent, push, ended, closedAt: () => upstreamClosedAt };
+  }
+
+  /** A bare TCP client, for the things a browser's WebSocket never does. */
+  async function rawClient(address: string) {
+    const socket = connect(Number(new URL(address).port), '127.0.0.1');
+    socket.on('error', () => {});
+    cleanups.push(async () => socket.destroy());
+    socket.write(
+      [
+        `GET /v1/world-sessions/${SESSION_ID}/relay HTTP/1.1`,
+        'Host: localhost',
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        'Sec-WebSocket-Version: 13',
+        `Sec-WebSocket-Key: ${randomBytes(16).toString('base64')}`,
+        `Sec-WebSocket-Protocol: opengen-relay-v1, opengen-ticket.${TICKET}`,
+        '\r\n',
+      ].join('\r\n'),
+    );
+    return socket;
+  }
+
+  async function openRelay(options: RelayOptions = {}) {
+    const relay = await startRelay(options);
     const ws = new WebSocket(
-      `${address.replace(/^http:/, 'ws:')}/v1/world-sessions/${SESSION_ID}/relay`,
+      `${relay.address.replace(/^http:/, 'ws:')}/v1/world-sessions/${SESSION_ID}/relay`,
       ['opengen-relay-v1', `opengen-ticket.${TICKET}`],
     );
     const messages: Record<string, unknown>[] = [];
@@ -530,7 +732,7 @@ describe('the managed relay hands Google’s last word to the engine', () => {
       ws.addEventListener('open', () => resolve(), { once: true });
       ws.addEventListener('error', () => reject(new Error('relay refused')), { once: true });
     });
-    return { app, ws, sent, push, ended, messages, closed, closedAt: () => upstreamClosedAt };
+    return { ...relay, ws, messages, closed };
   }
 
   const answerCompleteAfter =
@@ -594,15 +796,117 @@ describe('the managed relay hands Google’s last word to the engine', () => {
     expect(relay.closedAt()).not.toBeNull();
   });
 
-  it('does not hold up a server that is shutting down', async () => {
-    const relay = await openRelay({ terminalEventGraceMs: 30_000 });
-    await relay.app.close();
+  it('keeps a session open for longer than the time allowed for connecting', async () => {
+    const google = await fakeGoogleServer();
+    const relay = await openRelay({
+      connectUpstream: google.connector,
+      connectTimeoutMs: 300,
+      deadlineMs: 900,
+    });
+    expect(await relay.closed).toEqual({ code: 1000, reason: 'deadline_reached' });
+    await vi.waitFor(() => expect(relay.ended).toHaveBeenCalledTimes(1));
+    expect(google.received).toEqual(['interaction.connect', 'interaction.complete']);
+    expect(relay.ended.mock.calls[0]).toMatchObject([
+      'ws-a',
+      SESSION_ID,
+      { terminalEvent: completedEvent(TEN_SECOND_USAGE) },
+    ]);
+  });
+
+  it('gives up connecting after that time and reports that nothing was served', async () => {
+    const relay = await startRelay({
+      connectTimeoutMs: 100,
+      connectUpstream: (_url, _headers, connectOptions) =>
+        new Promise((_resolve, reject) => {
+          const { signal } = connectOptions!;
+          signal!.addEventListener('abort', () => reject(signal!.reason as Error));
+        }),
+    });
+    const startedAt = Date.now();
+    const client = await rawClient(relay.address);
+    let answer = '';
+    client.on('data', (chunk) => (answer += String(chunk)));
+    await vi.waitFor(() => expect(answer).toContain('502 Bad Gateway'));
+    const outcome = (relay.ended.mock.calls[0] as unknown[])[2] as { endedAt: Date };
+    expect(outcome.endedAt.getTime() - startedAt).toBeLessThan(90);
+  });
+
+  it('stops when the session was ended elsewhere, and still collects the last word', async () => {
+    let status = 'active';
+    const relay = await openRelay({
+      sessionStatus: () => status,
+      onUpstreamText: answerCompleteAfter(20),
+    });
+    await sleep(1_300);
+    expect(relay.sent).toEqual(['interaction.connect']);
+    status = 'closing';
+    expect(await relay.closed).toEqual({ code: 1000, reason: 'session_ended' });
     await vi.waitFor(() => expect(relay.ended).toHaveBeenCalledTimes(1));
     expect(relay.sent).toEqual(['interaction.connect', 'interaction.complete']);
+    expect(relay.ended.mock.calls[0]).toMatchObject([
+      'ws-a',
+      SESSION_ID,
+      { terminalEvent: { event_type: 'interaction.completed' } },
+    ]);
+  });
+
+  it('collects the last word before a server shuts down', async () => {
+    const relay = await openRelay({ onUpstreamText: answerCompleteAfter(150) });
+    await relay.app.close();
+    expect(relay.sent).toEqual(['interaction.connect', 'interaction.complete']);
+    expect(relay.ended.mock.calls).toMatchObject([
+      ['ws-a', SESSION_ID, { terminalEvent: { event_type: 'interaction.completed' } }],
+    ]);
+  });
+
+  it.each([
+    ['its ticket is being checked', { claimDelayMs: 300 }],
+    ['Google is being connected', { connectDelayMs: 300 }],
+  ])('starts nothing new when the server shuts down while %s', async (_name, options) => {
+    const relay = await startRelay(options);
+    const client = await rawClient(relay.address);
+    let answer = '';
+    client.on('data', (chunk) => (answer += String(chunk)));
+    await sleep(100);
+    const startedAt = Date.now();
+    await relay.app.close();
+    expect(Date.now() - startedAt).toBeLessThan(1_500);
+    expect(relay.ended).toHaveBeenCalledTimes(1);
+    expect(relay.sent).toEqual([]);
+    expect(answer).not.toContain('101');
+  });
+
+  it('survives a client whose connection is reset while it is being connected', async () => {
+    const uncaught = vi.fn();
+    process.on('uncaughtException', uncaught);
+    try {
+      const relay = await startRelay({ claimDelayMs: 200 });
+      const client = await rawClient(relay.address);
+      await sleep(80);
+      client.resetAndDestroy();
+      await vi.waitFor(() => expect(relay.ended).toHaveBeenCalledTimes(1));
+      expect(uncaught).not.toHaveBeenCalled();
+    } finally {
+      process.off('uncaughtException', uncaught);
+    }
+  });
+
+  it('drops a client that never closes its side', async () => {
+    const relay = await startRelay({ deadlineMs: 200, onUpstreamText: answerCompleteAfter(10) });
+    const client = await rawClient(relay.address);
+    client.allowHalfOpen = true;
+    client.resume();
+    await vi.waitFor(() => expect(relay.ended).toHaveBeenCalledTimes(1));
+    const connections = () =>
+      new Promise<number>((resolve, reject) =>
+        relay.app.server.getConnections((error, count) => (error ? reject(error) : resolve(count))),
+      );
+    expect(await connections()).toBe(1);
+    await vi.waitFor(async () => expect(await connections()).toBe(0), { timeout: 4_000 });
   });
 
   it('hands over a session that is still waiting for Google when the server shuts down', async () => {
-    const relay = await openRelay({ terminalEventGraceMs: 30_000 });
+    const relay = await openRelay({ terminalEventGraceMs: 300 });
     relay.ws.send(JSON.stringify({ event_type: 'interaction.complete' }));
     await vi.waitFor(() => expect(relay.sent).toContain('interaction.complete'));
     expect(relay.ended).not.toHaveBeenCalled();
