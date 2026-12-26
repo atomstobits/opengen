@@ -26,7 +26,17 @@ describe('tab-scoped remix handoff', () => {
       brief: input.brief,
     });
     expect(restored).not.toHaveProperty('budgetCap');
+    expect(restored).not.toHaveProperty('autoInspect');
     expect(takeRemix(current, '/skills', id)).toBeNull();
+
+    const inspectId = saveRemix(current, '/skills/reverse-video', input, { autoInspect: true });
+    const restoredInspect = takeRemix(current, '/skills/reverse-video', inspectId);
+    expect(restoredInspect).toMatchObject({
+      sourceMode: 'url',
+      sourceUrl: input.sourceUrl,
+      autoInspect: true,
+    });
+    expect(restoredInspect).not.toHaveProperty('budgetCap');
   });
   it('clears expired and corrupt data without applying it', () => {
     for (const raw of [
