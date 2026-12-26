@@ -1,6 +1,7 @@
 'use client';
 
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { trackClientEvent } from '../edition-analytics';
 import { PreviewMotionButton, usePreviewMotion } from './comparison-preview';
 import { Icon } from '../ui';
 import type { SkillShowcaseExample as Example } from '../edition-contract';
@@ -34,6 +35,10 @@ export function SkillGallery({
     trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     onViewerChange?.(true);
     setActive(ex.id);
+    trackClientEvent('skills_example_opened', {
+      example_id: ex.id,
+      source: related ? 'related' : 'gallery',
+    });
   }
   const needle = query.trim().toLowerCase();
   const shown = examples.filter(
@@ -140,7 +145,14 @@ export function SkillGallery({
           <Pair
             example={selected}
             examplesCount={count}
-            onStep={(d) => setActive(shown[(index + d + count) % count]!.id)}
+            onStep={(d) => {
+              const next = shown[(index + d + count) % count]!;
+              setActive(next.id);
+              trackClientEvent('skills_example_stepped', {
+                example_id: next.id,
+                direction: d > 0 ? 'next' : 'prev',
+              });
+            }}
             onClose={close}
             onUseBrief={(example) => window.location.assign(composerPath(example.id))}
           />

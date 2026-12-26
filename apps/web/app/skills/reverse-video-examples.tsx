@@ -1,9 +1,11 @@
 'use client';
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { trackClientEvent } from '../edition-analytics';
 import { galleryPath } from './example-paths';
 import { PreviewMotionButton, usePreviewMotion } from './comparison-preview';
 import type { SkillShowcaseExample } from '../edition-contract';
+import type { DialogSignupAction } from './comparison-dialog';
 import { sortByPublishedAtDesc } from './skill-examples-sort';
 import { formatPublishedDate } from './comparison-format';
 import { ComparisonMasonryTile, type ReelItem } from './comparison-tile';
@@ -62,11 +64,13 @@ export function ReverseVideoExamples({
   onUseBrief,
   hub = false,
   onViewerChange,
+  getSignupAction,
 }: {
   examples: readonly SkillShowcaseExample[];
   onUseBrief: (example: SkillShowcaseExample) => void;
   hub?: boolean;
   onViewerChange?: (open: boolean) => void;
+  getSignupAction?: (example: SkillShowcaseExample) => DialogSignupAction;
 }) {
   const ordered = useMemo(() => sortByPublishedAtDesc(examples), [examples]);
   const [row0Items, row1Items] = useMemo(() => buildTwoReelRows(ordered), [ordered]);
@@ -91,6 +95,10 @@ export function ReverseVideoExamples({
       }
       setOpenExampleId(example.id);
       onViewerChange?.(true);
+      trackClientEvent('skills_example_opened', {
+        example_id: example.id,
+        source: 'reel',
+      });
     },
     [onViewerChange],
   );
@@ -233,7 +241,12 @@ export function ReverseVideoExamples({
       if (!ordered.length || !openExampleId) return;
       const idx = ordered.findIndex((item) => item.id === openExampleId);
       const nextIdx = idx === -1 ? 0 : (idx + delta + ordered.length) % ordered.length;
-      setOpenExampleId(ordered[nextIdx]!.id);
+      const next = ordered[nextIdx]!;
+      setOpenExampleId(next.id);
+      trackClientEvent('skills_example_stepped', {
+        example_id: next.id,
+        direction: delta > 0 ? 'next' : 'prev',
+      });
     },
     [ordered, openExampleId],
   );
@@ -349,6 +362,7 @@ export function ReverseVideoExamples({
             onStep={stepOpenExample}
             onClose={closeDetail}
             onUseBrief={onUseBrief}
+            signupAction={getSignupAction?.(openExample)}
           />
         </Suspense>
       ) : null}

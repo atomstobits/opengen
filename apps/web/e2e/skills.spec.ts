@@ -210,10 +210,17 @@ test.describe('Reverse Video', () => {
     const name = await viewer.getAttribute('aria-label');
     await expect(viewer.getByRole('button', { name: 'Copy brief' })).toBeVisible();
     await expect(viewer.getByRole('button', { name: 'Play both', exact: true })).toBeVisible();
+    const firstModalSignup = viewer.getByRole('link', { name: /Sign up free to remix/ });
+    const firstHref = await firstModalSignup.getAttribute('href');
+    expect(new URL(firstHref!, 'https://opengen.invalid').searchParams.get('returnTo')).toMatch(
+      /example=[a-z0-9-]+#handoff$/,
+    );
     await viewer.getByRole('button', { name: 'Next example' }).click();
     await expect(viewer).not.toHaveAttribute('aria-label', name!);
+    await expect(firstModalSignup).not.toHaveAttribute('href', firstHref!);
     await viewer.getByRole('button', { name: 'Previous example' }).click();
     await expect(viewer).toHaveAttribute('aria-label', name!);
+    await expect(firstModalSignup).toHaveAttribute('href', firstHref!);
     const remix = page.getByRole('button', { name: /Use in Reverse Video/ });
     await expect(remix).toBeInViewport({ ratio: 1 });
     await remix.click();
@@ -247,7 +254,7 @@ test.describe('Reverse Video', () => {
     await page.goto('/skills?preview=authorized');
     const panel = page.locator('#handoff');
     await expect(panel).toHaveAttribute('data-state', 'guest');
-    const copy = panel.getByRole('button', { name: /Copy (?:MCP|free) prompt/ });
+    const copy = panel.getByRole('button', { name: /Copy (?:MCP prompt|prompt template)/ });
     await copy.click();
     await expect(page.locator('#composer [role=alert]')).toContainText('public HTTPS');
     await page.getByRole('button', { name: 'Chat attachment' }).click();
@@ -378,7 +385,9 @@ test.describe('Reverse Video', () => {
         });
         await page.goto(url);
         const panel = page.locator('#handoff');
-        await expect(panel.getByRole('button', { name: /Copy (?:MCP|free) prompt/ })).toBeEnabled();
+        await expect(
+          panel.getByRole('button', { name: /Copy (?:MCP prompt|prompt template)/ }),
+        ).toBeEnabled();
         await page.evaluate(() => document.fonts.ready);
         await panel.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
         const positions = () =>
@@ -499,10 +508,440 @@ test.describe('Reverse Video', () => {
       new RegExp('/skills\\?example=' + href!.split('/').pop() + '#composer$'),
     );
     await expect(
-      page.locator('#handoff').getByRole('button', { name: /Copy (?:MCP|free) prompt/ }),
+      page.locator('#handoff').getByRole('button', { name: /Copy (?:MCP prompt|prompt template)/ }),
     ).toBeEnabled();
     await expect(page.getByLabel('Source video URL')).toHaveValue(/^https:/);
     await expect(page.getByLabel('Creative direction')).not.toHaveValue('');
+  });
+
+  test('runs live browser clip inspection and shows inline 1-click connect for signed-in users', async ({
+    page,
+  }) => {
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({
+        json: {
+          authenticated: true,
+          oidcEnabled: true,
+          workspaceId: 'ws-inspect',
+          recoveryScope: 'scope-inspect',
+          scopes: ['read', 'generate'],
+          role: 'member',
+        },
+      }),
+    );
+    await page.route('**/api/balance', (r) =>
+      r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+    );
+    await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+    await page.route('**/api/assets', (r) =>
+      r.fulfill({
+        json: {
+          assetKey: 'inputs/ws-inspect/00000000-0000-4000-8000-000000000001.mp4',
+          state: 'ready',
+        },
+      }),
+    );
+    await page.route('**/api/media/inspect', (r) =>
+      r.fulfill({
+        json: {
+          id: 'task-1',
+          workspaceId: 'ws-inspect',
+          kind: 'inspect',
+          status: 'succeeded',
+          idempotencyKey: 'k-1',
+          createdAt: '2026-12-26T00:00:00Z',
+          updatedAt: '2026-12-26T00:00:01Z',
+          completedAt: '2026-12-26T00:00:01Z',
+          result: {
+            probe: {
+              durationSeconds: 9.5,
+              width: 1080,
+              height: 1920,
+              fps: 30,
+              hasAudio: true,
+            },
+            shots: [
+              {
+                index: 0,
+                startSeconds: 0,
+                endSeconds: 4.5,
+                durationSeconds: 4.5,
+                midSeconds: 2.25,
+              },
+              {
+                index: 1,
+                startSeconds: 4.5,
+                endSeconds: 9.5,
+                durationSeconds: 5.0,
+                midSeconds: 7.0,
+              },
+            ],
+            beats: { bpm: 120, timestamps: [0.5, 1.0] },
+          },
+          outputs: [],
+          error: null,
+          telemetry: {
+            wallMs: 800,
+            outputSeconds: 9.5,
+            mode: 'inspect',
+            upstreamCostMicros: 0,
+            billingMode: 'included-utility',
+          },
+        },
+      }),
+    );
+    await page.route('**/v1/pricing/estimate/batch', (r) =>
+      r.fulfill({
+        json: {
+          totalEstimatedCostMicros: 420_000,
+          totalRecommendedMaxCostMicros: 500_000,
+          unknownEstimateCount: 0,
+          estimates: [
+            {
+              modelId: 'openai/gpt-image-2',
+              operation: 'text-to-image',
+              selected: { estimatedCostMicros: 20_000 },
+            },
+            {
+              modelId: 'bytedance/seedance-2.5',
+              operation: 'image-to-video',
+              selected: { estimatedCostMicros: 200_000 },
+            },
+            {
+              modelId: 'bytedance/seedance-2.5',
+              operation: 'image-to-video',
+              selected: { estimatedCostMicros: 200_000 },
+            },
+          ],
+        },
+      }),
+    );
+
+    await page.goto('/skills/reverse-video');
+    const panel = page.locator('#handoff');
+    await expect(panel).toHaveAttribute('data-state', 'setup');
+    await expect(panel.getByRole('link', { name: /Add to Claude/ })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Copy /mcp' })).toBeVisible();
+
+    await page.getByLabel('Source video URL').fill('https://www.tiktok.com/@demo/video/123456');
+    await page.getByRole('button', { name: 'Inspect clip free' }).click();
+    await expect(page.locator('#composer')).toContainText('9.5s');
+    await expect(page.locator('#composer')).toContainText('1080×1920');
+    await expect(page.locator('#composer')).toContainText('2 shots');
+    await expect(page.locator('#composer')).toContainText('≈$0.42');
+    await expect(page.locator('#composer')).toContainText(
+      'inputs/ws-inspect/00000000-0000-4000-8000-000000000001.mp4',
+    );
+  });
+
+  test('fences inspected clip state on workspace switch and resumes pending inspect tasks without resubmitting', async ({
+    page,
+  }) => {
+    let workspaceId = 'ws-alpha';
+    let inspectPosts = 0;
+    let taskPolls = 0;
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({
+        json: {
+          authenticated: true,
+          oidcEnabled: true,
+          workspaceId,
+          recoveryScope: 'scope-' + workspaceId,
+          scopes: ['read', 'generate'],
+          role: 'member',
+        },
+      }),
+    );
+    await page.route('**/api/balance', (r) =>
+      r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+    );
+    await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+    await page.route('**/api/assets', (r) =>
+      r.fulfill({
+        json: {
+          assetKey: `inputs/${workspaceId}/00000000-0000-4000-8000-000000000099.mp4`,
+          state: 'ready',
+        },
+      }),
+    );
+    await page.route('**/api/media/inspect', (r) => {
+      inspectPosts += 1;
+      return r.fulfill({
+        status: 202,
+        json: {
+          id: 'task-pending-1',
+          workspaceId,
+          kind: 'inspect',
+          status: 'queued',
+          idempotencyKey: r.request().headers()['idempotency-key'] ?? 'k',
+          createdAt: '2026-12-26T00:00:00Z',
+          updatedAt: '2026-12-26T00:00:00Z',
+          completedAt: null,
+          result: null,
+          outputs: [],
+          error: null,
+          telemetry: {
+            wallMs: null,
+            outputSeconds: null,
+            mode: 'inspect',
+            upstreamCostMicros: null,
+            billingMode: 'included-utility',
+          },
+        },
+      });
+    });
+    await page.route('**/api/media/tasks/task-pending-1*', (r) => {
+      taskPolls += 1;
+      const done = taskPolls >= 5;
+      return r.fulfill({
+        json: {
+          id: 'task-pending-1',
+          workspaceId,
+          kind: 'inspect',
+          status: done ? 'succeeded' : 'running',
+          idempotencyKey: 'k',
+          createdAt: '2026-12-26T00:00:00Z',
+          updatedAt: '2026-12-26T00:00:01Z',
+          completedAt: done ? '2026-12-26T00:00:02Z' : null,
+          result: done
+            ? {
+                probe: {
+                  durationSeconds: 30,
+                  width: 1080,
+                  height: 1920,
+                  fps: 30,
+                  hasAudio: true,
+                },
+                shots: [
+                  {
+                    index: 0,
+                    startSeconds: 0,
+                    endSeconds: 30,
+                    durationSeconds: 30,
+                    midSeconds: 15,
+                  },
+                ],
+              }
+            : null,
+          outputs: [],
+          error: null,
+          telemetry: {
+            wallMs: done ? 1200 : null,
+            outputSeconds: done ? 30 : null,
+            mode: 'inspect',
+            upstreamCostMicros: 0,
+            billingMode: 'included-utility',
+          },
+        },
+      });
+    });
+    await page.route('**/v1/pricing/estimate/batch', (r) =>
+      r.fulfill({
+        json: {
+          totalEstimatedCostMicros: 900_000,
+          totalRecommendedMaxCostMicros: 1_000_000,
+          unknownEstimateCount: 0,
+          estimates: [
+            {
+              modelId: 'bytedance/seedance-2.5',
+              operation: 'image-to-video',
+              selected: { estimatedCostMicros: 900_000 },
+            },
+          ],
+        },
+      }),
+    );
+
+    await page.goto('/skills/reverse-video');
+    await page.getByLabel('Source video URL').fill('https://www.tiktok.com/@demo/video/987654');
+    await page.getByRole('button', { name: 'Inspect clip free' }).click();
+    // Initial 4 polls still running -> keeps pending receipt and shows Check inspection status.
+    const resumeBtn = page.getByRole('button', { name: 'Check inspection status' });
+    await expect(resumeBtn).toBeVisible();
+    expect(inspectPosts).toBe(1);
+    expect(taskPolls).toBe(4);
+
+    // Resuming polls the same task ID without submitting a second POST /api/media/inspect.
+    await resumeBtn.click();
+    await expect(page.locator('#composer')).toContainText('30.0s');
+    await expect(page.locator('#composer')).toContainText('full 30.0s');
+    await expect(page.locator('#composer')).toContainText(
+      'inputs/ws-alpha/00000000-0000-4000-8000-000000000099.mp4',
+    );
+    expect(inspectPosts).toBe(1);
+
+    // Switching workspaces immediately clears the previous account's private assetKey & breakdown.
+    workspaceId = 'ws-beta';
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('opengen:session-changed')));
+    await expect(page.locator('#composer')).not.toContainText('inputs/ws-alpha/');
+    await page.locator('#handoff summary').click();
+    await expect(page.getByLabel('Generated MCP prompt')).not.toHaveValue(/inputs\/ws-alpha\//);
+  });
+
+  test('uploads and inspects a QuickTime MOV clip directly from the browser', async ({ page }) => {
+    let putCount = 0;
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({
+        json: {
+          authenticated: true,
+          oidcEnabled: true,
+          workspaceId: 'ws-mov',
+          recoveryScope: 'scope-mov',
+          scopes: ['read', 'generate'],
+          role: 'member',
+        },
+      }),
+    );
+    await page.route('**/api/balance', (r) =>
+      r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+    );
+    await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+    await page.route('**/api/assets', (r) => {
+      const body = r.request().postDataJSON() as { mediaType?: string; size?: number };
+      expect(body.mediaType).toBe('video/quicktime');
+      return r.fulfill({
+        json: {
+          key: 'inputs/ws-mov/00000000-0000-4000-8000-000000000055.mov',
+          uploadUrl: 'https://uploads.opengen.invalid/put-mov',
+          headers: { 'content-type': 'video/quicktime' },
+        },
+      });
+    });
+    await page.route('https://uploads.opengen.invalid/put-mov', (r) => {
+      putCount += 1;
+      return r.fulfill({ status: 200, body: '' });
+    });
+    await page.route('**/api/assets/complete', (r) =>
+      r.fulfill({
+        json: {
+          assetKey: 'inputs/ws-mov/00000000-0000-4000-8000-000000000055.mov',
+          state: 'ready',
+          mediaType: 'video/quicktime',
+          expiresAt: '2099-01-01T00:00:00.000Z',
+        },
+      }),
+    );
+    await page.route('**/api/media/inspect', (r) =>
+      r.fulfill({
+        json: {
+          id: 'task-mov-1',
+          workspaceId: 'ws-mov',
+          kind: 'inspect',
+          status: 'succeeded',
+          idempotencyKey: 'k-mov',
+          createdAt: '2026-12-26T00:00:00Z',
+          updatedAt: '2026-12-26T00:00:01Z',
+          completedAt: '2026-12-26T00:00:01Z',
+          result: {
+            probe: {
+              durationSeconds: 8.2,
+              width: 1080,
+              height: 1920,
+              fps: 60,
+              hasAudio: true,
+            },
+            shots: [
+              {
+                index: 0,
+                startSeconds: 0,
+                endSeconds: 8.2,
+                durationSeconds: 8.2,
+                midSeconds: 4.1,
+              },
+            ],
+          },
+          outputs: [],
+          error: null,
+          telemetry: {
+            wallMs: 600,
+            outputSeconds: 8.2,
+            mode: 'inspect',
+            upstreamCostMicros: 0,
+            billingMode: 'included-utility',
+          },
+        },
+      }),
+    );
+    await page.route('**/v1/pricing/estimate/batch', (r) =>
+      r.fulfill({
+        json: {
+          totalEstimatedCostMicros: 260_000,
+          totalRecommendedMaxCostMicros: 300_000,
+          unknownEstimateCount: 0,
+          estimates: [
+            {
+              modelId: 'bytedance/seedance-2.5',
+              operation: 'image-to-video',
+              selected: { estimatedCostMicros: 260_000 },
+            },
+          ],
+        },
+      }),
+    );
+
+    await page.goto('/skills/reverse-video');
+    await page
+      .locator('input[type="file"][aria-label="Upload reference video clip"]')
+      .setInputFiles({
+        name: 'iphone-demo.mov',
+        mimeType: 'video/quicktime',
+        buffer: Buffer.from('000000146674797071742020', 'hex'),
+      });
+    await expect(page.locator('#composer')).toContainText('Inspected · iphone-demo.mov');
+    await expect(page.locator('#composer')).toContainText('8.2s');
+    await expect(page.locator('#composer')).toContainText(
+      'inputs/ws-mov/00000000-0000-4000-8000-000000000055.mov',
+    );
+    await page.locator('#handoff summary').click();
+    await expect(page.getByLabel('Generated MCP prompt')).toHaveValue(
+      /media_task_get\(id="task-mov-1"\)/,
+    );
+    expect(putCount).toBe(1);
+
+    // Selecting a replacement upload that fails clears the previous clip summary immediately so
+    // copying the prompt cannot reference the earlier assetKey or task ID.
+    await page.route('**/api/assets', (r) =>
+      r.fulfill({ status: 500, json: { error: 'Upload prepare failed' } }),
+    );
+    await page
+      .locator('input[type="file"][aria-label="Upload reference video clip"]')
+      .setInputFiles({
+        name: 'replacement.mov',
+        mimeType: 'video/quicktime',
+        buffer: Buffer.from('000000146674797071742020', 'hex'),
+      });
+    await expect(page.locator('#composer [role="alert"]')).toContainText('Upload prepare failed');
+    await expect(page.locator('#composer')).not.toContainText(
+      '00000000-0000-4000-8000-000000000055.mov',
+    );
+    await expect(page.getByLabel('Generated MCP prompt')).not.toHaveValue(
+      /task-mov-1|00000000-0000-4000-8000-000000000055\.mov/,
+    );
+  });
+
+  test('offers a mobile Playground prefill bridge on phone viewports', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+    );
+    await page.route('**/playground*', (r) => r.fulfill({ body: 'Playground fixture' }));
+    await page.goto('/skills/reverse-video');
+    await page.getByLabel('Creative direction').fill('Midnight neon coffee launch');
+    const tryFrames = page.getByRole('button', { name: /Try 2 free preview frames/ });
+    await expect(tryFrames).toBeVisible();
+    await tryFrames.click();
+    await expect(page).toHaveURL(
+      /\/playground\?model=kling%2Fkling-image-4\.0&operation=text-to-image/,
+    );
+    const raw = await page.evaluate(() =>
+      sessionStorage.getItem('opengen.playground.v1:prompt-prefill'),
+    );
+    expect(raw).toContain('Midnight neon coffee launch');
+    expect(raw).toContain('kling/kling-image-4.0');
   });
 });
 
