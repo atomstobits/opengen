@@ -251,7 +251,11 @@ export function SkillsHome({
     turn.current++;
     setFeedback('idle');
     setError('');
-    if (patch.sourceMode || patch.sourceUrl !== undefined || patch.localFileHint !== undefined) {
+    const sourceChanged =
+      (patch.sourceMode !== undefined && patch.sourceMode !== draft.sourceMode) ||
+      (patch.sourceUrl !== undefined && patch.sourceUrl !== draft.sourceUrl) ||
+      (patch.localFileHint !== undefined && patch.localFileHint !== draft.localFileHint);
+    if (sourceChanged) {
       setExampleId('');
       setInspectedClip(null);
       patch = { ...patch, reuseVisuals: false, reuseAudio: false };

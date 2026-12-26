@@ -61,7 +61,7 @@ const MAX_ESTIMATE_BATCH_SIZE = 20;
 export function splitShotDurationSeconds(rawSeconds: number): number[] {
   const target =
     Number.isFinite(rawSeconds) && rawSeconds > 0
-      ? Math.max(MIN_VIDEO_SEGMENT_SECONDS, Math.round(rawSeconds))
+      ? Math.max(MIN_VIDEO_SEGMENT_SECONDS, Math.ceil(rawSeconds))
       : 5;
   if (target <= MAX_VIDEO_SEGMENT_SECONDS) return [target];
   const segments: number[] = [];

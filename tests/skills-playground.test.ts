@@ -1205,6 +1205,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     // Full shot duration quoting: preserves up to 30s per shot and splits longer shots into
     // catalog-valid segments whose sum equals the full inspected duration.
     expect(splitShotDurationSeconds(30)).toEqual([30]);
+    expect(splitShotDurationSeconds(30.4)).toEqual([27, 4]);
     expect(splitShotDurationSeconds(32)).toEqual([28, 4]);
     expect(splitShotDurationSeconds(45)).toEqual([30, 15]);
     expect(splitShotDurationSeconds(65)).toEqual([30, 30, 5]);

@@ -420,6 +420,11 @@ export function ReverseVideoInspector({
         apiErr.status !== 429
       ) {
         updatePendingReceipt(null);
+        if (existing.inputKind === 'url' && existing.sourceKey.startsWith('url:')) {
+          const urlCacheKey = `${existing.authorityKey}:${existing.sourceKey.slice(4)}`;
+          urlAssetCacheRef.current.delete(urlCacheKey);
+          urlImportKeyRef.current.delete(urlCacheKey);
+        }
       }
       setPhase('error');
       setErrorCode(code);
@@ -555,6 +560,8 @@ export function ReverseVideoInspector({
         apiErr.status !== 429
       ) {
         updatePendingReceipt(null);
+        urlAssetCacheRef.current.delete(cacheKey);
+        urlImportKeyRef.current.delete(cacheKey);
       }
       setPhase('error');
       setErrorCode(code);

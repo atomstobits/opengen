@@ -89,7 +89,7 @@ export const SKILLS_HUB_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'What can I use as a reference?',
     answer:
-      'Use a clip you own or have permission to adapt. Paste a public HTTPS video or social post link (TikTok, Instagram, YouTube, X or LinkedIn), upload an MP4/MOV/WebM clip in your browser for a free inspection preview, attach a clip in a supported chat, or give a local file path to a coding agent. Nothing is uploaded until you click Inspect or submit from your agent.',
+      'Use a clip you own or have permission to adapt. Paste a public HTTPS video or social post link (TikTok, Instagram, YouTube, X or LinkedIn), upload an MP4/MOV/WebM clip in your browser for a free inspection preview, attach a clip in a supported chat, or give a local file path to a coding agent. Selecting a local file starts upload and inspection right away; pasted URLs are not imported until you click Inspect or submit from your agent.',
   },
   {
     question: 'How is the MCP Skills Playground different from the Model Playground?',
