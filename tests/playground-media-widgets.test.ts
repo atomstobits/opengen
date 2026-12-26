@@ -110,6 +110,64 @@ describe('ReferenceUpload and uploadFileToWorkspaceAssets', () => {
     expect(
       normalizeUploadMediaType(new File(['%PDF-1.7'], 'brief.pdf', { type: '' }), 'document'),
     ).toBe('application/pdf');
+    expect(
+      normalizeUploadMediaType(
+        new File(['qt'], 'iphone-clip.mov', { type: 'video/quicktime' }),
+        'video',
+      ),
+    ).toBe('video/quicktime');
+    expect(
+      normalizeUploadMediaType(new File(['qt'], 'iphone-clip.MOV', { type: '' }), 'video'),
+    ).toBe('video/quicktime');
+    expect(ACCEPT_BY_MEDIA_KIND.video).toContain('video/quicktime');
+  });
+
+  it('uploads QuickTime MOV clips via /api/assets prepare, PUT, and /api/assets/complete', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            key: 'inputs/ws_1/clip-123.mov',
+            uploadUrl: 'https://uploads.example.invalid/put-mov',
+            headers: { 'content-type': 'video/quicktime' },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            assetKey: 'inputs/ws_1/clip-123.mov',
+            state: 'ready',
+            mediaType: 'video/quicktime',
+            byteLength: 16,
+            sha256: 'cafebabe',
+            expiresAt: '2099-01-01T00:00:00.000Z',
+            deletionPending: false,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:https://opengen.test/mov-1');
+
+    const movFile = new File([new Uint8Array(16)], 'apple-clip.mov', { type: 'video/quicktime' });
+    const uploaded = await uploadFileToWorkspaceAssets(movFile, { expectedMedia: 'video' });
+
+    expect(uploaded).toEqual({
+      key: 'inputs/ws_1/clip-123.mov',
+      filename: 'apple-clip.mov',
+      mediaType: 'video/quicktime',
+      previewUrl: 'blob:https://opengen.test/mov-1',
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toEqual({
+      mediaType: 'video/quicktime',
+      size: 16,
+    });
+    expect(fetchMock.mock.calls[1]![0]).toBe('https://uploads.example.invalid/put-mov');
+    expect(fetchMock.mock.calls[2]![0]).toBe('/api/assets/complete');
   });
 
   it('uploads via /api/assets prepare, PUT, and /api/assets/complete and creates session previewUrl', async () => {

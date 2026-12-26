@@ -12,7 +12,7 @@ import {
 import { trackClientEvent } from '../edition-analytics';
 import { formatUsdPrice } from '../format-usd';
 import { useHeaderSession } from '../header-session';
-import { uploadFileToWorkspaceAssets } from '../reference-upload';
+import { ACCEPT_BY_MEDIA_KIND, uploadFileToWorkspaceAssets } from '../reference-upload';
 import { Icon } from '../ui';
 import { exampleModelName, validUrl } from './example-paths';
 import {
@@ -704,7 +704,7 @@ export function ReverseVideoInspector({
         <input
           ref={fileInputRef}
           type="file"
-          accept="video/mp4,video/webm,video/quicktime"
+          accept={ACCEPT_BY_MEDIA_KIND.video}
           className={styles.fileInput}
           aria-label="Upload reference video clip"
           onChange={(event) => {

@@ -773,6 +773,124 @@ test.describe('Reverse Video', () => {
     await expect(page.getByLabel('Generated MCP prompt')).not.toHaveValue(/inputs\/ws-alpha\//);
   });
 
+  test('uploads and inspects a QuickTime MOV clip directly from the browser', async ({ page }) => {
+    let putCount = 0;
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({
+        json: {
+          authenticated: true,
+          oidcEnabled: true,
+          workspaceId: 'ws-mov',
+          recoveryScope: 'scope-mov',
+          scopes: ['read', 'generate'],
+          role: 'member',
+        },
+      }),
+    );
+    await page.route('**/api/balance', (r) =>
+      r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+    );
+    await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+    await page.route('**/api/assets', (r) => {
+      const body = r.request().postDataJSON() as { mediaType?: string; size?: number };
+      expect(body.mediaType).toBe('video/quicktime');
+      return r.fulfill({
+        json: {
+          key: 'inputs/ws-mov/00000000-0000-4000-8000-000000000055.mov',
+          uploadUrl: 'https://uploads.opengen.invalid/put-mov',
+          headers: { 'content-type': 'video/quicktime' },
+        },
+      });
+    });
+    await page.route('https://uploads.opengen.invalid/put-mov', (r) => {
+      putCount += 1;
+      return r.fulfill({ status: 200, body: '' });
+    });
+    await page.route('**/api/assets/complete', (r) =>
+      r.fulfill({
+        json: {
+          assetKey: 'inputs/ws-mov/00000000-0000-4000-8000-000000000055.mov',
+          state: 'ready',
+          mediaType: 'video/quicktime',
+          expiresAt: '2099-01-01T00:00:00.000Z',
+        },
+      }),
+    );
+    await page.route('**/api/media/inspect', (r) =>
+      r.fulfill({
+        json: {
+          id: 'task-mov-1',
+          workspaceId: 'ws-mov',
+          kind: 'inspect',
+          status: 'succeeded',
+          idempotencyKey: 'k-mov',
+          createdAt: '2026-12-26T00:00:00Z',
+          updatedAt: '2026-12-26T00:00:01Z',
+          completedAt: '2026-12-26T00:00:01Z',
+          result: {
+            probe: {
+              durationSeconds: 8.2,
+              width: 1080,
+              height: 1920,
+              fps: 60,
+              hasAudio: true,
+            },
+            shots: [
+              {
+                index: 0,
+                startSeconds: 0,
+                endSeconds: 8.2,
+                durationSeconds: 8.2,
+                midSeconds: 4.1,
+              },
+            ],
+          },
+          outputs: [],
+          error: null,
+          telemetry: {
+            wallMs: 600,
+            outputSeconds: 8.2,
+            mode: 'inspect',
+            upstreamCostMicros: 0,
+            billingMode: 'included-utility',
+          },
+        },
+      }),
+    );
+    await page.route('**/v1/pricing/estimate/batch', (r) =>
+      r.fulfill({
+        json: {
+          totalEstimatedCostMicros: 260_000,
+          totalRecommendedMaxCostMicros: 300_000,
+          unknownEstimateCount: 0,
+          estimates: [
+            {
+              modelId: 'bytedance/seedance-2.5',
+              operation: 'image-to-video',
+              selected: { estimatedCostMicros: 260_000 },
+            },
+          ],
+        },
+      }),
+    );
+
+    await page.goto('/skills/reverse-video');
+    await page
+      .locator('input[type="file"][aria-label="Upload reference video clip"]')
+      .setInputFiles({
+        name: 'iphone-demo.mov',
+        mimeType: 'video/quicktime',
+        buffer: Buffer.from('000000146674797071742020', 'hex'),
+      });
+    await expect(page.locator('#composer')).toContainText('Inspected · iphone-demo.mov');
+    await expect(page.locator('#composer')).toContainText('8.2s');
+    await expect(page.locator('#composer')).toContainText(
+      'inputs/ws-mov/00000000-0000-4000-8000-000000000055.mov',
+    );
+    expect(putCount).toBe(1);
+  });
+
   test('offers a mobile Playground prefill bridge on phone viewports', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.route('https://media.opengen.dev/**', (r) => r.abort());

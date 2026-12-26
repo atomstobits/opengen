@@ -23,7 +23,7 @@ export type UploadWorkspaceAssetOptions = {
 
 export const ACCEPT_BY_MEDIA_KIND: Record<ReferenceMediaKind, string> = {
   image: 'image/png,image/jpeg,image/webp',
-  video: 'video/mp4,video/webm',
+  video: 'video/mp4,video/webm,video/quicktime,.mov',
   audio: 'audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/webm,audio/ogg,audio/flac',
   document: 'application/pdf,.pdf',
   mesh: 'model/gltf-binary,.glb',
@@ -31,7 +31,7 @@ export const ACCEPT_BY_MEDIA_KIND: Record<ReferenceMediaKind, string> = {
 
 const normalizedAllowedByKind: Record<ReferenceMediaKind, readonly string[]> = {
   image: ['image/png', 'image/jpeg', 'image/webp'],
-  video: ['video/mp4', 'video/webm'],
+  video: ['video/mp4', 'video/webm', 'video/quicktime'],
   audio: ['audio/mpeg', 'audio/wav', 'audio/mp4', 'audio/webm', 'audio/ogg', 'audio/flac'],
   document: ['application/pdf'],
   mesh: ['model/gltf-binary'],
@@ -59,6 +59,13 @@ export function normalizeUploadMediaType(
     lowerName.endsWith('.glb')
   ) {
     return 'model/gltf-binary';
+  }
+  if (
+    (!base || base === 'application/octet-stream') &&
+    (expectedMedia === 'video' || !expectedMedia) &&
+    lowerName.endsWith('.mov')
+  ) {
+    return 'video/quicktime';
   }
   if (base) return base;
   if ((expectedMedia === 'document' || !expectedMedia) && lowerName.endsWith('.pdf')) {
@@ -97,6 +104,7 @@ function fallbackFilename(mediaType: string, expectedMedia?: ReferenceMediaKind)
   if (mediaType === 'model/gltf-binary' || expectedMedia === 'mesh') return 'model.glb';
   if (mediaType === 'application/pdf' || expectedMedia === 'document') return 'document.pdf';
   if (mediaType.startsWith('image/')) return `upload.${mediaType.split('/')[1] ?? 'png'}`;
+  if (mediaType === 'video/quicktime') return 'upload.mov';
   if (mediaType.startsWith('video/')) return `upload.${mediaType.split('/')[1] ?? 'mp4'}`;
   if (mediaType.startsWith('audio/')) return `upload.${mediaType.split('/')[1] ?? 'webm'}`;
   return 'upload';
