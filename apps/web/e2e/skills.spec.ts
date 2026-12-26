@@ -210,10 +210,15 @@ test.describe('Reverse Video', () => {
     const name = await viewer.getAttribute('aria-label');
     await expect(viewer.getByRole('button', { name: 'Copy brief' })).toBeVisible();
     await expect(viewer.getByRole('button', { name: 'Play both', exact: true })).toBeVisible();
+    const firstModalSignup = viewer.getByRole('link', { name: /Sign up free to remix/ });
+    const firstHref = await firstModalSignup.getAttribute('href');
+    expect(firstHref).toContain('example=');
     await viewer.getByRole('button', { name: 'Next example' }).click();
     await expect(viewer).not.toHaveAttribute('aria-label', name!);
+    await expect(firstModalSignup).not.toHaveAttribute('href', firstHref!);
     await viewer.getByRole('button', { name: 'Previous example' }).click();
     await expect(viewer).toHaveAttribute('aria-label', name!);
+    await expect(firstModalSignup).toHaveAttribute('href', firstHref!);
     const remix = page.getByRole('button', { name: /Use in Reverse Video/ });
     await expect(remix).toBeInViewport({ ratio: 1 });
     await remix.click();

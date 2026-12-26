@@ -377,7 +377,7 @@ export function SkillsHome({
   function beginLogin(
     event: React.MouseEvent<HTMLAnchorElement>,
     placement: Placement,
-    options?: { autoInspect?: boolean },
+    options?: { autoInspect?: boolean; example?: Example },
   ) {
     if (
       event.button !== 0 ||
@@ -388,23 +388,40 @@ export function SkillsHome({
       event.defaultPrevented
     )
       return;
-    const baseReturn = placement === 'inspect' ? composerPath(exampleId, pagePath) : returnPath;
+    const modalExample = options?.example;
+    const targetDraft: Draft = modalExample
+      ? {
+          ...cleanDraft,
+          sourceMode: 'url',
+          sourceUrl: modalExample.source.postUrl,
+          workMode: modalExample.mode,
+          brief: modalExample.workflow.brief,
+          aspectRatio: 'match',
+          renderPreference: 'auto',
+        }
+      : draft;
+    const baseReturn = modalExample
+      ? composerPath(modalExample.id, pagePath).replace('#composer', '#handoff')
+      : placement === 'inspect'
+        ? composerPath(exampleId, pagePath)
+        : returnPath;
     const dest = new URL(baseReturn, location.origin);
-    const hasEdits = !!(
-      draft.brief ||
-      draft.sourceUrl ||
-      draft.localFileHint ||
-      draft.sourceMode !== 'url' ||
-      draft.workMode !== 'remix' ||
-      draft.aspectRatio !== 'match' ||
-      draft.reuseVisuals ||
-      draft.reuseAudio
+    const hasEdits = Boolean(
+      modalExample ||
+      targetDraft.brief ||
+      targetDraft.sourceUrl ||
+      targetDraft.localFileHint ||
+      targetDraft.sourceMode !== 'url' ||
+      targetDraft.workMode !== 'remix' ||
+      targetDraft.aspectRatio !== 'match' ||
+      targetDraft.reuseVisuals ||
+      targetDraft.reuseAudio,
     );
     if (hasEdits || options?.autoInspect) {
       try {
         dest.searchParams.set(
           'resume',
-          saveRemix(sessionStorage, pagePath, draft, { autoInspect: options?.autoInspect }),
+          saveRemix(sessionStorage, pagePath, targetDraft, { autoInspect: options?.autoInspect }),
         );
       } catch {
         // Keep the original editor alive if the browser blocks tab storage.
@@ -615,12 +632,14 @@ export function SkillsHome({
             hub
             onUseBrief={useExample}
             onViewerChange={setViewing}
-            signupAction={
+            getSignupAction={
               signup
-                ? {
-                    href: loginHref,
-                    onClick: (e) => beginLogin(e, 'modal'),
-                  }
+                ? (ex) => ({
+                    href: buildLoginHref({
+                      returnTo: composerPath(ex.id, pagePath).replace('#composer', '#handoff'),
+                    }),
+                    onClick: (e) => beginLogin(e, 'modal', { example: ex }),
+                  })
                 : undefined
             }
           />

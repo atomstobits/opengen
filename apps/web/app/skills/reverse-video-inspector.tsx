@@ -12,7 +12,11 @@ import {
 import { trackClientEvent } from '../edition-analytics';
 import { formatUsdPrice } from '../format-usd';
 import { useHeaderSession } from '../header-session';
-import { ACCEPT_BY_MEDIA_KIND, uploadFileToWorkspaceAssets } from '../reference-upload';
+import {
+  ACCEPT_BY_MEDIA_KIND,
+  revokeLocalPreviewUrl,
+  uploadFileToWorkspaceAssets,
+} from '../reference-upload';
 import { Icon } from '../ui';
 import { exampleModelName, validUrl } from './example-paths';
 import {
@@ -615,6 +619,7 @@ export function ReverseVideoInspector({
           authority: headers,
           signal: controller.signal,
         });
+        revokeLocalPreviewUrl(uploaded.previewUrl);
         if (controller.signal.aborted || authorityEpochRef.current !== epoch) return;
         const receipt: PendingInspectReceipt = {
           authorityKey,

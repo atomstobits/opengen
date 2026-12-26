@@ -64,13 +64,13 @@ export function ReverseVideoExamples({
   onUseBrief,
   hub = false,
   onViewerChange,
-  signupAction,
+  getSignupAction,
 }: {
   examples: readonly SkillShowcaseExample[];
   onUseBrief: (example: SkillShowcaseExample) => void;
   hub?: boolean;
   onViewerChange?: (open: boolean) => void;
-  signupAction?: DialogSignupAction;
+  getSignupAction?: (example: SkillShowcaseExample) => DialogSignupAction;
 }) {
   const ordered = useMemo(() => sortByPublishedAtDesc(examples), [examples]);
   const [row0Items, row1Items] = useMemo(() => buildTwoReelRows(ordered), [ordered]);
@@ -362,7 +362,7 @@ export function ReverseVideoExamples({
             onStep={stepOpenExample}
             onClose={closeDetail}
             onUseBrief={onUseBrief}
-            signupAction={signupAction}
+            signupAction={getSignupAction?.(openExample)}
           />
         </Suspense>
       ) : null}
