@@ -16,7 +16,7 @@ import { uploadFileToWorkspaceAssets } from '../reference-upload';
 import { Icon } from '../ui';
 import { exampleModelName, validUrl } from './example-paths';
 import {
-  buildInspectedClipEstimateRequests,
+  buildInspectedClipEstimatePlan,
   fetchWorkflowBatchEstimate,
   type LiveWorkflowEstimate,
 } from './example-estimate';
@@ -24,6 +24,7 @@ import { detectSourceUrlPlatform } from './skill-catalog-ui';
 import styles from './reverse-video-inspector.module.css';
 
 export interface InspectedClipSummary {
+  authorityKey: string;
   sourceKey: string;
   assetKey: string;
   durationSeconds: number;
@@ -35,7 +36,17 @@ export interface InspectedClipSummary {
   filename?: string;
 }
 
-type InspectPhase = 'idle' | 'importing' | 'inspecting' | 'ready' | 'error';
+interface PendingInspectReceipt {
+  authorityKey: string;
+  sourceKey: string;
+  assetKey: string;
+  idempotencyKey: string;
+  taskId?: string;
+  inputKind: 'url' | 'upload';
+  filename?: string;
+}
+
+type InspectPhase = 'idle' | 'importing' | 'inspecting' | 'pending' | 'ready' | 'error';
 
 function durationBucket(seconds: number): string {
   if (seconds <= 10) return '0-10s';
@@ -86,6 +97,9 @@ export function ReverseVideoInspector({
     recoveryScope: session?.recoveryScope ?? null,
   };
   const hasAuthority = signedIn && !checkingAuthority && hasWorkspaceAuthority(authority);
+  const authorityKey = hasAuthority
+    ? JSON.stringify([authority.workspaceId, authority.recoveryScope ?? null])
+    : '';
   const isEe = webEditionClient.edition === 'ee';
   const canSignUp = session?.oidcEnabled !== false && isEe;
   const hasValidUrl = sourceMode === 'url' && validUrl(sourceUrl);
@@ -96,6 +110,7 @@ export function ReverseVideoInspector({
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [guestPromptOpen, setGuestPromptOpen] = useState(false);
   const [task, setTask] = useState<MediaTask | null>(null);
+  const [pendingReceipt, setPendingReceipt] = useState<PendingInspectReceipt | null>(null);
   const [inspectedAssetKey, setInspectedAssetKey] = useState<string | null>(null);
   const [inspectedFilename, setInspectedFilename] = useState<string | undefined>(undefined);
   const [estimate, setEstimate] = useState<LiveWorkflowEstimate | null>(null);
@@ -104,34 +119,64 @@ export function ReverseVideoInspector({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const urlAssetCacheRef = useRef<Map<string, string>>(new Map());
+  const urlImportKeyRef = useRef<Map<string, string>>(new Map());
+  const pendingReceiptRef = useRef<PendingInspectReceipt | null>(null);
+  const authorityEpochRef = useRef(0);
+  const lastAuthorityKeyRef = useRef(authorityKey);
   const autoTriggeredRef = useRef(false);
+
+  const updatePendingReceipt = useCallback((next: PendingInspectReceipt | null) => {
+    pendingReceiptRef.current = next;
+    setPendingReceipt(next);
+  }, []);
+
+  const clearPrivateState = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    updatePendingReceipt(null);
+    setPhase('idle');
+    setStatusLabel('');
+    setTask(null);
+    setEstimate(null);
+    setErrorMessage('');
+    setErrorCode(undefined);
+    setInspectedAssetKey(null);
+    setInspectedFilename(undefined);
+    onInspected(null);
+  }, [onInspected, updatePendingReceipt]);
 
   // Cancel in-flight requests on unmount.
   useEffect(() => {
     return () => {
+      authorityEpochRef.current += 1;
       abortRef.current?.abort();
     };
   }, []);
 
-  // Reset inspection result if user switches workspaces or edits the URL to a different link.
+  // Fence all workspace-private state (contact sheets, asset keys, pending receipts, caches)
+  // across workspace switches, sign-outs, or authority revalidation.
+  useEffect(() => {
+    if (lastAuthorityKeyRef.current !== authorityKey) {
+      lastAuthorityKeyRef.current = authorityKey;
+      authorityEpochRef.current += 1;
+      urlAssetCacheRef.current.clear();
+      urlImportKeyRef.current.clear();
+      clearPrivateState();
+    }
+  }, [authorityKey, clearPrivateState]);
+
+  // Reset inspection result if user edits the URL to a different link or switches source mode.
   const currentSourceKey =
     sourceMode === 'url' && hasValidUrl ? `url:${sourceUrl.trim()}` : `mode:${sourceMode}`;
   const lastSourceKeyRef = useRef(currentSourceKey);
   useEffect(() => {
     if (lastSourceKeyRef.current !== currentSourceKey) {
       lastSourceKeyRef.current = currentSourceKey;
-      if (phase !== 'idle' && !inspectedFilename) {
-        abortRef.current?.abort();
-        setPhase('idle');
-        setTask(null);
-        setEstimate(null);
-        setErrorMessage('');
-        setErrorCode(undefined);
-        setInspectedAssetKey(null);
-        onInspected(null);
+      if (phase !== 'idle' || pendingReceiptRef.current) {
+        clearPrivateState();
       }
     }
-  }, [currentSourceKey, phase, inspectedFilename, onInspected]);
+  }, [clearPrivateState, currentSourceKey, phase]);
 
   const pollMediaTask = useCallback(
     async (
@@ -164,54 +209,30 @@ export function ReverseVideoInspector({
     [],
   );
 
-  const runInspectForAsset = useCallback(
-    async (params: {
-      assetKey: string;
-      inputKind: 'url' | 'upload';
-      sourceKey: string;
-      filename?: string;
-      headers: Record<string, string>;
-      signal: AbortSignal;
-    }) => {
-      setPhase('inspecting');
-      setStatusLabel('Detecting shot cuts, timing & contact sheet…');
-      const idempotencyKey = `skills-inspect-${crypto.randomUUID()}`;
-      const inspectRes = await fetch('/api/media/inspect', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'idempotency-key': idempotencyKey,
-          prefer: 'wait=20',
-          ...params.headers,
-        },
-        body: JSON.stringify({
-          asset: { assetKey: params.assetKey },
-          includeBeats: true,
-          includeContactSheet: true,
-          maxFrames: 12,
-        }),
-        signal: params.signal,
-      });
-
-      let mediaTask = await readApiJson<MediaTask>(inspectRes, 'Could not inspect this video.', {
-        signal: params.signal,
-        onError: (info) => {
-          if (requiresBrowserSessionRevalidation(info)) {
-            window.dispatchEvent(new CustomEvent('opengen:session-changed'));
-          }
-        },
-      });
+  const finalizeMediaTask = useCallback(
+    async (
+      mediaTask: MediaTask,
+      receipt: PendingInspectReceipt,
+      epoch: number,
+      signal: AbortSignal,
+    ) => {
+      if (signal.aborted || authorityEpochRef.current !== epoch) return;
 
       if (mediaTask.status === 'queued' || mediaTask.status === 'running') {
-        mediaTask = await pollMediaTask(mediaTask.id, params.headers, params.signal);
+        const updatedReceipt: PendingInspectReceipt = { ...receipt, taskId: mediaTask.id };
+        updatePendingReceipt(updatedReceipt);
+        setTask(mediaTask);
+        setPhase('pending');
+        setStatusLabel(
+          'Inspection is still processing server-side. Check status again to resume this task without resubmitting.',
+        );
+        return;
       }
 
+      updatePendingReceipt(null);
+
       if (mediaTask.status !== 'succeeded' || !isInspectResult(mediaTask.result)) {
-        const msg =
-          mediaTask.error?.message ??
-          (mediaTask.status === 'queued' || mediaTask.status === 'running'
-            ? 'Inspection is still running. Try again in a few seconds or continue in your MCP agent.'
-            : 'Video inspection did not complete.');
+        const msg = mediaTask.error?.message ?? 'Video inspection did not complete.';
         throw new ApiResponseError(msg, 502, {
           code: mediaTask.error?.code ?? 'inspect_failed',
           hasServerMessage: Boolean(mediaTask.error?.message),
@@ -219,46 +240,201 @@ export function ReverseVideoInspector({
       }
 
       setTask(mediaTask);
-      setInspectedAssetKey(params.assetKey);
-      setInspectedFilename(params.filename);
+      setInspectedAssetKey(receipt.assetKey);
+      setInspectedFilename(receipt.filename);
       setShowAllShots(false);
       setPhase('ready');
       setStatusLabel('');
 
       const result = mediaTask.result;
       const summary: InspectedClipSummary = {
-        sourceKey: params.sourceKey,
-        assetKey: params.assetKey,
+        authorityKey: receipt.authorityKey,
+        sourceKey: receipt.sourceKey,
+        assetKey: receipt.assetKey,
         durationSeconds: result.probe.durationSeconds,
         width: result.probe.width,
         height: result.probe.height,
         fps: result.probe.fps,
         hasAudio: result.probe.hasAudio,
         shotCount: Math.max(1, result.shots.length),
-        filename: params.filename,
+        filename: receipt.filename,
       };
       onInspected(summary);
       trackClientEvent('skills_inspect_succeeded', {
-        input_kind: params.inputKind,
+        input_kind: receipt.inputKind,
         shot_count: summary.shotCount,
         duration_bucket: durationBucket(summary.durationSeconds),
       });
 
-      // Fetch live catalog estimate in background for the detected shot breakdown.
+      // Fetch full live catalog estimate in background for the detected shot breakdown.
       try {
-        const requests = buildInspectedClipEstimateRequests(result);
-        const liveEstimate = await fetchWorkflowBatchEstimate(requests, summary.shotCount, {
-          signal: params.signal,
-        });
-        if (!params.signal.aborted) {
+        const plan = buildInspectedClipEstimatePlan(result);
+        const liveEstimate = await fetchWorkflowBatchEstimate(plan, { signal });
+        if (!signal.aborted && authorityEpochRef.current === epoch) {
           setEstimate(liveEstimate);
         }
       } catch {
         // Estimate is optional enhancement; never hide a completed inspection.
       }
     },
-    [onInspected, pollMediaTask],
+    [onInspected, updatePendingReceipt],
   );
+
+  const runInspectForReceipt = useCallback(
+    async (params: {
+      receipt: PendingInspectReceipt;
+      headers: Record<string, string>;
+      epoch: number;
+      signal: AbortSignal;
+    }) => {
+      const { headers, epoch, signal } = params;
+      let receipt = params.receipt;
+      if (signal.aborted || authorityEpochRef.current !== epoch) return;
+
+      // Persist the submission receipt BEFORE sending any request so retries always resume
+      // the existing task or recover by idempotencyKey instead of creating duplicate tasks.
+      updatePendingReceipt(receipt);
+      setPhase('inspecting');
+      setErrorMessage('');
+      setErrorCode(undefined);
+
+      let mediaTask: MediaTask | null = null;
+
+      if (receipt.taskId) {
+        setStatusLabel('Resuming inspection task…');
+        mediaTask = await pollMediaTask(receipt.taskId, headers, signal);
+      } else {
+        // If we are retrying a previously dispatched idempotencyKey without a recorded taskId,
+        // recover read-only first via /api/media/tasks/lookup before submitting.
+        setStatusLabel('Detecting shot cuts, timing & contact sheet…');
+        const inspectRes = await fetch('/api/media/inspect', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'idempotency-key': receipt.idempotencyKey,
+            prefer: 'wait=20',
+            ...headers,
+          },
+          body: JSON.stringify({
+            asset: { assetKey: receipt.assetKey },
+            includeBeats: true,
+            includeContactSheet: true,
+            maxFrames: 12,
+          }),
+          signal,
+        });
+
+        mediaTask = await readApiJson<MediaTask>(inspectRes, 'Could not inspect this video.', {
+          signal,
+          onError: (info) => {
+            if (requiresBrowserSessionRevalidation(info)) {
+              window.dispatchEvent(new CustomEvent('opengen:session-changed'));
+            }
+          },
+        });
+
+        if (signal.aborted || authorityEpochRef.current !== epoch) return;
+
+        // Persist the returned task ID immediately before starting long-poll retries.
+        receipt = { ...receipt, taskId: mediaTask.id };
+        updatePendingReceipt(receipt);
+        setTask(mediaTask);
+
+        if (mediaTask.status === 'queued' || mediaTask.status === 'running') {
+          mediaTask = await pollMediaTask(mediaTask.id, headers, signal);
+        }
+      }
+
+      if (!mediaTask || signal.aborted || authorityEpochRef.current !== epoch) return;
+      await finalizeMediaTask(mediaTask, receipt, epoch, signal);
+    },
+    [finalizeMediaTask, pollMediaTask, updatePendingReceipt],
+  );
+
+  const resumePendingInspect = useCallback(async () => {
+    const existing = pendingReceiptRef.current;
+    if (!existing || !hasAuthority || existing.authorityKey !== authorityKey) return;
+    if (!canGenerate) return;
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const epoch = authorityEpochRef.current;
+    const headers = privateWorkspaceHeaders(authority);
+
+    try {
+      let receipt = existing;
+      if (!receipt.taskId) {
+        setPhase('inspecting');
+        setStatusLabel('Checking existing inspection receipt…');
+        const lookupRes = await fetch(
+          `/api/media/tasks/lookup?idempotencyKey=${encodeURIComponent(receipt.idempotencyKey)}`,
+          { cache: 'no-store', headers, signal: controller.signal },
+        );
+        if (lookupRes.ok) {
+          const found = await readApiJson<MediaTask>(
+            lookupRes,
+            'Could not look up inspection task.',
+            { signal: controller.signal },
+          );
+          if (controller.signal.aborted || authorityEpochRef.current !== epoch) return;
+          receipt = { ...receipt, taskId: found.id };
+          updatePendingReceipt(receipt);
+          if (found.status !== 'queued' && found.status !== 'running') {
+            await finalizeMediaTask(found, receipt, epoch, controller.signal);
+            return;
+          }
+        } else if (lookupRes.status !== 404) {
+          await readApiJson<MediaTask>(lookupRes, 'Could not look up inspection task.', {
+            signal: controller.signal,
+            onError: (info) => {
+              if (requiresBrowserSessionRevalidation(info)) {
+                window.dispatchEvent(new CustomEvent('opengen:session-changed'));
+              }
+            },
+          });
+        }
+      }
+
+      await runInspectForReceipt({
+        receipt,
+        headers,
+        epoch,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (controller.signal.aborted || authorityEpochRef.current !== epoch) return;
+      const apiErr = error instanceof ApiResponseError ? error : null;
+      const code = apiErr?.code ?? 'inspect_error';
+      if (
+        apiErr &&
+        apiErr.status >= 400 &&
+        apiErr.status < 500 &&
+        apiErr.status !== 408 &&
+        apiErr.status !== 429
+      ) {
+        updatePendingReceipt(null);
+      }
+      setPhase('error');
+      setErrorCode(code);
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Could not resume video inspection right now.',
+      );
+      trackClientEvent('skills_inspect_failed', {
+        input_kind: existing.inputKind,
+        error_code: code,
+        status: apiErr?.status ?? 0,
+      });
+    }
+  }, [
+    authority,
+    authorityKey,
+    canGenerate,
+    finalizeMediaTask,
+    hasAuthority,
+    runInspectForReceipt,
+    updatePendingReceipt,
+  ]);
 
   const inspectUrl = useCallback(async () => {
     if (!hasValidUrl || !hasAuthority) return;
@@ -271,14 +447,22 @@ export function ReverseVideoInspector({
       return;
     }
 
+    const trimmedUrl = sourceUrl.trim();
+    const sourceKey = `url:${trimmedUrl}`;
+    const existing = pendingReceiptRef.current;
+    if (existing && existing.authorityKey === authorityKey && existing.sourceKey === sourceKey) {
+      await resumePendingInspect();
+      return;
+    }
+
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const epoch = authorityEpochRef.current;
 
-    const trimmedUrl = sourceUrl.trim();
     const detected = detectSourceUrlPlatform(trimmedUrl);
     const headers = privateWorkspaceHeaders(authority);
-    const cacheKey = `${authority.workspaceId}:${trimmedUrl}`;
+    const cacheKey = `${authorityKey}:${trimmedUrl}`;
 
     setErrorMessage('');
     setErrorCode(undefined);
@@ -298,11 +482,16 @@ export function ReverseVideoInspector({
     try {
       let assetKey = urlAssetCacheRef.current.get(cacheKey);
       if (!assetKey) {
+        let importKey = urlImportKeyRef.current.get(cacheKey);
+        if (!importKey) {
+          importKey = `skills-import-${crypto.randomUUID()}`;
+          urlImportKeyRef.current.set(cacheKey, importKey);
+        }
         const res = await fetch('/api/assets', {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
-            'idempotency-key': `skills-import-${crypto.randomUUID()}`,
+            'idempotency-key': importKey,
             ...headers,
           },
           body: JSON.stringify({
@@ -324,6 +513,7 @@ export function ReverseVideoInspector({
             },
           },
         );
+        if (controller.signal.aborted || authorityEpochRef.current !== epoch) return;
         assetKey = uploaded.assetKey ?? uploaded.key;
         if (!assetKey) {
           throw new Error('Asset import returned no asset key.');
@@ -331,17 +521,32 @@ export function ReverseVideoInspector({
         urlAssetCacheRef.current.set(cacheKey, assetKey);
       }
 
-      await runInspectForAsset({
+      const receipt: PendingInspectReceipt = {
+        authorityKey,
+        sourceKey,
         assetKey,
+        idempotencyKey: `skills-inspect-${crypto.randomUUID()}`,
         inputKind: 'url',
-        sourceKey: `url:${trimmedUrl}`,
+      };
+      await runInspectForReceipt({
+        receipt,
         headers,
+        epoch,
         signal: controller.signal,
       });
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || authorityEpochRef.current !== epoch) return;
       const apiErr = error instanceof ApiResponseError ? error : null;
       const code = apiErr?.code ?? 'inspect_error';
+      if (
+        apiErr &&
+        apiErr.status >= 400 &&
+        apiErr.status < 500 &&
+        apiErr.status !== 408 &&
+        apiErr.status !== 429
+      ) {
+        updatePendingReceipt(null);
+      }
       setPhase('error');
       setErrorCode(code);
       setErrorMessage(
@@ -353,7 +558,17 @@ export function ReverseVideoInspector({
         status: apiErr?.status ?? 0,
       });
     }
-  }, [authority, canGenerate, hasAuthority, hasValidUrl, runInspectForAsset, sourceUrl]);
+  }, [
+    authority,
+    authorityKey,
+    canGenerate,
+    hasAuthority,
+    hasValidUrl,
+    resumePendingInspect,
+    runInspectForReceipt,
+    sourceUrl,
+    updatePendingReceipt,
+  ]);
 
   const inspectFile = useCallback(
     async (file: File) => {
@@ -370,8 +585,10 @@ export function ReverseVideoInspector({
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      const epoch = authorityEpochRef.current;
 
       const headers = privateWorkspaceHeaders(authority);
+      updatePendingReceipt(null);
       setErrorMessage('');
       setErrorCode(undefined);
       setEstimate(null);
@@ -388,18 +605,34 @@ export function ReverseVideoInspector({
           authority: headers,
           signal: controller.signal,
         });
-        await runInspectForAsset({
-          assetKey: uploaded.key,
-          inputKind: 'upload',
+        if (controller.signal.aborted || authorityEpochRef.current !== epoch) return;
+        const receipt: PendingInspectReceipt = {
+          authorityKey,
           sourceKey: `upload:${uploaded.key}`,
+          assetKey: uploaded.key,
+          idempotencyKey: `skills-inspect-${crypto.randomUUID()}`,
+          inputKind: 'upload',
           filename: uploaded.filename,
+        };
+        await runInspectForReceipt({
+          receipt,
           headers,
+          epoch,
           signal: controller.signal,
         });
       } catch (error) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || authorityEpochRef.current !== epoch) return;
         const apiErr = error instanceof ApiResponseError ? error : null;
         const code = apiErr?.code ?? 'upload_inspect_error';
+        if (
+          apiErr &&
+          apiErr.status >= 400 &&
+          apiErr.status < 500 &&
+          apiErr.status !== 408 &&
+          apiErr.status !== 429
+        ) {
+          updatePendingReceipt(null);
+        }
         setPhase('error');
         setErrorCode(code);
         setErrorMessage(
@@ -412,7 +645,14 @@ export function ReverseVideoInspector({
         });
       }
     },
-    [authority, canGenerate, hasAuthority, runInspectForAsset],
+    [
+      authority,
+      authorityKey,
+      canGenerate,
+      hasAuthority,
+      runInspectForReceipt,
+      updatePendingReceipt,
+    ],
   );
 
   // Automatically trigger live clip inspection once right after returning from "Sign in free to inspect".
@@ -453,6 +693,9 @@ export function ReverseVideoInspector({
   const shots = inspectResult?.shots ?? [];
   const visibleShots = showAllShots ? shots : shots.slice(0, 6);
   const busy = phase === 'importing' || phase === 'inspecting';
+  const hasResumablePending = Boolean(
+    pendingReceipt && pendingReceipt.authorityKey === authorityKey,
+  );
 
   return (
     <div className={styles.wrap}>
@@ -517,10 +760,12 @@ export function ReverseVideoInspector({
                       ? `Inspected · ${inspectedFilename}`
                       : phase === 'ready'
                         ? 'Clip breakdown ready'
-                        : 'Live browser clip inspection'}
+                        : phase === 'pending'
+                          ? 'Inspection in progress'
+                          : 'Live browser clip inspection'}
                   </strong>
                   <span>
-                    {busy
+                    {busy || phase === 'pending'
                       ? statusLabel
                       : phase === 'ready'
                         ? 'Saved privately to your workspace and added to your MCP prompt.'
@@ -528,7 +773,15 @@ export function ReverseVideoInspector({
                   </span>
                 </div>
                 <div className={styles.actionBtns}>
-                  {hasValidUrl && (
+                  {hasResumablePending && !busy ? (
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      onClick={() => void resumePendingInspect()}
+                    >
+                      Check inspection status
+                    </button>
+                  ) : hasValidUrl ? (
                     <button
                       type="button"
                       className={styles.primaryBtn}
@@ -541,15 +794,22 @@ export function ReverseVideoInspector({
                           ? 'Re-inspect link'
                           : 'Inspect clip free'}
                     </button>
-                  )}
+                  ) : null}
                   {busy && (
                     <button
                       type="button"
                       className={styles.ghostBtn}
                       onClick={() => {
                         abortRef.current?.abort();
-                        setPhase('idle');
-                        setStatusLabel('');
+                        if (pendingReceiptRef.current) {
+                          setPhase('pending');
+                          setStatusLabel(
+                            'Inspection continues server-side. Click Check inspection status to resume without resubmitting.',
+                          );
+                        } else {
+                          setPhase('idle');
+                          setStatusLabel('');
+                        }
                       }}
                     >
                       Cancel
@@ -637,7 +897,10 @@ export function ReverseVideoInspector({
                   {estimate && estimate.totalEstimatedMicros !== null && (
                     <div className={styles.estimate}>
                       <div className={styles.estimateHead}>
-                        <span>Estimated multi-shot OpenGen cost</span>
+                        <span>
+                          Estimated OpenGen cost (full{' '}
+                          {formatSeconds(estimate.quotedDurationSeconds)})
+                        </span>
                         <strong>{formatUsdPrice(estimate.totalEstimatedMicros, true)}</strong>
                       </div>
                       <p className={styles.estimateBreakdown}>

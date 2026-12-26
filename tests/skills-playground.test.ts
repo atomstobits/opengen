@@ -37,7 +37,10 @@ import {
 } from '../apps/web/app/skills/synced-video-pair';
 import {
   buildExampleEstimateRequests,
+  buildInspectedClipEstimatePlan,
   buildInspectedClipEstimateRequests,
+  fetchWorkflowBatchEstimate,
+  splitShotDurationSeconds,
 } from '../apps/web/app/skills/example-estimate';
 import {
   POST as mediaInspectPost,
@@ -1125,7 +1128,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     errCtrl.dispose();
   });
 
-  it('enriches MCP prompts with inspected private asset keys and builds catalog-valid batch estimates', () => {
+  it('enriches MCP prompts with inspected private asset keys and builds catalog-valid batch estimates', async () => {
     const prompt = buildReverseVideoMcpPrompt(DEFAULT_REVERSE_VIDEO_BRIEF, 'https://opengen.dev', {
       assetKey: 'inputs/ws-demo/00000000-0000-4000-8000-000000000001.mp4',
       width: 1080,
@@ -1195,6 +1198,65 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     );
     expect(inspectedBatch.estimates).toHaveLength(4);
     expect((inspectedBatch.totalLowestEstimatedCostMicros ?? 0) > 0).toBe(true);
+
+    // Full shot duration quoting: preserves up to 30s per shot and splits longer shots into
+    // catalog-valid segments whose sum equals the full inspected duration.
+    expect(splitShotDurationSeconds(30)).toEqual([30]);
+    expect(splitShotDurationSeconds(32)).toEqual([28, 4]);
+    expect(splitShotDurationSeconds(45)).toEqual([30, 15]);
+    expect(splitShotDurationSeconds(65)).toEqual([30, 30, 5]);
+
+    const longClipPlan = buildInspectedClipEstimatePlan({
+      probe: { durationSeconds: 45, width: 1080, height: 1920, fps: 30, hasAudio: true },
+      shots: [{ index: 0, startSeconds: 0, endSeconds: 45, durationSeconds: 45, midSeconds: 22.5 }],
+    });
+    expect(longClipPlan.quotedDurationSeconds).toBe(45);
+    expect(longClipPlan.videoSegmentCount).toBe(2);
+    const longClipBatch = estimateGenerationPricingBatch(
+      longClipPlan.requests.map((req) => ({
+        modelId: req.modelId,
+        operation: req.operation as 'text-to-image' | 'image-to-video' | 'text-to-audio',
+        billing: req.billing,
+        input: { ...req.input },
+      })),
+    );
+    expect((longClipBatch.totalLowestEstimatedCostMicros ?? 0) > 0).toBe(true);
+
+    // Chunks >20 requests across multiple batch estimator calls and sums totals cleanly.
+    const multiShotPlan = buildInspectedClipEstimatePlan({
+      probe: { durationSeconds: 100, width: 1080, height: 1920, fps: 30, hasAudio: false },
+      shots: Array.from({ length: 22 }, (_, i) => ({
+        index: i,
+        startSeconds: i * 4.5,
+        endSeconds: (i + 1) * 4.5,
+        durationSeconds: 4.5,
+        midSeconds: i * 4.5 + 2.25,
+      })),
+    });
+    expect(multiShotPlan.requests.length).toBe(23);
+    const batchCalls: number[] = [];
+    const chunkedEstimate = await fetchWorkflowBatchEstimate(multiShotPlan, {
+      fetchFn: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as { requests: unknown[] };
+        batchCalls.push(body.requests.length);
+        return new Response(
+          JSON.stringify({
+            totalEstimatedCostMicros: body.requests.length * 100_000,
+            totalRecommendedMaxCostMicros: body.requests.length * 120_000,
+            unknownEstimateCount: 0,
+            estimates: body.requests.map(() => ({
+              modelId: 'bytedance/seedance-2.5',
+              operation: 'image-to-video',
+              selected: { estimatedCostMicros: 100_000 },
+            })),
+          }),
+          { status: 200 },
+        );
+      },
+    });
+    expect(batchCalls).toEqual([20, 3]);
+    expect(chunkedEstimate.totalEstimatedMicros).toBe(2_300_000);
+    expect(chunkedEstimate.quotedDurationSeconds).toBe(110);
   });
 
   it('registers browser media inspect proxy routes with 60s Vercel timeout', async () => {

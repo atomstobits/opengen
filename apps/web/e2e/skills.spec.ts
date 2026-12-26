@@ -628,6 +628,151 @@ test.describe('Reverse Video', () => {
     );
   });
 
+  test('fences inspected clip state on workspace switch and resumes pending inspect tasks without resubmitting', async ({
+    page,
+  }) => {
+    let workspaceId = 'ws-alpha';
+    let inspectPosts = 0;
+    let taskPolls = 0;
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({
+        json: {
+          authenticated: true,
+          oidcEnabled: true,
+          workspaceId,
+          recoveryScope: 'scope-' + workspaceId,
+          scopes: ['read', 'generate'],
+          role: 'member',
+        },
+      }),
+    );
+    await page.route('**/api/balance', (r) =>
+      r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+    );
+    await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+    await page.route('**/api/assets', (r) =>
+      r.fulfill({
+        json: {
+          assetKey: `inputs/${workspaceId}/00000000-0000-4000-8000-000000000099.mp4`,
+          state: 'ready',
+        },
+      }),
+    );
+    await page.route('**/api/media/inspect', (r) => {
+      inspectPosts += 1;
+      return r.fulfill({
+        status: 202,
+        json: {
+          id: 'task-pending-1',
+          workspaceId,
+          kind: 'inspect',
+          status: 'queued',
+          idempotencyKey: r.request().headers()['idempotency-key'] ?? 'k',
+          createdAt: '2026-12-26T00:00:00Z',
+          updatedAt: '2026-12-26T00:00:00Z',
+          completedAt: null,
+          result: null,
+          outputs: [],
+          error: null,
+          telemetry: {
+            wallMs: null,
+            outputSeconds: null,
+            mode: 'inspect',
+            upstreamCostMicros: null,
+            billingMode: 'included-utility',
+          },
+        },
+      });
+    });
+    await page.route('**/api/media/tasks/task-pending-1*', (r) => {
+      taskPolls += 1;
+      const done = taskPolls >= 5;
+      return r.fulfill({
+        json: {
+          id: 'task-pending-1',
+          workspaceId,
+          kind: 'inspect',
+          status: done ? 'succeeded' : 'running',
+          idempotencyKey: 'k',
+          createdAt: '2026-12-26T00:00:00Z',
+          updatedAt: '2026-12-26T00:00:01Z',
+          completedAt: done ? '2026-12-26T00:00:02Z' : null,
+          result: done
+            ? {
+                probe: {
+                  durationSeconds: 30,
+                  width: 1080,
+                  height: 1920,
+                  fps: 30,
+                  hasAudio: true,
+                },
+                shots: [
+                  {
+                    index: 0,
+                    startSeconds: 0,
+                    endSeconds: 30,
+                    durationSeconds: 30,
+                    midSeconds: 15,
+                  },
+                ],
+              }
+            : null,
+          outputs: [],
+          error: null,
+          telemetry: {
+            wallMs: done ? 1200 : null,
+            outputSeconds: done ? 30 : null,
+            mode: 'inspect',
+            upstreamCostMicros: 0,
+            billingMode: 'included-utility',
+          },
+        },
+      });
+    });
+    await page.route('**/v1/pricing/estimate/batch', (r) =>
+      r.fulfill({
+        json: {
+          totalEstimatedCostMicros: 900_000,
+          totalRecommendedMaxCostMicros: 1_000_000,
+          unknownEstimateCount: 0,
+          estimates: [
+            {
+              modelId: 'bytedance/seedance-2.5',
+              operation: 'image-to-video',
+              selected: { estimatedCostMicros: 900_000 },
+            },
+          ],
+        },
+      }),
+    );
+
+    await page.goto('/skills/reverse-video');
+    await page.getByLabel('Source video URL').fill('https://www.tiktok.com/@demo/video/987654');
+    await page.getByRole('button', { name: 'Inspect clip free' }).click();
+    // Initial 4 polls still running -> keeps pending receipt and shows Check inspection status.
+    const resumeBtn = page.getByRole('button', { name: 'Check inspection status' });
+    await expect(resumeBtn).toBeVisible();
+    expect(inspectPosts).toBe(1);
+    expect(taskPolls).toBe(4);
+
+    // Resuming polls the same task ID without submitting a second POST /api/media/inspect.
+    await resumeBtn.click();
+    await expect(page.locator('#composer')).toContainText('30.0s');
+    await expect(page.locator('#composer')).toContainText('full 30.0s');
+    await expect(page.locator('#composer')).toContainText(
+      'inputs/ws-alpha/00000000-0000-4000-8000-000000000099.mp4',
+    );
+    expect(inspectPosts).toBe(1);
+
+    // Switching workspaces immediately clears the previous account's private assetKey & breakdown.
+    workspaceId = 'ws-beta';
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('opengen:session-changed')));
+    await expect(page.locator('#composer')).not.toContainText('inputs/ws-alpha/');
+    await page.locator('#handoff summary').click();
+    await expect(page.getByLabel('Generated MCP prompt')).not.toHaveValue(/inputs\/ws-alpha\//);
+  });
+
   test('offers a mobile Playground prefill bridge on phone viewports', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.route('https://media.opengen.dev/**', (r) => r.abort());

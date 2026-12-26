@@ -6,7 +6,8 @@ import { AgentIcon, McpIcon } from '../brand-icons';
 import { connectActions, mcpAddress } from '../docs/clients/connect-actions';
 import { trackClientEvent } from '../edition-analytics';
 import { formatUsdPrice } from '../format-usd';
-import { buildLoginHref } from '../header-session';
+import { buildLoginHref, useHeaderSession } from '../header-session';
+import { hasWorkspaceAuthority } from '../dashboard/activity-view';
 import { writePlaygroundPrefill } from '../playground-prefill';
 import { reverseVideoSharePath } from '../share-links';
 import { CopyButton, Footer, Icon, SiteHeader } from '../ui';
@@ -26,7 +27,7 @@ import { saveRemix, takeRemix } from './remix-session';
 import { agents, useAgentAccess, type State } from './agent-access';
 import { composerPath, lengthLabel, validUrl, type SkillsPath } from './example-paths';
 import {
-  buildExampleEstimateRequests,
+  buildExampleEstimatePlan,
   fetchWorkflowBatchEstimate,
   type LiveWorkflowEstimate,
 } from './example-estimate';
@@ -61,6 +62,16 @@ export function SkillsHome({
   const [actionsVisible, setActionsVisible] = useState(false);
   const handoffAction = useRef<HTMLDivElement>(null);
   const { status, recheck, canSignUp, selected } = useAgentAccess();
+  const { session, checkingAuthority } = useHeaderSession();
+  const activeAuthorityKey =
+    session?.authenticated &&
+    !checkingAuthority &&
+    hasWorkspaceAuthority({
+      workspaceId: session.workspaceId ?? null,
+      recoveryScope: session.recoveryScope ?? null,
+    })
+      ? JSON.stringify([session.workspaceId ?? null, session.recoveryScope ?? null])
+      : '';
   const client = choice || selected;
   const name = agents.find(([id]) => id === client)![1];
   const access = status(client);
@@ -75,6 +86,16 @@ export function SkillsHome({
   const [inDraft, setInDraft] = useState(false);
   const [autoInspect, setAutoInspect] = useState(false);
   const [inspectedClip, setInspectedClip] = useState<InspectedClipSummary | null>(null);
+  const activeInspectedClip =
+    inspectedClip && activeAuthorityKey && inspectedClip.authorityKey === activeAuthorityKey
+      ? inspectedClip
+      : null;
+
+  useEffect(() => {
+    setInspectedClip((prev) =>
+      prev && activeAuthorityKey && prev.authorityKey === activeAuthorityKey ? prev : null,
+    );
+  }, [activeAuthorityKey]);
   const [connectCopied, setConnectCopied] = useState(false);
   const [mobileShareState, setMobileShareState] = useState<'idle' | 'copied'>('idle');
   const connectTimer = useRef<number | undefined>(undefined);
@@ -107,8 +128,8 @@ export function SkillsHome({
     }
     const controller = new AbortController();
     setLoadedEstimate(null);
-    const requests = buildExampleEstimateRequests(loadedExample);
-    fetchWorkflowBatchEstimate(requests, loadedExample.workflow.shotCount, {
+    const plan = buildExampleEstimatePlan(loadedExample);
+    fetchWorkflowBatchEstimate(plan, {
       signal: controller.signal,
     })
       .then((res) => {
@@ -144,7 +165,7 @@ export function SkillsHome({
   );
 
   const copyText =
-    buildReverseVideoMcpPrompt(draft, origin, inspectedClip) +
+    buildReverseVideoMcpPrompt(draft, origin, activeInspectedClip) +
     '\nFirst check that OpenGen is available in this conversation and confirm workspace access and permissions. If setup is needed, ask before making changes and use the guide for ' +
     (visitor || access === 'checking' ? 'your MCP client' : name) +
     ' at ' +
@@ -255,14 +276,14 @@ export function SkillsHome({
   }
 
   async function copy() {
-    if (!inspectedClip && draft.sourceMode === 'url' && !validUrl(draft.sourceUrl)) {
+    if (!activeInspectedClip && draft.sourceMode === 'url' && !validUrl(draft.sourceUrl)) {
       setError(
         'Add a public HTTPS link to a video or social post, choose an example or attach a clip in your chat.',
       );
       go();
       return;
     }
-    if (!inspectedClip && draft.sourceMode === 'local' && !draft.localFileHint.trim()) {
+    if (!activeInspectedClip && draft.sourceMode === 'local' && !draft.localFileHint.trim()) {
       setError('Enter a path your coding agent can read.');
       go();
       return;
@@ -343,7 +364,7 @@ export function SkillsHome({
   }
 
   const hasSource =
-    Boolean(inspectedClip) ||
+    Boolean(activeInspectedClip) ||
     draft.sourceMode === 'attachment' ||
     (draft.sourceMode === 'url' ? validUrl(draft.sourceUrl) : !!draft.localFileHint.trim());
   const returnPath = composerPath(exampleId, pagePath).replace(

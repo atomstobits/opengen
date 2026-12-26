@@ -18,7 +18,7 @@ import {
   validUrl,
 } from './example-paths';
 import {
-  buildExampleEstimateRequests,
+  buildExampleEstimatePlan,
   fetchWorkflowBatchEstimate,
   type LiveWorkflowEstimate,
 } from './example-estimate';
@@ -52,8 +52,8 @@ export function ComparisonDetailDialog({
     const controller = new AbortController();
     setEstimate(null);
     setEstimateLoading(true);
-    const requests = buildExampleEstimateRequests(example);
-    fetchWorkflowBatchEstimate(requests, example.workflow.shotCount, {
+    const plan = buildExampleEstimatePlan(example);
+    fetchWorkflowBatchEstimate(plan, {
       signal: controller.signal,
     })
       .then((res) => {

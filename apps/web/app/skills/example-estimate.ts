@@ -21,7 +21,18 @@ export interface LiveWorkflowEstimate {
   recommendedMaxMicros: number | null;
   unknownCount: number;
   shotCount: number;
+  videoSegmentCount: number;
+  quotedDurationSeconds: number;
+  totalDurationSeconds: number;
   items: LiveWorkflowEstimateItem[];
+}
+
+export interface WorkflowEstimatePlan {
+  requests: BatchEstimateRequestItem[];
+  shotCount: number;
+  videoSegmentCount: number;
+  quotedDurationSeconds: number;
+  totalDurationSeconds: number;
 }
 
 const IMAGE_MODEL_IDS = new Set([
@@ -39,33 +50,59 @@ const AUDIO_MODEL_IDS = new Set([
   'alibaba/cosyvoice-v3-plus',
 ]);
 
-function clampShotDurationSeconds(seconds: number): number {
-  if (!Number.isFinite(seconds) || seconds <= 0) return 5;
-  return Math.max(4, Math.min(12, Math.round(seconds)));
+const MIN_VIDEO_SEGMENT_SECONDS = 4;
+const MAX_VIDEO_SEGMENT_SECONDS = 30;
+const MAX_ESTIMATE_BATCH_SIZE = 20;
+
+/**
+ * Splits a shot duration into valid catalog video generation lengths (`4..30s`)
+ * whose sum preserves the full duration instead of truncating long shots.
+ */
+export function splitShotDurationSeconds(rawSeconds: number): number[] {
+  const target =
+    Number.isFinite(rawSeconds) && rawSeconds > 0
+      ? Math.max(MIN_VIDEO_SEGMENT_SECONDS, Math.round(rawSeconds))
+      : 5;
+  if (target <= MAX_VIDEO_SEGMENT_SECONDS) return [target];
+  const segments: number[] = [];
+  let remaining = target;
+  while (remaining > MAX_VIDEO_SEGMENT_SECONDS) {
+    // Keep the trailing segment at least MIN_VIDEO_SEGMENT_SECONDS so every chunk is catalog-valid.
+    if (remaining - MAX_VIDEO_SEGMENT_SECONDS < MIN_VIDEO_SEGMENT_SECONDS) {
+      const first = remaining - MIN_VIDEO_SEGMENT_SECONDS;
+      segments.push(first, MIN_VIDEO_SEGMENT_SECONDS);
+      remaining = 0;
+    } else {
+      segments.push(MAX_VIDEO_SEGMENT_SECONDS);
+      remaining -= MAX_VIDEO_SEGMENT_SECONDS;
+    }
+  }
+  if (remaining > 0) {
+    segments.push(Math.max(MIN_VIDEO_SEGMENT_SECONDS, remaining));
+  }
+  return segments;
 }
 
 /**
  * Builds canonical batch pricing requests for a Reverse Video workflow so both
- * example dialogs and live browser clip inspections display catalog-sourced
- * managed estimates rather than hardcoded rates.
+ * example dialogs and live browser clip inspections display full catalog-sourced
+ * managed estimates rather than hardcoded or truncated rates.
  */
-export function buildWorkflowEstimateRequests(params: {
-  shotCount: number;
+export function buildWorkflowEstimatePlan(params: {
+  shotDurationsSeconds: readonly number[];
   totalDurationSeconds: number;
   hasAudio?: boolean;
   preferredModels?: readonly string[];
-}): BatchEstimateRequestItem[] {
-  const safeShots = Math.max(1, Math.min(18, Math.round(params.shotCount || 1)));
-  const perShotSeconds = clampShotDurationSeconds(
-    params.totalDurationSeconds > 0 ? params.totalDurationSeconds / safeShots : 5,
-  );
+}): WorkflowEstimatePlan {
+  const shots =
+    params.shotDurationsSeconds.length > 0
+      ? params.shotDurationsSeconds
+      : [params.totalDurationSeconds > 0 ? params.totalDurationSeconds : 5];
   const models = params.preferredModels ?? [];
   const imageModel = models.find((id) => IMAGE_MODEL_IDS.has(id)) ?? 'openai/gpt-image-2';
   const audioModel = models.find((id) => AUDIO_MODEL_IDS.has(id));
   const includeAudio = params.hasAudio !== false || Boolean(audioModel);
 
-  // Use reliable canonical catalog video route (Seedance 2.5 720p with native audio)
-  // when estimating generic clips, since it accepts 4-30s image-to-video uniformly.
   const requests: BatchEstimateRequestItem[] = [
     {
       modelId: imageModel,
@@ -78,22 +115,33 @@ export function buildWorkflowEstimateRequests(params: {
     },
   ];
 
-  for (let i = 0; i < safeShots; i++) {
-    requests.push({
-      modelId: 'bytedance/seedance-2.5',
-      operation: 'image-to-video',
-      billing: 'managed',
-      input: {
-        firstFrame: { assetKey: 'REPLACE_WITH_GENERATED_IMAGE_KEY' },
-        audio: includeAudio,
-        prompt: `Recreated shot ${i + 1}`,
-        duration: perShotSeconds,
-        resolution: '720p',
-      },
-    });
+  let videoSegmentCount = 0;
+  let quotedDurationSeconds = 0;
+  for (let i = 0; i < shots.length; i++) {
+    const segments = splitShotDurationSeconds(shots[i]!);
+    for (let part = 0; part < segments.length; part++) {
+      const duration = segments[part]!;
+      videoSegmentCount += 1;
+      quotedDurationSeconds += duration;
+      requests.push({
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        billing: 'managed',
+        input: {
+          firstFrame: { assetKey: 'REPLACE_WITH_GENERATED_IMAGE_KEY' },
+          audio: includeAudio,
+          prompt:
+            segments.length > 1
+              ? `Recreated shot ${i + 1} (part ${part + 1}/${segments.length})`
+              : `Recreated shot ${i + 1}`,
+          duration,
+          resolution: '720p',
+        },
+      });
+    }
   }
 
-  if (includeAudio && requests.length < 20) {
+  if (includeAudio) {
     requests.push({
       modelId: 'bytedance/seed-audio-1.5',
       operation: 'text-to-audio',
@@ -105,155 +153,149 @@ export function buildWorkflowEstimateRequests(params: {
     });
   }
 
-  return requests;
+  const totalDurationSeconds =
+    Number.isFinite(params.totalDurationSeconds) && params.totalDurationSeconds > 0
+      ? params.totalDurationSeconds
+      : quotedDurationSeconds;
+
+  return {
+    requests,
+    shotCount: shots.length,
+    videoSegmentCount,
+    quotedDurationSeconds,
+    totalDurationSeconds,
+  };
+}
+
+export function buildExampleEstimatePlan(example: SkillShowcaseExample): WorkflowEstimatePlan {
+  const safeShots = Math.max(1, Math.round(example.workflow.shotCount || 1));
+  const totalDuration = example.media.replicaDurationSeconds ?? example.source.durationSeconds;
+  const perShot = totalDuration > 0 ? totalDuration / safeShots : 5;
+  return buildWorkflowEstimatePlan({
+    shotDurationsSeconds: Array.from({ length: safeShots }, () => perShot),
+    totalDurationSeconds: totalDuration,
+    hasAudio: true,
+    preferredModels: example.workflow.models,
+  });
 }
 
 export function buildExampleEstimateRequests(
   example: SkillShowcaseExample,
 ): BatchEstimateRequestItem[] {
-  return buildWorkflowEstimateRequests({
-    shotCount: example.workflow.shotCount,
-    totalDurationSeconds: example.media.replicaDurationSeconds ?? example.source.durationSeconds,
-    hasAudio: true,
-    preferredModels: example.workflow.models,
+  return buildExampleEstimatePlan(example).requests;
+}
+
+export function buildInspectedClipEstimatePlan(result: InspectVideoResult): WorkflowEstimatePlan {
+  const shotDurationsSeconds =
+    result.shots.length > 0
+      ? result.shots.map((shot) => shot.durationSeconds)
+      : [result.probe.durationSeconds];
+  return buildWorkflowEstimatePlan({
+    shotDurationsSeconds,
+    totalDurationSeconds: result.probe.durationSeconds,
+    hasAudio: result.probe.hasAudio,
   });
 }
 
 export function buildInspectedClipEstimateRequests(
   result: InspectVideoResult,
 ): BatchEstimateRequestItem[] {
-  const shotCount = Math.max(1, result.shots.length);
-  const requests: BatchEstimateRequestItem[] = [
-    {
-      modelId: 'openai/gpt-image-2',
-      operation: 'text-to-image',
-      billing: 'managed',
-      input: {
-        prompt: 'Clean anchor frame plate without burned-in text',
-        quality: 'low',
-        resolution: '1K',
-      },
-    },
-  ];
-
-  const shotsToQuote =
-    result.shots.length > 0
-      ? result.shots.slice(0, 18)
-      : [
-          {
-            index: 0,
-            startSeconds: 0,
-            endSeconds: result.probe.durationSeconds,
-            durationSeconds: result.probe.durationSeconds,
-            midSeconds: result.probe.durationSeconds / 2,
-          },
-        ];
-
-  for (const shot of shotsToQuote) {
-    requests.push({
-      modelId: 'bytedance/seedance-2.5',
-      operation: 'image-to-video',
-      billing: 'managed',
-      input: {
-        firstFrame: { assetKey: 'REPLACE_WITH_GENERATED_IMAGE_KEY' },
-        audio: result.probe.hasAudio,
-        prompt: `Recreated shot ${shot.index + 1}`,
-        duration: clampShotDurationSeconds(shot.durationSeconds),
-        resolution: '720p',
-      },
-    });
-  }
-
-  if (result.probe.hasAudio && requests.length < 20) {
-    requests.push({
-      modelId: 'bytedance/seed-audio-1.5',
-      operation: 'text-to-audio',
-      billing: 'managed',
-      input: {
-        prompt: '[Original instrumental score matching inspected video pacing.]',
-        outputFormat: 'mp3',
-      },
-    });
-  }
-
-  return requests;
+  return buildInspectedClipEstimatePlan(result).requests;
 }
 
 export async function fetchWorkflowBatchEstimate(
-  requests: readonly BatchEstimateRequestItem[],
-  shotCount: number,
+  plan: WorkflowEstimatePlan,
   options: { signal?: AbortSignal; fetchFn?: typeof fetch } = {},
 ): Promise<LiveWorkflowEstimate> {
   const fetchFn = options.fetchFn ?? fetch;
-  const response = await fetchFn('/v1/pricing/estimate/batch', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json',
-    },
-    body: JSON.stringify({ requests }),
-    signal: options.signal,
-  });
-  if (!response.ok) {
-    throw new Error(`Estimate unavailable (HTTP ${response.status}).`);
-  }
-  const json = (await response.json()) as {
-    totalEstimatedCostMicros?: number | null;
-    totalLowestEstimatedCostMicros?: number | null;
-    totalRecommendedMaxCostMicros?: number | null;
-    unknownEstimateCount?: number;
-    estimates?: Array<{
-      modelId?: string;
-      operation?: string;
-      selectedRouteId?: string;
-      selected?: { routeId?: string; estimatedCostMicros?: number | null } | null;
-      lowestEstimatedCostMicros?: number | null;
-      candidates?: Array<{
-        routeId?: string;
-        executable?: boolean;
-        estimatedCostMicros?: number | null;
-      }>;
-    }>;
-  };
-
   const grouped = new Map<string, LiveWorkflowEstimateItem>();
-  for (let i = 0; i < (json.estimates ?? []).length; i++) {
-    const entry = json.estimates![i]!;
-    const req = requests[i];
-    const modelId = entry.modelId ?? req?.modelId ?? 'unknown';
-    const operation = entry.operation ?? req?.operation ?? 'unknown';
-    const routeId = entry.selectedRouteId ?? entry.selected?.routeId;
-    const chosen = entry.candidates?.find(
-      (c) => routeId && c.routeId === routeId && c.executable !== false,
-    );
-    const cost =
-      chosen?.estimatedCostMicros ??
-      entry.selected?.estimatedCostMicros ??
-      entry.lowestEstimatedCostMicros ??
-      null;
-    const groupKey = `${modelId}::${operation}`;
-    const existing = grouped.get(groupKey);
-    if (!existing) {
-      grouped.set(groupKey, {
-        modelId,
-        operation,
-        count: 1,
-        unitCostMicros: cost,
-        subtotalMicros: cost,
-      });
-    } else {
-      existing.count += 1;
-      existing.subtotalMicros =
-        existing.subtotalMicros !== null && cost !== null ? existing.subtotalMicros + cost : null;
+  let totalEstimatedMicros: number | null = 0;
+  let recommendedMaxMicros: number | null = 0;
+  let unknownCount = 0;
+
+  for (let offset = 0; offset < plan.requests.length; offset += MAX_ESTIMATE_BATCH_SIZE) {
+    const chunk = plan.requests.slice(offset, offset + MAX_ESTIMATE_BATCH_SIZE);
+    const response = await fetchFn('/v1/pricing/estimate/batch', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({ requests: chunk }),
+      signal: options.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Estimate unavailable (HTTP ${response.status}).`);
+    }
+    const json = (await response.json()) as {
+      totalEstimatedCostMicros?: number | null;
+      totalLowestEstimatedCostMicros?: number | null;
+      totalRecommendedMaxCostMicros?: number | null;
+      unknownEstimateCount?: number;
+      estimates?: Array<{
+        modelId?: string;
+        operation?: string;
+        selectedRouteId?: string;
+        selected?: { routeId?: string; estimatedCostMicros?: number | null } | null;
+        lowestEstimatedCostMicros?: number | null;
+        candidates?: Array<{
+          routeId?: string;
+          executable?: boolean;
+          estimatedCostMicros?: number | null;
+        }>;
+      }>;
+    };
+
+    const chunkTotal = json.totalEstimatedCostMicros ?? json.totalLowestEstimatedCostMicros ?? null;
+    totalEstimatedMicros =
+      totalEstimatedMicros !== null && chunkTotal !== null
+        ? totalEstimatedMicros + chunkTotal
+        : null;
+    const chunkMax = json.totalRecommendedMaxCostMicros ?? null;
+    recommendedMaxMicros =
+      recommendedMaxMicros !== null && chunkMax !== null ? recommendedMaxMicros + chunkMax : null;
+    unknownCount += json.unknownEstimateCount ?? 0;
+
+    for (let i = 0; i < (json.estimates ?? []).length; i++) {
+      const entry = json.estimates![i]!;
+      const req = chunk[i];
+      const modelId = entry.modelId ?? req?.modelId ?? 'unknown';
+      const operation = entry.operation ?? req?.operation ?? 'unknown';
+      const routeId = entry.selectedRouteId ?? entry.selected?.routeId;
+      const chosen = entry.candidates?.find(
+        (c) => routeId && c.routeId === routeId && c.executable !== false,
+      );
+      const cost =
+        chosen?.estimatedCostMicros ??
+        entry.selected?.estimatedCostMicros ??
+        entry.lowestEstimatedCostMicros ??
+        null;
+      const groupKey = `${modelId}::${operation}`;
+      const existing = grouped.get(groupKey);
+      if (!existing) {
+        grouped.set(groupKey, {
+          modelId,
+          operation,
+          count: 1,
+          unitCostMicros: cost,
+          subtotalMicros: cost,
+        });
+      } else {
+        existing.count += 1;
+        existing.subtotalMicros =
+          existing.subtotalMicros !== null && cost !== null ? existing.subtotalMicros + cost : null;
+      }
     }
   }
 
   return {
-    totalEstimatedMicros:
-      json.totalEstimatedCostMicros ?? json.totalLowestEstimatedCostMicros ?? null,
-    recommendedMaxMicros: json.totalRecommendedMaxCostMicros ?? null,
-    unknownCount: json.unknownEstimateCount ?? 0,
-    shotCount,
+    totalEstimatedMicros,
+    recommendedMaxMicros,
+    unknownCount,
+    shotCount: plan.shotCount,
+    videoSegmentCount: plan.videoSegmentCount,
+    quotedDurationSeconds: plan.quotedDurationSeconds,
+    totalDurationSeconds: plan.totalDurationSeconds,
     items: [...grouped.values()],
   };
 }
