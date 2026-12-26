@@ -581,19 +581,24 @@ export function attachManagedWorldSessionRelay(
   const connectUpstream = options.connectUpstream ?? createPublicPinnedWebSocket();
 
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    clientSockets.add(socket);
+    socket.once('close', () => clientSockets.delete(socket));
+    // Node removes its own listeners before an upgrade: a reset would end the process, and a client
+    // that hangs up would leave the socket half open. 'close' follows both.
+    socket.on('error', () => {});
+    socket.once('end', () => socket.destroy());
+
     const rawUrl = req.url ?? '';
     let pathname = '';
     try {
       pathname = new URL(rawUrl, 'http://localhost').pathname;
     } catch {
+      // Answered like any other unknown path.
+    }
+    if (!RELAY_PATH_PATTERN.test(pathname)) {
+      writeHttpRejection(socket, 404, 'Not Found');
       return;
     }
-    if (!RELAY_PATH_PATTERN.test(pathname)) return;
-
-    clientSockets.add(socket);
-    socket.once('close', () => clientSockets.delete(socket));
-    // Without a listener, a reset during the handshake would end the process. 'close' follows.
-    socket.on('error', () => {});
 
     const relay = (async () => {
       const upgradeHeader = String(req.headers.upgrade ?? '').toLowerCase();

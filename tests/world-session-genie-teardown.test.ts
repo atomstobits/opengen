@@ -698,13 +698,13 @@ describe('the managed relay hands Google’s last word to the engine', () => {
   }
 
   /** A bare TCP client, for the things a browser's WebSocket never does. */
-  async function rawClient(address: string) {
+  async function rawClient(address: string, path = `/v1/world-sessions/${SESSION_ID}/relay`) {
     const socket = connect(Number(new URL(address).port), '127.0.0.1');
     socket.on('error', () => {});
     cleanups.push(async () => socket.destroy());
     socket.write(
       [
-        `GET /v1/world-sessions/${SESSION_ID}/relay HTTP/1.1`,
+        `GET ${path} HTTP/1.1`,
         'Host: localhost',
         'Upgrade: websocket',
         'Connection: Upgrade',
@@ -886,6 +886,39 @@ describe('the managed relay hands Google’s last word to the engine', () => {
       client.resetAndDestroy();
       await vi.waitFor(() => expect(relay.ended).toHaveBeenCalledTimes(1));
       expect(uncaught).not.toHaveBeenCalled();
+    } finally {
+      process.off('uncaughtException', uncaught);
+    }
+  });
+
+  it.each([
+    ['its ticket is being checked', { claimDelayMs: 250 }],
+    ['Google is being connected', { connectDelayMs: 250 }],
+  ])('starts no world for a client that leaves while %s', async (_name, options) => {
+    const relay = await startRelay(options);
+    const client = await rawClient(relay.address);
+    await sleep(80);
+    const leftAt = Date.now();
+    client.end();
+    await vi.waitFor(() => expect(relay.ended).toHaveBeenCalledTimes(1));
+    expect(relay.sent).toEqual([]);
+    const outcome = (relay.ended.mock.calls[0] as unknown[])[2] as { endedAt: Date };
+    expect(outcome.endedAt.getTime()).toBeLessThan(leftAt);
+  });
+
+  it('answers an upgrade request to any other path, and survives its reset', async () => {
+    const uncaught = vi.fn();
+    process.on('uncaughtException', uncaught);
+    try {
+      const relay = await startRelay();
+      const client = await rawClient(relay.address, '/v1/models');
+      let answer = '';
+      client.on('data', (chunk) => (answer += String(chunk)));
+      await vi.waitFor(() => expect(answer).toContain('404 Not Found'));
+      (await rawClient(relay.address, '/v1/models')).resetAndDestroy();
+      await sleep(100);
+      expect(uncaught).not.toHaveBeenCalled();
+      expect(relay.ended).not.toHaveBeenCalled();
     } finally {
       process.off('uncaughtException', uncaught);
     }
