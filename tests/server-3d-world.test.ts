@@ -1459,6 +1459,7 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
     ).toEqual({
       terminal: true,
       terminalEventType: 'interaction.cancelled',
+      terminalEvent: { event_type: 'interaction.cancelled' },
       dropEligibleVideoOnly: false,
     });
     expect(
@@ -1466,6 +1467,7 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
     ).toEqual({
       terminal: true,
       terminalEventType: 'interaction.canceled',
+      terminalEvent: { event_type: 'interaction.canceled' },
       dropEligibleVideoOnly: false,
     });
   });

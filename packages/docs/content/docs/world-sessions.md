@@ -46,7 +46,7 @@ Real-time world models run on stateful GPU or streaming-token runners that charg
 | `creating` | No        | Wallet hold (`reservedMicros`), frozen credentials, and concurrency slot acquired; **zero upstream spend started**. Expires to `failed` (`handshake_timeout`, `$0` settled) if unclaimed past `creatingExpiresAt` |
 | `active`   | No        | Upstream session activated via `POST /v1/world-sessions/{id}/signal`; `activatedAt` and hard `deadlineAt = activatedAt + maxDurationSeconds` locked. Requires periodic `/heartbeat` calls                         |
 | `closing`  | No        | Teardown requested by `POST /v1/world-sessions/{id}/end`, `heartbeat_timeout`, or `deadline_reached`. Server/reaper invokes upstream close/`cancel` with exponential backoff                                      |
-| `ended`    | No        | Upstream teardown confirmed and concurrency slot released; awaiting authoritative provider billing/usage collection (up to deferred polling window)                                                               |
+| `ended`    | No        | Upstream teardown confirmed, or the provider's own hard session cap has safely passed, and concurrency slot released; awaiting authoritative provider billing/usage collection (up to deferred polling window)    |
 | `settled`  | Yes       | Final `settledMicros <= reservedMicros` recorded in `mr_ledger` and every unused micro-USD released back to `availableMicros`                                                                                     |
 | `failed`   | Yes       | Unclaimed `creating` expiry, explicit upstream 4xx rejection, or fatal admission error (`$0` settled when upstream never started; unknown-outcome failures hold funds for operator reconciliation)                |
 

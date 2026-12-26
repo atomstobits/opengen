@@ -56,6 +56,7 @@ import {
   type ExecutionScope,
 } from './execution-scope.js';
 import { jobError } from './execution-telemetry.js';
+import { observedGoogleWorldCostMicros } from './google-usage.js';
 import {
   attributionForPrincipal,
   parseGenerationMetadata,
@@ -70,9 +71,17 @@ import {
 } from './routing-governance.js';
 import type { AssetStore } from './storage.js';
 import { openVault, sealVault } from './vault.js';
-import type { WorldSessionAdapter, WorldSessionAdapterContext } from './world-session-adapters.js';
+import type {
+  WorldSessionAdapter,
+  WorldSessionAdapterContext,
+  WorldSessionTeardownResult,
+} from './world-session-adapters.js';
 import { createDefaultWorldSessionAdapters } from './world-session-adapters.js';
-import { GOOGLE_GENIE_API_REVISION, GOOGLE_GENIE_LIVE_WS_URL } from './world-session-google.js';
+import {
+  GOOGLE_GENIE_API_REVISION,
+  GOOGLE_GENIE_LIVE_WS_URL,
+  isGoogleTerminalLiveEvent,
+} from './world-session-google.js';
 import type { PublicWebSocketConnector } from './public-websocket.js';
 import type {
   EngineCommercialHooks,
@@ -88,6 +97,8 @@ const WORLD_SESSION_LEASE_MS = 60_000;
 const DEFAULT_BYOK_UNKNOWN_SUBMISSION_TIMEOUT_MS = 15 * 60_000;
 const MAX_TOKEN_MINTS_PER_SESSION = 3;
 const TEARDOWN_RECONCILE_GRACE_MS = 5 * 60_000;
+const HELD_TEARDOWN_RETRY_MS = 15 * 60_000;
+const PROVIDER_LIFETIME_MARGIN_MS = 60_000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RELAY_TICKET_PATTERN = /^[a-f0-9]{64}$/i;
 const GOOGLE_SEED_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
@@ -103,6 +114,14 @@ export interface ManagedGoogleRelayClaim {
   deadlineAt: Date;
   worldSetupEvent: Record<string, unknown> | null;
   steeringBudget: WorldSessionSteeringBudget;
+}
+
+/** What the server-metered relay saw when a managed Genie 4 session stopped. */
+export interface ManagedRelayOutcome {
+  /** When the relay stopped serving the client. Waiting for the provider after that is not billed. */
+  endedAt: Date;
+  /** The provider's own terminal event, when it arrived on the relay's connection. */
+  terminalEvent?: Record<string, unknown>;
 }
 
 export interface CreateWorldSessionArgs {
@@ -2242,10 +2261,18 @@ export class WorldSessionController {
     };
   }
 
-  async endWorldSession(workspaceId: string, id: string): Promise<WorldSessionEndResponse> {
+  async endWorldSession(
+    workspaceId: string,
+    id: string,
+    relay?: ManagedRelayOutcome,
+  ): Promise<WorldSessionEndResponse> {
     validateUuid(id);
     this.pendingGoogleSetups.delete(id);
     const now = this.now();
+    const terminalEvent =
+      relay?.terminalEvent && isGoogleTerminalLiveEvent(relay.terminalEvent)
+        ? relay.terminalEvent
+        : null;
     // Atomic workspace-first lock eliminates any race between end() settling $0 and an in-flight signal().
     const decision = await this.transaction(
       async (client): Promise<{ mode: 'return' | 'closing'; row: WorldSessionRow }> => {
@@ -2260,6 +2287,11 @@ export class WorldSessionController {
 
         if (row.status === 'settled' || row.status === 'failed') {
           return { mode: 'return', row };
+        }
+        // The provider's own word that the session ended also resolves one that is held or that
+        // another teardown already closed without learning its cost.
+        if (terminalEvent && (row.status === 'closing' || row.status === 'ended')) {
+          return { mode: 'closing', row };
         }
 
         const leaseUntil = toDate(row.lease_until);
@@ -2294,7 +2326,9 @@ export class WorldSessionController {
 
         if (row.status === 'creating' || row.status === 'active') {
           const deadlineAt = toDate(row.deadline_at);
-          const endedAt = deadlineAt && deadlineAt.getTime() < now.getTime() ? deadlineAt : now;
+          const stoppedAt = relay && relay.endedAt.getTime() < now.getTime() ? relay.endedAt : now;
+          const endedAt =
+            deadlineAt && deadlineAt.getTime() < stoppedAt.getTime() ? deadlineAt : stoppedAt;
           const updated = (
             await client.query<WorldSessionRow>(
               `UPDATE mr_world_sessions
@@ -2322,8 +2356,20 @@ export class WorldSessionController {
       return this.toEndResponse(decision.row);
     }
 
-    // Attempt synchronous teardown right away so active provider compute halts immediately.
-    await this.driveClosingSession(decision.row);
+    if (terminalEvent) {
+      const cost = observedGoogleWorldCostMicros(
+        terminalEvent,
+        decision.row.route_snapshot.upstreamModelId,
+      );
+      await this.finishClosingSession(
+        decision.row,
+        { billedCostMicros: cost, supplierCostMicros: cost },
+        'confirmed_terminal',
+      );
+    } else {
+      // Attempt synchronous teardown right away so active provider compute halts immediately.
+      await this.driveClosingSession(decision.row);
+    }
 
     const finalRow = (
       await this.opts.pool.query<WorldSessionRow>(
@@ -2849,56 +2895,35 @@ export class WorldSessionController {
     const { adapter, context } = await this.resolveAdapterAndContext(row);
     const result = await adapter.teardown(context);
     if (result.confirmed) {
-      const closedAt = this.now();
-      const billingPollDeadline = new Date(closedAt.getTime() + this.deferredBillingFallbackMs);
-      await this.transaction(async (client) => {
-        await client.query(
-          `UPDATE mr_world_sessions
-              SET status='ended',
-                  closed_at=$3,
-                  billing_poll_pending=true,
-                  billing_poll_deadline_at=$4,
-                  lease_until=NULL,
-                  next_poll_at=$3,
-                  updated_at=$3
-            WHERE id=$1 AND workspace_id=$2 AND status='closing'`,
-          [row.id, row.workspace_id, closedAt, billingPollDeadline],
-        );
-        await this.releaseSlotInTransaction(client, row.id, 'confirmed_terminal', closedAt);
-      });
-
-      if (typeof result.billedCostMicros === 'number') {
-        await this.settleSession(
-          row.workspace_id,
-          row.id,
-          result.billedCostMicros,
-          result.supplierCostMicros ?? result.billedCostMicros,
-          { costBasis: 'provider-teardown' },
-        );
-        return;
-      }
-
-      if (!attemptSettlement) {
-        return;
-      }
-
-      // Immediately attempt settlement (opaque fal routes without FAL_BILLING_KEY settle right away).
-      const endedRow = (
-        await this.opts.pool.query<WorldSessionRow>(
-          'SELECT * FROM mr_world_sessions WHERE id=$1 AND workspace_id=$2',
-          [row.id, row.workspace_id],
-        )
-      ).rows[0];
-      if (endedRow && endedRow.status === 'ended' && endedRow.settled_micros === null) {
-        await this.driveEndedSettlement(endedRow);
-      }
+      await this.finishClosingSession(row, result, 'confirmed_terminal', { attemptSettlement });
       return;
     }
 
     const attempts = row.teardown_attempts + 1;
+    const lifetimeMs = adapter.maxUpstreamLifetimeMs?.(row.route_snapshot) ?? null;
+    // Count the provider's cap from the last moment the session could still have been started.
+    const lastStart = toDate(row.deadline_at) ?? toDate(row.closing_requested_at) ?? now;
+    const lifetimeEndsMs =
+      lifetimeMs === null ? null : lastStart.getTime() + lifetimeMs + PROVIDER_LIFETIME_MARGIN_MS;
+    if (lifetimeEndsMs !== null && now.getTime() >= lifetimeEndsMs) {
+      console.warn(
+        JSON.stringify({
+          event: 'world_session.provider_lifetime_elapsed',
+          sessionId: row.id,
+          teardownAttempts: attempts,
+        }),
+      );
+      await this.finishClosingSession(row, {}, 'provider_lifetime_elapsed', { attemptSettlement });
+      return;
+    }
+
     const referenceMs = (toDate(row.deadline_at) ?? toDate(row.created_at) ?? now).getTime();
-    const exceededGrace = now.getTime() > referenceMs + TEARDOWN_RECONCILE_GRACE_MS;
-    const backoffMs = Math.min(15_000, 1_000 * Math.pow(2, Math.min(attempts, 4)));
+    const held =
+      now.getTime() > referenceMs + TEARDOWN_RECONCILE_GRACE_MS || result.retryable !== true;
+    const retryMs = held
+      ? HELD_TEARDOWN_RETRY_MS
+      : Math.min(15_000, 1_000 * Math.pow(2, Math.min(attempts, 4)));
+    const nextTryMs = Math.min(now.getTime() + retryMs, lifetimeEndsMs ?? Infinity);
     await this.opts.pool.query(
       `UPDATE mr_world_sessions
           SET teardown_attempts=$3,
@@ -2908,15 +2933,60 @@ export class WorldSessionController {
               error=CASE WHEN $4 THEN 'Upstream session teardown could not be confirmed; held for operator reconciliation.' ELSE error END,
               updated_at=$6
         WHERE id=$1 AND workspace_id=$2 AND status='closing'`,
-      [
-        row.id,
-        row.workspace_id,
-        attempts,
-        exceededGrace || !result.retryable,
-        new Date(now.getTime() + backoffMs),
-        now,
-      ],
+      [row.id, row.workspace_id, attempts, held, new Date(nextTryMs), now],
     );
+  }
+
+  /** Records that the provider no longer runs this session: frees its place, then settles it. */
+  private async finishClosingSession(
+    row: WorldSessionRow,
+    cost: Pick<WorldSessionTeardownResult, 'billedCostMicros' | 'supplierCostMicros'>,
+    evidence: 'confirmed_terminal' | 'provider_lifetime_elapsed',
+    options: { attemptSettlement?: boolean } = {},
+  ): Promise<void> {
+    const closedAt = this.now();
+    const billingPollDeadline = new Date(closedAt.getTime() + this.deferredBillingFallbackMs);
+    await this.transaction(async (client) => {
+      await client.query(
+        `UPDATE mr_world_sessions
+            SET status='ended',
+                closed_at=$3,
+                billing_poll_pending=true,
+                billing_poll_deadline_at=$4,
+                error=CASE WHEN reconciliation_required THEN NULL ELSE error END,
+                reconciliation_required=false,
+                lease_until=NULL,
+                next_poll_at=$3,
+                updated_at=$3
+          WHERE id=$1 AND workspace_id=$2 AND status='closing'`,
+        [row.id, row.workspace_id, closedAt, billingPollDeadline],
+      );
+      await this.releaseSlotInTransaction(client, row.id, evidence, closedAt);
+    });
+
+    if (typeof cost.billedCostMicros === 'number') {
+      await this.settleSession(
+        row.workspace_id,
+        row.id,
+        cost.billedCostMicros,
+        cost.supplierCostMicros ?? cost.billedCostMicros,
+        { costBasis: 'provider-teardown' },
+      );
+      return;
+    }
+
+    if (options.attemptSettlement === false) return;
+
+    // Immediately attempt settlement (opaque fal routes without FAL_BILLING_KEY settle right away).
+    const endedRow = (
+      await this.opts.pool.query<WorldSessionRow>(
+        'SELECT * FROM mr_world_sessions WHERE id=$1 AND workspace_id=$2',
+        [row.id, row.workspace_id],
+      )
+    ).rows[0];
+    if (endedRow && endedRow.status === 'ended' && endedRow.settled_micros === null) {
+      await this.driveEndedSettlement(endedRow);
+    }
   }
 
   private async driveEndedSettlement(row: WorldSessionRow): Promise<void> {
@@ -3116,22 +3186,25 @@ export class WorldSessionController {
     const now = this.now();
     const leaseUntil = new Date(now.getTime() + WORLD_SESSION_LEASE_MS);
 
-    // 1. Drive teardown retries for closing sessions.
+    // 1. Drive teardown retries for closing sessions. A held one with a known upstream ID is tried
+    //    again too, after the others and rarely: teardown starts nothing and costs nothing.
     const closingSession = (
       await this.opts.pool.query<WorldSessionRow>(
         `WITH candidate AS (
            SELECT id FROM mr_world_sessions
             WHERE status='closing'
-              AND reconciliation_required = false
+              AND (reconciliation_required = false OR upstream_session_id IS NOT NULL)
               AND next_poll_at <= $1
               AND (lease_until IS NULL OR lease_until < $1)
-            ORDER BY next_poll_at ASC, id ASC
+            ORDER BY reconciliation_required ASC, next_poll_at ASC, id ASC
             FOR UPDATE SKIP LOCKED LIMIT 1
          )
-         UPDATE mr_world_sessions s SET lease_until=$2
+         UPDATE mr_world_sessions s
+            SET lease_until=$2,
+                next_poll_at=CASE WHEN s.reconciliation_required THEN $3 ELSE s.next_poll_at END
            FROM candidate WHERE s.id = candidate.id
          RETURNING s.*`,
-        [now, leaseUntil],
+        [now, leaseUntil, new Date(now.getTime() + HELD_TEARDOWN_RETRY_MS)],
       )
     ).rows[0];
     if (closingSession) {
@@ -3176,7 +3249,8 @@ export class WorldSessionController {
    * 1. Expire unclaimed `creating` sessions -> settle $0 & release 100% hold + slot.
    * 2. Recover crashed `creating` sessions that already persisted `upstream_session_id` -> `closing`.
    * 3. Reap `active` sessions past hard `deadline_at` OR idle `heartbeat_timeout_seconds` -> `closing` + teardown.
-   * 4. Retry upstream teardown on `closing` sessions with exponential backoff.
+   * 4. Retry upstream teardown on `closing` sessions with exponential backoff, and every 15 minutes
+   *    on held ones. After the provider's own hard cap an unconfirmed session counts as ended.
    * 5. Settle `ended` sessions via authoritative usage/billing or observed-duration fallback.
    */
   async workWorldSessionsOnce(): Promise<boolean> {
