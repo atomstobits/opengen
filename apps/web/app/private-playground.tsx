@@ -16,6 +16,7 @@ import { trackClientEvent } from './edition-analytics';
 import { getModelRoutes, groupRoutesByProvider, seriesHref } from '@media-router/catalog';
 import {
   operationLabels,
+  OWN_SCRIPT_MODEL,
   resolveCatalogRoute,
   sortOperations,
   type Catalog,
@@ -1960,7 +1961,11 @@ export function Playground({
           },
         }
       : undefined;
-  const starterPrompts = starterPromptsByOperation[draft.operation] ?? [];
+  const ownScript = draft.modelId === OWN_SCRIPT_MODEL;
+  const starterPrompts = ownScript ? [] : (starterPromptsByOperation[draft.operation] ?? []);
+  const emptyScript =
+    ownScript && !draft.input.script?.trim() && /input\.script/.test(validationError);
+  const emptyPrompt = !draft.input.prompt?.trim() && /prompt/i.test(validationError);
   const ready = !validationError && !jsonDirty && controlsValid;
   const canGenerate =
     !authorityPending &&
@@ -1991,20 +1996,24 @@ export function Playground({
         ? 'Pay as you go · Cheapest routes'
         : '0% markup on official routes';
   } else if (!ready) {
-    const emptyPromptOnly =
-      !jsonDirty && controlsValid && !draft.input.prompt?.trim() && /prompt/i.test(validationError);
+    const emptyPromptOnly = !jsonDirty && controlsValid && emptyPrompt;
+    const emptyScriptOnly = !jsonDirty && controlsValid && emptyScript;
     readiness = jsonDirty
       ? 'Apply or discard your JSON edits.'
       : !controlsValid
         ? 'Apply or discard your advanced field edits.'
         : emptyPromptOnly
           ? 'Enter a prompt or tap an idea above to generate.'
-          : validationError;
+          : emptyScriptOnly
+            ? 'Enter a Blender script, or use the one from the example.'
+            : validationError;
     mobileStatus = jsonDirty
       ? 'Apply your JSON edits'
       : emptyPromptOnly
         ? 'Enter a prompt or tap an idea above'
-        : 'Input needs attention';
+        : emptyScriptOnly
+          ? 'Enter a Blender script'
+          : 'Input needs attention';
   } else if (!session.authenticated) {
     readiness = session.unavailable
       ? 'Workspace sign-in is unavailable. Retry workspace access.'
@@ -2420,14 +2429,14 @@ export function Playground({
     if (undo.full) setControlsRevision((revision) => revision + 1);
     setUndo(null);
   }
-  function applyPrompt(text: string) {
-    if (!allowPrompt || text === draft.input.prompt) return;
-    const applied = { ...draft, input: { ...draft.input, prompt: text } };
+  function applyPrompt(text: string, name: 'prompt' | 'script' = 'prompt') {
+    if (!allowPrompt || text === draft.input[name]) return;
+    const applied = { ...draft, input: { ...draft.input, [name]: text } };
     setUndo({ boundary, applied, previous: draft, full: false });
     update(applied);
     setMobilePane('input');
     const field = document.querySelector<HTMLTextAreaElement>(
-      '#playground-input-form textarea[name="prompt"]',
+      `#playground-input-form textarea[name="${name}"]`,
     );
     // Wait for modal dialogs to release focus before returning to the editor.
     requestAnimationFrame(() => {
@@ -2449,7 +2458,7 @@ export function Playground({
       <div className={styles.promptFooterStack}>
         {canUndo && !undo.full && (
           <div className={studio.undo}>
-            Prompt applied{' '}
+            {undo.applied.input.prompt === undo.previous.input.prompt ? 'Script' : 'Prompt'} applied{' '}
             <button type="button" disabled={!allowPrompt} onClick={undoExample}>
               Undo
             </button>
@@ -2574,11 +2583,11 @@ export function Playground({
             preview={openPreview}
             close={() => setPreviewId(undefined)}
             disabled={!allowPrompt}
-            apply={(text) => {
+            apply={(text, field) => {
               setPreviewId(undefined);
               setIdeasOpen(false);
               if (!previewIdea) setExampleId(preview.id);
-              applyPrompt(text);
+              applyPrompt(text, field);
             }}
           />
         )}
@@ -3221,12 +3230,9 @@ export function Playground({
                 )}
               </div>
 
-              {validationError &&
-                (hasInteracted ||
-                  Boolean(draft.input.prompt?.trim()) ||
-                  !/prompt/i.test(validationError)) && (
-                  <p className={styles.incompatibility}>Review settings: {validationError}</p>
-                )}
+              {validationError && (hasInteracted || !(emptyPrompt || emptyScript)) && (
+                <p className={styles.incompatibility}>Review settings: {validationError}</p>
+              )}
               {!controlsValid && (
                 <p className={styles.incompatibility}>
                   Apply or discard the structured field edits before generating.

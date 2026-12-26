@@ -7,14 +7,17 @@ export function ExampleText({
   text,
   kind,
   heading = false,
+  code = false,
 }: {
   text: string;
   kind: 'prompt' | 'script' | 'brief';
   heading?: boolean;
+  /** A script that a program runs, not one that a voice reads. */
+  code?: boolean;
 }) {
   const Label = heading ? 'h2' : 'strong';
   return (
-    <div className={s.text}>
+    <div className={code ? s.text + ' ' + s.code : s.text}>
       <div className={s.line}>
         <Label>
           {kind === 'brief' ? 'Creative direction' : kind === 'script' ? 'Script' : 'Prompt'}

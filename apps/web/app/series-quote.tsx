@@ -317,8 +317,8 @@ export function QuickEstimate() {
       <section id="estimate" className={styles.card} aria-labelledby="estimate-title">
         <h2 id="estimate-title">Pricing details</h2>
         <p>
-          This operation has no text-only estimate. Check its supported inputs and provider rates
-          below.
+          The price depends on your request. See the provider rates below, or open the Playground
+          for an estimate.
         </p>
         {lowest && (
           <button

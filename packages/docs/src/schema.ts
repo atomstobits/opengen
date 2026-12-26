@@ -60,7 +60,9 @@ export type DocBlock =
   | { type: 'table'; headers: readonly string[]; rows: readonly (readonly string[])[] }
   | { type: 'callout'; kind: DocCalloutKind; title?: string; text: string }
   | { type: 'code'; language: string; code: string; title?: string }
-  | { type: 'code-tabs'; tabs: readonly CodeTabItem[] };
+  | { type: 'code-tabs'; tabs: readonly CodeTabItem[] }
+  /** A clip from the site's own files, with a still of the same name beside it. */
+  | { type: 'video'; src: string; poster: string; alt: string; caption?: string };
 
 export interface FaqItem {
   question: string;

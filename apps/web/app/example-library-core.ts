@@ -37,6 +37,7 @@ export const starterMedia: GalleryExample[] = Object.entries(playgroundExamples)
         settings: item.settings,
         title: item.title,
         prompt: item.input.prompt,
+        ...(item.input.script ? { script: item.input.script } : {}),
         source: item.source,
       },
     ];

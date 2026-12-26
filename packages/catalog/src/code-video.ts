@@ -27,6 +27,7 @@ const modelsPage = 'https://opengen.dev/docs/guides/code-to-video';
 /** One NVIDIA RTX PRO 6000 with its processors and memory, for one hour, billed by the second. */
 export const GPU_HOUR_USD_MICROS = 4_000_000;
 
+const comparedAt = '2026-12-26';
 /** What others publish for the same card, RTX PRO 6000 with 96 GB. */
 export const gpuHourComparison: readonly {
   provider: string;
@@ -37,26 +38,28 @@ export const gpuHourComparison: readonly {
   {
     provider: 'RunPod',
     usdPerHour: 3.69,
-    note: 'Serverless. You build and run the renderer yourself.',
-    source: { url: 'https://www.runpod.io/pricing', checkedAt },
+    note: 'Serverless. A rented machine costs $2.69. You build and run the renderer yourself.',
+    source: { url: 'https://www.runpod.io/pricing', checkedAt: comparedAt },
   },
   {
     provider: 'fal',
     usdPerHour: 4,
     note: 'Serverless. You build and run the renderer yourself.',
-    source: { url: 'https://fal.ai/pricing', checkedAt },
+    source: { url: 'https://fal.ai/pricing', checkedAt: comparedAt },
   },
   {
     provider: 'Modal',
-    usdPerHour: 4.73,
+    // $0.000942 a second for the card, $0.0000131 for each of 10 cores (20 processors) and
+    // $0.00000222 for each of 80 GiB.
+    usdPerHour: 4.5,
     note: 'With the same processors and memory. You build and run the renderer yourself.',
-    source: { url: 'https://modal.com/pricing', checkedAt },
+    source: { url: 'https://modal.com/pricing', checkedAt: comparedAt },
   },
   {
     provider: 'Krea',
     usdPerHour: 8,
-    note: 'Lowest listed price.',
-    source: { url: 'https://www.krea.ai/features/gpus', checkedAt },
+    note: 'Lowest listed price. Blender is installed, and you work in it yourself.',
+    source: { url: 'https://www.krea.ai/features/gpus', checkedAt: comparedAt },
   },
 ];
 

@@ -1,9 +1,15 @@
-import { audioTaskExample, audioTaskLabels, isAudioTask } from '@media-router/contracts';
+import {
+  audioTaskExample,
+  audioTaskLabels,
+  isAudioTask,
+  unreleasedOperations,
+} from '@media-router/contracts';
 import type { GenerateInput, Operation } from '@media-router/contracts';
 import {
   generationRequestDefaults,
   getGenerationDefinition,
 } from '@media-router/contracts/generation';
+import { codeVideoExamples } from './code-video-examples';
 
 export type PlaygroundExampleMediaKind = 'image' | 'video' | 'audio' | '3d';
 
@@ -41,6 +47,7 @@ const wanPrompt =
 
 export const playgroundExamples: Partial<Record<`${string}:${Operation}`, PlaygroundExampleEntry>> =
   {
+    ...(unreleasedOperations.includes('code-to-video') ? codeVideoExamples : {}),
     // === Video Families ===
     'bytedance/seedance-2.6:text-to-video': {
       title: 'Wooden sailboat on alpine lake at sunrise',

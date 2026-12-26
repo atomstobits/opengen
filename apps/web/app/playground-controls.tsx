@@ -647,7 +647,8 @@ export function CanonicalControls({
   );
   const prefix = useId();
   const definition = getGenerationDefinition(modelId, operation);
-  const routePromptMax = fields.find((field) => field.name === 'prompt')?.schema.maxLength;
+  const promptField = fields.find((field) => field.name === 'prompt');
+  const routePromptMax = promptField?.schema.maxLength;
   const promptLimit =
     typeof routePromptMax === 'number' ? routePromptMax : definition?.promptMaximum;
   const [filenames, setFilenames] = useState<Record<string, string>>({});
@@ -1514,7 +1515,7 @@ export function CanonicalControls({
             </div>
           </div>
         )}
-        {name === 'prompt' && promptFooter}
+        {name === (promptField ? 'prompt' : 'script') && promptFooter}
         {name === 'audio' &&
           audioMode &&
           audioMode !== 'switchable' &&

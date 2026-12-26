@@ -67,7 +67,7 @@ export default async function ExampleDetailPage({ params }: Props) {
   const modelName = model?.name ?? example.modelId;
   const seriesName = series?.name ?? modelName;
   const opLabel = operationLabel(example.operation);
-  const prompt = example.prompt?.trim();
+  const prompt = (example.prompt ?? example.script)?.trim();
   const tryHref = `${playgroundHref(example.modelId, undefined, example.operation)}&example=${encodeURIComponent(example.id)}`;
 
   const allExamples = await getCuratedExamples();
@@ -117,7 +117,8 @@ export default async function ExampleDetailPage({ params }: Props) {
               <ExampleText
                 heading
                 text={prompt}
-                kind={example.kind === 'audio' ? 'script' : 'prompt'}
+                kind={example.kind === 'audio' || !example.prompt ? 'script' : 'prompt'}
+                code={!example.prompt}
               />
             ) : (
               <p className={styles.promptText}>
@@ -130,7 +131,8 @@ export default async function ExampleDetailPage({ params }: Props) {
           <aside className={styles.sidebarCard} aria-label="Example actions and settings">
             <div className={styles.ctaStack}>
               <a href={tryHref} className={styles.primaryCta} rel="nofollow">
-                Try this prompt in Playground <Icon name="arrow" size={15} />
+                {example.script ? 'Try this script' : 'Try this prompt'} in Playground{' '}
+                <Icon name="arrow" size={15} />
               </a>
               {series && (
                 <a href={`/${series.id}`} className={styles.secondaryCta}>

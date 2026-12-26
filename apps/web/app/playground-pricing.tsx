@@ -24,6 +24,7 @@ import {
   routeDurationsForOperation,
   routePricingSourceForOperation,
   routePublishedPricingForOperation,
+  OWN_SCRIPT_MODEL,
   routeResolutionsForOperation,
   type Catalog,
   type GenerateInput,
@@ -195,6 +196,7 @@ export function computePlaygroundCostSummary({
     (!definition || definition.promptRequired || definition.commonArguments.includes('prompt'));
   const probePatch: Partial<GenerateInput['input']> = {};
   if (needsProbePrompt) probePatch.prompt = 'Cost estimate probe';
+  if (modelId === OWN_SCRIPT_MODEL && !input.script?.trim()) probePatch.script = 'import bpy';
   const hasImageRef = Boolean(input.references?.some((ref) => ref.type === 'image'));
   const hasAnyRef = Boolean(input.references?.length);
   const hasFrames = Boolean(input.firstFrame || input.lastFrame || input.keyframes?.length);

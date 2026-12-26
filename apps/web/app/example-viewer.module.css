@@ -157,6 +157,9 @@
   margin: 9px 0 0;
   overflow-wrap: anywhere;
 }
+.code p {
+  font: 13px/1.55 var(--mono);
+}
 .scroll .text p {
   max-height: 25dvh;
   overflow: auto;

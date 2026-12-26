@@ -1890,7 +1890,7 @@ export function renderExampleDetailMarkdown(example: GalleryExample, origin?: st
   const parsed = parseExampleSettings(example.settings);
   const mediaUrl = resolveHref(example.src, base);
   const thumbUrl = example.thumbnail ? resolveHref(example.thumbnail, base) : undefined;
-  const prompt = example.prompt?.trim();
+  const prompt = (example.prompt ?? example.script)?.trim();
   const modelName = model?.name ?? example.modelId;
 
   const specLines = [
@@ -1941,10 +1941,14 @@ export function renderExampleDetailMarkdown(example: GalleryExample, origin?: st
     '',
     ...specLines,
     '',
-    example.kind === 'audio' ? '## Full Script / Prompt' : '## Full Prompt',
+    example.kind === 'audio'
+      ? '## Full Script / Prompt'
+      : example.script
+        ? '## Full Script'
+        : '## Full Prompt',
     '',
     prompt
-      ? markdownCodeBlock(prompt, 'text')
+      ? markdownCodeBlock(prompt, example.script ? 'python' : 'text')
       : 'This curated example demonstrates a prompt-free visual operation using the exact settings listed above.',
     '',
     '## Next Steps',

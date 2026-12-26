@@ -89,7 +89,7 @@ type GalleryProps = {
   examples: GalleryExample[];
   model: Model;
   preview: Preview;
-  apply: (text: string) => void;
+  apply: (text: string, field?: 'prompt' | 'script') => void;
   disabled: boolean;
 };
 
@@ -126,16 +126,17 @@ function UsePrompt({
   disabled,
   apply,
 }: Pick<GalleryProps, 'example' | 'disabled' | 'apply'>) {
-  const prompt = example.prompt;
-  if (!prompt) return null;
+  const field = example.prompt ? 'prompt' : 'script';
+  const text = example[field];
+  if (!text) return null;
   return (
     <button
       type="button"
       className={styles.apply}
       disabled={disabled}
-      onClick={() => apply(prompt)}
+      onClick={() => apply(text, field)}
     >
-      {example.operation === 'text-to-speech' ? 'Use script' : 'Use prompt'}{' '}
+      {example.operation === 'text-to-speech' || field === 'script' ? 'Use script' : 'Use prompt'}{' '}
       <Icon name="arrow" size={15} />
     </button>
   );

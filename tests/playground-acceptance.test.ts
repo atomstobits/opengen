@@ -22,6 +22,7 @@ import {
   createBytePlusAdapter,
   createFalAdapter,
 } from '@media-router/engine';
+import { codeVideoExamples } from '../apps/web/app/code-video-examples';
 import { detectInputMediaType, inspectInputBytes } from '../packages/engine/src/input-media';
 import {
   buildPreviewGenerationPlan,
@@ -1080,7 +1081,11 @@ describe('Black-box acceptance: R3 Cost/Savings Pill, Compare Cheapest vs. Faste
     const diskFiles = new Set(await readdir(examplesPublicDir));
     const referencedFiles = new Set<string>();
 
-    for (const example of Object.values(web.playgroundExamples)) {
+    // The code-to-video examples wait behind the switch in packages/contracts/src/unreleased.ts.
+    for (const example of [
+      ...Object.values(web.playgroundExamples),
+      ...Object.values(codeVideoExamples),
+    ]) {
       if (!example) continue;
       for (const media of [example.reference, example.result]) {
         if (media?.src.startsWith('/playground-examples/')) {

@@ -634,6 +634,15 @@ function parseListLine(line: string): { ordered: boolean; text: string } | null 
   return null;
 }
 
+function parseVideoLine(
+  line: string,
+): { src: string; poster: string; alt: string; caption?: string } | null {
+  const match = /^!\[([^\]]+)\]\((\/[a-z0-9/-]+)\.mp4(?: (["'])(.+)\3)?\)\s*$/.exec(line);
+  if (!match) return null;
+  const [, alt, path, , caption] = match;
+  return { src: `${path}.mp4`, poster: `${path}.webp`, alt: alt!, ...(caption && { caption }) };
+}
+
 function isTableStart(lines: readonly string[], index: number): boolean {
   const header = lines[index];
   const sep = lines[index + 1];
@@ -847,7 +856,15 @@ export function parseMarkdownBlocks(bodyMarkdown: string): {
       continue;
     }
 
-    // 6. Paragraph (pure plain text — zero HTML interpretation)
+    // 6. A clip of our own on a line of its own: ![what it shows](/folder/clip.mp4 "caption")
+    const video = parseVideoLine(line);
+    if (video) {
+      blocks.push({ type: 'video', ...video });
+      i += 1;
+      continue;
+    }
+
+    // 7. Paragraph (pure plain text — zero HTML interpretation)
     const paragraphLines: string[] = [line.trim()];
     i += 1;
     while (i < lines.length) {
@@ -859,6 +876,7 @@ export function parseMarkdownBlocks(bodyMarkdown: string): {
         isBlockquoteLine(next) ||
         parseFenceHeader(next) !== null ||
         parseListLine(next) !== null ||
+        parseVideoLine(next) !== null ||
         isTableStart(lines, i)
       ) {
         break;
