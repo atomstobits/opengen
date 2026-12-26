@@ -93,6 +93,8 @@ import {
 } from '@media-router/catalog';
 import {
   MAX_PRICING_ESTIMATE_BATCH,
+  WORKER_DRAIN_DEFAULT_TTL_SECONDS,
+  WORKER_DRAIN_MAX_TTL_SECONDS,
   defaultGenerationWebhookEvents,
   inferModalityFromOperation,
   resolveCatalogRoute,
@@ -118,6 +120,8 @@ import {
   type PricingEstimateBatchResponse,
   type PricingEstimateResponse,
   type Route,
+  type WorkerDrainInput,
+  type WorkerDrainState,
   type RouteMetrics,
   type RoutingPolicy,
   type WorkspaceEstimateEligibility,
@@ -348,23 +352,18 @@ export interface PendingReconciliationItem {
   completedAt: string | null;
   ageMinutes: number;
 }
-export const WORKER_DRAIN_DEFAULT_TTL_SECONDS = 180;
-export const WORKER_DRAIN_MAX_TTL_SECONDS = 300;
-export interface WorkerDrainInput {
-  action: 'drain' | 'resume';
-  ttlSeconds?: number;
-  reason?: string;
-}
-export interface WorkerDrainState {
-  draining: boolean;
-  drainUntil: string | null;
-  reason: string | null;
-  updatedAt: string | null;
-  inFlight: {
-    submittingJobs: number;
-    runningMediaTasks: number;
-    total: number;
-  };
+export {
+  WORKER_DRAIN_DEFAULT_TTL_SECONDS,
+  WORKER_DRAIN_MAX_TTL_SECONDS,
+  type WorkerDrainInput,
+  type WorkerDrainState,
+};
+
+class WorkerClaimAbortedError extends Error {
+  constructor() {
+    super('Worker claim aborted during shutdown.');
+    this.name = 'WorkerClaimAbortedError';
+  }
 }
 export interface EngineMigrationEntry {
   name: string;
@@ -8710,7 +8709,9 @@ export class Engine {
           AND (lease_until IS NULL OR lease_until<clock_timestamp()) ORDER BY next_poll_at,created_at,id LIMIT 32`,
         );
     for (const candidate of candidates.rows) {
-      if (signal?.aborted || (await this.isWorkerDraining(this.pool))) return null;
+      if (signal?.aborted || (await this.isWorkerDraining(this.pool)) || signal?.aborted) {
+        return null;
+      }
       if (!(await this.scopeAllowsQueued(this.pool, candidate)))
         throw new EngineError(
           'execution_scope_transition_required',
@@ -8806,170 +8807,202 @@ export class Engine {
       }
       if (signal?.aborted) return null;
       let claimFailureObservation: TerminalFailureObservation | null = null;
-      const claim = await this.transaction(async (client) => {
-        await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
-          candidate.workspace_id,
-        ]);
-        const row = (
-          await client.query<JobRow>(
-            "SELECT * FROM mr_jobs WHERE id=$1 AND status='queued' AND (lease_until IS NULL OR lease_until<clock_timestamp()) FOR UPDATE SKIP LOCKED",
-            [candidate.id],
+      let claim:
+        | {
+            row: JobRow;
+            isSubmit: true;
+            preparedInput: GenerateInput;
+            measuredInputs: readonly MeasuredInput[];
+            previousUpstreamId?: string;
+            draftHasVideoInput?: boolean;
+          }
+        | { expired: true }
+        | null;
+      try {
+        claim = await this.transaction(async (client) => {
+          await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
+            candidate.workspace_id,
+          ]);
+          const row = (
+            await client.query<JobRow>(
+              "SELECT * FROM mr_jobs WHERE id=$1 AND status='queued' AND (lease_until IS NULL OR lease_until<clock_timestamp()) FOR UPDATE SKIP LOCKED",
+              [candidate.id],
+            )
+          ).rows[0];
+          // Cancellation, another worker, fallback or a cutover input change may
+          // have won while preparation was outside locks. Discard its stale URL.
+          if (
+            !row ||
+            row.request_hash !== candidate.request_hash ||
+            row.attempt_count !== candidate.attempt_count ||
+            row.route_snapshot.id !== candidate.route_snapshot.id ||
+            row.deployment_snapshot.id !== candidate.deployment_snapshot.id ||
+            requestHash(row.input) !== requestHash(candidate.input)
           )
-        ).rows[0];
-        // Cancellation, another worker, fallback or a cutover input change may
-        // have won while preparation was outside locks. Discard its stale URL.
-        if (
-          !row ||
-          row.request_hash !== candidate.request_hash ||
-          row.attempt_count !== candidate.attempt_count ||
-          row.route_snapshot.id !== candidate.route_snapshot.id ||
-          row.deployment_snapshot.id !== candidate.deployment_snapshot.id ||
-          requestHash(row.input) !== requestHash(candidate.input)
-        )
-          return null;
-        // Re-check shutdown and acquire a shared lock on mr_worker_control inside the
-        // claim transaction so an operator drain cannot race with an in-progress claim
-        // and no new provider submission starts after SIGTERM/drain.
-        if (signal?.aborted || (await this.isWorkerDraining(client, { lockShare: true }))) {
-          return null;
-        }
-        if (!(await this.scopeAllowsQueued(client, row)))
-          throw new EngineError(
-            'execution_scope_transition_required',
-            'Queued work changed outside the qualification scope before dispatch.',
-            503,
+            return null;
+          // Re-check shutdown and acquire a shared lock on mr_worker_control inside the
+          // claim transaction so an operator drain cannot race with an in-progress claim
+          // and no new provider submission starts after SIGTERM/drain.
+          if (
+            signal?.aborted ||
+            (await this.isWorkerDraining(client, { lockShare: true })) ||
+            signal?.aborted
+          ) {
+            return null;
+          }
+          if (!(await this.scopeAllowsQueued(client, row)))
+            throw new EngineError(
+              'execution_scope_transition_required',
+              'Queued work changed outside the qualification scope before dispatch.',
+              503,
+            );
+          const attemptNumber = row.attempt_count + 1;
+          let identity = await this.currentDispatch(client, row, attemptNumber);
+          if (!identity) {
+            // Legacy queued work has never sent this attempt. Adopt only that
+            // unsubmitted boundary; do not infer active legacy account occupancy.
+            const identities = await this.configureDispatchPools(
+              client,
+              row.workspace_id,
+              [{ route: row.route_snapshot, deployment: row.deployment_snapshot }],
+              row.input.billing,
+            );
+            identity = { ...identities[0]!, jobId: row.id, attemptNumber };
+            await enqueueDispatchInTransaction(client, {
+              ...identity,
+              startDeadlineAt: row.queue_start_deadline_at?.toISOString() ?? null,
+            });
+          }
+          if (await expireQueuedDispatchInTransaction(client, identity)) {
+            await this.settleNeverDispatched(client, row, true);
+            const error = jobError('start_deadline_exceeded');
+            const updatedExpired = await client.query<JobRow>(
+              "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
+              [
+                row.id,
+                error.message,
+                JSON.stringify(error),
+                JSON.stringify({
+                  phase: 'complete',
+                  percent: null,
+                  source: 'gateway',
+                  observedAt: new Date().toISOString(),
+                }),
+              ],
+            );
+            await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
+            await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+            claimFailureObservation = this.buildTerminalFailureObservation(
+              updatedExpired.rows[0]!,
+              'failed',
+              false,
+            );
+            return { expired: true as const };
+          }
+          // A fence after expiry allows due never-submitted jobs to release their
+          // reservation even while unresolved legacy provider work blocks supply.
+          const legacy = await client.query(
+            `SELECT 1 FROM mr_jobs j WHERE j.status IN ('submitting','running','submission-unknown') AND NOT EXISTS(SELECT 1 FROM mr_dispatch_slots s WHERE s.job_id=j.id AND s.attempt_number=j.attempt_count AND s.state IN ('occupied','unknown')) LIMIT 1`,
           );
-        const attemptNumber = row.attempt_count + 1;
-        let identity = await this.currentDispatch(client, row, attemptNumber);
-        if (!identity) {
-          // Legacy queued work has never sent this attempt. Adopt only that
-          // unsubmitted boundary; do not infer active legacy account occupancy.
-          const identities = await this.configureDispatchPools(
-            client,
-            row.workspace_id,
-            [{ route: row.route_snapshot, deployment: row.deployment_snapshot }],
-            row.input.billing,
-          );
-          identity = { ...identities[0]!, jobId: row.id, attemptNumber };
-          await enqueueDispatchInTransaction(client, {
-            ...identity,
-            startDeadlineAt: row.queue_start_deadline_at?.toISOString() ?? null,
+          if (legacy.rowCount) {
+            await client.query(
+              "UPDATE mr_jobs SET next_poll_at=clock_timestamp()+interval '1 second' WHERE id=$1",
+              [row.id],
+            );
+            return null;
+          }
+          if (signal?.aborted) throw new WorkerClaimAbortedError();
+          const permit = await beginDispatchInTransaction(client, identity);
+          if (permit === 'blocked') {
+            await client.query(
+              "UPDATE mr_jobs SET next_poll_at=clock_timestamp()+interval '1 second',execution_error=$2 WHERE id=$1",
+              [row.id, JSON.stringify(jobError('capacity_full'))],
+            );
+            return null;
+          }
+          if (permit === 'expired') {
+            // beginDispatch can cross the boundary while waiting for pool locks.
+            await this.settleNeverDispatched(client, row, true);
+            const error = jobError('start_deadline_exceeded');
+            const updatedExpired = await client.query<JobRow>(
+              "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
+              [
+                row.id,
+                error.message,
+                JSON.stringify(error),
+                JSON.stringify({
+                  phase: 'complete',
+                  percent: null,
+                  source: 'gateway',
+                  observedAt: new Date().toISOString(),
+                }),
+              ],
+            );
+            await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
+            await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+            claimFailureObservation = this.buildTerminalFailureObservation(
+              updatedExpired.rows[0]!,
+              'failed',
+              false,
+            );
+            return { expired: true as const };
+          }
+          if (permit !== 'acquired') return null; // A replayed intent never authorizes submit.
+          if (signal?.aborted) throw new WorkerClaimAbortedError();
+          const started = (
+            await client.query(
+              'SELECT submission_intent_at FROM mr_dispatch_slots WHERE job_id=$1 AND attempt_number=$2',
+              [row.id, attemptNumber],
+            )
+          ).rows[0].submission_intent_at as Date;
+          const timings = gatewayJobTimings({
+            createdAt: row.created_at.toISOString(),
+            dispatchStartedAt: started.toISOString(),
           });
-        }
-        if (await expireQueuedDispatchInTransaction(client, identity)) {
-          await this.settleNeverDispatched(client, row, true);
-          const error = jobError('start_deadline_exceeded');
-          const updatedExpired = await client.query<JobRow>(
-            "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
-            [
-              row.id,
-              error.message,
-              JSON.stringify(error),
-              JSON.stringify({
-                phase: 'complete',
-                percent: null,
-                source: 'gateway',
-                observedAt: new Date().toISOString(),
-              }),
-            ],
-          );
-          await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
-          await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
-          claimFailureObservation = this.buildTerminalFailureObservation(
-            updatedExpired.rows[0]!,
-            'failed',
-            false,
-          );
-          return { expired: true as const };
-        }
-        // A fence after expiry allows due never-submitted jobs to release their
-        // reservation even while unresolved legacy provider work blocks supply.
-        const legacy = await client.query(
-          `SELECT 1 FROM mr_jobs j WHERE j.status IN ('submitting','running','submission-unknown') AND NOT EXISTS(SELECT 1 FROM mr_dispatch_slots s WHERE s.job_id=j.id AND s.attempt_number=j.attempt_count AND s.state IN ('occupied','unknown')) LIMIT 1`,
-        );
-        if (legacy.rowCount) {
-          await client.query(
-            "UPDATE mr_jobs SET next_poll_at=clock_timestamp()+interval '1 second' WHERE id=$1",
-            [row.id],
-          );
-          return null;
-        }
-        const permit = await beginDispatchInTransaction(client, identity);
-        if (permit === 'blocked') {
-          await client.query(
-            "UPDATE mr_jobs SET next_poll_at=clock_timestamp()+interval '1 second',execution_error=$2 WHERE id=$1",
-            [row.id, JSON.stringify(jobError('capacity_full'))],
-          );
-          return null;
-        }
-        if (permit === 'expired') {
-          // beginDispatch can cross the boundary while waiting for pool locks.
-          await this.settleNeverDispatched(client, row, true);
-          const error = jobError('start_deadline_exceeded');
-          const updatedExpired = await client.query<JobRow>(
-            "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
-            [
-              row.id,
-              error.message,
-              JSON.stringify(error),
-              JSON.stringify({
-                phase: 'complete',
-                percent: null,
-                source: 'gateway',
-                observedAt: new Date().toISOString(),
-              }),
-            ],
-          );
-          await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
-          await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
-          claimFailureObservation = this.buildTerminalFailureObservation(
-            updatedExpired.rows[0]!,
-            'failed',
-            false,
-          );
-          return { expired: true as const };
-        }
-        if (permit !== 'acquired') return null; // A replayed intent never authorizes submit.
-        const started = (
-          await client.query(
-            'SELECT submission_intent_at FROM mr_dispatch_slots WHERE job_id=$1 AND attempt_number=$2',
-            [row.id, attemptNumber],
-          )
-        ).rows[0].submission_intent_at as Date;
-        const timings = gatewayJobTimings({
-          createdAt: row.created_at.toISOString(),
-          dispatchStartedAt: started.toISOString(),
-        });
-        const updated = await client.query<JobRow>(
-          `UPDATE mr_jobs SET status='submitting',attempt_count=$2,lease_until=clock_timestamp()+($3*interval '1 millisecond'),error=NULL,execution_error=NULL,
+          const updated = await client.query<JobRow>(
+            `UPDATE mr_jobs SET status='submitting',attempt_count=$2,lease_until=clock_timestamp()+($3*interval '1 millisecond'),error=NULL,execution_error=NULL,
           execution_progress=$4,execution_timings=COALESCE(execution_timings,'{}')::jsonb || $5::jsonb,updated_at=now() WHERE id=$1 RETURNING *`,
-          [
-            row.id,
-            attemptNumber,
-            this.leaseMs,
-            JSON.stringify({
-              phase: 'submitting',
-              percent: null,
-              source: 'gateway',
-              observedAt: started.toISOString(),
-            }),
-            JSON.stringify({ queue: timings.queue }),
-          ],
-        );
-        await client.query(
-          "INSERT INTO mr_attempts(id,job_id,number,route_id,deployment_id,state) VALUES($1,$2,$3,$4,$5,'submitting')",
-          [randomUUID(), row.id, attemptNumber, row.route_snapshot.id, row.deployment_snapshot.id],
-        );
-        await this.freezeAttemptCredentials(client, updated.rows[0]!);
-        return {
-          row: updated.rows[0]!,
-          isSubmit: true as const,
-          preparedInput,
-          measuredInputs,
-          previousUpstreamId,
-          ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
-        };
-      });
+            [
+              row.id,
+              attemptNumber,
+              this.leaseMs,
+              JSON.stringify({
+                phase: 'submitting',
+                percent: null,
+                source: 'gateway',
+                observedAt: started.toISOString(),
+              }),
+              JSON.stringify({ queue: timings.queue }),
+            ],
+          );
+          await client.query(
+            "INSERT INTO mr_attempts(id,job_id,number,route_id,deployment_id,state) VALUES($1,$2,$3,$4,$5,'submitting')",
+            [
+              randomUUID(),
+              row.id,
+              attemptNumber,
+              row.route_snapshot.id,
+              row.deployment_snapshot.id,
+            ],
+          );
+          await this.freezeAttemptCredentials(client, updated.rows[0]!);
+          // Final shutdown check immediately before COMMIT: if SIGTERM arrived while
+          // waiting on dispatch-pool locks or freezing credentials, roll back the
+          // uncommitted claim so the job stays queued with zero slot/attempt residue.
+          if (signal?.aborted) throw new WorkerClaimAbortedError();
+          return {
+            row: updated.rows[0]!,
+            isSubmit: true as const,
+            preparedInput,
+            measuredInputs,
+            previousUpstreamId,
+            ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
+          };
+        });
+      } catch (error) {
+        if (error instanceof WorkerClaimAbortedError) return null;
+        throw error;
+      }
       this.emitTerminalFailure(claimFailureObservation);
       if (claim) return claim;
     }

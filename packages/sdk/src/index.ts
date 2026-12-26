@@ -42,6 +42,8 @@ import type {
   RoutePricing,
   RoutingPolicy,
   Source,
+  WorkerDrainInput,
+  WorkerDrainState,
   WorldSessionCapabilities,
   WorldSessionCreateRequest,
   WorldSessionEndReason,
@@ -361,6 +363,8 @@ export interface OperationInputs {
   'operator.inspect': { workspaceId: string; id: string };
   'operator.reconcile': ReconcileInput;
   'operator.reconciliations': { workspaceId: string; id: string };
+  'operator.workerDrain.get': Empty;
+  'operator.workerDrain.set': WorkerDrainInput;
   'keys.list': Empty;
   'keys.create': { name: string; scopes: string[]; policyId?: string; expiresAt?: string };
   'keys.revoke': { id: string };
@@ -449,6 +453,8 @@ export interface OperationOutputs extends Record<RegisteredOperation, unknown> {
   'operator.inspect': Job;
   'operator.reconcile': Job;
   'operator.reconciliations': Envelope;
+  'operator.workerDrain.get': WorkerDrainState;
+  'operator.workerDrain.set': WorkerDrainState;
   'keys.list': Envelope;
   'keys.create': { id: string; token: string; name: string; scopes: string[] };
   'keys.revoke': { revoked: boolean };

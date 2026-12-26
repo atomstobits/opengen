@@ -152,6 +152,9 @@ const operationSummaries: Record<string, string> = {
   'balance.get': 'Read available and reserved workspace credit',
   'analytics.get': 'Read workspace usage, spend, and latency analytics',
   'doctor.get': 'Diagnose configured access and execution',
+  'operator.workerDrain.get': 'Inspect worker drain state and in-flight work counts',
+  'operator.workerDrain.set':
+    'Pause or resume claiming new worker submissions for graceful deploys',
 };
 const balance = object({
   availableMicros: money,
@@ -659,6 +662,8 @@ function responseSchema(id: string): Schema {
     ].includes(id)
   )
     return ref('MediaTask');
+  if (id === 'operator.workerDrain.get' || id === 'operator.workerDrain.set')
+    return ref('WorkerDrainState');
   if (id === 'doctor.get') return ref('DoctorReport');
   if (id === 'jobs.list') return array(ref('Job'));
   if (['worldSessions.create', 'worldSessions.lookup', 'worldSessions.get'].includes(id))
@@ -1263,7 +1268,9 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
         ? {
             'x-opengen-operator-only': true,
             description:
-              'Installation operator only. Workspace API keys and external read/generate tokens cannot fund balances.',
+              id === 'operator.workerDrain.get' || id === 'operator.workerDrain.set'
+                ? 'Installation operator only. Workspace API keys and external read/generate tokens cannot inspect or change worker drain state.'
+                : 'Installation operator only. Workspace API keys and external read/generate tokens cannot fund balances.',
           }
         : {}),
       ...(parameters.length ? { parameters } : {}),
@@ -2519,6 +2526,17 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
           uploadUrl: { type: 'string', format: 'uri' },
           headers: { type: 'object', additionalProperties: { type: 'string' } },
           expiresAt: { type: 'string', format: 'date-time' },
+        }),
+        WorkerDrainState: object({
+          draining: { type: 'boolean' },
+          drainUntil: { type: ['string', 'null'], format: 'date-time' },
+          reason: { type: ['string', 'null'] },
+          updatedAt: { type: ['string', 'null'], format: 'date-time' },
+          inFlight: object({
+            submittingJobs: { type: 'integer', minimum: 0 },
+            runningMediaTasks: { type: 'integer', minimum: 0 },
+            total: { type: 'integer', minimum: 0 },
+          }),
         }),
         ModelDetail: object({
           model: ref('CatalogModel'),

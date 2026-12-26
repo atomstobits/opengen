@@ -4,9 +4,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { catalog } from '@media-router/catalog';
-import type { GenerateInput } from '@media-router/contracts';
+import { operationTargets, type GenerateInput } from '@media-router/contracts';
 import { createEngine, keyScopes } from '@media-router/engine';
 import { buildApp } from '../apps/server/src/app.js';
+import { openApiDocument } from '../apps/server/src/openapi.js';
+import { callSchema } from '../apps/server/src/operations.js';
 import { registeredBackendPath } from '../apps/web/app/registered-http.js';
 import { isolatedEngineDatabase } from './helpers/isolated-engine.js';
 import { privateStorageFixture } from './helpers/private-storage.js';
@@ -37,6 +39,87 @@ describe('worker PID-1 entrypoint and real SIGTERM graceful drain', () => {
       "command: ['node', '--env-file-if-exists=.env', '--import', 'tsx', 'apps/server/src/worker.ts']",
     );
     expect(compose).not.toContain("command: ['npm', 'run', 'worker']");
+  });
+
+  it('registers operator worker drain endpoints in shared contracts, callSchema, and operator-only OpenAPI', () => {
+    expect(operationTargets['operator.workerDrain.get']).toEqual({
+      method: 'GET',
+      path: '/v1/operator/worker/drain',
+    });
+    expect(operationTargets['operator.workerDrain.set']).toEqual({
+      method: 'POST',
+      path: '/v1/operator/worker/drain',
+    });
+    expect(registeredBackendPath('/v1/operator/worker/drain', 'GET')).toBe(true);
+    expect(registeredBackendPath('/v1/operator/worker/drain', 'POST')).toBe(true);
+    expect(registeredBackendPath('/v1/operator/worker/drain', 'DELETE')).toBe(false);
+
+    expect(
+      callSchema.safeParse({ operationId: 'operator.workerDrain.get', input: {} }).success,
+    ).toBe(true);
+    expect(
+      callSchema.safeParse({
+        operationId: 'operator.workerDrain.set',
+        input: { action: 'drain', ttlSeconds: 180, reason: 'deploy' },
+      }).success,
+    ).toBe(true);
+    expect(
+      callSchema.safeParse({
+        operationId: 'operator.workerDrain.set',
+        input: { action: 'resume', ttlSeconds: 60 },
+      }).success,
+    ).toBe(false);
+
+    const publicSpec = openApiDocument();
+    expect(publicSpec.paths).not.toHaveProperty('/v1/operator/worker/drain');
+
+    const fullSpec = openApiDocument({ surface: 'all' });
+    const drainPath = fullSpec.paths['/v1/operator/worker/drain'] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(drainPath).toBeDefined();
+    expect(drainPath.get).toMatchObject({
+      operationId: 'operator.workerDrain.get',
+      'x-opengen-operator-only': true,
+      security: [{ operatorToken: [] }],
+      responses: {
+        '200': {
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/WorkerDrainState' } },
+          },
+        },
+      },
+    });
+    expect(drainPath.post).toMatchObject({
+      operationId: 'operator.workerDrain.set',
+      'x-opengen-operator-only': true,
+      security: [{ operatorToken: [] }],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['action'],
+              properties: {
+                action: { enum: ['drain', 'resume'] },
+                ttlSeconds: { type: 'integer', minimum: 1, maximum: 300 },
+                reason: { type: 'string', minLength: 1, maxLength: 200 },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        '200': {
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/WorkerDrainState' } },
+          },
+        },
+      },
+    });
+    expect(fullSpec.components.schemas).toHaveProperty('WorkerDrainState');
   });
 
   it('catches SIGTERM directly as node --import tsx, drains the in-flight turn, and logs structured shutdown events', async () => {
@@ -469,6 +552,38 @@ describe.skipIf(!databaseUrl)('operator worker drain coordination and pre-dispat
         status: 'queued',
         attemptCount: 0,
       });
+
+      // Abort arriving INSIDE the claim transaction (after mr_worker_control check and
+      // during dispatch/credential queries, right before COMMIT) rolls back the entire
+      // claim atomically: job stays queued with attempt_count=0, 0 attempts, 0 occupied slots.
+      const txShutdown = new AbortController();
+      const engineInternal = engine as unknown as {
+        freezeAttemptCredentials: (client: unknown, row: unknown) => Promise<void>;
+      };
+      const originalFreeze = engineInternal.freezeAttemptCredentials.bind(engine);
+      vi.spyOn(engineInternal, 'freezeAttemptCredentials').mockImplementationOnce(
+        async (client, row) => {
+          await originalFreeze(client, row);
+          txShutdown.abort('SIGTERM');
+        },
+      );
+
+      expect(await engine.workOnce({ signal: txShutdown.signal })).toBe(false);
+      expect(submitSpy).not.toHaveBeenCalled();
+      expect(await engine.inspectJob(ws, job.id)).toMatchObject({
+        status: 'queued',
+        attemptCount: 0,
+      });
+      const attemptCountRows = await engine.pool.query<{ count: string }>(
+        'SELECT count(*)::text AS count FROM mr_attempts WHERE job_id = $1',
+        [job.id],
+      );
+      expect(Number(attemptCountRows.rows[0]?.count ?? -1)).toBe(0);
+      const occupiedSlotRows = await engine.pool.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM mr_dispatch_slots WHERE job_id = $1 AND state IN ('occupied', 'unknown')",
+        [job.id],
+      );
+      expect(Number(occupiedSlotRows.rows[0]?.count ?? -1)).toBe(0);
     } finally {
       await engine.close();
       await isolated.close();

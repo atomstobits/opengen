@@ -59,6 +59,14 @@ export const operationTargets = {
     method: 'GET',
     path: '/v1/workspaces/:workspaceId/generations/:id/reconciliations',
   },
+  'operator.workerDrain.get': {
+    method: 'GET',
+    path: '/v1/operator/worker/drain',
+  },
+  'operator.workerDrain.set': {
+    method: 'POST',
+    path: '/v1/operator/worker/drain',
+  },
   'keys.governance': { method: 'GET', path: '/v1/governance/keys' },
   'keys.update': { method: 'PATCH', path: '/v1/keys/:id' },
   'keys.rotate': { method: 'POST', path: '/v1/keys/:id/rotate' },
