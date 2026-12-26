@@ -179,7 +179,11 @@ import {
   createDefaultWorldSessionAdapters,
   type WorldSessionAdapter,
 } from './world-session-adapters.js';
-import { WorldSessionController, type CreateWorldSessionArgs } from './world-sessions.js';
+import {
+  WorldSessionController,
+  type CreateWorldSessionArgs,
+  type ManagedRelayOutcome,
+} from './world-sessions.js';
 
 import { ProviderPollHttpError } from './provider-http.js';
 export {
@@ -5343,8 +5347,12 @@ export class Engine {
     return this.worldSessions.heartbeatWorldSession(workspaceId, id);
   }
 
-  async endWorldSession(workspaceId: string, id: string): Promise<WorldSessionEndResponse> {
-    return this.worldSessions.endWorldSession(workspaceId, id);
+  async endWorldSession(
+    workspaceId: string,
+    id: string,
+    relay?: ManagedRelayOutcome,
+  ): Promise<WorldSessionEndResponse> {
+    return this.worldSessions.endWorldSession(workspaceId, id, relay);
   }
 
   async getWorldSession(workspaceId: string, id: string): Promise<WorldSessionView | null> {

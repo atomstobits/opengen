@@ -81,6 +81,12 @@ export interface WorldSessionAdapter {
   readonly heartbeatIntervalSeconds: number;
   /** Optional per-route provider concurrency ceiling (e.g., Genie 4 Tier-1 cap of 2). */
   providerMaxActive?(route: Route, deployment: Deployment, env: NodeJS.ProcessEnv): number | null;
+  /**
+   * How long the provider itself lets one session run before it stops it. Once that has safely
+   * passed, a teardown the provider never confirmed can no longer be hiding a running session.
+   * Omit it when the provider publishes no hard cap.
+   */
+  maxUpstreamLifetimeMs?(route: Route): number | null;
   isConfigured(route: Route, deployment: Deployment, env?: NodeJS.ProcessEnv): boolean;
   preflight?(
     context: Omit<WorldSessionAdapterContext, 'sessionId' | 'workspaceId' | 'env'>,

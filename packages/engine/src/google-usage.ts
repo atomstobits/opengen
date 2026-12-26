@@ -213,11 +213,18 @@ export function isGooglePreGenerationZeroBillFailure(
 
 /** Google DeepMind Genie 4 interactive world token rates ($1.50/1M in, $9/1M text out, $17.50/1M video out). */
 export function observedGoogleWorldCostMicros(
-  body: Record<string, unknown>,
+  resource: Record<string, unknown>,
   upstreamModelId = 'genie-4',
 ): number | null {
   const videoNano = googleWorldOutputNanoUsd[upstreamModelId];
   if (videoNano === undefined) return null;
+  // Live events carry the interaction resource (and its usage) one level down.
+  const body =
+    resource.usage === undefined &&
+    resource.interaction !== null &&
+    typeof resource.interaction === 'object'
+      ? providerObject(resource.interaction)
+      : resource;
   const parsed = parseGoogleInteractionTokens(body, 'video');
   if (!parsed) return null;
   const nanoUsd =
