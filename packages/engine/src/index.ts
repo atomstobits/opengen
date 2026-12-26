@@ -4590,7 +4590,15 @@ export class Engine {
           402,
         );
         if (input.billing !== 'byok' && available < micros(required)) {
-          Object.assign(budgetError, { requiredMicros: required, availableMicros: available });
+          const credentialCeilingMicros =
+            current?.maxCostMicros !== undefined && micros(required) > micros(current.maxCostMicros)
+              ? current.maxCostMicros
+              : undefined;
+          Object.assign(budgetError, {
+            requiredMicros: required,
+            availableMicros: available,
+            ...(credentialCeilingMicros !== undefined ? { credentialCeilingMicros } : {}),
+          });
         }
         throw budgetError;
       }
@@ -4780,7 +4788,15 @@ export class Engine {
         402,
       );
       if (input.billing !== 'byok' && availableMicros < amount) {
-        Object.assign(budgetError, { requiredMicros: amount, availableMicros });
+        const credentialCeilingMicros =
+          current?.maxCostMicros !== undefined && amount > micros(current.maxCostMicros)
+            ? current.maxCostMicros
+            : undefined;
+        Object.assign(budgetError, {
+          requiredMicros: amount,
+          availableMicros,
+          ...(credentialCeilingMicros !== undefined ? { credentialCeilingMicros } : {}),
+        });
       }
       throw budgetError;
     }

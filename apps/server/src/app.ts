@@ -293,6 +293,7 @@ export async function buildApp(options: AppOptions = {}) {
       creditRefusal?: CreditRefusalFields;
       requiredMicros?: number;
       availableMicros?: number;
+      credentialCeilingMicros?: number;
       details?: Record<string, unknown>;
     };
     if (
@@ -417,7 +418,13 @@ export async function buildApp(options: AppOptions = {}) {
         typeof e.requiredMicros === 'number' &&
         typeof e.availableMicros === 'number' &&
         e.availableMicros < e.requiredMicros
-          ? { requiredMicros: e.requiredMicros, availableMicros: e.availableMicros }
+          ? {
+              requiredMicros: e.requiredMicros,
+              availableMicros: e.availableMicros,
+              ...(typeof e.credentialCeilingMicros === 'number'
+                ? { credentialCeilingMicros: e.credentialCeilingMicros }
+                : {}),
+            }
           : {}),
       },
     });

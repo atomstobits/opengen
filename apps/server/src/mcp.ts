@@ -3175,6 +3175,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             message?: unknown;
             requiredMicros?: unknown;
             availableMicros?: unknown;
+            credentialCeilingMicros?: unknown;
           };
         };
         const cap = payload.maxCostMicros;
@@ -3188,6 +3189,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           const availableMicros =
             typeof error.availableMicros === 'number' && Number.isFinite(error.availableMicros)
               ? error.availableMicros
+              : undefined;
+          const credentialCeilingMicros =
+            typeof error.credentialCeilingMicros === 'number' &&
+            Number.isFinite(error.credentialCeilingMicros)
+              ? error.credentialCeilingMicros
               : undefined;
           if (
             requiredMicros === undefined ||
@@ -3204,16 +3210,32 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             typeof minTopUpUsd === 'number' ? minTopUpUsd : 1,
             Math.ceil(shortfallMicros / 1_000_000),
           );
-          const steps: string[] = [
-            `This request can hold up to ${formatMcpMicros(requiredMicros)} and the workspace has ${formatMcpMicros(availableMicros)} available, so it needs ${formatMcpMicros(shortfallMicros)} more.`,
-            'Tell the user this price and wait for a yes.',
-            typeof topUpTool === 'string'
-              ? `Call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
-              : `Add $${topUpUsd} or more at ${billingUrl}.`,
-            `Once the credit is there, call generate with maxCostMicros ${requiredMicros} and a new idempotencyKey.`,
-          ];
+          const steps: string[] = [];
           const canOffer = Boolean(own?.freeOffer?.arguments);
+          // Present any available $0 generation before asking the user to approve paid funding.
           if (own && canOffer) steps.push(own.note, offerFreeOfferArguments);
+          steps.push(
+            `This request can hold up to ${formatMcpMicros(requiredMicros)} and the workspace has ${formatMcpMicros(availableMicros)} available, so it needs ${formatMcpMicros(shortfallMicros)} more.`,
+          );
+          const blockedByCredentialCeiling =
+            credentialCeilingMicros !== undefined && requiredMicros > credentialCeilingMicros;
+          if (blockedByCredentialCeiling) {
+            steps.push(
+              `This API key or connected-app grant also enforces a per-request limit of ${formatMcpMicros(credentialCeilingMicros)}, so adding credit alone will still be blocked until the user raises or replaces that credential limit in OpenGen.`,
+              'Tell the user about both the credential limit and the price, and wait for a yes before adding credit.',
+              typeof topUpTool === 'string'
+                ? `If they still want to top up for paid work after updating that limit, call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
+                : `After updating that limit, add $${topUpUsd} or more at ${billingUrl}.`,
+            );
+          } else {
+            steps.push(
+              'Tell the user this price and wait for a yes.',
+              typeof topUpTool === 'string'
+                ? `Call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
+                : `Add $${topUpUsd} or more at ${billingUrl}.`,
+              `Once the credit is there, call generate with maxCostMicros ${requiredMicros} and a new idempotencyKey.`,
+            );
+          }
           const message =
             typeof error.message === 'string'
               ? error.message
@@ -3223,6 +3245,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             message,
             fundingRequired: true,
             shortfallMicros,
+            ...(blockedByCredentialCeiling ? { credentialCeilingMicros } : {}),
             ...(typeof minTopUpUsd === 'number' ? { minTopUpUsd } : {}),
             ...(typeof topUpTool === 'string' ? { topUpTool } : { billingUrl }),
             ...(own?.freeOffer ? { freeOffer: own.freeOffer } : {}),
