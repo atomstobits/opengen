@@ -171,6 +171,73 @@ describe('native authorization configuration', () => {
     }
   });
 
+  it('sends unauthenticated /oauth/authorize straight to /oauth/login and skips redundant login when already signed in', async () => {
+    const app = Fastify();
+    const requestId = `og_req_${'r'.repeat(43)}`;
+    const signedInPrincipal: Principal = {
+      workspaceId: 'user-signed-in',
+      scopes: ['read', 'generate'],
+      keyKind: 'browser',
+    };
+    const store = {
+      beginAuthorization: async () => ({
+        requestId,
+        consentUrl: `${issuer}/oauth/consent?request=${requestId}`,
+        assistant: 'claude',
+      }),
+      pendingAuthorization: async (id: string) => (id === requestId ? { requestId } : null),
+    } as unknown as McpOAuthStore;
+    const accounts = await registerAccounts(app, {
+      engine: {
+        accounts: {
+          session: async (token: string) => (token === 'valid-session' ? signedInPrincipal : null),
+        } as unknown as AccountStore,
+        mcpOAuth: store,
+      },
+      publicUrl: issuer,
+      env: {
+        NODE_ENV: 'test',
+        OIDC_ISSUER: 'https://identity.example',
+        OIDC_CLIENT_ID: 'client-fixture',
+        OIDC_CLIENT_SECRET: 'server-only-fixture',
+        MR_SESSION_SECRET: 'a'.repeat(32),
+      },
+    });
+    await registerMcpAuthorization(app, {
+      ...accounts,
+      store,
+      publicUrl: issuer,
+      signInEnabled: true,
+    });
+    try {
+      const challenge = 'a'.repeat(43);
+      const authQuery = `/oauth/authorize?client_id=https%3A%2F%2Fclaude.ai%2Foauth%2Fmcp-oauth-client-metadata&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback&response_type=code&code_challenge=${challenge}&code_challenge_method=S256`;
+
+      // Unauthenticated browser skips the 401 /oauth/consent interstitial and goes straight to /oauth/login.
+      const unauthAuthorize = await app.inject({ url: authQuery });
+      expect(unauthAuthorize.statusCode).toBe(302);
+      expect(unauthAuthorize.headers.location).toBe(`${issuer}/oauth/login?request=${requestId}`);
+
+      // Already-signed-in browser goes directly to /oauth/consent without re-entering /oauth/login.
+      const authAuthorize = await app.inject({
+        url: authQuery,
+        headers: { cookie: 'og_session=valid-session' },
+      });
+      expect(authAuthorize.statusCode).toBe(302);
+      expect(authAuthorize.headers.location).toBe(`${issuer}/oauth/consent?request=${requestId}`);
+
+      // Re-hitting /oauth/login?request=... while already signed in redirects straight to consent instead of forcing a 2nd sign-in.
+      const signedInLogin = await app.inject({
+        url: `/oauth/login?request=${requestId}`,
+        headers: { cookie: 'og_session=valid-session' },
+      });
+      expect(signedInLogin.statusCode).toBe(302);
+      expect(signedInLogin.headers.location).toBe(`${issuer}/oauth/consent?request=${requestId}`);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('rejects malformed explicit credentials instead of silently using a cookie payer', async () => {
     const app = Fastify();
     const payer: Principal = {

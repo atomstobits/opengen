@@ -4583,11 +4583,16 @@ export class Engine {
       const required =
         !comparisonRouteId && minimumBlockedHold(plan, admissionExecutableRouteIds, prepared);
       if (required) {
-        throw new EngineError(
+        const available = micros(balance.rows[0].available_micros);
+        const budgetError = new EngineError(
           'budget_exceeded',
           `This request needs a hold of ${required} micro-USD, above the effective maxCostMicros of ${prepared.maxCostMicros}. No job was admitted. Run estimate_cost or POST /v1/pricing/estimate without a cap and review recommendedMaxCostMicros. Reduce the request or obtain approval before increasing the limit. Use a new idempotency key only for a changed request after confirmed rejection.`,
           402,
         );
+        if (input.billing !== 'byok' && available < micros(required)) {
+          Object.assign(budgetError, { requiredMicros: required, availableMicros: available });
+        }
+        throw budgetError;
       }
       throw new EngineError(
         'no_executable_route',
@@ -4768,12 +4773,17 @@ export class Engine {
     const feeAdmission: EngineFeeAdmission | null = snapshot
       ? { schemaVersion: 1, snapshot, customerCeilingMicros: amount }
       : null;
-    if (prepared.maxCostMicros !== undefined && amount > micros(prepared.maxCostMicros))
-      throw new EngineError(
+    if (prepared.maxCostMicros !== undefined && amount > micros(prepared.maxCostMicros)) {
+      const budgetError = new EngineError(
         'budget_exceeded',
         'The route estimate exceeds this request’s spending ceiling.',
         402,
       );
+      if (input.billing !== 'byok' && availableMicros < amount) {
+        Object.assign(budgetError, { requiredMicros: amount, availableMicros });
+      }
+      throw budgetError;
+    }
     if (availableMicros < amount) {
       throw this.insufficientBalanceError(amount, availableMicros);
     }

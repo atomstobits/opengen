@@ -291,6 +291,8 @@ export async function buildApp(options: AppOptions = {}) {
       quota?: unknown;
       freeOffer?: unknown;
       creditRefusal?: CreditRefusalFields;
+      requiredMicros?: number;
+      availableMicros?: number;
       details?: Record<string, unknown>;
     };
     if (
@@ -410,6 +412,13 @@ export async function buildApp(options: AppOptions = {}) {
           : {}),
         ...(refused ? unauthorizedLinks(publicUrl, signInEnabled, '/docs/authentication') : {}),
         ...(e.creditRefusal ?? {}),
+        ...(e.code === 'budget_exceeded' &&
+        request.headers['x-opengen-client'] === MCP_CLIENT &&
+        typeof e.requiredMicros === 'number' &&
+        typeof e.availableMicros === 'number' &&
+        e.availableMicros < e.requiredMicros
+          ? { requiredMicros: e.requiredMicros, availableMicros: e.availableMicros }
+          : {}),
       },
     });
   });
