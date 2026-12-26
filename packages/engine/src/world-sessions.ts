@@ -2691,10 +2691,10 @@ export class WorldSessionController {
   private async settleSession(
     workspaceId: string,
     sessionId: string,
-    chargedMicros: number,
+    /** Null charges the observed duration, read under the row lock: a relay may still correct it. */
+    knownChargeMicros: number | null,
     upstreamCostMicros: number | null,
     details: Record<string, unknown> = {},
-    tariffEvidence?: { resolution?: string; unitRateMicros: number; quantity: number },
   ): Promise<WorldSessionRow | null> {
     const now = this.now();
     return this.transaction(async (client) => {
@@ -2708,6 +2708,10 @@ export class WorldSessionController {
       ).rows[0];
       if (!row || row.settled_micros !== null) return row ?? null;
 
+      const { micros: chargedMicros, tariff: tariffEvidence } =
+        knownChargeMicros === null
+          ? this.computeObservedDurationFallback(row)
+          : { micros: knownChargeMicros, tariff: undefined };
       const reservation = assertMicros(row.reserved_micros);
       const billing: 'managed' | 'byok' = row.input.billing === 'byok' ? 'byok' : 'managed';
       const providerCharge = billing === 'byok' ? 0 : assertMicros(chargedMicros);
@@ -3035,18 +3039,10 @@ export class WorldSessionController {
       poll.status === 'unavailable' ||
       (fallbackDeadline !== null && now.getTime() >= fallbackDeadline.getTime());
     if (fallbackDue) {
-      const fallback = this.computeObservedDurationFallback(row);
-      await this.settleSession(
-        row.workspace_id,
-        row.id,
-        fallback.micros,
-        null,
-        {
-          costBasis: 'observed-duration-fallback',
-          deferredBillingFallback: poll.status === 'pending',
-        },
-        fallback.tariff,
-      );
+      await this.settleSession(row.workspace_id, row.id, null, null, {
+        costBasis: 'observed-duration-fallback',
+        deferredBillingFallback: poll.status === 'pending',
+      });
       return;
     }
 

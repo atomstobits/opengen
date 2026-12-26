@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, request as httpRequest } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { PGlite } from '@electric-sql/pglite';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
@@ -80,7 +81,9 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 async function fakeGoogleServer() {
   const received: string[] = [];
   const server = createServer();
+  const upgraded = new Set<Duplex>();
   server.on('upgrade', (req, socket) => {
+    upgraded.add(socket);
     const accept = createHash('sha1')
       .update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
       .digest('base64');
@@ -115,8 +118,10 @@ async function fakeGoogleServer() {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   cleanups.push(async () => {
+    const closed = new Promise((resolve) => server.close(resolve));
     server.closeAllConnections();
-    server.close();
+    for (const socket of upgraded) socket.destroy();
+    await closed;
   });
   const { port } = server.address() as AddressInfo;
   const connector = createPublicPinnedWebSocket({
@@ -516,6 +521,30 @@ describe('what a managed Genie 4 session without reported usage costs', () => {
     expect(await world.state(id)).toMatchObject({ status: 'closing' });
     await world.engine.endWorldSession('ws-world', id, { endedAt: stoppedAt });
     expect(await settle(world, id)).toMatchObject({ status: 'settled', settledMicros: 604_805 });
+  });
+
+  it('uses an end time that is corrected while the worker is asking Google for the cost', async () => {
+    const google = googleWithUnreadableStatus();
+    let onRequest: (() => Promise<unknown>) | null = null;
+    const world = await silentGoogle((async (input: RequestInfo | URL, init?: RequestInit) => {
+      const correct = onRequest;
+      onRequest = null;
+      await correct?.();
+      return google(input, init);
+    }) as typeof fetch);
+    const id = await world.startGenie(10);
+    world.advanceSeconds(6);
+    const stoppedAt = world.now();
+    world.advanceSeconds(4);
+    await world.engine.endWorldSession('ws-world', id);
+    world.advanceSeconds(400);
+    await world.work();
+    expect(await world.state(id)).toMatchObject({ status: 'ended', settledMicros: null });
+    world.advanceSeconds(601);
+    onRequest = () => world.engine.endWorldSession('ws-world', id, { endedAt: stoppedAt });
+    await world.work();
+    expect(onRequest).toBeNull();
+    expect(await world.state(id)).toMatchObject({ status: 'settled', settledMicros: 604_805 });
   });
 
   it('is settled exactly when the completed event arrives after the place was freed', async () => {
