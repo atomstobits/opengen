@@ -10,6 +10,8 @@ export interface PlaygroundPromptPrefill {
   modelId: string;
   operation?: Operation;
   prompt: string;
+  /** From an example that has a script instead of a prompt. Never read from storage. */
+  script?: string;
   settings?: {
     routeId: string;
     resolution?: string;
@@ -56,7 +58,8 @@ function sampleSettings(value: unknown): PlaygroundPromptPrefill['settings'] {
   };
 }
 
-export function prefillInput({ prompt, settings }: PlaygroundPromptPrefill) {
+export function prefillInput({ prompt, script, settings }: PlaygroundPromptPrefill) {
+  if (script) return { script };
   if (!settings) return { prompt };
   const { routeId: _, ...controls } = settings;
   return { prompt, ...controls };

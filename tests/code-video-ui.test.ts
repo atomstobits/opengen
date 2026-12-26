@@ -25,7 +25,9 @@ await build({
       export { catalog, getSeries } from '@media-router/catalog';
       export { matchingExamples, starterMedia } from './apps/web/app/example-library-core';
       export { ExampleGallery } from './apps/web/app/playground-gallery';
+      export { prefillInput } from './apps/web/app/playground-prefill';
       export { computePlaygroundCostSummary } from './apps/web/app/playground-pricing';
+      export { PlaygroundScreen } from './apps/web/app/playground/screen';
       export { buildSeriesPricingSummary } from './apps/web/app/series-pricing-summary';
     `,
     resolveDir: ossDir,
@@ -37,7 +39,7 @@ await build({
   format: 'cjs',
   target: 'node22',
   jsx: 'automatic',
-  external: ['react', 'react-dom', 'react/jsx-runtime', 'next/link', 'next/navigation'],
+  external: ['react', 'react-dom', 'react/jsx-runtime', 'next/*'],
   loader: { '.css': 'empty' },
   alias: {
     '@opengen/web-edition/client': resolve(ossDir, 'apps/web/app/edition-client-oss.ts'),
@@ -47,7 +49,9 @@ await build({
 
 const ui = requireFromTest(entry) as typeof import('../apps/web/app/example-library-core') &
   typeof import('../apps/web/app/playground-gallery') &
+  typeof import('../apps/web/app/playground-prefill') &
   typeof import('../apps/web/app/playground-pricing') &
+  typeof import('../apps/web/app/playground/screen') &
   typeof import('../apps/web/app/series-pricing-summary') &
   typeof import('@media-router/catalog');
 
@@ -77,6 +81,19 @@ describe('code to video on the website', () => {
       }),
     );
     expect(html).toContain(modelId === ownScript ? 'Use script' : 'Use prompt');
+  });
+
+  it.each(models)('opens the Playground of %s with the text of its example', async (modelId) => {
+    const operation = 'code-to-video';
+    const [example] = ui.matchingExamples(ui.starterMedia, modelId, operation);
+    const page = await ui.PlaygroundScreen({
+      query: { model: modelId, operation, example: example!.id },
+    });
+    const { initialSample } = page.props.children[1].props.children.props;
+    expect(initialSample).toMatchObject({ modelId, operation });
+    const field = modelId === ownScript ? 'script' : 'prompt';
+    expect(example![field]).toBeTruthy();
+    expect(ui.prefillInput(initialSample)).toEqual({ [field]: example![field] });
   });
 
   it.each(models)('shows a price for %s before anything is typed', (modelId) => {

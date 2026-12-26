@@ -474,6 +474,7 @@ function sanitizeSignedOutDraft(draft: GenerateInput): GenerateInput | null {
   }
   const hasContent =
     Boolean(withoutPrivateJob.input.prompt?.trim()) ||
+    Boolean(withoutPrivateJob.input.script?.trim()) ||
     collectGenerationAssets(withoutPrivateJob.input).length > 0;
   return hasContent ? withoutPrivateJob : null;
 }
@@ -1213,7 +1214,7 @@ export function Playground({
             restoredNotice = handoff
               ? 'Your Playground draft was restored after sign-in. Review settings before generating.'
               : prefill
-                ? 'Your prompt was loaded into the draft. Review settings before generating.'
+                ? `Your ${prefill.script ? 'script' : 'prompt'} was loaded into the draft. Review settings before generating.`
                 : 'Your private draft was restored for this identity, workspace and operation. Nothing has been submitted.';
           }
         }
@@ -1297,7 +1298,7 @@ export function Playground({
       setStorageReady(false);
     }
     try {
-      if (draft.input.prompt?.trim()) {
+      if (draft.input.prompt?.trim() || draft.input.script?.trim()) {
         writeDraftBackup(localStorage, context, draft);
       } else {
         clearDraftBackup(localStorage, context);
@@ -1323,7 +1324,9 @@ export function Playground({
     draftRef.current = updated;
     setDraft(updated);
     setJson(JSON.stringify(updated, null, 2));
-    setNotice('Prompt loaded into the draft. Sign in to generate.');
+    setNotice(
+      `${prefill.script ? 'Script' : 'Prompt'} loaded into the draft. Sign in to generate.`,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionResolved, session.authenticated, authorityPending, model.id, draft.operation]);
 

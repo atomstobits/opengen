@@ -128,8 +128,13 @@ export async function PlaygroundScreen({ query }: { query: SearchParams }) {
           extraExamples={extraExamples?.filter((item) => item.operation === initialTask)}
           initialExampleId={example?.id}
           initialSample={
-            example?.prompt
-              ? { modelId: example.modelId, operation: example.operation, prompt: example.prompt }
+            example?.prompt || example?.script
+              ? {
+                  modelId: example.modelId,
+                  operation: example.operation,
+                  prompt: example.prompt ?? '',
+                  ...(example.prompt ? {} : { script: example.script }),
+                }
               : sample
           }
           startWithExample={fresh}
