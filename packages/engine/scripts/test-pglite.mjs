@@ -100,6 +100,7 @@ try {
             'tests/phase3-assets-webhooks.test.ts',
             'tests/phase4-catalog-privacy.test.ts',
             'tests/tts-adapters.test.ts',
+            'tests/worker-graceful-shutdown-and-drain.test.ts',
           ]),
     ],
     {

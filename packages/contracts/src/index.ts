@@ -399,6 +399,27 @@ export interface RouteMetrics {
   benchmarkOrigin: string;
 }
 
+export const WORKER_DRAIN_DEFAULT_TTL_SECONDS = 180;
+export const WORKER_DRAIN_MAX_TTL_SECONDS = 300;
+
+export interface WorkerDrainInput {
+  action: 'drain' | 'resume';
+  ttlSeconds?: number;
+  reason?: string;
+}
+
+export interface WorkerDrainState {
+  draining: boolean;
+  drainUntil: string | null;
+  reason: string | null;
+  updatedAt: string | null;
+  inFlight: {
+    submittingJobs: number;
+    runningMediaTasks: number;
+    total: number;
+  };
+}
+
 export { operationTargets, operationRequest, type OperationId } from './operations';
 
 export {

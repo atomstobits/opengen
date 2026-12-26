@@ -41,6 +41,16 @@ export const pendingReconciliationsQuerySchema = z
     limit: z.coerce.number().int().min(1).max(200).default(100),
   })
   .strict();
+export const workerDrainSchema = z
+  .object({
+    action: z.enum(['drain', 'resume']),
+    ttlSeconds: z.number().int().min(1).max(300).optional(),
+    reason: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict()
+  .refine((value) => value.action === 'drain' || value.ttlSeconds === undefined, {
+    message: 'ttlSeconds is only valid when action is drain.',
+  });
 export const ledgerQuerySchema = z
   .object({
     after: z.uuid().optional(),
@@ -145,6 +155,28 @@ export async function registerOperator(
     return {
       data: (await engine().pendingReconciliations?.(query)) ?? [],
     };
+  });
+  app.get('/v1/operator/worker/drain', async (request, reply) => {
+    await requireOperator(
+      request,
+      'Only the installation operator can inspect worker drain state.',
+    );
+    const backend = engine();
+    if (!backend.getWorkerDrainState)
+      throw Object.assign(new Error('Worker drain inspection is unavailable.'), {
+        statusCode: 503,
+      });
+    reply.header('Cache-Control', 'no-store');
+    return backend.getWorkerDrainState();
+  });
+  app.post('/v1/operator/worker/drain', async (request, reply) => {
+    await requireOperator(request, 'Only the installation operator can change worker drain state.');
+    const input = workerDrainSchema.parse(request.body);
+    const backend = engine();
+    if (!backend.setWorkerDrain)
+      throw Object.assign(new Error('Worker drain control is unavailable.'), { statusCode: 503 });
+    reply.header('Cache-Control', 'no-store');
+    return backend.setWorkerDrain(input);
   });
   app.get<{ Params: { workspaceId: string; id: string } }>(
     '/v1/workspaces/:workspaceId/generations/:id',

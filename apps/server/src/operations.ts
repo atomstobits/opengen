@@ -31,7 +31,7 @@ import { generationSchema } from './validation.js';
 import { keyScopes } from '@media-router/engine';
 import { notificationPreferencesSchema } from './notifications.js';
 import { alertSettingsSchema } from './events.js';
-import { ledgerQuerySchema, reconciliationSchema } from './operator.js';
+import { ledgerQuerySchema, reconciliationSchema, workerDrainSchema } from './operator.js';
 import { comparisonCreateRequestSchema, comparisonLookupQuerySchema } from './comparison.js';
 import { worldSessionLookupQuerySchema } from './world-sessions.js';
 import {
@@ -210,6 +210,8 @@ const coreCallOptions = [
     'operator.reconciliations',
     z.object({ workspaceId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/), id: keyId }).strict(),
   ),
+  body('operator.workerDrain.get', empty),
+  body('operator.workerDrain.set', workerDrainSchema),
   body('keys.governance', empty),
   body('keys.update', governanceKeyUpdateSchema.safeExtend({ id: keyId })),
   body('keys.rotate', governanceKeyRotateSchema.extend({ id: keyId })),
@@ -395,4 +397,6 @@ export const operatorOperationIds = new Set<string>([
   'operator.inspect',
   'operator.reconcile',
   'operator.reconciliations',
+  'operator.workerDrain.get',
+  'operator.workerDrain.set',
 ]);

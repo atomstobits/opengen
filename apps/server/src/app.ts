@@ -86,7 +86,7 @@ import { registerRateLimitHeaders } from './rate-limit-headers.js';
 import { registerMediaCapabilityRoutes } from './media-capability.js';
 import { registerOperator, ledgerQuerySchema } from './operator.js';
 import type { Job } from '@media-router/contracts';
-import type { Reconciliation } from '@media-router/engine';
+import type { Reconciliation, WorkerDrainInput, WorkerDrainState } from '@media-router/engine';
 import { openApiDocument } from './openapi.js';
 import { acceptedJobMessage } from './validation.js';
 import { modelSchemaQuerySchema, pricingEstimateBatchSchema } from './operations.js';
@@ -163,6 +163,8 @@ export interface EngineLike
     minAgeMinutes?: number;
     limit?: number;
   }): Promise<unknown>;
+  getWorkerDrainState?(): Promise<WorkerDrainState>;
+  setWorkerDrain?(input: WorkerDrainInput): Promise<WorkerDrainState>;
   executableForWorkspace?(
     workspaceId: string,
     input: GenerateInput,

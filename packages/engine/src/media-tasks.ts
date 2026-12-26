@@ -382,6 +382,8 @@ export interface MediaTaskServiceOptions {
   spendWindowDays?: number;
   leaseMs?: number;
   workerId?: string;
+  /** Optional predicate checked before claiming new media tasks (e.g. operator worker drain). */
+  shouldPauseNewClaims?: () => Promise<boolean>;
 }
 
 function stableHash(value: unknown): string {
@@ -932,6 +934,7 @@ export class MediaTaskService {
   private readonly spendWindowDays: number;
   private readonly leaseMs: number;
   private readonly workerId: string;
+  private readonly shouldPauseNewClaims?: () => Promise<boolean>;
 
   constructor(options: MediaTaskServiceOptions) {
     this.pool = options.pool;
@@ -940,6 +943,7 @@ export class MediaTaskService {
     this.ownedOutputAccess = options.ownedOutputAccess;
     this.runner = options.runner;
     this.runnerConfigured = options.runnerConfigured ?? Boolean(options.runner);
+    this.shouldPauseNewClaims = options.shouldPauseNewClaims;
     this.mediaOrigin = resolveMediaCapabilityOrigin(options.publicUrl);
     this.mediaSigningSecret = options.mediaSigningSecret;
     this.mediaCapabilityTtlSeconds = validateMediaCapabilityTtlSeconds(
@@ -1699,6 +1703,7 @@ export class MediaTaskService {
    */
   async workOnce(signal?: AbortSignal): Promise<boolean> {
     if (!this.runner || !this.storage || signal?.aborted) return false;
+    if (await this.shouldPauseNewClaims?.()) return false;
 
     const leaseSeconds = Math.max(30, Math.ceil(this.leaseMs / 1000));
     const attemptLeaseOwner = `${this.workerId}:${randomUUID()}`;
@@ -1743,9 +1748,20 @@ export class MediaTaskService {
     ).rows[0];
     if (!claimed) return false;
 
-    // If shutdown arrived while the claim query was in flight, release the lease cleanly
-    // so another worker can reclaim the task instead of marking it failed.
-    if (signal?.aborted) {
+    // If shutdown or operator drain arrived while the claim query was in flight (or the
+    // drain check fails), release the lease cleanly so another worker can reclaim the task
+    // immediately instead of holding a 6-minute lease or blocking drain.
+    let pauseAfterClaim = Boolean(signal?.aborted);
+    let pauseCheckError: unknown;
+    if (!pauseAfterClaim && this.shouldPauseNewClaims) {
+      try {
+        pauseAfterClaim = await this.shouldPauseNewClaims();
+      } catch (error) {
+        pauseAfterClaim = true;
+        pauseCheckError = error;
+      }
+    }
+    if (pauseAfterClaim) {
       await this.pool
         .query(
           `UPDATE mr_media_tasks
@@ -1757,6 +1773,7 @@ export class MediaTaskService {
           [claimed.id, attemptLeaseOwner],
         )
         .catch(() => {});
+      if (pauseCheckError) throw pauseCheckError;
       return false;
     }
 
