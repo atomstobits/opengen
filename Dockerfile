@@ -33,4 +33,4 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certi
 ENV NODE_ENV=production
 USER node
 EXPOSE 4310
-CMD ["npm", "run", "dev:api"]
+CMD ["node", "--env-file-if-exists=.env", "--import", "tsx", "apps/server/src/index.ts"]

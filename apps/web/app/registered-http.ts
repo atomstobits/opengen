@@ -19,6 +19,8 @@ export function isWorldSessionPath(pathname: string): boolean {
 
 const coreProtocolTargets = [
   { method: 'GET', path: '/v1/operator/reconciliations/pending' },
+  { method: 'GET', path: '/v1/operator/worker/drain' },
+  { method: 'POST', path: '/v1/operator/worker/drain' },
   { method: 'GET', path: '/v1/session' },
   { method: 'POST', path: '/v1/session' },
   { method: 'DELETE', path: '/v1/session' },

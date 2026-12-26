@@ -348,6 +348,24 @@ export interface PendingReconciliationItem {
   completedAt: string | null;
   ageMinutes: number;
 }
+export const WORKER_DRAIN_DEFAULT_TTL_SECONDS = 180;
+export const WORKER_DRAIN_MAX_TTL_SECONDS = 300;
+export interface WorkerDrainInput {
+  action: 'drain' | 'resume';
+  ttlSeconds?: number;
+  reason?: string;
+}
+export interface WorkerDrainState {
+  draining: boolean;
+  drainUntil: string | null;
+  reason: string | null;
+  updatedAt: string | null;
+  inFlight: {
+    submittingJobs: number;
+    runningMediaTasks: number;
+    total: number;
+  };
+}
 export interface EngineMigrationEntry {
   name: string;
   sql: string;
@@ -1230,6 +1248,8 @@ export class Engine {
   private readonly migrationProvider?: EngineMigrationProvider;
   private hasFeeColumns: boolean | null = null;
   private hasManagedCooldownTable: boolean | null = null;
+  private hasWorkerControlTable: boolean | null = null;
+  private hasMediaTasksTable: boolean | null = null;
   private readonly managedCooldownConfig: {
     enabled: boolean;
     quotaBaseMs: number;
@@ -1402,6 +1422,7 @@ export class Engine {
       maxDailyCapPerWorkspace:
         options.mediaTaskQuotas?.maxDailyCapPerWorkspace ?? mediaQuotaEnv.maxDailyCapPerWorkspace,
       spendWindowDays: options.mediaTaskQuotas?.spendWindowDays ?? mediaQuotaEnv.spendWindowDays,
+      shouldPauseNewClaims: () => this.isWorkerDraining(),
     });
     this.providerFetch = options.providerFetch;
     this.injectedAdapters = options.adapters !== undefined;
@@ -1739,7 +1760,55 @@ export class Engine {
       }
       this.hasFeeColumns = await this.detectFeeColumns(client);
       this.hasManagedCooldownTable = await this.detectManagedCooldownTable(client);
+      this.hasWorkerControlTable = await this.detectTableExists(client, 'mr_worker_control');
+      this.hasMediaTasksTable = await this.detectTableExists(client, 'mr_media_tasks');
     });
+  }
+
+  private async detectTableExists(
+    queryable: Pick<PoolClient, 'query'>,
+    tableName: string,
+  ): Promise<boolean> {
+    const { rows } = await queryable.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM information_schema.tables
+          WHERE table_schema = current_schema()
+            AND table_name = $1
+       ) AS exists`,
+      [tableName],
+    );
+    return Boolean(rows[0]?.exists);
+  }
+
+  private async supportsWorkerControlTable(
+    queryable: Pick<PoolClient, 'query'> = this.pool,
+  ): Promise<boolean> {
+    if (this.hasWorkerControlTable !== null) return this.hasWorkerControlTable;
+    this.hasWorkerControlTable = await this.detectTableExists(queryable, 'mr_worker_control');
+    return this.hasWorkerControlTable;
+  }
+
+  private async supportsMediaTasksTable(
+    queryable: Pick<PoolClient, 'query'> = this.pool,
+  ): Promise<boolean> {
+    if (this.hasMediaTasksTable !== null) return this.hasMediaTasksTable;
+    this.hasMediaTasksTable = await this.detectTableExists(queryable, 'mr_media_tasks');
+    return this.hasMediaTasksTable;
+  }
+
+  private async isWorkerDraining(
+    queryable: Pick<PoolClient, 'query'> = this.pool,
+    options?: { lockShare?: boolean },
+  ): Promise<boolean> {
+    if (!(await this.supportsWorkerControlTable(queryable))) return false;
+    const lockClause = options?.lockShare ? ' FOR SHARE' : '';
+    const { rows } = await queryable.query<{ draining: boolean }>(
+      `SELECT (drain_until IS NOT NULL AND drain_until > clock_timestamp()) AS draining
+         FROM mr_worker_control
+        WHERE id = 1${lockClause}`,
+    );
+    return Boolean(rows[0]?.draining);
   }
 
   private async detectManagedCooldownTable(queryable: Pick<PoolClient, 'query'>): Promise<boolean> {
@@ -5610,6 +5679,117 @@ export class Engine {
     }));
   }
 
+  async getWorkerDrainState(): Promise<WorkerDrainState> {
+    let draining = false;
+    let drainUntil: string | null = null;
+    let reason: string | null = null;
+    let updatedAt: string | null = null;
+    if (await this.supportsWorkerControlTable(this.pool)) {
+      const { rows } = await this.pool.query<{
+        draining: boolean;
+        drain_until: Date | null;
+        drain_reason: string | null;
+        updated_at: Date;
+      }>(
+        `SELECT (drain_until IS NOT NULL AND drain_until > clock_timestamp()) AS draining,
+                drain_until,
+                drain_reason,
+                updated_at
+           FROM mr_worker_control
+          WHERE id = 1`,
+      );
+      const row = rows[0];
+      if (row) {
+        draining = Boolean(row.draining);
+        drainUntil = draining && row.drain_until ? row.drain_until.toISOString() : null;
+        reason = draining ? row.drain_reason : null;
+        updatedAt = row.updated_at.toISOString();
+      }
+    }
+    const submittingJobs = Number(
+      (
+        await this.pool.query<{ count: string }>(
+          `SELECT count(*)::text AS count
+             FROM mr_jobs
+            WHERE status = 'submitting'
+              AND (lease_until IS NULL OR lease_until >= clock_timestamp())`,
+        )
+      ).rows[0]?.count ?? 0,
+    );
+    const runningMediaTasks = (await this.supportsMediaTasksTable(this.pool))
+      ? Number(
+          (
+            await this.pool.query<{ count: string }>(
+              `SELECT count(*)::text AS count
+                 FROM mr_media_tasks
+                WHERE status = 'running'
+                  AND (lease_until IS NULL OR lease_until >= clock_timestamp())`,
+            )
+          ).rows[0]?.count ?? 0,
+        )
+      : 0;
+    return {
+      draining,
+      drainUntil,
+      reason,
+      updatedAt,
+      inFlight: {
+        submittingJobs,
+        runningMediaTasks,
+        total: submittingJobs + runningMediaTasks,
+      },
+    };
+  }
+
+  async setWorkerDrain(input: WorkerDrainInput): Promise<WorkerDrainState> {
+    if (!(await this.supportsWorkerControlTable(this.pool))) {
+      throw new EngineError(
+        'worker_drain_unavailable',
+        'Worker drain control table is not initialized. Apply pending migrations first.',
+        503,
+      );
+    }
+    if (input.action === 'drain') {
+      const ttlSeconds = input.ttlSeconds ?? WORKER_DRAIN_DEFAULT_TTL_SECONDS;
+      if (
+        !Number.isInteger(ttlSeconds) ||
+        ttlSeconds < 1 ||
+        ttlSeconds > WORKER_DRAIN_MAX_TTL_SECONDS
+      ) {
+        throw new EngineError(
+          'invalid_input',
+          `ttlSeconds must be an integer between 1 and ${WORKER_DRAIN_MAX_TTL_SECONDS}.`,
+          400,
+        );
+      }
+      const normalizedReason = input.reason?.trim() ? input.reason.trim() : null;
+      if (normalizedReason && normalizedReason.length > 200) {
+        throw new EngineError('invalid_input', 'reason must be at most 200 characters.', 400);
+      }
+      await this.pool.query(
+        `INSERT INTO mr_worker_control (id, drain_until, drain_reason, updated_at)
+         VALUES (1, clock_timestamp() + ($1 * interval '1 second'), $2, now())
+         ON CONFLICT (id) DO UPDATE
+           SET drain_until = EXCLUDED.drain_until,
+               drain_reason = EXCLUDED.drain_reason,
+               updated_at = EXCLUDED.updated_at`,
+        [ttlSeconds, normalizedReason],
+      );
+    } else if (input.action === 'resume') {
+      await this.pool.query(
+        `INSERT INTO mr_worker_control (id, drain_until, drain_reason, updated_at)
+         VALUES (1, NULL, NULL, now())
+         ON CONFLICT (id) DO UPDATE
+           SET drain_until = NULL,
+               drain_reason = NULL,
+               updated_at = EXCLUDED.updated_at`,
+      );
+    } else {
+      throw new EngineError('invalid_input', 'action must be drain or resume.', 400);
+    }
+    return this.getWorkerDrainState();
+  }
+
   supportsRouteCancellation(routeId: string): boolean {
     if (!this.providerExecutionEnabled) return false;
     const route = resolveCatalogRoute(this.catalog, routeId)?.route;
@@ -8472,7 +8652,7 @@ export class Engine {
     );
   }
 
-  private async claimGenerationWork(): Promise<
+  private async claimGenerationWork(signal?: AbortSignal): Promise<
     | { row: JobRow; isSubmit: false }
     | {
         row: JobRow;
@@ -8485,7 +8665,7 @@ export class Engine {
     | { expired: true }
     | null
   > {
-    if (!this.providerExecutionEnabled) return null;
+    if (!this.providerExecutionEnabled || signal?.aborted) return null;
     // These bounded SQL sweeps are accepted-work maintenance, not submissions.
     // Neither continuously due polls nor a full provider pool may defer them.
     const maintenanceTurn = this.workerTurn === 0;
@@ -8498,6 +8678,7 @@ export class Engine {
     // One in four turns (including the first after restart) offers maintenance
     // before polling. The other turns keep accepted polling ahead of NEW submit.
     if (maintenanceTurn && (await this.acceptedMaintenanceOnce())) return { expired: true };
+    if (signal?.aborted) return abandoned || reapedByok || expired ? { expired: true } : null;
     const hasFeeColumns = await this.supportsFeeColumns(this.pool);
     const accepted = await this.transaction((client) =>
       claimAcceptedWorkInTransaction<JobRow>(
@@ -8509,7 +8690,11 @@ export class Engine {
     if (accepted) return { row: accepted, isSubmit: false };
     if (!maintenanceTurn && (await this.acceptedMaintenanceOnce())) return { expired: true };
     if (abandoned || reapedByok || expired) return { expired: true };
-    if (!this.storage) return null;
+    if (!this.storage || signal?.aborted) return null;
+    // When an operator drain is active, keep running accepted-job polling and
+    // maintenance above, but stop claiming new queued submissions so in-flight
+    // provider submits reach zero before worker restart.
+    if (await this.isWorkerDraining(this.pool)) return null;
     await this.assertExecutionScopeTransition();
     // Bounded scan skips full supply instead of letting its head job block all
     // other suppliers. Accepted polling above never acquires a generation slot.
@@ -8525,6 +8710,7 @@ export class Engine {
           AND (lease_until IS NULL OR lease_until<clock_timestamp()) ORDER BY next_poll_at,created_at,id LIMIT 32`,
         );
     for (const candidate of candidates.rows) {
+      if (signal?.aborted || (await this.isWorkerDraining(this.pool))) return null;
       if (!(await this.scopeAllowsQueued(this.pool, candidate)))
         throw new EngineError(
           'execution_scope_transition_required',
@@ -8618,6 +8804,7 @@ export class Engine {
           return { expired: true };
         continue;
       }
+      if (signal?.aborted) return null;
       let claimFailureObservation: TerminalFailureObservation | null = null;
       const claim = await this.transaction(async (client) => {
         await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
@@ -8640,6 +8827,12 @@ export class Engine {
           requestHash(row.input) !== requestHash(candidate.input)
         )
           return null;
+        // Re-check shutdown and acquire a shared lock on mr_worker_control inside the
+        // claim transaction so an operator drain cannot race with an in-progress claim
+        // and no new provider submission starts after SIGTERM/drain.
+        if (signal?.aborted || (await this.isWorkerDraining(client, { lockShare: true }))) {
+          return null;
+        }
         if (!(await this.scopeAllowsQueued(client, row)))
           throw new EngineError(
             'execution_scope_transition_required',
@@ -8783,13 +8976,16 @@ export class Engine {
     return null;
   }
 
-  async workOnce(): Promise<boolean> {
+  async workOnce(options?: { signal?: AbortSignal }): Promise<boolean> {
     // A disabled runtime must not claim leases, expire work or manufacture releases.
-    if (!this.providerExecutionEnabled) return false;
-    const claimed = await this.claimGenerationWork();
+    if (!this.providerExecutionEnabled || options?.signal?.aborted) return false;
+    const claimed = await this.claimGenerationWork(options?.signal);
     if (!claimed) {
+      if (options?.signal?.aborted) return false;
       const cleanedAssets = await this.cleanupPendingProviderAssets();
+      if (options?.signal?.aborted) return Boolean(cleanedAssets);
       const cleanedLegacyComparison = await this.cleanupLegacyComparisonDrafts();
+      if (options?.signal?.aborted) return Boolean(cleanedAssets || cleanedLegacyComparison);
       return Boolean(
         cleanedAssets || (await this.ownedAssets?.cleanup(10)) || cleanedLegacyComparison,
       );

@@ -126,7 +126,7 @@ services:
       target: server
       args:
         OPENGEN_EDITION: ${OPENGEN_EDITION:-oss}
-    command: ['npm', 'run', 'worker']
+    command: ['node', '--env-file-if-exists=.env', '--import', 'tsx', 'apps/server/src/worker.ts']
     restart: unless-stopped
     init: true
     stop_grace_period: 40s

@@ -3,6 +3,7 @@ import { operationalError } from './operational-error.js';
 import { readProviderExecutionConfiguration } from './provider-execution.js';
 import { resolveWorkerDeliveryOptions } from './worker-delivery.js';
 import {
+  installWorkerShutdownHandlers,
   readWorkerLoopConfiguration,
   readWorldReaperIntervalMs,
   runWorkerLoop,
@@ -28,10 +29,7 @@ async function runWorker() {
     delivery,
   });
   await engine.initialize();
-  const shutdown = new AbortController();
-  const stop = () => shutdown.abort();
-  process.once('SIGTERM', stop);
-  process.once('SIGINT', stop);
+  const shutdown = installWorkerShutdownHandlers();
   try {
     await runWorkerLoop(engine, {
       signal: shutdown.signal,
@@ -42,9 +40,11 @@ async function runWorker() {
       },
     });
   } finally {
-    process.off('SIGTERM', stop);
-    process.off('SIGINT', stop);
-    await engine.close();
+    try {
+      await engine.close();
+    } finally {
+      shutdown.complete();
+    }
   }
 }
 

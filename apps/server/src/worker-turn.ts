@@ -13,6 +13,63 @@ export interface WorkerLoopConfiguration {
   maintenanceIntervalMs: number;
 }
 
+export interface WorkerShutdownController {
+  readonly signal: AbortSignal;
+  complete(): void;
+  dispose(): void;
+}
+
+export function installWorkerShutdownHandlers(options?: {
+  log?: (line: string) => void;
+  now?: () => number;
+}): WorkerShutdownController {
+  const log = options?.log ?? ((line) => console.info(line));
+  const now = options?.now ?? Date.now;
+  const controller = new AbortController();
+  let shutdownStartedAt: number | null = null;
+  let shutdownSignal: NodeJS.Signals | null = null;
+  let completed = false;
+  const onSignal = (signal: NodeJS.Signals) => {
+    if (controller.signal.aborted) return;
+    shutdownStartedAt = now();
+    shutdownSignal = signal;
+    log(
+      JSON.stringify({
+        event: 'worker_shutdown_started',
+        signal,
+        timestamp: new Date(shutdownStartedAt).toISOString(),
+      }),
+    );
+    controller.abort(signal);
+  };
+  const onSigterm = () => onSignal('SIGTERM');
+  const onSigint = () => onSignal('SIGINT');
+  process.once('SIGTERM', onSigterm);
+  process.once('SIGINT', onSigint);
+  const dispose = () => {
+    process.off('SIGTERM', onSigterm);
+    process.off('SIGINT', onSigint);
+  };
+  return {
+    signal: controller.signal,
+    dispose,
+    complete() {
+      dispose();
+      if (completed || shutdownStartedAt === null) return;
+      completed = true;
+      const completedAt = now();
+      log(
+        JSON.stringify({
+          event: 'worker_shutdown_completed',
+          signal: shutdownSignal,
+          drainDurationMs: Math.max(0, completedAt - shutdownStartedAt),
+          timestamp: new Date(completedAt).toISOString(),
+        }),
+      );
+    },
+  };
+}
+
 export type WorkerTurnEngine = Pick<Engine, 'workOnce' | 'events'> & {
   notificationEmail?: { workOnce(): Promise<unknown> };
   mediaTasks?: {
@@ -177,7 +234,7 @@ export async function runWorkerLoop(
     while (!signal.aborted) {
       let worked = false;
       try {
-        worked = Boolean(await engine.workOnce());
+        worked = Boolean(await engine.workOnce({ signal }));
       } catch (error) {
         if (error instanceof EngineError && error.code === 'execution_scope_transition_required') {
           worked = false;
