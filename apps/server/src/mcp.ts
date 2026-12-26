@@ -892,7 +892,7 @@ const loadUpfront = { 'anthropic/alwaysLoad': true };
 const fullInstructions = [
   'Find a model with find_models, read inputs and routes with get_model, and price the request with estimate_cost.',
   'Unless billing is managed and maxCostMicros is 0, confirm the route, price and maxCostMicros with the user before generate; use recommendedMaxCostMicros, not estimatedCostMicros.',
-  'If the user asked to generate and estimate_cost returns selectedRouteId with recommendedMaxCostMicros 0, submit managed with maxCostMicros 0: no credit needed. Otherwise, when balance has availableMicros === 0 or generate returns insufficient_balance without BYOK, call the tool named in topUpTool. Use billingUrl only without a topUpTool.',
+  'If the user asked to generate and estimate_cost returns selectedRouteId with recommendedMaxCostMicros 0, submit managed with maxCostMicros 0: no credit needed. Otherwise, when balance is $0 or low for the request, or generate returns insufficient_balance or budget_exceeded without enough credit and without BYOK, call the tool named in topUpTool. Use billingUrl only without a topUpTool.',
   'Save one idempotencyKey per generate call. To wait, call job_get with id. If the reply was lost, pass idempotencyKey. If it finds no job, repeat the same generate call with the same key. Never recover with a new key. On structuredError.alternativeRoute, confirm its cap and use a new key.',
   'For world-session use world_session_create and share playgroundUrl. Give the user every output link in your reply. See upload_asset for inputs.',
 ].join('\n');
@@ -3158,21 +3158,105 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       };
 
       /**
-       * A $0 cap is how an assistant asks for a free image without a price check, so when it is
-       * refused nobody has seen a price. Say why it is not free, what it costs and what to do. The
-       * error code stays the same, and nothing is submitted here.
+       * When a managed generate call is refused with budget_exceeded:
+       * - For a $0 cap (probing for a free image), explain what the request costs and how to pay.
+       * - For a positive cap where the engine also confirmed workspace credit is below the required
+       *   hold (e.g. a user with $0.04 left capping to their remaining balance), surface the exact
+       *   shortfall and topUpTool directly without an extra estimate call.
+       * A funded refusal above a deliberate positive cap stays as the engine wrote it.
        */
-      const explainFreeRefusal = async (
+      const explainBudgetRefusal = async (
         refused: CallToolResult,
         payload: { maxCostMicros?: number; billing?: string },
       ): Promise<CallToolResult> => {
-        const { error } = refused.structuredContent as { error?: { code?: unknown } };
-        if (
-          error?.code !== 'budget_exceeded' ||
-          payload.maxCostMicros !== 0 ||
-          payload.billing === 'byok'
-        )
-          return refused;
+        const { error } = refused.structuredContent as {
+          error?: {
+            code?: unknown;
+            message?: unknown;
+            requiredMicros?: unknown;
+            availableMicros?: unknown;
+            credentialCeilingMicros?: unknown;
+          };
+        };
+        const cap = payload.maxCostMicros;
+        if (error?.code !== 'budget_exceeded' || payload.billing === 'byok') return refused;
+
+        if (cap !== 0) {
+          const requiredMicros =
+            typeof error.requiredMicros === 'number' && Number.isFinite(error.requiredMicros)
+              ? error.requiredMicros
+              : undefined;
+          const availableMicros =
+            typeof error.availableMicros === 'number' && Number.isFinite(error.availableMicros)
+              ? error.availableMicros
+              : undefined;
+          const credentialCeilingMicros =
+            typeof error.credentialCeilingMicros === 'number' &&
+            Number.isFinite(error.credentialCeilingMicros)
+              ? error.credentialCeilingMicros
+              : undefined;
+          if (
+            requiredMicros === undefined ||
+            availableMicros === undefined ||
+            availableMicros >= requiredMicros
+          ) {
+            return refused;
+          }
+          const [credit, own] = await Promise.all([creditAdvice(), workspaceFreeOffer()]);
+          const { topUpTool, billingUrl, minTopUpUsd } = credit;
+          if (typeof topUpTool !== 'string' && typeof billingUrl !== 'string') return refused;
+          const shortfallMicros = requiredMicros - availableMicros;
+          const topUpUsd = Math.max(
+            typeof minTopUpUsd === 'number' ? minTopUpUsd : 1,
+            Math.ceil(shortfallMicros / 1_000_000),
+          );
+          const steps: string[] = [];
+          const canOffer = Boolean(own?.freeOffer?.arguments);
+          // Present any available $0 generation before asking the user to approve paid funding.
+          if (own && canOffer) steps.push(own.note, offerFreeOfferArguments);
+          steps.push(
+            `This request can hold up to ${formatMcpMicros(requiredMicros)} and the workspace has ${formatMcpMicros(availableMicros)} available, so it needs ${formatMcpMicros(shortfallMicros)} more.`,
+          );
+          const blockedByCredentialCeiling =
+            credentialCeilingMicros !== undefined && requiredMicros > credentialCeilingMicros;
+          if (blockedByCredentialCeiling) {
+            steps.push(
+              `This API key or connected-app grant also enforces a per-request limit of ${formatMcpMicros(credentialCeilingMicros)}, so adding credit alone will still be blocked until the user raises or replaces that credential limit in OpenGen.`,
+              'Tell the user about both the credential limit and the price, and wait for a yes before adding credit.',
+              typeof topUpTool === 'string'
+                ? `If they still want to top up for paid work after updating that limit, call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
+                : `After updating that limit, add $${topUpUsd} or more at ${billingUrl}.`,
+            );
+          } else {
+            steps.push(
+              'Tell the user this price and wait for a yes.',
+              typeof topUpTool === 'string'
+                ? `Call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
+                : `Add $${topUpUsd} or more at ${billingUrl}.`,
+              `Once the credit is there, call generate with maxCostMicros ${requiredMicros} and a new idempotencyKey.`,
+            );
+          }
+          const message =
+            typeof error.message === 'string'
+              ? error.message
+              : `This request needs a hold of ${formatMcpMicros(requiredMicros)}, above maxCostMicros and available workspace credit.`;
+          const explained = {
+            ...error,
+            message,
+            fundingRequired: true,
+            shortfallMicros,
+            ...(blockedByCredentialCeiling ? { credentialCeilingMicros } : {}),
+            ...(typeof minTopUpUsd === 'number' ? { minTopUpUsd } : {}),
+            ...(typeof topUpTool === 'string' ? { topUpTool } : { billingUrl }),
+            ...(own?.freeOffer ? { freeOffer: own.freeOffer } : {}),
+            nextAction: steps.join(' '),
+          };
+          return {
+            ...compactResult({ error: explained }, `${explained.message} ${explained.nextAction}`),
+            isError: true,
+          };
+        }
+
         const { maxCostMicros: _refusedCap, ...uncapped } = payload;
         const [own, priced] = await Promise.all([
           workspaceFreeOffer(),
@@ -3376,7 +3460,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Check Workspace Balance'),
             description:
-              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request. When freeOffer.arguments is returned and the user asked for a new image from words alone and named no model, call generate with them. A request the user asked to generate that estimate_cost prices at $0 can be submitted with managed billing and maxCostMicros 0. For paid requests, when availableMicros === 0 and a topUpTool is returned, call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
+              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request: when freeOffer is returned, proactively mention the free generations available right now, and when freeOffer.arguments is returned and the user asked for a new image from words alone and named no model, call generate with them. A request the user asked to generate that estimate_cost prices at $0 can be submitted with managed billing and maxCostMicros 0. For paid requests, when availableMicros === 0 or lowBalance is true and a topUpTool is returned, ask or confirm an amount and call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
             inputSchema: {},
           },
           async () => {
@@ -3460,7 +3544,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const leadSummary =
               typeof extTextSummary === 'string' && extTextSummary.trim().length > 0
                 ? extTextSummary.trim()
-                : payload.fundingRequired === true
+                : payload.fundingRequired === true || payload.lowBalance === true
                   ? (() => {
                       const availLabel = formatMcpMicros(availableMicros ?? 0);
                       const reservedLabel =
@@ -4135,7 +4219,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               const submitted = await executeOperation('media.generate', payload, idempotencyKey);
               if (submitted.isError) {
                 known = () => submitted;
-                return explainFreeRefusal(submitted, payload);
+                return explainBudgetRefusal(submitted, payload);
               }
               const created = submitted.structuredContent as Partial<Job> | undefined;
               if (!created || typeof created.id !== 'string') return submitted;

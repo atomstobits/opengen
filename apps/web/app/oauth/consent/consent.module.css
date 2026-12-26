@@ -290,6 +290,16 @@
   border-radius: 6px;
   background: var(--canvas);
 }
+.confirmation {
+  padding: 13px 14px;
+  border: 1px solid var(--control-line);
+  border-radius: 6px;
+  background: var(--canvas);
+  cursor: pointer;
+}
+.confirmation:has(input:checked) {
+  border-color: var(--success-line);
+}
 .permission:has(input:checked) {
   border-color: var(--success-line);
 }

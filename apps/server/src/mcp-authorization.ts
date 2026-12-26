@@ -402,6 +402,20 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
           client_kind: input.client_id.startsWith('https://') ? 'document' : 'registered',
         },
       });
+      if (signInEnabled) {
+        let signedIn = false;
+        try {
+          await context.authenticateBrowser(request);
+          signedIn = true;
+        } catch {
+          signedIn = false;
+        }
+        if (!signedIn) {
+          return reply.redirect(
+            `${issuer}/oauth/login?request=${encodeURIComponent(auth.requestId)}`,
+          );
+        }
+      }
       return reply.redirect(auth.consentUrl);
     }),
   );
@@ -421,6 +435,14 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       const { request: requestId } = z.object({ request: z.string() }).parse(request.query);
       if (!(await store().pendingAuthorization(requestId)))
         throw new McpOAuthError('invalid_request', 'Authorization request expired.');
+      // If the browser already holds a valid OpenGen session, skip the redundant sign-in page
+      // and go straight to workspace consent.
+      try {
+        await context.authenticateBrowser(request);
+        return reply.redirect(`${issuer}/oauth/consent?request=${encodeURIComponent(requestId)}`);
+      } catch {
+        // Not authenticated yet; continue to /auth/login.
+      }
       reply.setCookie('og_mcp_consent', requestId, {
         path: '/',
         httpOnly: true,

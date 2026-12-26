@@ -460,5 +460,12 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(consentCss).toMatch(
       /@media\s*\(max-width:\s*740px\)\s*\{[\s\S]*?grid-template-areas:\s*'intro'\s*'request'\s*'meta';/s,
     );
+
+    // Keep Authorize client above the $0.00 informational note so users aren't diverted off consent before approving.
+    const actionsIdx = consentTsx.indexOf('className={styles.actions}');
+    const zeroBalanceIdx = consentTsx.indexOf('data-testid="oauth-zero-balance-callout"');
+    expect(actionsIdx).toBeGreaterThan(-1);
+    expect(zeroBalanceIdx).toBeGreaterThan(actionsIdx);
+    expect(consentCss).toMatch(/\.confirmation\s*\{[^}]*border:\s*1px solid/s);
   });
 });
