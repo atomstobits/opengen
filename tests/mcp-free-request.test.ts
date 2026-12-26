@@ -58,6 +58,7 @@ interface Options {
   /** What the free offer lookup says about this workspace. */
   own?: ServerWorkspaceFreeOffer | (() => Promise<ServerWorkspaceFreeOffer>);
   job?: Record<string, unknown>;
+  refuseWith?: Record<string, unknown>;
   estimate?: () => Promise<unknown>;
   availableMicros?: number;
 }
@@ -86,7 +87,11 @@ const priced = (sufficientBalance: boolean) => ({
 
 async function start(options: Options = {}) {
   const refuse = async () => {
-    throw Object.assign(new Error(engineRefusal), { statusCode: 402, code: 'budget_exceeded' });
+    throw Object.assign(new Error(engineRefusal), {
+      statusCode: 402,
+      code: 'budget_exceeded',
+      ...(options.refuseWith ?? {}),
+    });
   };
   const submit = vi.fn(options.job ? async () => options.job : refuse);
   const estimateGeneration = vi.fn(options.estimate ?? (async () => priced(true)));
@@ -257,6 +262,78 @@ describe('a request with a $0 cap that is not free', () => {
 
   it('leaves a refusal above a real cap as it is', async () => {
     const error = await refused({ own: usedUp }, { maxCostMicros: 10_000 });
+    expect(error).toEqual({ code: 'budget_exceeded', message: engineRefusal });
+    expect(server!.estimateGeneration).not.toHaveBeenCalled();
+  });
+
+  it('offers remaining free generations before topUpTool when positive-cap budget_exceeded also lacks workspace credit', async () => {
+    const error = await refused(
+      {
+        own: twoLeft,
+        availableMicros: 38_320,
+        refuseWith: { requiredMicros: 280_000, availableMicros: 38_320 },
+      },
+      { maxCostMicros: 38_320 },
+    );
+    expect(error).toMatchObject({
+      code: 'budget_exceeded',
+      fundingRequired: true,
+      requiredMicros: 280_000,
+      availableMicros: 38_320,
+      shortfallMicros: 241_680,
+      topUpTool: 'create_topup_link',
+      minTopUpUsd: 10,
+      freeOffer: twoLeft.freeOffer,
+    });
+    expect(error.billingUrl).toBeUndefined();
+    expect(error.nextAction).toContain('Call create_topup_link for $10 or more');
+    expect(error.nextAction).toContain('maxCostMicros 280000');
+    expect(error.nextAction).toContain(twoLeft.note);
+    // Free offer must precede paid approval and top-up guidance.
+    expect(error.nextAction.indexOf(twoLeft.note)).toBeLessThan(
+      error.nextAction.indexOf('create_topup_link'),
+    );
+    expect(error.nextAction.indexOf(twoLeft.note)).toBeLessThan(
+      error.nextAction.indexOf('wait for a yes'),
+    );
+    expect(server!.estimateGeneration).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a blocking credential ceiling before prescribing a funded retry', async () => {
+    const error = await refused(
+      {
+        own: usedUp,
+        availableMicros: 38_320,
+        refuseWith: {
+          requiredMicros: 280_000,
+          availableMicros: 38_320,
+          credentialCeilingMicros: 40_000,
+        },
+      },
+      { maxCostMicros: 38_320 },
+    );
+    expect(error).toMatchObject({
+      code: 'budget_exceeded',
+      fundingRequired: true,
+      shortfallMicros: 241_680,
+      credentialCeilingMicros: 40_000,
+      topUpTool: 'create_topup_link',
+    });
+    expect(error.nextAction).toContain('per-request limit of $0.04');
+    expect(error.nextAction).toContain('raises or replaces that credential limit');
+    expect(error.nextAction).not.toContain('call generate with maxCostMicros 280000');
+    expect(server!.estimateGeneration).not.toHaveBeenCalled();
+  });
+
+  it('does not attach top-up advice when positive-cap budget_exceeded has sufficient credit', async () => {
+    const error = await refused(
+      {
+        own: usedUp,
+        availableMicros: 5_000_000,
+        refuseWith: { requiredMicros: 280_000, availableMicros: 5_000_000 },
+      },
+      { maxCostMicros: 38_320 },
+    );
     expect(error).toEqual({ code: 'budget_exceeded', message: engineRefusal });
     expect(server!.estimateGeneration).not.toHaveBeenCalled();
   });

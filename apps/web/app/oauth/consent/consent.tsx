@@ -290,45 +290,6 @@ export function McpConsent({
                   ))}
                 </select>
               </label>
-              {needsFunding && !approvedRedirect && (
-                <div className={styles.fundingCallout} data-testid="oauth-zero-balance-callout">
-                  <p>
-                    <strong>Workspace credit is $0.00.</strong>{' '}
-                    {showBilling
-                      ? 'You can authorize now and add $10 prepaid credit (or configure BYOK) before your first paid generation — or try a free model in Playground.'
-                      : 'You can authorize now and connect BYOK provider keys (or request operator credit) before your first generation.'}
-                  </p>
-                  <div className={styles.fundingLinks}>
-                    {showBilling ? (
-                      <a
-                        href={billingHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="button button-outline"
-                      >
-                        Add $10 credit
-                      </a>
-                    ) : (
-                      <a
-                        href="/app/providers"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="button button-outline"
-                      >
-                        Configure BYOK
-                      </a>
-                    )}
-                    <a
-                      href="/playground"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={styles.secondaryLink}
-                    >
-                      Try a free model in Playground
-                    </a>
-                  </div>
-                </div>
-              )}
               {approvedRedirect && (
                 <div
                   className={styles.fundingCallout}
@@ -391,11 +352,6 @@ export function McpConsent({
                   </label>
                 ))}
               </fieldset>
-              <p className={styles.note}>
-                Workspace budgets and regional restrictions still apply. This connection ends after{' '}
-                {mcpConnectionIdleDays} days without use, and at the latest{' '}
-                {mcpConnectionMaximumDays} days from now.
-              </p>
               <label className={styles.confirmation}>
                 <input
                   type="checkbox"
@@ -425,6 +381,21 @@ export function McpConsent({
                   Authorize client <Icon name="arrow" size={16} />
                 </button>
               </div>
+              {needsFunding && !approvedRedirect && (
+                <div className={styles.fundingCallout} data-testid="oauth-zero-balance-callout">
+                  <p>
+                    <strong>No credit needed to connect ($0.00 balance).</strong>{' '}
+                    {showBilling
+                      ? `Authorize ${appName} above first — verified Google & GitHub accounts can run free starter generations directly inside ${appName}, or top up / configure BYOK anytime afterward.`
+                      : `Authorize ${appName} above first — you can connect BYOK provider keys or request operator credit anytime afterward.`}
+                  </p>
+                </div>
+              )}
+              <p className={styles.note}>
+                Workspace budgets and regional restrictions still apply. This connection ends after{' '}
+                {mcpConnectionIdleDays} days without use, and at the latest{' '}
+                {mcpConnectionMaximumDays} days from now.
+              </p>
             </section>
           )}
           {!view && !needsLogin && !error && (

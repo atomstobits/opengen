@@ -756,13 +756,15 @@ describe('Workstreams 2, 3 & 4 — MCP payload compaction, modelId alias, valida
       });
       expect(initRes.statusCode).toBe(200);
       const instructions = initRes.json().result.instructions as string;
-      expect(instructions).toContain('availableMicros === 0');
+      expect(instructions).toContain('balance is $0 or low');
+      expect(instructions).toContain('topUpTool');
       // A new workspace has $0 and may still have a free image, so try that before payment.
       // Someone who only asks for a price has not asked for the image.
       expect(instructions).toMatch(
         /If the user asked to generate and estimate_cost returns [^.]*recommendedMaxCostMicros 0,[^.]* no credit needed\. Otherwise/,
       );
       expect(instructions).toContain('insufficient_balance');
+      expect(instructions).toContain('budget_exceeded');
       expect(instructions).toContain('alternativeRoute');
     } finally {
       await app.close();
