@@ -9,6 +9,7 @@ import {
   GOOGLE_GENIE_API_REVISION,
   WebSocketHandshakeError,
   type ManagedGoogleRelayClaim,
+  type ManagedRelayOutcome,
   type PublicWebSocketConnector,
 } from '@media-router/engine';
 
@@ -22,7 +23,13 @@ const MAX_CLIENT_MESSAGE_BYTES = 4_096;
 const MAX_CONTROL_PAYLOAD_BYTES = 125;
 const MAX_CLIENT_BUFFER_DROP_VIDEO_BYTES = 2 * 1024 * 1024;
 const MAX_CLIENT_BUFFER_CLOSE_BYTES = 8 * 1024 * 1024;
-const COMPLETE_ACK_GRACE_MS = 3_000;
+const TERMINAL_EVENT_GRACE_MS = 5_000;
+const CONNECT_TIMEOUT_MS = 20_000;
+const STATUS_POLL_MS = 1_000;
+/** A client that does not close its side is dropped after this long. */
+const CLIENT_CLOSE_GRACE_MS = 2_000;
+/** Cloud platforms commonly kill a process ten seconds after asking it to stop. */
+const SHUTDOWN_GRACE_MS = 8_000;
 const SAFE_ERROR_CODE_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
 const TERMINAL_GOOGLE_SERVER_EVENTS = new Set([
   'interaction.completed',
@@ -453,6 +460,7 @@ function createClientFrameParser(callbacks: ParsedClientCallbacks) {
 export interface ClassifiedGoogleUpstreamFrame {
   terminal: boolean;
   terminalEventType?: string;
+  terminalEvent?: Record<string, unknown>;
   dropEligibleVideoOnly: boolean;
 }
 
@@ -484,6 +492,7 @@ export function classifyGoogleUpstreamFrame(rawText: string): ClassifiedGoogleUp
       return {
         terminal: true,
         terminalEventType: eventType,
+        terminalEvent: event,
         dropEligibleVideoOnly: false,
       };
     }
@@ -552,7 +561,8 @@ export interface ManagedWorldSessionRelayBackend {
     sessionId: string,
     relayToken: string,
   ): Promise<ManagedGoogleRelayClaim | null>;
-  endWorldSession?(workspaceId: string, id: string): Promise<unknown>;
+  endWorldSession?(workspaceId: string, id: string, relay?: ManagedRelayOutcome): Promise<unknown>;
+  getWorldSession?(workspaceId: string, id: string): Promise<{ status: string } | null>;
 }
 
 export function attachManagedWorldSessionRelay(
@@ -560,22 +570,37 @@ export function attachManagedWorldSessionRelay(
   options: {
     engine?: ManagedWorldSessionRelayBackend;
     connectUpstream?: PublicWebSocketConnector;
+    /** How long to wait for the provider's terminal event once a session stops. */
+    terminalEventGraceMs?: number;
+    connectTimeoutMs?: number;
   },
 ): void {
-  const activeSockets = new Set<Duplex>();
+  const clientSockets = new Set<Duplex>();
+  const stopRunningRelay = new Set<() => void>();
+  const openRelays = new Set<Promise<void>>();
   const connectUpstream = options.connectUpstream ?? createPublicPinnedWebSocket();
 
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    clientSockets.add(socket);
+    socket.once('close', () => clientSockets.delete(socket));
+    // Node removes its own listeners before an upgrade: a reset would end the process, and a client
+    // that hangs up would leave the socket half open. 'close' follows both.
+    socket.on('error', () => {});
+    socket.once('end', () => socket.destroy());
+
     const rawUrl = req.url ?? '';
     let pathname = '';
     try {
       pathname = new URL(rawUrl, 'http://localhost').pathname;
     } catch {
+      // Answered like any other unknown path.
+    }
+    if (!RELAY_PATH_PATTERN.test(pathname)) {
+      writeHttpRejection(socket, 404, 'Not Found');
       return;
     }
-    if (!RELAY_PATH_PATTERN.test(pathname)) return;
 
-    void (async () => {
+    const relay = (async () => {
       const upgradeHeader = String(req.headers.upgrade ?? '').toLowerCase();
       const wsVersion = String(req.headers['sec-websocket-version'] ?? '');
       const wsKey =
@@ -596,6 +621,7 @@ export function attachManagedWorldSessionRelay(
         return;
       }
 
+      const claimedAt = new Date();
       let claim: ManagedGoogleRelayClaim | null;
       try {
         claim = await options.engine.claimManagedGoogleRelay(parsed.sessionId, parsed.relayToken);
@@ -616,6 +642,15 @@ export function attachManagedWorldSessionRelay(
         return;
       }
 
+      const { workspaceId, sessionId } = claim;
+      const reportEnd = async (outcome: ManagedRelayOutcome) => {
+        await options.engine?.endWorldSession?.(workspaceId, sessionId, outcome).catch(() => {});
+      };
+      if (socket.destroyed) {
+        await reportEnd({ endedAt: claimedAt });
+        return;
+      }
+
       const abortController = new AbortController();
       const onEarlyClose = () => abortController.abort();
       socket.once('close', onEarlyClose);
@@ -624,12 +659,16 @@ export function attachManagedWorldSessionRelay(
         'api-revision': GOOGLE_GENIE_API_REVISION,
         ...(claim.upstreamHeaders ?? {}),
       };
+      // The connector's own timeoutMs would also cut the connection once it is in use.
+      const connectTimer = setTimeout(
+        () => abortController.abort(new DOMException('Connecting timed out.', 'TimeoutError')),
+        options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS,
+      );
       let upstream: Awaited<ReturnType<PublicWebSocketConnector>>;
       try {
         upstream = await connectUpstream(claim.upstreamWsUrl, upstreamHeaders, {
-          timeoutMs: 20_000,
           signal: abortController.signal,
-        });
+        }).finally(() => clearTimeout(connectTimer));
       } catch (error) {
         socket.off('close', onEarlyClose);
         if (error instanceof WebSocketHandshakeError) {
@@ -655,7 +694,7 @@ export function attachManagedWorldSessionRelay(
             'Managed world session relay upstream WebSocket connection failed',
           );
         }
-        await options.engine.endWorldSession?.(claim.workspaceId, claim.sessionId).catch(() => {});
+        await reportEnd({ endedAt: claimedAt });
         writeHttpRejection(socket, 502, 'Bad Gateway');
         return;
       }
@@ -666,7 +705,7 @@ export function attachManagedWorldSessionRelay(
         } catch {
           // Ignore close error.
         }
-        await options.engine.endWorldSession?.(claim.workspaceId, claim.sessionId).catch(() => {});
+        await reportEnd({ endedAt: claimedAt });
         return;
       }
 
@@ -683,46 +722,94 @@ export function attachManagedWorldSessionRelay(
           '',
         ].join('\r\n'),
       );
-      activeSockets.add(socket);
 
       const relayState: ManagedGenieRelayState = {
         usedSteeringInputTokens: 0,
         userActionCount: 0,
       };
-      let closed = false;
       let clientTerminating = false;
-      let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
-      let completeGraceTimer: ReturnType<typeof setTimeout> | null = null;
+      // The client is no longer served; the relay may still be waiting for Google.
+      let stopped = false;
+      let endedAt: Date | null = null;
+      let reported: Promise<void> | null = null;
+      let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+      let statusTimer: ReturnType<typeof setInterval> | undefined;
+      let terminalGraceTimer: ReturnType<typeof setTimeout> | undefined;
 
-      const teardownRelay = (closeCode = 1000, reason = '', notifyUpstreamComplete = true) => {
-        if (closed) return;
-        closed = true;
-        if (deadlineTimer) {
-          clearTimeout(deadlineTimer);
-          deadlineTimer = null;
-        }
-        if (completeGraceTimer) {
-          clearTimeout(completeGraceTimer);
-          completeGraceTimer = null;
-        }
-        activeSockets.delete(socket);
-        if (notifyUpstreamComplete && !clientTerminating) {
-          try {
-            upstream.sendText(JSON.stringify({ event_type: 'interaction.complete' }));
-          } catch {
-            // Upstream may already be closing.
-          }
-        }
+      const closeClient = (code: number, reason: string) => {
+        if (stopped) return;
+        stopped = true;
+        clearTimeout(deadlineTimer);
+        clearInterval(statusTimer);
+        stopRunningRelay.delete(shutDown);
+        sendServerClose(socket, code, reason);
+        socket.end();
+        setTimeout(() => socket.destroy(), CLIENT_CLOSE_GRACE_MS).unref?.();
+      };
+
+      const finishRelay = (
+        closeCode: number,
+        reason: string,
+        terminalEvent?: Record<string, unknown>,
+      ) => {
+        if (reported) return;
+        clearTimeout(terminalGraceTimer);
+        reported = reportEnd({
+          endedAt: endedAt ?? new Date(),
+          ...(terminalEvent ? { terminalEvent } : {}),
+        });
         try {
           upstream.close(1000);
         } catch {
           // Ignore close errors.
         }
         abortController.abort();
-        sendServerClose(socket, closeCode, reason);
-        socket.end();
-        void options.engine?.endWorldSession?.(claim.workspaceId, claim.sessionId).catch(() => {});
+        closeClient(closeCode, reason);
       };
+
+      // Google confirms the end of a session, and what it cost, only on this connection. Hanging up
+      // before that leaves the session unconfirmed, so wait for it, but never for long.
+      const awaitTerminalEvent = (reason: string) => {
+        endedAt ??= new Date();
+        terminalGraceTimer ??= setTimeout(
+          () => finishRelay(1000, reason),
+          options.terminalEventGraceMs ?? TERMINAL_EVENT_GRACE_MS,
+        );
+        terminalGraceTimer.unref?.();
+      };
+
+      /** Stops serving the client and asks Google to complete the interaction. */
+      const stopRelay = (closeCode: number, reason: string) => {
+        if (stopped) return;
+        endedAt ??= new Date();
+        closeClient(closeCode, reason);
+        if (!clientTerminating) {
+          try {
+            upstream.sendText(JSON.stringify({ event_type: 'interaction.complete' }));
+          } catch {
+            finishRelay(closeCode, reason);
+            return;
+          }
+        }
+        awaitTerminalEvent(reason);
+      };
+
+      const shutDown = () => stopRelay(1001, 'server_shutdown');
+      stopRunningRelay.add(shutDown);
+
+      // Anything else that ends the session (the API, a missed heartbeat) ends it here too, also
+      // when it was handled by another server.
+      statusTimer = setInterval(() => {
+        void options.engine
+          ?.getWorldSession?.(workspaceId, sessionId)
+          .then((session) => {
+            if (session && session.status !== 'active' && !clientTerminating) {
+              stopRelay(1000, 'session_ended');
+            }
+          })
+          .catch(() => {});
+      }, STATUS_POLL_MS);
+      statusTimer.unref?.();
 
       const msUntilDeadline = Math.max(0, claim.deadlineAt.getTime() - Date.now());
       deadlineTimer = setTimeout(() => {
@@ -736,7 +823,7 @@ export function attachManagedWorldSessionRelay(
             },
           }),
         );
-        teardownRelay(1000, 'deadline_reached', true);
+        stopRelay(1000, 'deadline_reached');
       }, msUntilDeadline);
       deadlineTimer.unref?.();
 
@@ -763,13 +850,13 @@ export function attachManagedWorldSessionRelay(
           },
           'Managed world session relay failed to send initial interaction.connect/world_setup',
         );
-        teardownRelay(1011, 'upstream_setup_failed', false);
+        finishRelay(1011, 'upstream_setup_failed');
+        await reported;
         return;
       }
 
       const feedClientBytes = createClientFrameParser({
         onText: (rawText) => {
-          if (closed) return;
           if (clientTerminating) {
             sendServerText(
               socket,
@@ -807,21 +894,13 @@ export function attachManagedWorldSessionRelay(
           try {
             upstream.sendText(decision.payload);
           } catch {
-            teardownRelay(1011, 'upstream_send_failed', false);
+            finishRelay(1011, 'upstream_send_failed');
             return;
           }
           if (decision.kind === 'terminate') {
             clientTerminating = true;
-            if (decision.payload.includes('"interaction.complete"')) {
-              // Leave socket open briefly so upstream's terminal interaction.completed event
-              // (with final usage acknowledgement) reaches the client before close.
-              completeGraceTimer = setTimeout(() => {
-                teardownRelay(1000, 'client_ended', false);
-              }, COMPLETE_ACK_GRACE_MS);
-              completeGraceTimer.unref?.();
-            } else {
-              teardownRelay(1000, 'client_ended', false);
-            }
+            // The client stays connected meanwhile, so the terminal event reaches it too.
+            awaitTerminalEvent('client_ended');
           }
         },
         onPing: (payload) => {
@@ -830,16 +909,18 @@ export function attachManagedWorldSessionRelay(
           }
         },
         onClose: () => {
-          teardownRelay(1000, 'client_closed', true);
+          stopRelay(1000, 'client_closed');
         },
         onProtocolError: (code, reason) => {
-          teardownRelay(code, reason, true);
+          stopRelay(code, reason);
         },
       });
 
-      socket.on('data', feedClientBytes);
-      socket.on('error', () => teardownRelay(1011, 'socket_error', true));
-      socket.on('close', () => teardownRelay(1000, 'socket_closed', true));
+      socket.on('data', (chunk: Buffer) => {
+        if (!stopped) feedClientBytes(chunk);
+      });
+      socket.on('error', () => stopRelay(1011, 'socket_error'));
+      socket.on('close', () => stopRelay(1000, 'socket_closed'));
 
       if (head && head.byteLength > 0) {
         feedClientBytes(head);
@@ -847,12 +928,11 @@ export function attachManagedWorldSessionRelay(
 
       try {
         for await (const msg of upstream.messages()) {
-          if (closed) break;
+          if (reported) break;
           const rawText = decodeUpstreamMessageText(msg);
           if (rawText === null) continue;
-          if (socket.writableLength > MAX_CLIENT_BUFFER_CLOSE_BYTES) {
-            teardownRelay(1008, 'client_backpressure_exceeded', true);
-            break;
+          if (!stopped && socket.writableLength > MAX_CLIENT_BUFFER_CLOSE_BYTES) {
+            stopRelay(1008, 'client_backpressure_exceeded');
           }
           const needsBackpressureCheck = socket.writableLength > MAX_CLIENT_BUFFER_DROP_VIDEO_BYTES;
           const maybeTerminal =
@@ -862,9 +942,13 @@ export function attachManagedWorldSessionRelay(
           if (needsBackpressureCheck && classified?.dropEligibleVideoOnly) {
             continue;
           }
-          sendServerText(socket, rawText);
+          if (!stopped) sendServerText(socket, rawText);
           if (classified?.terminal) {
-            teardownRelay(1000, classified.terminalEventType ?? 'interaction_completed', false);
+            finishRelay(
+              1000,
+              classified.terminalEventType ?? 'interaction_completed',
+              classified.terminalEvent,
+            );
             break;
           }
         }
@@ -879,17 +963,29 @@ export function attachManagedWorldSessionRelay(
           'Managed world session relay upstream stream closed with error',
         );
       } finally {
-        teardownRelay(1000, 'upstream_closed', false);
+        finishRelay(1000, 'upstream_closed');
       }
-    })();
+      await reported;
+    })()
+      .catch((error: unknown) => {
+        app.log?.error(extractSafeErrorMetadata(error), 'Managed world session relay failed');
+        socket.destroy();
+      })
+      .finally(() => openRelays.delete(relay));
+    openRelays.add(relay);
   };
 
   app.server.on('upgrade', onUpgrade);
-  app.addHook('onClose', async () => {
+  // preClose, not onClose: the server waits for open relay sockets before it runs onClose hooks.
+  app.addHook('preClose', async () => {
     app.server.off('upgrade', onUpgrade);
-    for (const socket of activeSockets) {
-      socket.destroy();
-    }
-    activeSockets.clear();
+    for (const stop of stopRunningRelay) stop();
+    for (const socket of clientSockets) socket.destroy();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all(openRelays),
+      new Promise((resolve) => (timer = setTimeout(resolve, SHUTDOWN_GRACE_MS))),
+    ]);
+    clearTimeout(timer);
   });
 }

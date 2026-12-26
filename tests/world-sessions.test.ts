@@ -713,6 +713,9 @@ describe('createGoogleWorldSessionAdapter (Google DeepMind Genie 4)', () => {
           }
           throw new Error(`Unexpected: ${method} ${url}`);
         }) as typeof fetch,
+        connectWebSocket: vi.fn(async () => {
+          throw new WebSocketHandshakeError(503, {});
+        }),
       });
       expect(
         await malformedAdapter.teardown({
@@ -738,7 +741,8 @@ describe('createGoogleWorldSessionAdapter (Google DeepMind Genie 4)', () => {
         sessionId: 'sess-malformed',
         cancelStatus: 400,
         getStatus: 200,
-        wsOutcome: 'skipped',
+        wsOutcome: 'error',
+        wsErrorCode: '503',
       });
     } finally {
       malformedGetWarn.mockRestore();
