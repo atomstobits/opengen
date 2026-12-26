@@ -17,7 +17,16 @@ type Edits = Pick<
   | 'reuseVisuals'
 >;
 
-export function saveRemix(storage: Storage, page: SkillsPath, draft: Draft) {
+export type RestoredRemix = Edits & {
+  autoInspect?: boolean;
+};
+
+export function saveRemix(
+  storage: Storage,
+  page: SkillsPath,
+  draft: Draft,
+  options?: { autoInspect?: boolean },
+) {
   const id = crypto.randomUUID();
   const edits: Edits = {
     sourceMode: draft.sourceMode,
@@ -29,11 +38,24 @@ export function saveRemix(storage: Storage, page: SkillsPath, draft: Draft) {
     reuseAudio: draft.reuseAudio === true,
     reuseVisuals: draft.reuseVisuals === true,
   };
-  storage.setItem(key, JSON.stringify({ id, page, edits, created: Date.now() }));
+  storage.setItem(
+    key,
+    JSON.stringify({
+      id,
+      page,
+      edits,
+      ...(options?.autoInspect === true ? { autoInspect: true } : {}),
+      created: Date.now(),
+    }),
+  );
   return id;
 }
 
-export function takeRemix(storage: Storage, page: SkillsPath, id: string | null): Edits | null {
+export function takeRemix(
+  storage: Storage,
+  page: SkillsPath,
+  id: string | null,
+): RestoredRemix | null {
   const raw = storage.getItem(key);
   if (!raw) return null;
   let value;
@@ -70,5 +92,6 @@ export function takeRemix(storage: Storage, page: SkillsPath, id: string | null)
     aspectRatio,
     reuseAudio: edits.reuseAudio === true,
     reuseVisuals: edits.reuseVisuals === true,
+    ...(value.autoInspect === true ? { autoInspect: true } : {}),
   };
 }

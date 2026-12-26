@@ -54,6 +54,14 @@ export interface McpSkillCatalogCard {
   faqs: readonly SkillFaqItem[];
 }
 
+export interface InspectedVideoPromptContext {
+  assetKey: string;
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+  shotCount?: number;
+}
+
 export const SKILLS_HUB_SEO = {
   title: 'Video Remix with AI Agents | OpenGen MCP Skills',
   description:
@@ -75,12 +83,12 @@ export const SKILLS_HUB_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'Can I try Reverse Video for free?',
     answer:
-      'Yes, up to the plan and its price. You can watch examples, build a brief, copy the prompt and check sample prices without an account. With a free account, your agent can also inspect 10 uploaded clips of up to 2 minutes each and price the plan. Making the video needs workspace credit. Free image generations do not cover a complete video.',
+      'Yes, up to the plan and its price. You can watch examples, build a brief, copy the prompt template and check sample prices without an account. With a free Google or GitHub account, you can inspect up to 2 social video links and 10 uploaded clips (up to 2 minutes each) right in your browser or through your MCP agent and price the full plan. Making the video needs workspace credit. Free image generations do not cover a complete video.',
   },
   {
     question: 'What can I use as a reference?',
     answer:
-      'Use a clip you own or have permission to adapt. Share a public HTTPS video link, attach a clip in a supported chat, or give a local file path to a coding agent. Your agent handles the upload. This page does not fetch or upload your clip.',
+      'Use a clip you own or have permission to adapt. Paste a public HTTPS video or social post link (TikTok, Instagram, YouTube, X or LinkedIn), upload an MP4/MOV/WebM clip in your browser for a free inspection preview, attach a clip in a supported chat, or give a local file path to a coding agent. Nothing is uploaded until you click Inspect or submit from your agent.',
   },
   {
     question: 'How is the MCP Skills Playground different from the Model Playground?',
@@ -95,7 +103,7 @@ export const SKILLS_HUB_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'How do pricing and cost approvals work for MCP skills?',
     answer:
-      'Catalog discovery, SKILL.md inspection, and batch cost quotes (estimate_cost / POST /v1/pricing/estimate/batch) are free with zero login required. With a free account and no credit, your agent can also inspect 10 uploaded videos of up to 2 minutes each. Once you have added credit, video processing is included within fair-use limits. Billable model generations only run after you approve the itemized batch quote and spend ceiling.',
+      'Catalog discovery, SKILL.md inspection, and batch cost quotes (estimate_cost / POST /v1/pricing/estimate/batch) are free with zero login required. With a free Google or GitHub account and no credit, you can also inspect up to 2 social links and 10 uploaded videos (up to 2 minutes each) in the browser or via MCP. Once you have added credit, video processing is included within fair-use limits. Billable model generations only run after you approve the itemized batch quote and spend ceiling.',
   },
   {
     question: 'Which AI assistants and MCP clients work with OpenGen Skills?',
@@ -123,7 +131,7 @@ export const REVERSE_VIDEO_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'How much does Reverse Video cost, and when am I billed?',
     answer:
-      'Discovery and batch cost quotes are free ($0), and with a free account your agent can also inspect 10 uploaded clips of up to 2 minutes each (inspect_video). Importing a social link, trimming, rendering and comparing videos need workspace credit, but cost nothing extra within fair-use limits. You only pay standard OpenGen model rates (or $0 OpenGen markup with BYOK) for image, video, and audio generations after approving the itemized batch quote and spend cap.',
+      'Discovery and batch cost quotes are free ($0), and with a free Google or GitHub account you can inspect up to 2 social links and 10 uploaded clips of up to 2 minutes each (inspect_video) in the browser or via MCP. Additional social links, trimming, rendering and comparing videos need workspace credit, and cost nothing extra within fair-use limits. You only pay standard OpenGen model rates (or $0 OpenGen markup with BYOK) for image, video, and audio generations after approving the itemized batch quote and spend cap.',
   },
   {
     question: 'Why does Reverse Video run via MCP instead of in the browser Model Playground?',
@@ -303,11 +311,25 @@ export function resolveCanvasDimensions(aspect: ReverseVideoAspect): {
   }
 }
 
-export function buildReverseVideoMcpPrompt(state: ReverseVideoBriefState, origin: string): string {
+export function buildReverseVideoMcpPrompt(
+  state: ReverseVideoBriefState,
+  origin: string,
+  inspected?: InspectedVideoPromptContext | null,
+): string {
   const cleanOrigin = origin.replace(/\/$/, '');
   const skillUrl = `${cleanOrigin}/skills/reverse-video/SKILL.md`;
-  const sourceLine =
-    state.sourceMode === 'url'
+  const inspectedDetails = inspected
+    ? [
+        inspected.width && inspected.height ? `${inspected.width}×${inspected.height}` : null,
+        inspected.durationSeconds ? `${inspected.durationSeconds.toFixed(1)}s` : null,
+        inspected.shotCount ? `${inspected.shotCount} detected cuts` : null,
+      ]
+        .filter(Boolean)
+        .join(', ')
+    : '';
+  const sourceLine = inspected
+    ? `Already ingested private workspace assetKey: ${inspected.assetKey}${inspectedDetails ? ` (${inspectedDetails})` : ''}. Reuse this assetKey directly with inspect_video instead of re-uploading.`
+    : state.sourceMode === 'url'
       ? `Source video URL: ${state.sourceUrl.trim() || '<paste-public-or-social-video-url>'}`
       : state.sourceMode === 'attachment'
         ? 'Source video: I will attach the reference clip directly in this chat (ingest it with MCP upload_attachment).'
@@ -413,7 +435,7 @@ export function buildReverseVideoPipelineSteps(
       tool: state.sourceMode === 'attachment' ? 'upload_attachment' : 'upload_asset',
       restEndpoint: 'POST /v1/assets',
       title: 'Ingest reference video privately',
-      billingLabel: 'Free for files, credit for social links',
+      billingLabel: '2 free social links · Free file uploads',
       billingKind: 'included',
       summary:
         'Imports direct HTTPS videos (MP4/WebM/MOV, up to 3 safe redirects) or supported public social URLs into workspace-private storage.',

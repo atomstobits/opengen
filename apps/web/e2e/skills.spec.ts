@@ -247,7 +247,7 @@ test.describe('Reverse Video', () => {
     await page.goto('/skills?preview=authorized');
     const panel = page.locator('#handoff');
     await expect(panel).toHaveAttribute('data-state', 'guest');
-    const copy = panel.getByRole('button', { name: /Copy (?:MCP|free) prompt/ });
+    const copy = panel.getByRole('button', { name: /Copy (?:MCP prompt|prompt template)/ });
     await copy.click();
     await expect(page.locator('#composer [role=alert]')).toContainText('public HTTPS');
     await page.getByRole('button', { name: 'Chat attachment' }).click();
@@ -378,7 +378,9 @@ test.describe('Reverse Video', () => {
         });
         await page.goto(url);
         const panel = page.locator('#handoff');
-        await expect(panel.getByRole('button', { name: /Copy (?:MCP|free) prompt/ })).toBeEnabled();
+        await expect(
+          panel.getByRole('button', { name: /Copy (?:MCP prompt|prompt template)/ }),
+        ).toBeEnabled();
         await page.evaluate(() => document.fonts.ready);
         await panel.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
         const positions = () =>
@@ -499,10 +501,153 @@ test.describe('Reverse Video', () => {
       new RegExp('/skills\\?example=' + href!.split('/').pop() + '#composer$'),
     );
     await expect(
-      page.locator('#handoff').getByRole('button', { name: /Copy (?:MCP|free) prompt/ }),
+      page.locator('#handoff').getByRole('button', { name: /Copy (?:MCP prompt|prompt template)/ }),
     ).toBeEnabled();
     await expect(page.getByLabel('Source video URL')).toHaveValue(/^https:/);
     await expect(page.getByLabel('Creative direction')).not.toHaveValue('');
+  });
+
+  test('runs live browser clip inspection and shows inline 1-click connect for signed-in users', async ({
+    page,
+  }) => {
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({
+        json: {
+          authenticated: true,
+          oidcEnabled: true,
+          workspaceId: 'ws-inspect',
+          recoveryScope: 'scope-inspect',
+          scopes: ['read', 'generate'],
+          role: 'member',
+        },
+      }),
+    );
+    await page.route('**/api/balance', (r) =>
+      r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+    );
+    await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+    await page.route('**/api/assets', (r) =>
+      r.fulfill({
+        json: {
+          assetKey: 'inputs/ws-inspect/00000000-0000-4000-8000-000000000001.mp4',
+          state: 'ready',
+        },
+      }),
+    );
+    await page.route('**/api/media/inspect', (r) =>
+      r.fulfill({
+        json: {
+          id: 'task-1',
+          workspaceId: 'ws-inspect',
+          kind: 'inspect',
+          status: 'succeeded',
+          idempotencyKey: 'k-1',
+          createdAt: '2026-12-26T00:00:00Z',
+          updatedAt: '2026-12-26T00:00:01Z',
+          completedAt: '2026-12-26T00:00:01Z',
+          result: {
+            probe: {
+              durationSeconds: 9.5,
+              width: 1080,
+              height: 1920,
+              fps: 30,
+              hasAudio: true,
+            },
+            shots: [
+              {
+                index: 0,
+                startSeconds: 0,
+                endSeconds: 4.5,
+                durationSeconds: 4.5,
+                midSeconds: 2.25,
+              },
+              {
+                index: 1,
+                startSeconds: 4.5,
+                endSeconds: 9.5,
+                durationSeconds: 5.0,
+                midSeconds: 7.0,
+              },
+            ],
+            beats: { bpm: 120, timestamps: [0.5, 1.0] },
+          },
+          outputs: [],
+          error: null,
+          telemetry: {
+            wallMs: 800,
+            outputSeconds: 9.5,
+            mode: 'inspect',
+            upstreamCostMicros: 0,
+            billingMode: 'included-utility',
+          },
+        },
+      }),
+    );
+    await page.route('**/v1/pricing/estimate/batch', (r) =>
+      r.fulfill({
+        json: {
+          totalEstimatedCostMicros: 420_000,
+          totalRecommendedMaxCostMicros: 500_000,
+          unknownEstimateCount: 0,
+          estimates: [
+            {
+              modelId: 'openai/gpt-image-2',
+              operation: 'text-to-image',
+              selected: { estimatedCostMicros: 20_000 },
+            },
+            {
+              modelId: 'bytedance/seedance-2.5',
+              operation: 'image-to-video',
+              selected: { estimatedCostMicros: 200_000 },
+            },
+            {
+              modelId: 'bytedance/seedance-2.5',
+              operation: 'image-to-video',
+              selected: { estimatedCostMicros: 200_000 },
+            },
+          ],
+        },
+      }),
+    );
+
+    await page.goto('/skills/reverse-video');
+    const panel = page.locator('#handoff');
+    await expect(panel).toHaveAttribute('data-state', 'setup');
+    await expect(panel.getByRole('link', { name: /Add to Claude/ })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Copy /mcp' })).toBeVisible();
+
+    await page.getByLabel('Source video URL').fill('https://www.tiktok.com/@demo/video/123456');
+    await page.getByRole('button', { name: 'Inspect clip free' }).click();
+    await expect(page.locator('#composer')).toContainText('9.5s');
+    await expect(page.locator('#composer')).toContainText('1080×1920');
+    await expect(page.locator('#composer')).toContainText('2 shots');
+    await expect(page.locator('#composer')).toContainText('≈$0.42');
+    await expect(page.locator('#composer')).toContainText(
+      'inputs/ws-inspect/00000000-0000-4000-8000-000000000001.mp4',
+    );
+  });
+
+  test('offers a mobile Playground prefill bridge on phone viewports', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+    );
+    await page.route('**/playground*', (r) => r.fulfill({ body: 'Playground fixture' }));
+    await page.goto('/skills/reverse-video');
+    await page.getByLabel('Creative direction').fill('Midnight neon coffee launch');
+    const tryFrames = page.getByRole('button', { name: /Try 2 free preview frames/ });
+    await expect(tryFrames).toBeVisible();
+    await tryFrames.click();
+    await expect(page).toHaveURL(
+      /\/playground\?model=kling%2Fkling-image-4\.0&operation=text-to-image/,
+    );
+    const raw = await page.evaluate(() =>
+      sessionStorage.getItem('opengen.playground.v1:prompt-prefill'),
+    );
+    expect(raw).toContain('Midnight neon coffee launch');
+    expect(raw).toContain('kling/kling-image-4.0');
   });
 });
 

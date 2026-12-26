@@ -205,7 +205,7 @@
 .switch,
 .ideas button,
 .clients button,
-.fields input:not([type='checkbox']),
+.fields input:not([type='checkbox']):not([type='file']),
 .fields textarea,
 .prompt {
   border-radius: 9px;
@@ -237,7 +237,7 @@
   background: #294638;
   box-shadow: inset 0 0 0 1px #607745;
 }
-.fields input:not([type='checkbox']),
+.fields input:not([type='checkbox']):not([type='file']),
 .fields textarea,
 .prompt {
   padding: 11px 13px;
@@ -353,7 +353,7 @@
   margin-top: 16px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  min-block-size: 7.5rem;
+  min-block-size: 9.25rem;
 }
 .accessPanel {
   display: grid;
@@ -533,7 +533,7 @@
     padding: 18px 15px;
     border-radius: 12px;
   }
-  .fields input:not([type='checkbox']),
+  .fields input:not([type='checkbox']):not([type='file']),
   .fields textarea {
     font-size: 16px;
   }
@@ -958,7 +958,7 @@
     min-block-size: 3lh;
   }
   .handoffAction {
-    min-block-size: 9rem;
+    min-block-size: 10rem;
   }
   .guestPanel .join {
     min-width: 100%;
@@ -1138,4 +1138,143 @@
   width: 16px;
   height: 16px;
   accent-color: var(--panel-stat);
+}
+
+.setupConnect {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.connectRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.connectPrimary {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid var(--control-line);
+  background: var(--raised);
+  color: var(--panel-stat);
+  font: 620 13px/1.2 var(--sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.connectPrimary:hover {
+  border-color: var(--panel-stat);
+  background: var(--raised-hover);
+}
+.connectSecondary {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: #08231b;
+  color: var(--ink);
+  font: 560 12.5px/1.2 var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.connectSecondary:hover {
+  border-color: var(--control-line);
+  color: var(--panel-stat);
+}
+.connectMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 20px;
+  font: 500 12.5px/1.3 var(--sans);
+}
+.connectMeta a,
+.connectMeta button {
+  color: var(--subtle);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.connectMeta a:hover,
+.connectMeta button:hover {
+  color: var(--ink);
+}
+
+.mobileBridge {
+  display: none;
+}
+@media (max-width: 850px) {
+  .mobileBridge {
+    display: grid;
+    gap: 12px;
+    margin-top: 16px;
+    padding: 16px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    min-width: 0;
+    max-width: 100%;
+  }
+  .mobileBridgeCopy {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+  .mobileBridgeCopy strong {
+    font: 650 15px/1.3 var(--heading);
+    color: var(--ink);
+  }
+  .mobileBridgeCopy span {
+    font: 430 13px/1.45 var(--sans);
+    color: var(--subtle);
+  }
+  .mobileBridgeActions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    min-width: 0;
+  }
+  .mobilePrimary,
+  .mobileSecondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 8px 10px;
+    border-radius: 9px;
+    font: 620 13px/1.2 var(--sans);
+    cursor: pointer;
+    text-align: center;
+  }
+  .mobilePrimary {
+    border: 0;
+    background: var(--panel-stat);
+    color: var(--on-light);
+  }
+  .mobileSecondary {
+    border: 1px solid var(--control-line);
+    background: var(--raised);
+    color: var(--ink);
+  }
+}
+@media (max-width: 420px) {
+  .mobileBridgeActions {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

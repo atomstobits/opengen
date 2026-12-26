@@ -36,6 +36,23 @@ import {
   type SyncedVideoLike,
 } from '../apps/web/app/skills/synced-video-pair';
 import {
+  buildExampleEstimateRequests,
+  buildInspectedClipEstimateRequests,
+} from '../apps/web/app/skills/example-estimate';
+import {
+  POST as mediaInspectPost,
+  maxDuration as mediaInspectMaxDuration,
+} from '../apps/web/app/api/media/inspect/route';
+import {
+  GET as mediaTaskGet,
+  maxDuration as mediaTaskMaxDuration,
+} from '../apps/web/app/api/media/tasks/[id]/route';
+import {
+  GET as mediaTaskLookupGet,
+  maxDuration as mediaTaskLookupMaxDuration,
+} from '../apps/web/app/api/media/tasks/lookup/route';
+import { maxDuration as assetsMaxDuration } from '../apps/web/app/api/assets/route';
+import {
   DEFAULT_REVERSE_VIDEO_BRIEF,
   REVERSE_VIDEO_FAQS,
   SAMPLE_BATCH_ESTIMATE_REQUEST,
@@ -1106,5 +1123,87 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(errReplica.playCalls).toBe(0);
     expect(errMsg).toContain('Unable to play both comparison videos');
     errCtrl.dispose();
+  });
+
+  it('enriches MCP prompts with inspected private asset keys and builds catalog-valid batch estimates', () => {
+    const prompt = buildReverseVideoMcpPrompt(DEFAULT_REVERSE_VIDEO_BRIEF, 'https://opengen.dev', {
+      assetKey: 'inputs/ws-demo/00000000-0000-4000-8000-000000000001.mp4',
+      width: 1080,
+      height: 1920,
+      durationSeconds: 12.4,
+      shotCount: 4,
+    });
+    expect(prompt).toContain('inputs/ws-demo/00000000-0000-4000-8000-000000000001.mp4');
+    expect(prompt).toContain('1080×1920');
+    expect(prompt).toContain('12.4s');
+    expect(prompt).toContain('4 detected cuts');
+
+    const exampleRequests = buildExampleEstimateRequests({
+      id: 'ex-1',
+      skillSlug: 'reverse-video',
+      publishedAt: '2026-12-20',
+      title: 'Test Example',
+      summary: 'Test',
+      mode: 'remix',
+      source: {
+        platform: 'tiktok',
+        postUrl: 'https://www.tiktok.com/@demo/video/1',
+        authorHandle: '@demo',
+        caption: 'demo',
+        aspectRatio: '9:16',
+        durationSeconds: 15,
+      },
+      media: {
+        originalVideoUrl: 'https://media.opengen.dev/a.mp4',
+        originalPosterUrl: 'https://media.opengen.dev/a.webp',
+        replicaVideoUrl: 'https://media.opengen.dev/b.mp4',
+        replicaPosterUrl: 'https://media.opengen.dev/b.webp',
+        replicaDurationSeconds: 15,
+      },
+      workflow: {
+        brief: 'Test brief',
+        models: ['google/nano-banana-3', 'bytedance/seedance-2.5'],
+        renderMode: 'timeline',
+        shotCount: 3,
+      },
+    });
+    const exampleBatch = estimateGenerationPricingBatch(
+      exampleRequests.map((req) => ({
+        modelId: req.modelId,
+        operation: req.operation as 'text-to-image' | 'image-to-video' | 'text-to-audio',
+        billing: req.billing,
+        input: { ...req.input },
+      })),
+    );
+    expect(exampleBatch.estimates).toHaveLength(5);
+    expect((exampleBatch.totalLowestEstimatedCostMicros ?? 0) > 0).toBe(true);
+
+    const inspectedRequests = buildInspectedClipEstimateRequests({
+      probe: { durationSeconds: 9.5, width: 1080, height: 1920, fps: 30, hasAudio: true },
+      shots: [
+        { index: 0, startSeconds: 0, endSeconds: 4.5, durationSeconds: 4.5, midSeconds: 2.25 },
+        { index: 1, startSeconds: 4.5, endSeconds: 9.5, durationSeconds: 5.0, midSeconds: 7.0 },
+      ],
+    });
+    const inspectedBatch = estimateGenerationPricingBatch(
+      inspectedRequests.map((req) => ({
+        modelId: req.modelId,
+        operation: req.operation as 'text-to-image' | 'image-to-video' | 'text-to-audio',
+        billing: req.billing,
+        input: { ...req.input },
+      })),
+    );
+    expect(inspectedBatch.estimates).toHaveLength(4);
+    expect((inspectedBatch.totalLowestEstimatedCostMicros ?? 0) > 0).toBe(true);
+  });
+
+  it('registers browser media inspect proxy routes with 60s Vercel timeout', async () => {
+    expect(mediaInspectMaxDuration).toBe(60);
+    expect(mediaTaskMaxDuration).toBe(60);
+    expect(mediaTaskLookupMaxDuration).toBe(60);
+    expect(assetsMaxDuration).toBe(60);
+    expect(typeof mediaInspectPost).toBe('function');
+    expect(typeof mediaTaskGet).toBe('function');
+    expect(typeof mediaTaskLookupGet).toBe('function');
   });
 });
