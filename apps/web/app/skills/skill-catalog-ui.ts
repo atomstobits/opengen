@@ -56,6 +56,7 @@ export interface McpSkillCatalogCard {
 
 export interface InspectedVideoPromptContext {
   assetKey: string;
+  inspectTaskId?: string;
   durationSeconds?: number;
   width?: number;
   height?: number;
@@ -328,7 +329,9 @@ export function buildReverseVideoMcpPrompt(
         .join(', ')
     : '';
   const sourceLine = inspected
-    ? `Already ingested private workspace assetKey: ${inspected.assetKey}${inspectedDetails ? ` (${inspectedDetails})` : ''}. Reuse this assetKey directly with inspect_video instead of re-uploading.`
+    ? inspected.inspectTaskId
+      ? `Already ingested private workspace assetKey: ${inspected.assetKey}${inspectedDetails ? ` (${inspectedDetails})` : ''}. Completed browser inspection task ID: ${inspected.inspectTaskId} (retrieve via media_task_get instead of re-uploading or re-running inspect_video).`
+      : `Already ingested private workspace assetKey: ${inspected.assetKey}${inspectedDetails ? ` (${inspectedDetails})` : ''}. Reuse this assetKey directly with inspect_video instead of re-uploading.`
     : state.sourceMode === 'url'
       ? `Source video URL: ${state.sourceUrl.trim() || '<paste-public-or-social-video-url>'}`
       : state.sourceMode === 'attachment'
@@ -365,6 +368,10 @@ export function buildReverseVideoMcpPrompt(
     ? `Creative direction:\n${state.brief.trim()}`
     : 'Creative direction: Propose the cleanest shot-by-shot recreation plan after inspecting the source contact sheet.';
 
+  const stepOneGuardrail = inspected?.inspectTaskId
+    ? `1. Confirm rights/authorization first, then retrieve the completed browser inspection via media_task_get(id="${inspected.inspectTaskId}") (GET /v1/media/tasks/${inspected.inspectTaskId}) and reuse assetKey "${inspected.assetKey}" — do not re-upload or call inspect_video again unless the user switches clips.`
+    : '1. Confirm rights/authorization first, then ingest privately (upload_asset / upload_attachment) and call inspect_video.';
+
   return [
     `Use OpenGen MCP (${cleanOrigin}/mcp) and follow the reverse-video skill at ${skillUrl} (MCP resource opengen://skills/reverse-video or prompt "reverse-video"). Zero local installs — keep all media processing server-side on OpenGen.`,
     '',
@@ -380,7 +387,7 @@ export function buildReverseVideoMcpPrompt(
     briefText,
     '',
     'Required execution guardrails:',
-    '1. Confirm rights/authorization first, then ingest privately (upload_asset / upload_attachment) and call inspect_video.',
+    stepOneGuardrail,
     '2. Inspect the contact sheet and shot boundaries, pick exact executable catalog models via find_models / get_model, and run estimate_cost in batch mode (requests: [...]).',
     '3. Present the shot-by-shot Generation Plan with itemized + total USD estimates and WAIT for my approval before submitting any billable generate call.',
     '4. Stage fresh images -> 1 pilot shot -> remaining shots and audio (skip only approved reuse) under one metadata.project tag, assemble with render_composition, and return clickable Open/Download links, job IDs, expiresAt timestamps, and settled spend.',

@@ -888,7 +888,31 @@ test.describe('Reverse Video', () => {
     await expect(page.locator('#composer')).toContainText(
       'inputs/ws-mov/00000000-0000-4000-8000-000000000055.mov',
     );
+    await page.locator('#handoff summary').click();
+    await expect(page.getByLabel('Generated MCP prompt')).toHaveValue(
+      /media_task_get\(id="task-mov-1"\)/,
+    );
     expect(putCount).toBe(1);
+
+    // Selecting a replacement upload that fails clears the previous clip summary immediately so
+    // copying the prompt cannot reference the earlier assetKey or task ID.
+    await page.route('**/api/assets', (r) =>
+      r.fulfill({ status: 500, json: { error: 'Upload prepare failed' } }),
+    );
+    await page
+      .locator('input[type="file"][aria-label="Upload reference video clip"]')
+      .setInputFiles({
+        name: 'replacement.mov',
+        mimeType: 'video/quicktime',
+        buffer: Buffer.from('000000146674797071742020', 'hex'),
+      });
+    await expect(page.locator('#composer [role="alert"]')).toContainText('Upload prepare failed');
+    await expect(page.locator('#composer')).not.toContainText(
+      '00000000-0000-4000-8000-000000000055.mov',
+    );
+    await expect(page.getByLabel('Generated MCP prompt')).not.toHaveValue(
+      /task-mov-1|00000000-0000-4000-8000-000000000055\.mov/,
+    );
   });
 
   test('offers a mobile Playground prefill bridge on phone viewports', async ({ page }) => {

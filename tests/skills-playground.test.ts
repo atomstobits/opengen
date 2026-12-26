@@ -1131,12 +1131,15 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
   it('enriches MCP prompts with inspected private asset keys and builds catalog-valid batch estimates', async () => {
     const prompt = buildReverseVideoMcpPrompt(DEFAULT_REVERSE_VIDEO_BRIEF, 'https://opengen.dev', {
       assetKey: 'inputs/ws-demo/00000000-0000-4000-8000-000000000001.mp4',
+      inspectTaskId: '00000000-0000-4000-8000-0000000000aa',
       width: 1080,
       height: 1920,
       durationSeconds: 12.4,
       shotCount: 4,
     });
     expect(prompt).toContain('inputs/ws-demo/00000000-0000-4000-8000-000000000001.mp4');
+    expect(prompt).toContain('media_task_get(id="00000000-0000-4000-8000-0000000000aa")');
+    expect(prompt).toContain('do not re-upload or call inspect_video again');
     expect(prompt).toContain('1080×1920');
     expect(prompt).toContain('12.4s');
     expect(prompt).toContain('4 detected cuts');

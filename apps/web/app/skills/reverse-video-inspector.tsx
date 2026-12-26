@@ -27,6 +27,7 @@ export interface InspectedClipSummary {
   authorityKey: string;
   sourceKey: string;
   assetKey: string;
+  inspectTaskId: string;
   durationSeconds: number;
   width: number;
   height: number;
@@ -251,6 +252,7 @@ export function ReverseVideoInspector({
         authorityKey: receipt.authorityKey,
         sourceKey: receipt.sourceKey,
         assetKey: receipt.assetKey,
+        inspectTaskId: mediaTask.id,
         durationSeconds: result.probe.durationSeconds,
         width: result.probe.width,
         height: result.probe.height,
@@ -466,8 +468,11 @@ export function ReverseVideoInspector({
 
     setErrorMessage('');
     setErrorCode(undefined);
+    setTask(null);
     setEstimate(null);
+    setInspectedAssetKey(null);
     setInspectedFilename(undefined);
+    onInspected(null);
     setPhase('importing');
     setStatusLabel(
       detected?.kind === 'social'
@@ -564,6 +569,7 @@ export function ReverseVideoInspector({
     canGenerate,
     hasAuthority,
     hasValidUrl,
+    onInspected,
     resumePendingInspect,
     runInspectForReceipt,
     sourceUrl,
@@ -591,7 +597,11 @@ export function ReverseVideoInspector({
       updatePendingReceipt(null);
       setErrorMessage('');
       setErrorCode(undefined);
+      setTask(null);
       setEstimate(null);
+      setInspectedAssetKey(null);
+      setInspectedFilename(undefined);
+      onInspected(null);
       setPhase('importing');
       setStatusLabel(`Uploading ${file.name || 'video clip'} privately…`);
       trackClientEvent('skills_inspect_started', {
@@ -650,6 +660,7 @@ export function ReverseVideoInspector({
       authorityKey,
       canGenerate,
       hasAuthority,
+      onInspected,
       runInspectForReceipt,
       updatePendingReceipt,
     ],
