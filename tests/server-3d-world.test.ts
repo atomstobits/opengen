@@ -1459,6 +1459,7 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
     ).toEqual({
       terminal: true,
       terminalEventType: 'interaction.cancelled',
+      terminalEvent: { event_type: 'interaction.cancelled' },
       dropEligibleVideoOnly: false,
     });
     expect(
@@ -1466,6 +1467,7 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
     ).toEqual({
       terminal: true,
       terminalEventType: 'interaction.canceled',
+      terminalEvent: { event_type: 'interaction.canceled' },
       dropEligibleVideoOnly: false,
     });
   });
@@ -1551,6 +1553,8 @@ describe('SDK and CLI 3D / World Sessions commands', () => {
     expect(serializedLogs).not.toContain(leakedSecret);
     expect(serializedLogs).not.toContain(ticket);
     expect(serializedLogs).not.toContain('auth_token=');
-    expect(mock.engine.endWorldSession).toHaveBeenCalledWith('ws-a', SESSION_ID);
+    expect(mock.engine.endWorldSession).toHaveBeenCalledWith('ws-a', SESSION_ID, {
+      endedAt: expect.any(Date),
+    });
   });
 });
