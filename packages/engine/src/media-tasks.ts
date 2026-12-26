@@ -1748,9 +1748,20 @@ export class MediaTaskService {
     ).rows[0];
     if (!claimed) return false;
 
-    // If shutdown or operator drain arrived while the claim query was in flight, release the lease
-    // cleanly so another worker can reclaim the task instead of marking it failed or blocking drain.
-    if (signal?.aborted || (await this.shouldPauseNewClaims?.())) {
+    // If shutdown or operator drain arrived while the claim query was in flight (or the
+    // drain check fails), release the lease cleanly so another worker can reclaim the task
+    // immediately instead of holding a 6-minute lease or blocking drain.
+    let pauseAfterClaim = Boolean(signal?.aborted);
+    let pauseCheckError: unknown;
+    if (!pauseAfterClaim && this.shouldPauseNewClaims) {
+      try {
+        pauseAfterClaim = await this.shouldPauseNewClaims();
+      } catch (error) {
+        pauseAfterClaim = true;
+        pauseCheckError = error;
+      }
+    }
+    if (pauseAfterClaim) {
       await this.pool
         .query(
           `UPDATE mr_media_tasks
@@ -1762,6 +1773,7 @@ export class MediaTaskService {
           [claimed.id, attemptLeaseOwner],
         )
         .catch(() => {});
+      if (pauseCheckError) throw pauseCheckError;
       return false;
     }
 

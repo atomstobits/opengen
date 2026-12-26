@@ -1270,6 +1270,8 @@ export class Engine {
   /** Process-local cadence only; durable work identity remains in PostgreSQL. */
   private workerTurn = 0;
   private acceptedMaintenancePhase = 0;
+  /** Job IDs with an active in-process adapter.submit() call so drain/recovery never hide them. */
+  private readonly activeSubmissionJobIds = new Set<string>();
   /** Selection cadence only. Eligibility and expiry remain locked PostgreSQL decisions. */
   private qualificationExpiryAfterId: string | null = null;
 
@@ -5705,13 +5707,15 @@ export class Engine {
         updatedAt = row.updated_at.toISOString();
       }
     }
+    const activeIds = [...this.activeSubmissionJobIds];
     const submittingJobs = Number(
       (
         await this.pool.query<{ count: string }>(
           `SELECT count(*)::text AS count
              FROM mr_jobs
             WHERE status = 'submitting'
-              AND (lease_until IS NULL OR lease_until >= clock_timestamp())`,
+               OR id = ANY($1::uuid[])`,
+          [activeIds],
         )
       ).rows[0]?.count ?? 0,
     );
@@ -8669,7 +8673,8 @@ export class Engine {
     // Neither continuously due polls nor a full provider pool may defer them.
     const maintenanceTurn = this.workerTurn === 0;
     this.workerTurn = (this.workerTurn + 1) % 4;
-    const abandoned = await this.recoverAbandonedSubmission();
+    const drainingBeforeRecovery = await this.isWorkerDraining(this.pool);
+    const abandoned = drainingBeforeRecovery ? false : await this.recoverAbandonedSubmission();
     const reapedByok = await this.reapExpiredByokUnknownSubmission();
     // Bounded expiry checks each queued row's original scope before settlement.
     // No global backlog scan may delay accepted maintenance or provider polling.
@@ -9095,6 +9100,7 @@ export class Engine {
     };
     if (claimed.isSubmit) {
       let adapterSubmitReturned = false;
+      this.activeSubmissionJobIds.add(row.id);
       try {
         // Use exactly the ephemeral package prepared before intent. No storage,
         // continuation lookup or signing is repeated after the paid boundary.
@@ -9523,6 +9529,8 @@ export class Engine {
         if (isZeroHoldByokUnknown) {
           await this.cleanupReconciledProviderAssets(row.workspace_id, row.id);
         }
+      } finally {
+        this.activeSubmissionJobIds.delete(row.id);
       }
     } else {
       let providerReadSucceeded = false;

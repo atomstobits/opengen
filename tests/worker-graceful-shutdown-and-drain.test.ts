@@ -132,7 +132,14 @@ describe('worker PID-1 entrypoint and real SIGTERM graceful drain', () => {
           calls += 1;
           if (calls === 1) {
             console.log(JSON.stringify({ event: 'in_flight_started' }));
-            await new Promise((r) => setTimeout(r, 250));
+            await new Promise((r) => {
+              if (shutdown.signal.aborted) {
+                r(undefined);
+              } else {
+                shutdown.signal.addEventListener('abort', () => r(undefined), { once: true });
+              }
+            });
+            await new Promise((r) => setTimeout(r, 100));
             console.log(JSON.stringify({ event: 'in_flight_finished' }));
             return true;
           }
@@ -192,7 +199,7 @@ describe('worker PID-1 entrypoint and real SIGTERM graceful drain', () => {
     const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
       (resolveExit, rejectExit) => {
         child.once('error', rejectExit);
-        child.once('exit', (code, signal) => resolveExit({ code, signal }));
+        child.once('close', (code, signal) => resolveExit({ code, signal }));
       },
     );
 
@@ -586,6 +593,121 @@ describe.skipIf(!databaseUrl)('operator worker drain coordination and pre-dispat
       expect(Number(occupiedSlotRows.rows[0]?.count ?? -1)).toBe(0);
     } finally {
       await engine.close();
+      await isolated.close();
+    }
+  });
+
+  it('keeps an expired-lease in-flight submission in the drain count until adapter.submit() completes', async () => {
+    const isolated = await isolatedEngineDatabase(databaseUrl!, 'expired_lease_drain');
+    const route = catalog.routes.find((r) => r.id === 'alibaba/ap-southeast-1/wan-3.0')!;
+    const input: GenerateInput = {
+      modelId: route.modelId,
+      routeId: route.id,
+      operation: 'text-to-video',
+      input: { resolution: '720p', duration: 2, prompt: 'Expired-lease in-flight drain fixture.' },
+    };
+    const submitEntered = deferred<void>();
+    const releaseSubmit = deferred<void>();
+
+    const workerEngine = isolated.bind(
+      createEngine({
+        databaseUrl: isolated.databaseUrl,
+        storage: privateStorageFixture(),
+        pollIntervalMs: 0,
+        adapters: [
+          {
+            id: 'alibaba',
+            isConfigured: (candidate) => candidate.id === route.id,
+            submit: async () => {
+              submitEntered.resolve();
+              await releaseSubmit.promise;
+              return { upstreamId: 'upstream-slow-1' };
+            },
+            poll: async () => ({ status: 'running' }),
+          },
+        ],
+      }),
+    );
+    // Second engine simulates a separate API / sibling worker process querying the shared DB.
+    const observerEngine = isolated.bind(
+      createEngine({
+        databaseUrl: isolated.databaseUrl,
+        storage: privateStorageFixture(),
+        pollIntervalMs: 0,
+        adapters: [],
+      }),
+    );
+
+    try {
+      await workerEngine.initialize();
+      await observerEngine.initialize();
+      const ws = `customer-${randomUUID()}`;
+      await workerEngine.ensureWorkspace(ws, 1_000_000);
+      const job = await workerEngine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'expired-lease-submit-1',
+        input,
+      });
+
+      const inFlightWork = workerEngine.workOnce();
+      await submitEntered.promise;
+
+      // Activate operator drain, then simulate the submission lease expiring while adapter.submit() is still blocked.
+      await observerEngine.setWorkerDrain({ action: 'drain', ttlSeconds: 120, reason: 'deploy' });
+      await observerEngine.pool.query(
+        "UPDATE mr_jobs SET lease_until = clock_timestamp() - interval '5 minutes' WHERE id = $1",
+        [job.id],
+      );
+
+      // Neither the active worker nor a sibling worker during drain flips the live submission to submission-unknown.
+      await workerEngine.workOnce();
+      await observerEngine.workOnce();
+      expect((await observerEngine.inspectJob(ws, job.id))?.status).toBe('submitting');
+
+      // Both worker and external API observer still count the expired-lease submission as in-flight.
+      expect((await observerEngine.getWorkerDrainState()).inFlight).toEqual({
+        submittingJobs: 1,
+        runningMediaTasks: 0,
+        total: 1,
+      });
+      expect((await workerEngine.getWorkerDrainState()).inFlight).toEqual({
+        submittingJobs: 1,
+        runningMediaTasks: 0,
+        total: 1,
+      });
+
+      // Even if status was already externally moved to submission-unknown before drain started,
+      // the active worker still counts its live submission until adapter.submit() exits.
+      await observerEngine.pool.query(
+        "UPDATE mr_jobs SET status = 'submission-unknown', lease_until = NULL WHERE id = $1",
+        [job.id],
+      );
+      expect((await workerEngine.getWorkerDrainState()).inFlight).toEqual({
+        submittingJobs: 1,
+        runningMediaTasks: 0,
+        total: 1,
+      });
+
+      // Restore submitting status so the completed submit settles normally, then release adapter.submit().
+      await observerEngine.pool.query("UPDATE mr_jobs SET status = 'submitting' WHERE id = $1", [
+        job.id,
+      ]);
+      releaseSubmit.resolve();
+      expect(await inFlightWork).toBe(true);
+
+      expect((await observerEngine.getWorkerDrainState()).inFlight).toEqual({
+        submittingJobs: 0,
+        runningMediaTasks: 0,
+        total: 0,
+      });
+      expect((await workerEngine.getWorkerDrainState()).inFlight).toEqual({
+        submittingJobs: 0,
+        runningMediaTasks: 0,
+        total: 0,
+      });
+    } finally {
+      await observerEngine.close();
+      await workerEngine.close();
       await isolated.close();
     }
   });
