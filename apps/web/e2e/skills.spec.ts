@@ -755,6 +755,7 @@ test.describe('Reverse Video', () => {
     );
 
     await page.goto('/skills/reverse-video');
+    await expect(page.locator('#handoff')).toHaveAttribute('data-state', 'setup');
     await page.getByLabel('Source video URL').fill('https://www.tiktok.com/@demo/video/987654');
     await page.getByRole('button', { name: 'Inspect clip free' }).click();
     // Initial 4 polls still running -> keeps pending receipt and shows Check inspection status.
@@ -883,6 +884,7 @@ test.describe('Reverse Video', () => {
     );
 
     await page.goto('/skills/reverse-video');
+    await expect(page.locator('#handoff')).toHaveAttribute('data-state', 'setup');
     await page
       .locator('input[type="file"][aria-label="Upload reference video clip"]')
       .setInputFiles({
