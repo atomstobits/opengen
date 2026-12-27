@@ -867,9 +867,9 @@ describe('systematic unsettled credit hold prevention', () => {
     const vaultKey = 'cd'.repeat(32);
 
     const providerFetch: typeof fetch = async (url, init) => {
-      const textUrl = String(url);
-      if (textUrl.includes('api.replicate.com')) {
-        if (textUrl.endsWith('/cancel')) {
+      const parsed = new URL(String(url));
+      if (parsed.hostname === 'api.replicate.com') {
+        if (parsed.pathname.endsWith('/cancel')) {
           return jsonResponse({ id: 'pred-rep-byok-1', status: 'canceled' });
         }
         if (init?.method === 'POST') {
@@ -877,8 +877,8 @@ describe('systematic unsettled credit hold prevention', () => {
         }
         return jsonResponse({ id: 'pred-rep-byok-1', status: 'processing' });
       }
-      if (textUrl.includes('queue.fal.run')) {
-        if (textUrl.endsWith('/cancel')) {
+      if (parsed.hostname === 'queue.fal.run') {
+        if (parsed.pathname.endsWith('/cancel')) {
           return jsonResponse({ status: 'CANCELLATION_REQUESTED' });
         }
         if (init?.method === 'POST') {
@@ -886,7 +886,7 @@ describe('systematic unsettled credit hold prevention', () => {
         }
         return jsonResponse({ status: 'IN_PROGRESS' });
       }
-      throw new Error(`Unexpected fetch URL: ${textUrl}`);
+      throw new Error(`Unexpected fetch URL: ${parsed.href}`);
     };
 
     // Boot #1: Replicate managed token + fal WITH FAL_BILLING_KEY
