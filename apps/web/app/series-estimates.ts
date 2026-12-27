@@ -173,9 +173,15 @@ export function seriesEstimates(models: HomeModel[]) {
 export function resolveSampleQuote(
   model: HomeModel | undefined,
   query: URLSearchParams,
+  options?: { allowImplicitVariant?: boolean },
 ): Estimate | undefined {
-  if (!model || query.get('variant') !== model.id || query.get('operation') !== model.operation)
+  if (!model || query.get('operation') !== model.operation) return;
+  const variant = query.get('variant');
+  if (variant !== null) {
+    if (variant !== model.id) return;
+  } else if (!options?.allowImplicitVariant) {
     return;
+  }
   const key = query.get('sample'),
     route = query.get('route');
   if (!key || !route) return;

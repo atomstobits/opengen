@@ -324,6 +324,41 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
       'https://opengen.dev/minimax/h3?variant=minimax%2Fh3-max',
     );
 
+    const aliasVariantUtmHtml = proxy(
+      makeRequest('/minimax/h3?variant=fal%2Fh3-max&utm_source=x', 'text/html'),
+    );
+    expect(aliasVariantUtmHtml.status).toBe(308);
+    expect(aliasVariantUtmHtml.headers.get('location')).toBe(
+      'https://opengen.dev/minimax/h3?variant=minimax%2Fh3-max&utm_source=x',
+    );
+
+    const multiVariantHtml = proxy(
+      makeRequest('/minimax/h3?variant=minimax%2Fh3-max', 'text/html'),
+    );
+    expect(isPassThrough(multiVariantHtml)).toBe(true);
+
+    const singleVariantHtml = proxy(
+      makeRequest('/tripo/tripo-h3.5?variant=tripo%2Ftripo-h3.5', 'text/html'),
+    );
+    expect(singleVariantHtml.status).toBe(308);
+    expect(singleVariantHtml.headers.get('location')).toBe('https://opengen.dev/tripo/tripo-h3.5');
+
+    const singleVariantParamsHtml = proxy(
+      makeRequest(
+        '/tripo/tripo-h3.5?variant=tripo%2Ftripo-h3.5&operation=text-to-3d&utm_source=x',
+        'text/html',
+      ),
+    );
+    expect(singleVariantParamsHtml.status).toBe(308);
+    expect(singleVariantParamsHtml.headers.get('location')).toBe(
+      'https://opengen.dev/tripo/tripo-h3.5?operation=text-to-3d&utm_source=x',
+    );
+
+    const badSingleVariantHtml = proxy(
+      makeRequest('/tripo/tripo-h3.5?variant=meshy%2Fmeshy-7.5', 'text/html'),
+    );
+    expect(badSingleVariantHtml.status).toBe(404);
+
     const badVariantHtml = proxy(
       makeRequest('/minimax/h3?variant=openai%2Fgpt-image-2', 'text/html'),
     );

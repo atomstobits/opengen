@@ -17,7 +17,7 @@ agentPrompt: |
 keywords: [image-to-3d API, multi-view 3D, Seed3D 3.0, Hunyuan 3D 3.6, TRELLIS 2, glb, OpenGen]
 schemaType: HowTo
 supportedOperation: image-to-3d
-reviewedAt: 2026-12-16
+reviewedAt: 2026-12-27
 mcpTopic: generation
 ---
 
@@ -29,16 +29,17 @@ Multi-view conditioning fits natively inside `image-to-3d` — pass 1 `{ "type":
 
 View limits, open-weight licenses, token vs. fixed pricing, and route-specific restrictions differ across variants and providers:
 
-| Model                                                                                       | Max Views (`references.image`)            | Routes & Pricing Notes                                                                                                                             |
-| ------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Hunyuan 3D 3.6](/tencent/hunyuan-3d-3.6) (`tencent/hunyuan-3d-3.6`)                        | **1–8** (fal), **1** (Replicate)          | `replicate-undisclosed/tencent-hunyuan-3d-3.6` (`$0.50` default), `fal-undisclosed/tencent-hunyuan-3d-3.6` (`$1.30` 1-view / `$1.70` multi-view)   |
-| [Hunyuan 3D 3.1 Pro](/tencent/hunyuan-3d-3.1) (`tencent/hunyuan-3d-3.1-pro`)                | **1–8** (fal & Runway), **1** (Replicate) | `fal` (`$0.50` + `$0.20` multi-view), `runway` (`$0.38` + `$0.15`), `replicate` (`$0.50`)                                                          |
-| [Seed3D 3.0](/bytedance/seed3d-3.0) (`bytedance/seed3d-3.0`)                                | **1–6**                                   | `fal-undisclosed/bytedance-seed3d-3.0` (token-billed `$0.012 / 1K` tokens; `≈$0.504` standard + 4K, up to `8192` texture)                          |
-| [Rodin V2.5](/hyper3d/rodin-2.5) (`hyper3d/rodin-2.5`, `...-fast`)                          | **1–5**                                   | `fal` (`$0.40` standard / `$1.20` `ultra`; Fast `$0.10` flat up to 20K faces); optional `prompt` guidance alongside images                         |
-| [Rodin Gen-2](/hyper3d/rodin-2) (`hyper3d/rodin-2`)                                         | **1–5**                                   | `byteplus-modelark-ap-southeast-1/hyper3d-rodin-2` (`$0.399`), `fal` (`$0.40`), `replicate` (`$0.40`); optional `prompt` guidance alongside images |
-| [Tripo H3.5](/tripo/tripo-h3.5) / [H3.1](/tripo/tripo-h3.1) & [Meshy 7.5](/meshy/meshy-7.5) | **1–4**                                   | `fal` (plus `runway` on `tripo/tripo-h3.1` at `$0.30` default); pure image/multi-view conditioning                                                 |
-| [TRELLIS 2](/microsoft/trellis-2) (`microsoft/trellis-2`, **MIT open-weights**)             | **1**                                     | `fal` and `runway` (`$0.25` at `512`, `$0.30` at `1024`, `$0.35` at `1536`)                                                                        |
-| [Sperid Labs Idol](/speridlabs/idol) (`speridlabs/idol`, **Apache-2.0**)                    | **1**                                     | `fal` (`$0.10` flat on `idol`; `$0.20` + `$0.10` PBR on `speridlabs/idol-max`)                                                                     |
+| Model                                                                                                                   | Max Views (`references.image`)            | Routes, `image-to-3d` Status & Pricing Notes                                                                                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Hunyuan 3D 3.6](/tencent/hunyuan-3d-3.6) (`tencent/hunyuan-3d-3.6`)                                                    | **1–8** (fal), **1** (Replicate)          | `replicate-undisclosed/tencent-hunyuan-3d-3.6` (`$0.50` default, `documented`), `fal-undisclosed/tencent-hunyuan-3d-3.6` (`$1.30` 1-view / `$1.70` multi-view, `documented`) |
+| [Hunyuan 3D 3.1 Pro](/tencent/hunyuan-3d-3.1?variant=tencent%2Fhunyuan-3d-3.1-pro) (`tencent/hunyuan-3d-3.1-pro`)       | **1–8** (fal & Runway), **1** (Replicate) | `fal` (`$0.50` + `$0.20` multi-view, `documented`), `runway` (`$0.38` + `$0.15`, `documented`), `replicate` (`$0.50`, `documented`)                                          |
+| [Hunyuan 3D 3.1 Rapid](/tencent/hunyuan-3d-3.1?variant=tencent%2Fhunyuan-3d-3.1-rapid) (`tencent/hunyuan-3d-3.1-rapid`) | **1**                                     | `fal` (`$0.30` geometry-only `.glb`, `texture: false` only, `documented` for `image-to-3d`; `text-to-3d` `live-verified`)                                                    |
+| [Seed3D 3.0](/bytedance/seed3d-3.0) (`bytedance/seed3d-3.0`)                                                            | **1–6**                                   | `fal-undisclosed/bytedance-seed3d-3.0` (`live-verified`; token-billed `$0.012 / 1K` tokens; `≈$0.504` standard + 4K, up to `8192` texture)                                   |
+| [Rodin V2.5](/hyper3d/rodin-2.5) (`hyper3d/rodin-2.5`, `...-fast`)                                                      | **1–5**                                   | `fal` (`$0.40` standard / `$1.20` `ultra`; Fast `$0.10` flat up to 20K faces; `documented` for `image-to-3d`); optional `prompt` guidance alongside images                   |
+| [Rodin Gen-2](/hyper3d/rodin-2) (`hyper3d/rodin-2`)                                                                     | **1–5**                                   | `byteplus-modelark-ap-southeast-1/hyper3d-rodin-2` (`$0.399`, `documented`), `fal` (`$0.40`, `documented`), `replicate` (`$0.40`, `documented`); optional `prompt` guidance  |
+| [Tripo H3.5](/tripo/tripo-h3.5) / [H3.1](/tripo/tripo-h3.1) & [Meshy 7.5](/meshy/meshy-7.5)                             | **1–4**                                   | `fal` (`documented` for `image-to-3d`, plus `runway` `documented` on `tripo/tripo-h3.1` at `$0.30` default); pure image/multi-view conditioning                              |
+| [TRELLIS 2](/microsoft/trellis-2) (`microsoft/trellis-2`, **MIT open-weights**)                                         | **1**                                     | `fal` (`live-verified`) and `runway` (`documented`) (`$0.25` at `512`, `$0.30` at `1024`, `$0.35` at `1536`)                                                                 |
+| [Sperid Labs Idol](/speridlabs/idol) (`speridlabs/idol`, **Apache-2.0**)                                                | **1**                                     | `fal` (`live-verified`; `$0.10` flat on `idol`; `$0.20` + `$0.10` PBR on `speridlabs/idol-max`)                                                                              |
 
 ```bash tab="cURL"
 # List all image-to-3d variants

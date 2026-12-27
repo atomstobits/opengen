@@ -492,8 +492,12 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
       for (const item of models) {
         const series = getSeriesForModel(item.modelId);
         expect(series, `expected series for ${item.modelId}`).toBeDefined();
+        const expectedBase =
+          series!.modelIds.length === 1
+            ? `/${series!.id}?operation=${operation}`
+            : `/${series!.id}?variant=${encodeURIComponent(item.modelId)}&operation=${operation}`;
         expect(item.seriesPath).toBe(
-          `/${series!.id}?variant=${encodeURIComponent(item.modelId)}&operation=${operation}#variant-${item.modelId.replaceAll('/', '-')}`,
+          `${expectedBase}#variant-${item.modelId.replaceAll('/', '-')}`,
         );
         expect(item.apiDetailPath).toBe(
           `/v1/models/${item.modelId}?operation=${encodeURIComponent(operation)}`,
@@ -593,7 +597,7 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
     expect(modelsTable).toContain('## Supported Models');
     expect(modelsTable).toContain('`minimax/speech-02-hd`');
     expect(modelsTable).toContain(
-      'https://gateway.example.test/minimax/speech-02-hd?variant=minimax%2Fspeech-02-hd&operation=text-to-speech#variant-',
+      'https://gateway.example.test/minimax/speech-02-hd?operation=text-to-speech#variant-',
     );
 
     const llmsIndex = renderDocsLlmsIndex(origin, [docPage, guidePage]);

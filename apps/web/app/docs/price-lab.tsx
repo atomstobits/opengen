@@ -103,7 +103,13 @@ export function PriceLab({
   );
   const expensive = model.rates[high[0]]!;
   const saving = rate.unconfirmed ? 0 : percentOff(cost, high[1]);
-  const href = model.href.split('?')[0] + '?' + sample.query + '#connect';
+  const modelUrl = new URL(model.href, 'https://opengen.dev');
+  const sampleParams = new URLSearchParams(sample.query);
+  if (!modelUrl.searchParams.has('variant')) sampleParams.delete('variant');
+  for (const [key, value] of sampleParams.entries()) {
+    modelUrl.searchParams.set(key, value);
+  }
+  const href = `${modelUrl.pathname}${modelUrl.search}#connect`;
   function choose(next: Estimate | undefined, pin = false) {
     if (!next) return;
     setQuote(next);

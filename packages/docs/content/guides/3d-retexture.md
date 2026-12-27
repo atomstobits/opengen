@@ -24,7 +24,7 @@ keywords:
   - OpenGen
 schemaType: HowTo
 supportedOperation: 3d-retexture
-reviewedAt: 2026-12-16
+reviewedAt: 2026-12-27
 mcpTopic: generation
 ---
 
@@ -34,11 +34,11 @@ OpenGen `3d-retexture` preserves the geometry of an existing workspace-private *
 
 Each retexturing variant requires a verified `.glb` in `input.sourceMesh` and enforces its own conditioning rules:
 
-| Model                                                                           | Route (`documented`)                      | Conditioning Inputs alongside `sourceMesh`              | Published Pricing & Resolutions                                              |
-| ------------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| [Meshy 7 Retexture](/meshy/meshy-7-retexture) (`meshy/meshy-7-retexture`)       | `fal-undisclosed/meshy-meshy-7-retexture` | `prompt` and/or `1` image in `references`               | `$0.30 / model` (`2048`/`4096`), `$0.45 / model` (`8192`); optional `pbr`    |
-| [Seed3D 3.0](/bytedance/seed3d-3.0) (`bytedance/seed3d-3.0`)                    | `fal-undisclosed/bytedance-seed3d-3.0`    | `1`–`6` reference images in `references` (image-driven) | Token-billed `$0.012 / 1K` tokens (`≈$0.288` at `4096`, `≈$0.432` at `8192`) |
-| [TRELLIS 2](/microsoft/trellis-2) (`microsoft/trellis-2`, **MIT open-weights**) | `fal-undisclosed/microsoft-trellis-2`     | `1` reference image in `references`                     | `$0.20 / model` (`resolution: "512"`), `$0.24 / model` (`"1024"`)            |
+| Model                                                                           | Route & `3d-retexture` Status                               | Conditioning Inputs alongside `sourceMesh`              | Published Pricing & Resolutions                                              |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| [Meshy 7 Retexture](/meshy/meshy-7-retexture) (`meshy/meshy-7-retexture`)       | `fal-undisclosed/meshy-meshy-7-retexture` (`live-verified`) | `prompt` and/or `1` image in `references`               | `$0.30 / model` (`2048`/`4096`), `$0.45 / model` (`8192`); optional `pbr`    |
+| [Seed3D 3.0](/bytedance/seed3d-3.0) (`bytedance/seed3d-3.0`)                    | `fal-undisclosed/bytedance-seed3d-3.0` (`documented`)       | `1`–`6` reference images in `references` (image-driven) | Token-billed `$0.012 / 1K` tokens (`≈$0.288` at `4096`, `≈$0.432` at `8192`) |
+| [TRELLIS 2](/microsoft/trellis-2) (`microsoft/trellis-2`, **MIT open-weights**) | `fal-undisclosed/microsoft-trellis-2` (`documented`)        | `1` reference image in `references`                     | `$0.20 / model` (`resolution: "512"`), `$0.24 / model` (`"1024"`)            |
 
 ```bash tab="cURL"
 curl --fail-with-body \

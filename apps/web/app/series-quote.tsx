@@ -64,6 +64,7 @@ export function SeriesPricing({
 }) {
   const prices = useMemo(() => seriesEstimates(models), [models]);
   const defaultId = prices.lowest?.model.id ?? ids[0]!;
+  const singleModelId = ids.length === 1 ? ids[0] : undefined;
   const queryId = useSelectedVariantParam(ids);
   const queryOperation = useSelectedOperationParam();
   const [selection, setSelection] = useState<{
@@ -81,10 +82,12 @@ export function SeriesPricing({
     const restore = () => {
       if (previousSearch === window.location.search) return;
       previousSearch = window.location.search;
+      const sampleModelId = queryId ?? singleModelId;
       setSelection({
         quote: resolveSampleQuote(
-          models.find((m) => m.id === queryId),
+          models.find((m) => m.id === sampleModelId),
           new URLSearchParams(window.location.search),
+          { allowImplicitVariant: singleModelId !== undefined },
         ),
         modelId: queryId ?? defaultId,
         operation: queryOperation,
@@ -94,7 +97,7 @@ export function SeriesPricing({
     restore();
     window.addEventListener('popstate', restore);
     return () => window.removeEventListener('popstate', restore);
-  }, [queryId, queryOperation, defaultId, models]);
+  }, [queryId, singleModelId, queryOperation, defaultId, models]);
   useEffect(() => {
     if (diff) dialog.current?.showModal();
   }, [diff]);
