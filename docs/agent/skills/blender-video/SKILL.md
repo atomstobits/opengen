@@ -24,7 +24,7 @@ What it gets:
 
 - An empty scene: no camera, no light, no objects. `bpy`, `bmesh`, `mathutils` and `numpy` are there.
 - The numbers `WIDTH`, `HEIGHT`, `FPS` (24) and `FRAMES`. Frame 1 is the first, `FRAMES` the last.
-- The fonts Inter, Liberation and Noto (Chinese, Japanese and Korean too) under `/usr/share/fonts`, and Blender's own.
+- Blender's own font, and these, by full path: `/usr/share/fonts/opentype/inter/Inter-Bold.otf` (also `-Regular`, `-Medium`, `-SemiBold`, `-Black`), `/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf`, `/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf`, and `/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc` for Chinese, Japanese and Korean. Load one with `bpy.data.fonts.load(path)`.
 - No internet, no other files. Build logos and pictures from curves, meshes and text in the script.
 
 What it must do:
@@ -47,7 +47,7 @@ Keep the render cheap, because the user pays by the second: simple shapes with b
 
 ## 3. Check it for free, and look
 
-Call `check_blender_script` with `script`, `duration`, `resolution`, `aspectRatio`, a new `idempotencyKey` and `waitMs: 25000`. Over REST it is `POST /v1/media/check-script`, and in a terminal `opengen media check-script --script scene.py`. A check takes about a minute. If it is still running, call `media_task_get` with its `id`.
+Call `check_blender_script` with `script`, `duration`, `resolution`, `aspectRatio`, a new `idempotencyKey` and `waitMs: 25000`. Over REST it is `POST /v1/media/check-script`. A check takes two to three minutes. While it is running, call `media_task_get` with its `id`.
 
 **`passed: false`:** `problem` has the error, its line and what to change. Repair the script and check again.
 

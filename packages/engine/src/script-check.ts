@@ -22,7 +22,7 @@ import {
 } from './media-runner.js';
 import { providerJson, providerObject } from './provider-http.js';
 
-/** A check takes about a minute. Longer than this, its machine is lost. */
+/** A check takes two to three minutes, mostly for starting a machine. Longer than this, it is lost. */
 const GIVE_UP_MS = 8 * 60_000;
 const POLL_MS = 2_000;
 const MAX_PICTURE_BYTES = 10 * 1024 * 1024;
@@ -44,6 +44,9 @@ const ADVICE: Readonly<Record<string, string>> = {
   out_of_memory: 'Use far less geometry and smaller textures.',
   bad_output: 'Remove print calls from loops, and do not write files.',
 };
+/** The usual cause: a font at the path it has on the writer's own computer. */
+const MISSING_FILE_ADVICE =
+  'The machine has no files but its fonts. Load one by its full path, such as /usr/share/fonts/opentype/inter/Inter-Bold.otf or /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf, and build everything else in the script.';
 
 const failed = (message: string) =>
   new MediaRunnerError('script_check_failed', `${message} Try again.`, 502, true);
@@ -199,7 +202,9 @@ export function createScriptChecker(
           code,
           message: message || 'The script did not make a scene.',
           detail,
-          advice: ADVICE[code] ?? ADVICE.script_error!,
+          advice: /No such file or directory/i.test(message)
+            ? MISSING_FILE_ADVICE
+            : (ADVICE[code] ?? ADVICE.script_error!),
         };
       } else {
         const sheet = run.outputs.find(({ kind }) => kind === 'sheet');

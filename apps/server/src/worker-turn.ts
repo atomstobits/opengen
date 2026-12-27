@@ -6,7 +6,7 @@ export const DEFAULT_WORKER_IDLE_MS = 500;
 export const DEFAULT_WORKER_MAINTENANCE_MS = 2_000;
 export const DEFAULT_WORLD_REAPER_INTERVAL_MS = 1_000;
 const MAX_MAINTENANCE_DRAIN_PER_TICK = 16;
-/** A script check waits about a minute for a machine elsewhere and needs next to nothing here. */
+/** A script check waits two to three minutes for a machine elsewhere and needs next to nothing here. */
 const SCRIPT_CHECK_LANES = 3;
 
 export interface WorkerLoopConfiguration {

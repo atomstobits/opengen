@@ -210,7 +210,7 @@ function describeScriptCheck(task: MediaTask): Record<string, unknown> {
     return task.error
       ? { error: task.error, next: 'Call check_blender_script again with a new idempotencyKey.' }
       : {
-          next: 'A check takes about a minute. Call media_task_get with this id and waitMs 25000.',
+          next: 'A check takes two to three minutes. Call media_task_get with this id and waitMs 25000.',
         };
   const { passed, video, problem, notes, contactSheetAssetIndex } = check;
   const sheet = contactSheetAssetIndex === null ? undefined : task.outputs[contactSheetAssetIndex];
@@ -4985,7 +4985,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               openWorldHint: false,
             }),
             description:
-              'Try a Blender script that you wrote, before paying for its render. Free. Returns pictures of the video as one image, measured notes (text that is cut off, too small or never seen, an empty or black picture), and on an error the line and what to change. Repair the script and check again until it looks right. Then render it with generate, modelId "opengen/blender-render". Takes about a minute (requires generate scope). Workspaces without credit get 10 checks, others 50 a day.',
+              'Try a Blender script that you wrote, before paying for its render. Free. Returns pictures of the video as one image, measured notes (text that is cut off, too small or never seen, an empty or black picture), and on an error the line and what to change. Repair the script and check again until it looks right. Then render it with generate, modelId "opengen/blender-render". Takes two to three minutes (requires generate scope). Workspaces without credit get 10 checks, others 50 a day.',
             inputSchema: {
               ...mediaCheckScriptSchema.shape,
               idempotencyKey: z

@@ -72,9 +72,11 @@ scene.camera = bpy.context.object
 
 Scripts run on a machine without internet access. They cannot download files, start programs or keep anything for the next job.
 
+For text, Blender's own font works without a path. The machine also has Inter, Liberation and Noto, for example `/usr/share/fonts/opentype/inter/Inter-Bold.otf` and, for Chinese, Japanese and Korean, `/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc`. Load one with `bpy.data.fonts.load(path)`.
+
 ### Check your script for free
 
-Try the script before you render it. OpenGen builds the scene in the same Blender version, on a machine without a GPU, and answers in about a minute. Over MCP, your assistant sees the pictures in the chat, so it can improve the script by itself.
+Try the script before you render it. OpenGen builds the scene in the same Blender version, on a machine without a GPU, and answers in two to three minutes. Over MCP, your assistant sees the pictures in the chat, so it can improve the script by itself.
 
 ```bash tab="cURL"
 curl -sS -X POST "{{ORIGIN}}/v1/media/check-script" \
@@ -97,10 +99,6 @@ curl -sS -X POST "{{ORIGIN}}/v1/media/check-script" \
     "waitMs": 25000
   }
 }
-```
-
-```bash tab="CLI"
-opengen media check-script --script scene.py --duration 5 --resolution 1080p --aspect-ratio 16:9
 ```
 
 If the check is still running, read it with `GET /v1/media/tasks/{id}` or `media_task_get`. A finished check has:

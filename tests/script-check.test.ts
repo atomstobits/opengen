@@ -202,6 +202,25 @@ describe('checking a script on the render service', () => {
     expect(artifacts).toEqual([]);
   });
 
+  it('names the fonts of the machine when a script asks for a file that is not there', async () => {
+    const missing = (message: string) =>
+      service([
+        run({
+          status: 'failed',
+          fault: 'script',
+          error: { code: 'script_error', message, detail: 'File "scene.py", line 55, in <module>' },
+        }),
+      ]);
+    const advice = async (message: string) => {
+      const { result } = await checker(missing(message).fetch).execute(order(), go());
+      return (result as CheckScriptResult).problem!.advice;
+    };
+    expect(
+      await advice("RuntimeError: Error: Cannot read '/x/Inter-Bold.ttf': No such file or directory"),
+    ).toContain('/usr/share/fonts/opentype/inter/Inter-Bold.otf');
+    expect(await advice("NameError: name 'x' is not defined")).not.toContain('/usr/share/fonts');
+  });
+
   it('does not blame the script when a machine of ours breaks', async () => {
     const { fetch } = service([
       run({
