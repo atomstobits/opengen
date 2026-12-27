@@ -338,10 +338,11 @@ test('the MCP & API tab keeps the modes and their help on one line', async ({ pa
   await expectNoSidewaysScroll(page, 375);
 });
 
-test('no example row and no gap for a model without examples', async ({ page }) => {
+test('no example row and no gap for a mode without examples', async ({ page }) => {
   await signedOut(page);
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto('/playground?model=elevenlabs%2Fflash-v2.5&operation=text-to-speech');
+  // Voice design has no examples in the hosted edition either.
+  await page.goto('/playground?model=qwen%2Fqwen3-tts&operation=voice-design');
   await readyForVisitor(page);
   await expect(row(page)).toHaveCount(0);
   await expect(panes(page)).toHaveCount(0);
