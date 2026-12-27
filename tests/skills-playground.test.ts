@@ -39,6 +39,7 @@ import {
   buildExampleEstimateRequests,
   buildInspectedClipEstimatePlan,
   buildInspectedClipEstimateRequests,
+  buildWorkflowEstimatePlan,
   fetchWorkflowBatchEstimate,
   splitShotDurationSeconds,
 } from '../apps/web/app/skills/example-estimate';
@@ -194,6 +195,20 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     for (const estimate of batch.estimates) {
       expect((estimate.lowestEstimatedCostMicros ?? 0) > 0).toBe(true);
     }
+  });
+
+  it('prices the first image at low quality, also when an example used a model that is shutting down', () => {
+    for (const preferredModels of [[], ['openai/gpt-image-2']])
+      expect(
+        buildWorkflowEstimatePlan({
+          shotDurationsSeconds: [5],
+          totalDurationSeconds: 5,
+          preferredModels,
+        }).requests[0],
+      ).toMatchObject({
+        modelId: 'openai/gpt-image-2.5-flare',
+        input: { quality: 'low', resolution: '1K' },
+      });
   });
 
   it('enforces SERP-ready SEO metadata, truthful JSON-LD graphs, and sitemap hygiene', () => {

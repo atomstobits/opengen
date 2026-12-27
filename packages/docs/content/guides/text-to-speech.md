@@ -5,8 +5,8 @@ section: guides
 order: 10
 title: Text-to-Speech API — Voice & Audio Schemas | OpenGen
 h1: Synthesize speech from text prompts
-description: Route and compare 17 TTS & multimodal audio models (Seed Audio 1.5, CosyVoice v3, Qwen3-TTS, ElevenLabs, MiniMax) with reference-vocal cloning.
-summary: OpenGen models speech synthesis and zero-shot reference-vocal cloning under the text-to-speech operation with typed voice, speed, audio outputFormat, optional style systemPrompt, and references.audio controls across 17 audio models (ByteDance Seed Audio 1.5 & Seed TTS 3.0, Alibaba CosyVoice v3, Qwen3-TTS, xAI Grok TTS, MiniMax Speech 2.8 & 02, ElevenLabs v4/v3/v2/Flash v2.5, and OpenAI GPT-4o mini TTS). Inspect exact character limits, reference-audio support, and published pricing via GET /v1/models/{provider}/{model}?operation=text-to-speech, run POST /v1/pricing/estimate to compare routes and verify eligibility, and submit once with a persisted Idempotency-Key when an executable route is configured.
+description: Route and compare TTS & multimodal audio models (Seed Audio 1.5, CosyVoice v3, Qwen3-TTS, ElevenLabs, MiniMax) with reference-vocal cloning.
+summary: OpenGen models speech synthesis and zero-shot reference-vocal cloning under the text-to-speech operation with typed voice, speed, audio outputFormat, optional style systemPrompt, and references.audio controls across audio models such as ByteDance Seed Audio 1.5 & Seed TTS 3.0, Alibaba CosyVoice v3, Qwen3-TTS, xAI Grok TTS, MiniMax Speech 2.8 & 02, and ElevenLabs v4/v3/v2/Flash v2.5. Inspect exact character limits, reference-audio support, and published pricing via GET /v1/models/{provider}/{model}?operation=text-to-speech, run POST /v1/pricing/estimate to compare routes and verify eligibility, and submit once with a persisted Idempotency-Key when an executable route is configured.
 agentPrompt: |
   Walk me through a text-to-speech synthesis request on OpenGen ({{ORIGIN}}):
   1. Discover speech models via GET {{ORIGIN}}/v1/models?operation=text-to-speech (or add inputRole=references.audio to find models supporting zero-shot reference-vocal voice cloning).
@@ -32,7 +32,7 @@ mcpTopic: generation
 OpenGen `text-to-speech` uses the shared `{ modelId, operation: "text-to-speech", input }` request envelope and workspace-private `/media/...` delivery pipeline while enforcing each model's own `generationProfiles` schema (prompt length caps, `speed` bounds, `voice` options, optional style `systemPrompt`, and `references.audio` voice cloning on supported models). Inspect `GET /v1/models/{provider}/{model}?operation=text-to-speech` (or MCP `get_model` with `detail: "full"`) before sending requests.
 
 > [!NOTE]
-> Verify route executability before promising live speech synthesis. All 51 `text-to-speech` routes covering 17 audio models carry official and aggregator execution adapters (`elevenlabs`, `openai`, `byteplus`, `alibaba`, `minimax`, `xai`, `fal`, `pika`, `runway`, `replicate`, and `atlascloud`) supporting both `"billing": "managed"` and `"billing": "byok"` with zero comparison-only gaps: 8 routes are `live-verified` (the 6 official `elevenlabs-undisclosed` routes `eleven-v4`, `eleven-v4-turbo`, `eleven-v3`, `multilingual-v2`, `turbo-v2.5`, and `flash-v2.5` for MP3 synthesis, plus Atlas Cloud `atlascloud-undisclosed/xai-grok-tts` for MP3 and `atlascloud-undisclosed/bytedance-seed-audio-1.5` for WAV), while the remaining 43 routes (40 `character-1k` TTS routes, 2 `output-second` routes for `bytedance/seed-audio-1.5` on official BytePlus ModelArk and fal, and 1 token-billed route for `openai/gpt-4o-mini-tts` via OpenAI `/v1/audio/speech`) have `status: "documented"` (live execution remains unverified until configured and smoke-tested on your target gateway). Always check `workspaceEligibility` in `POST /v1/pricing/estimate`.
+> Verify route executability before promising live speech synthesis. Every `text-to-speech` route has an execution adapter (`elevenlabs`, `openai`, `byteplus`, `alibaba`, `minimax`, `xai`, `fal`, `pika`, `runway`, `replicate`, or `atlascloud`) and supports both `"billing": "managed"` and `"billing": "byok"`. The official ElevenLabs routes are `live-verified` for MP3, and so are two Atlas Cloud routes: `atlascloud-undisclosed/xai-grok-tts` for MP3 and `atlascloud-undisclosed/bytedance-seed-audio-1.5` for WAV. The other routes have `status: "documented"` (live execution remains unverified until configured and smoke-tested on your target gateway). Always check `workspaceEligibility` in `POST /v1/pricing/estimate`.
 
 For Seed Audio 1.5 music, ambience, sound effects and dialogue, see [Text to audio](/docs/guides/text-to-audio). Existing speech requests remain supported.
 
@@ -62,7 +62,7 @@ Use [voice design](/docs/guides/voice-design) for a new speaker, [voice cloning]
 | [Eleven Multilingual v2](/elevenlabs/multilingual-v2) (`elevenlabs/multilingual-v2`)                                 | `10,000` chars  | `0.7`–`1.2`  | `voice`, `speed`, `outputFormat` (`mp3`)                                                                                          | ElevenLabs `$0.08` (max `10k`), fal `$0.10` (max `5k`), Pika `$0.105` (max `10k`), Runway `$0.20` (`1` credit / `50` chars, max `1k` chars).                                                                        |
 | [GPT-4o mini TTS](/openai/gpt-4o-mini-tts) (`openai/gpt-4o-mini-tts`)                                                | `4,096` chars   | `0.25`–`4`   | `voice`, `speed`, `systemPrompt` (tone/pacing instructions), `outputFormat` (`mp3`/`wav`)                                         | `$0.60 / 1M` text input tokens + `$12.00 / 1M` audio output tokens (estimated `~$0.015 / minute`).                                                                                                                  |
 
-`text-to-speech` rejects video-frame/mask fields (`firstFrame`, `lastFrame`, `sourceVideo`, `mask`, `resolution`, `aspectRatio`), rejects `references` on models that do not advertise reference capabilities, and rejects non-audio `outputFormat` values (`png`, `jpeg`, `webp`, `mp4`) with `400 invalid_generation`. Filter `GET /v1/models?operation=text-to-speech&inputRole=references.audio` (or MCP `find_models`) to discover voice-cloning models (`bytedance/seed-audio-1.5`, `alibaba/cosyvoice-v3-flash`, `alibaba/cosyvoice-v3-plus`, and `qwen/qwen3-tts`).
+`text-to-speech` rejects video-frame/mask fields (`firstFrame`, `lastFrame`, `sourceVideo`, `mask`, `resolution`, `aspectRatio`), rejects `references` on models that do not advertise reference capabilities, and rejects non-audio `outputFormat` values (`png`, `jpeg`, `webp`, `mp4`) with `400 invalid_generation`. Filter `GET /v1/models?operation=text-to-speech&inputRole=references.audio` (or MCP `find_models`) to discover voice-cloning models (`bytedance/seed-audio-1.5`, `alibaba/cosyvoice-v3-flash`, and `qwen/qwen3-tts`).
 
 ```bash tab="cURL"
 curl --fail-with-body \
@@ -72,7 +72,7 @@ curl --fail-with-body \
   "{{ORIGIN}}/v1/models/minimax/speech-02-hd?operation=text-to-speech"
 
 curl --fail-with-body \
-  "{{ORIGIN}}/v1/models/openai/gpt-4o-mini-tts?operation=text-to-speech"
+  "{{ORIGIN}}/v1/models/elevenlabs/flash-v2.5?operation=text-to-speech"
 ```
 
 ```ts tab="TypeScript"
@@ -344,10 +344,10 @@ opengen generate --input tts-request.json --idempotency-key "$IDEMPOTENCY_KEY" -
 
 ## 3. Zero-shot reference-vocal cloning (`references.audio`)
 
-Four `text-to-speech` models accept private uploaded audio clips in `input.references` (`type: "audio"`) for zero-shot vocal cloning without separate voice-slot charges:
+These `text-to-speech` models accept private uploaded audio clips in `input.references` (`type: "audio"`) for zero-shot vocal cloning without separate voice-slot charges:
 
 - **[Seed Audio 1.5](/bytedance/seed-audio-1.5)** (`bytedance/seed-audio-1.5`) across official **BytePlus ModelArk Singapore** (`dola-seed-audio-1-5-261128`) and **fal** (`bytedance/seed-audio-1.5/text-to-audio`): accepts `1–6` reference audio clips (`2–30s` WAV/MP3 each, `<= 15 MB`) or `1` reference image (mutually exclusive with audio refs) at `$0.15 / output minute` (`$0.0025 / output-second`, `$0.90` conservative 6-minute hold, settled against actual generated duration).
-- **[Alibaba CosyVoice v3 Flash / Plus](/alibaba/cosyvoice-v3)** (`alibaba/cosyvoice-v3-flash`, `alibaba/cosyvoice-v3-plus`): accepts `1` reference audio clip (`10–20s` clean speech recommended, mutually exclusive with `voice`), enrolling an ephemeral voice on Alibaba Model Studio (`voice-enrollment`, `$0`) and deleting it automatically after synthesis.
+- **[Alibaba CosyVoice v3 Flash](/alibaba/cosyvoice-v3)** (`alibaba/cosyvoice-v3-flash`): accepts `1` reference audio clip (`10–20s` clean speech recommended, mutually exclusive with `voice`), enrolling an ephemeral voice on Alibaba Model Studio (`voice-enrollment`, `$0`) and deleting it automatically after synthesis.
 - **[Qwen3-TTS](/qwen/qwen3-tts?variant=qwen%2Fqwen3-tts)** (`qwen/qwen3-tts` on Replicate): accepts `1` reference audio clip (`mode: "voice_clone"`, mutually exclusive with `voice`) at the standard `$0.02 / 1,000` character rate.
 
 ```json
@@ -368,25 +368,27 @@ Four `text-to-speech` models accept private uploaded audio clips in `input.refer
 }
 ```
 
-## 4. Steerable delivery instructions with GPT-4o mini TTS
+## 4. Low-latency speech with Eleven Flash v2.5
 
-[GPT-4o mini TTS](/openai/gpt-4o-mini-tts) (`openai/gpt-4o-mini-tts`) adds `input.systemPrompt` to steer speaking tone, pacing, and emphasis (up to `4,096` prompt characters and `speed` `0.25`–`4`) via OpenAI `/v1/audio/speech` (`stream_format: "sse"`). Managed billing reserves a conservative upper-bound token ceiling (UTF-8 byte text bound + `16,384` audio output tokens) and settles against authoritative OpenAI SSE `speech.audio.done` token usage (releasing any unused hold), or pass `"billing": "byok"` (omitting `maxCostMicros`) to use your own OpenAI key:
+[Eleven Flash v2.5](/elevenlabs/flash-v2.5) (`elevenlabs/flash-v2.5`) takes up to `40,000` characters per request and `speed` from `0.7` to `1.2`, and returns MP3. It costs `$0.04` per `1,000` characters, so this 49-character request costs `$0.00196`. The `10000` micro-USD limit (`$0.01`) covers up to `250` characters. To use your own ElevenLabs key, send `"billing": "byok"` and leave out `maxCostMicros`:
 
 ```json
 {
-  "modelId": "openai/gpt-4o-mini-tts",
+  "modelId": "elevenlabs/flash-v2.5",
   "operation": "text-to-speech",
   "input": {
     "prompt": "Your build pipeline succeeded with zero warnings.",
-    "voice": "coral",
+    "voice": "George",
     "speed": 1,
-    "systemPrompt": "Speak in a calm, clear technical narration style with brief pauses between clauses.",
     "outputFormat": "mp3"
   },
-  "routeId": "openai-undisclosed/openai-gpt-4o-mini-tts",
-  "billing": "byok"
+  "routeId": "elevenlabs-undisclosed/elevenlabs-flash-v2.5",
+  "billing": "managed",
+  "maxCostMicros": 10000
 }
 ```
+
+Flash v2.5 does not take `systemPrompt`. To describe tone and pacing in words, send `input.systemPrompt` to [Qwen3-TTS](/qwen/qwen3-tts?variant=qwen%2Fqwen3-tts) or [Seed TTS 3.0](/bytedance/seed-tts-3.0).
 
 ## 5. Download audio privately or feed it into video
 

@@ -42,11 +42,11 @@ Login itself does not submit a generation or grant managed credit. Check `/docs/
 ## Discover models, routes and published pricing
 
 ```sh
-npm run cli -- catalog search "gpt-image-2"
-npm run cli -- catalog get openai/gpt-image-2
+npm run cli -- catalog search "gpt-image-2.5"
+npm run cli -- catalog get openai/gpt-image-2.5-flare
 npm run cli -- collections
-npm run cli -- routes --model openai/gpt-image-2
-npm run cli -- pricing --model openai/gpt-image-2
+npm run cli -- routes --model openai/gpt-image-2.5-flare
+npm run cli -- pricing --model openai/gpt-image-2.5-flare
 npm run cli -- pricing --modality video --provider byteplus --region ap-southeast-1
 npm run cli -- pricing estimate --input /absolute/private/request.json
 ```

@@ -219,7 +219,7 @@ export function parseOpenApiDocument(doc: unknown): {
 function samplePathForEndpoint(endpoint: ExplorerEndpoint): string {
   return endpoint.path.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, param: string) => {
     if (param === 'provider') return 'openai';
-    if (param === 'model') return 'gpt-image-2';
+    if (param === 'model') return 'gpt-image-2.5-flare';
     if (param === 'slug') return 'fast-image';
     if (param === 'id')
       return endpoint.path.includes('/generations') ? '$OPENGEN_JOB_ID' : 'item_id';
@@ -230,7 +230,7 @@ function samplePathForEndpoint(endpoint: ExplorerEndpoint): string {
 function sampleUrlPathForCode(endpoint: ExplorerEndpoint): string {
   return endpoint.path.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, param: string) => {
     if (param === 'provider') return 'openai';
-    if (param === 'model') return 'gpt-image-2';
+    if (param === 'model') return 'gpt-image-2.5-flare';
     if (param === 'slug') return 'fast-image';
     if (param === 'id') return endpoint.path.includes('/generations') ? '${jobId}' : 'item_id';
     return `<${param}>`;
@@ -240,7 +240,7 @@ function sampleUrlPathForCode(endpoint: ExplorerEndpoint): string {
 function sampleUrlPathForPython(endpoint: ExplorerEndpoint): string {
   return endpoint.path.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, param: string) => {
     if (param === 'provider') return 'openai';
-    if (param === 'model') return 'gpt-image-2';
+    if (param === 'model') return 'gpt-image-2.5-flare';
     if (param === 'slug') return 'fast-image';
     if (param === 'id') return endpoint.path.includes('/generations') ? '{job_id}' : 'item_id';
     return `<${param}>`;
@@ -266,9 +266,9 @@ function sampleQueryParamForName(name: string): SampleQueryParam {
   if (name === 'modelId') {
     return {
       name,
-      curlLiteral: 'openai/gpt-image-2',
-      tsExpr: "'openai/gpt-image-2'",
-      pyExpr: '"openai/gpt-image-2"',
+      curlLiteral: 'openai/gpt-image-2.5-flare',
+      tsExpr: "'openai/gpt-image-2.5-flare'",
+      pyExpr: '"openai/gpt-image-2.5-flare"',
     };
   }
   if (name === 'operation') {

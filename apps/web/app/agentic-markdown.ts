@@ -1076,7 +1076,7 @@ Read the OpenGen documentation index at ${base}/docs/llms.txt (or the full singl
 Use MCP \`estimate_cost\` at ${base}/mcp/readonly or run this request without an API key. Compare only eligible routes for the same settings. The suggested cap is separate from the estimated cost.
 
 \`\`\`bash
-curl -sS ${base}/v1/pricing/estimate -H 'Content-Type: application/json' -d '{"modelId":"openai/gpt-image-2","operation":"text-to-image","input":{"prompt":"A blue ceramic mug on a wooden table.","resolution":"1K","aspectRatio":"1:1","quality":"low"},"billing":"managed"}'
+curl -sS ${base}/v1/pricing/estimate -H 'Content-Type: application/json' -d '{"modelId":"openai/gpt-image-2.5-flare","operation":"text-to-image","input":{"prompt":"A blue ceramic mug on a wooden table.","resolution":"1K","aspectRatio":"1:1","quality":"low"},"billing":"managed"}'
 \`\`\`
 
 ## Machine-Readable Indexes
@@ -1309,12 +1309,12 @@ ${tagSections.join('\n\n')}
 
 \`\`\`bash
 # 1. Inspect one exact model (schema, regional routes, privacy disclosures, pricing)
-curl -fsS "${base}/v1/models/openai/gpt-image-2"
+curl -fsS "${base}/v1/models/openai/gpt-image-2.5-flare"
 
 # 2. Stateless dry-run cost estimate (no auth required for public catalog estimation)
 curl -fsS -X POST "${base}/v1/pricing/estimate" \\
   -H "Content-Type: application/json" \\
-  -d '{"modelId":"openai/gpt-image-2","operation":"text-to-image","input":{"prompt":"A matte ceramic teapot on dark slate","resolution":"1K","quality":"low"},"billing":"managed"}'
+  -d '{"modelId":"openai/gpt-image-2.5-flare","operation":"text-to-image","input":{"prompt":"A matte ceramic teapot on dark slate","resolution":"1K","quality":"low"},"billing":"managed"}'
 \`\`\`
 
 ## Related Documentation

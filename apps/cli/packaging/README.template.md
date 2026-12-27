@@ -26,9 +26,9 @@ The reviewed onboarding release bundle also includes a checksum-verified offline
 # Defaults to https://opengen.dev (set OPENGEN_API_URL for a self-hosted gateway)
 opengen login
 opengen doctor
-opengen catalog search "gpt-image-2"
-opengen catalog get openai/gpt-image-2
-opengen pricing --model openai/gpt-image-2
+opengen catalog search "gpt-image-2.5"
+opengen catalog get openai/gpt-image-2.5-flare
+opengen pricing --model openai/gpt-image-2.5-flare
 opengen logout
 ```
 
