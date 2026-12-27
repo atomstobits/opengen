@@ -11,12 +11,14 @@ import {
   searchCatalog,
   validateCatalog,
 } from '@media-router/catalog';
+import { withExpectedCosts } from '@media-router/catalog/expected-costs';
 import type { Route } from '@media-router/contracts';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { createEngine, SubmissionRejected, type ProviderAdapter } from '@media-router/engine';
 import { buildApp } from '../apps/server/src/app';
 import { renderSeriesMarkdownShell } from '../apps/web/app/agentic-markdown';
 import { buildCatalogModelEntries } from '../apps/web/app/model-groups';
+import { buildSeriesPricingSummary } from '../apps/web/app/series-pricing-summary';
 import { auditCatalogPricing } from '../packages/catalog/src/maintenance/pricing-audit';
 import { privateStorageFixture } from './helpers/private-storage';
 
@@ -140,6 +142,17 @@ describe('a route that its provider removes on a date', () => {
     for (const ids of listed()) expect(ids.sort()).toEqual([REPLICATE_PRO, RUNWAY_PRO]);
   });
 
+  it('drops the price of a closed route that a page has already shown', () => {
+    const providers = () =>
+      buildSeriesPricingSummary(getSeriesForModel(PRO)!).rows.map(({ providerId }) => providerId);
+    const status = () => withExpectedCosts([routeOf(FAL_PRO)])[0]!.status;
+    expect(status()).toBe('live-verified');
+    expect(providers()).toContain('fal');
+    at(CLOSED);
+    expect(status()).toBe('retired');
+    expect(providers()).not.toContain('fal');
+  });
+
   it('does not check the price of a closed route', async () => {
     const audited = async () =>
       (await auditCatalogPricing({ providers: ['fal'], fetchImpl: async () => new Response('') }))
@@ -169,10 +182,13 @@ describe('the API and assistants', () => {
         },
       });
       const { content, structuredContent } = response.json().result;
-      const line = (content[0].text as string)
-        .split('\n')
-        .find((entry) => entry.startsWith(`- \`${FAL_PRO}\``));
-      return { line, routes: structuredContent.routes as Route[] };
+      const lines = (content[0].text as string).split('\n');
+      const index = lines.findIndex((entry) => entry.startsWith(`- \`${FAL_PRO}\``));
+      return {
+        line: lines[index],
+        notice: lines[index + 1],
+        routes: structuredContent.routes as Route[],
+      };
     };
     const estimate = (routeId: string) =>
       app.inject({ url: '/v1/pricing/estimate', method: 'POST', payload: request(PRO, routeId) });
@@ -186,7 +202,7 @@ describe('the API and assistants', () => {
         retirement: { removedOn: '2027-02-08' },
       });
       const before = await getModel(PRO);
-      expect(before.line).toContain('closes 2027-02-07 00:00 UTC');
+      expect(before.notice).toMatch(/2027-02-08.*2027-02-07 00:00 UTC.*Runway and Replicate/);
       expect(before.routes.find(({ id }) => id === FAL_PRO)).toMatchObject({
         retirement: { removedOn: '2027-02-08' },
       });
@@ -195,7 +211,9 @@ describe('the API and assistants', () => {
       // The same process, after the moment has passed.
       at(CLOSED);
       expect(await listed()).toMatchObject({ status: 'retired' });
-      expect((await getModel(PRO)).line).toContain('retired');
+      const after = await getModel(PRO);
+      expect(after.line).toContain('retired');
+      expect(after.notice).toBe(before.notice);
       const refused = await estimate(FAL_PRO);
       expect(refused.statusCode).toBe(400);
       expect(refused.json().error.message).toContain('2027-02-08');

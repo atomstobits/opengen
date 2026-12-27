@@ -45,7 +45,7 @@ import {
   codeVideoRatios,
   codeVideoResolutions,
   reverseVideoInstructions,
-  routeClosesAt,
+  routeRetirementNotice,
 } from '@media-router/contracts';
 export { normalizeMcpAcceptHeader } from '@media-router/contracts';
 import { createHash } from 'node:crypto';
@@ -679,11 +679,10 @@ function renderCompactModelText(params: {
             : 'unknown';
       const { privacyDisclosure: priv, retirement } = routesById.get(entry.routeId) ?? {};
       const zdr = priv ? `ZDR=${priv.zeroDataRetention ?? 'unknown'}` : '';
-      const closes =
-        retirement && entry.status !== 'retired' ? `, closes ${routeClosesAt(retirement)}` : '';
       lines.push(
-        `- \`${entry.routeId}\` (${entry.providerName}, ${entry.endpointRegion}, ${entry.status}${closes}): ${priceLabel}${zdr ? ` · ${zdr}` : ''}`,
+        `- \`${entry.routeId}\` (${entry.providerName}, ${entry.endpointRegion}, ${entry.status}): ${priceLabel}${zdr ? ` · ${zdr}` : ''}`,
       );
+      if (retirement) lines.push(`  ${routeRetirementNotice(retirement)}`);
     }
     if (params.pricing.length > 12) {
       lines.push(`- … ${params.pricing.length - 12} more routes in structuredContent`);
