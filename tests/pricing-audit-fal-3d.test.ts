@@ -460,7 +460,7 @@ describe('removal dates on fal pages', () => {
     expect(dates('{"messages":[]}')).toBeNull();
   });
 
-  it('reports a notice whose date it cannot read, unless the catalog already mentions it', async () => {
+  it('reports a notice whose date it cannot read, also when the catalog says "deprecated"', async () => {
     const route = noDate('fal-undisclosed/hyper3d-rigging');
     const pagesWithNotice = change(['hyper3d/rigging'], NOTICES, notice('This model goes soon.'));
     const report = await audit([route], pagesWithNotice);
@@ -471,7 +471,36 @@ describe('removal dates on fal pages', () => {
       ...route,
       pricingSource: { ...route.pricingSource, note: 'fal marks this endpoint deprecated.' },
     };
-    expect((await audit([known], pagesWithNotice)).findings).toEqual([]);
+    expect((await audit([known], pagesWithNotice)).findings).toEqual([
+      expect.objectContaining({ liveValue: 'a notice without a date' }),
+    ]);
+  });
+
+  it.each(['retired on January 20, 2027', 'removed on 2027-01-20', 'removed on 20 January 2027'])(
+    'reports "%s" on one page while another page still has the date we hold',
+    async (words) => {
+      const changed = change([IMAGE], NOTICES, notice(`This model will be ${words}.`));
+      expect((await audit([findRoute(PRO)], changed)).findings).toEqual([
+        expect.objectContaining({
+          kind: 'removal-date',
+          liveValue: 'a notice without a date',
+          message: expect.stringContaining(IMAGE),
+        }),
+      ]);
+    },
+  );
+
+  it('reads the notice on a page whose status is a word it does not know', async () => {
+    const page = 'tripo3d/h3.5/text-to-3d';
+    const changed = change([page], NOTICES, notice(SENTENCE));
+    const url = `https://fal.ai/models/${page}`;
+    const report = await audit([findRoute('fal-undisclosed/tripo-tripo-h3.5')], {
+      ...changed,
+      [url]: changed[url]!.replace(/(\\"status\\":\\")public/g, '$1deprecating'),
+    });
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({ kind: 'removal-date', liveValue: '2027-02-08' }),
+    );
   });
 
   it.each([

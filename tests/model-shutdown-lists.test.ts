@@ -320,6 +320,17 @@ it('never offers a model that is ending as a first request', () => {
   expect(asked.filter((id) => getModel(id)?.lifecycle)).toEqual([]);
 });
 
+it('offers a model that is ending to a key that is limited to it, until it closes', () => {
+  const asked = () =>
+    firstRequestChoices({ hosted: true, profile: { policy: { modelIds: [IMAGE] } } })
+      .flat()
+      .filter(({ modelId }) => modelId === IMAGE)
+      .map(({ billing }) => billing);
+  expect(asked()).toEqual(['managed', 'byok']);
+  at(AFTER);
+  expect(asked()).toEqual([]);
+});
+
 describe('the date before the shutdown', () => {
   it('is on the model cards', () => {
     const { entries } = buildPrecomputedModelsCatalog(catalog);

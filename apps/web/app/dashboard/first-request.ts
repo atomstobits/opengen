@@ -46,11 +46,17 @@ export function freeImageFrom(estimate: PricingEstimateResponse | undefined): Fr
 
 /**
  * Every image model that needs only a prompt, starting with the one that can cost least. A new
- * workspace should not start on a model that its maker is withdrawing.
+ * workspace should not start on a model that its maker is withdrawing, unless the key's profile
+ * names it: that key may have no other.
  */
-function cheapestImages(billing: 'managed' | 'byok'): GenerateInput[] {
+function cheapestImages(
+  billing: 'managed' | 'byok',
+  allowed: readonly string[] = [],
+): GenerateInput[] {
   return catalog.models
-    .filter((model) => model.modality === 'image' && !model.lifecycle)
+    .filter(
+      (model) => model.modality === 'image' && (!model.lifecycle || allowed.includes(model.id)),
+    )
     .flatMap((model) => {
       const request: GenerateInput = {
         modelId: model.id,
@@ -91,10 +97,10 @@ export function firstRequestChoices({
       ? { maxCostMicros: profile.maxCostMicros }
       : {}),
   });
-  const managed = cheapestImages('managed');
+  const managed = cheapestImages('managed', profile?.policy.modelIds);
   return [
     [...(hosted ? [firstImage] : []), ...(hosted && !profile ? managed.slice(0, 5) : managed)],
-    cheapestImages('byok'),
+    cheapestImages('byok', profile?.policy.modelIds),
   ].map((requests) => requests.map(limited));
 }
 

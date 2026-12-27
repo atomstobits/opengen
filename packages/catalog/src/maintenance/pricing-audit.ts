@@ -3842,7 +3842,14 @@ function findFalRemovalDate(
   const held = route.retirement;
   const heldFromFal = held?.source.url.startsWith('https://fal.ai/') ?? false;
   const notices = pages.flatMap(({ url, dates }) => dates.map((date) => ({ url, date })));
-  const live = notices.flatMap(({ date }) => date ?? []).sort()[0];
+  const earliest = notices.flatMap(({ date }) => date ?? []).sort()[0];
+  // The maker can end a model before fal removes it. The earlier day counts.
+  const agrees =
+    held !== undefined &&
+    earliest !== undefined &&
+    (heldFromFal ? earliest === held.removedOn : earliest >= held.removedOn);
+  // A date that agrees does not hide a notice on another page of the route that has none.
+  const live = agrees ? undefined : earliest;
   const shown = notices.filter(({ date }) => date === (live ?? null)).map(({ url }) => url);
   const endpoints = shown.map((url) => url.replace('https://fal.ai/models/', '')).join(', ');
   const whatToDo =
@@ -3850,15 +3857,12 @@ function findFalRemovalDate(
 
   let message: string;
   if (live) {
-    // The maker can end a model before fal removes it. The earlier day counts.
-    if (held && (heldFromFal ? live === held.removedOn : live >= held.removedOn)) return undefined;
     const catalogHas = held ? `has ${held.removedOn}` : 'has no date for it';
     message = `fal's removal date for ${endpoints} is ${live}. The catalog ${catalogHas}. ${whatToDo}`;
   } else if (shown.length > 0) {
-    if (!heldFromFal && routeAcknowledgesDeprecation(route)) return undefined;
     message = `fal shows a notice for ${endpoints}, and this check found no removal date in it. Read the notice. ${whatToDo}`;
   } else {
-    if (!held || !heldFromFal || !allPagesRead) return undefined;
+    if (agrees || !held || !heldFromFal || !allPagesRead) return undefined;
     message = `The catalog says that fal removes this route on ${held.removedOn}. fal's pages show no date any more. Read them, and correct packages/contracts/src/lifecycle.ts (routeRetirements or modelLifecycles).`;
   }
   return {
@@ -4577,14 +4581,15 @@ export async function auditCatalogPricing(
   const xaiParsed = xaiDoc && !xaiDoc.error ? extractXaiPricing(xaiDoc.body) : null;
   const xaiInputParsed = xaiDoc && !xaiDoc.error ? extractXaiInputSurcharges(xaiDoc.body) : null;
 
-  // Only real model pages: they always say what state the model is in.
+  // A model page always says what state the model is in. Only there is a missing list an error.
   const falRemovalDates = new Map<string, Array<string | null> | null>();
   for (const route of targetRoutes) {
     if (getRouteProviderId(route, sourceCatalog) !== 'fal') continue;
     for (const url of falNoticeUrlsForRoute(route)) {
       const doc = sourceBodies.get(url);
-      if (!doc || doc.error || !extractFalModelPricing(doc.body).status) continue;
-      falRemovalDates.set(url, extractFalRemovalDates(doc.body));
+      if (!doc || doc.error) continue;
+      const dates = extractFalRemovalDates(doc.body);
+      if (dates || extractFalModelPricing(doc.body).status) falRemovalDates.set(url, dates);
     }
   }
   const falShowsNotices = [...falRemovalDates.values()].some((dates) => dates !== null);
