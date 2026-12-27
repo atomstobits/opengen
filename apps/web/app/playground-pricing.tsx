@@ -1,12 +1,10 @@
 'use client';
 
+import { usePublicSignup, signupLabel, generationSignupLabel, SignupNote } from './signup-offer';
 import {
-  usePublicSignup,
-  signupLabel,
-  generationSignupLabel,
-  hasGenerationOffer,
-  SignupNote,
-} from './signup-offer';
+  buildPlaygroundSignInPresentation,
+  type PlaygroundSignInAuthProviders,
+} from './playground-signin-state';
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { ModelIcon, ProviderIcon } from './brand-icons';
 import studio from './playground-studio.module.css';
@@ -1094,6 +1092,7 @@ export function PlaygroundPricing({
     loginHref: string;
     billingEnabled: boolean;
     hasDraft: boolean;
+    authProviders?: PlaygroundSignInAuthProviders;
     onNavigate?: () => void;
   };
   metrics?: RouteMetrics[];
@@ -1330,12 +1329,22 @@ export function PlaygroundPricing({
       : creditNotice;
 
   const modelHasFreeOffer = Boolean(teaser) || activePromotion?.kind === 'free-generations';
-  const signupOffer =
-    signInNotice && modelHasFreeOffer && hasGenerationOffer(promotionBanner)
-      ? promotionBanner
-      : null;
-  const secondarySignupPromo =
-    signInNotice && !teaser && hasGenerationOffer(promotionBanner) ? promotionBanner : null;
+  const signInPresentation = signInNotice
+    ? buildPlaygroundSignInPresentation({
+        billingEnabled: signInNotice.billingEnabled,
+        hasDraft: signInNotice.hasDraft,
+        modelHasFreeOffer,
+        hasTeaser: Boolean(teaser),
+        promotionBanner,
+        authProviders: signInNotice.authProviders,
+        labels: {
+          signup: signupLabel,
+          generationSignup: generationSignupLabel,
+        },
+      })
+    : null;
+  const signupOffer = signInPresentation?.signupOffer ?? null;
+  const secondarySignupPromo = signInPresentation?.secondarySignupPromo ?? null;
   const signedInFreeRemaining =
     !signInNotice && activePromotion?.coversFullCost
       ? activePromotion.remainingFreeUnits
@@ -1842,23 +1851,16 @@ export function PlaygroundPricing({
           </div>
         </dialog>
         <div className={styles.actionRow}>
-          {signInNotice ? (
+          {signInNotice && signInPresentation ? (
             <a
               className={`button button-dark ${styles.primaryAction}`}
               href={signInNotice.loginHref}
               rel="nofollow"
               onClick={signInNotice.onNavigate}
               data-testid="playground-signin-cta"
+              data-has-draft={signInNotice.hasDraft ? 'true' : undefined}
             >
-              <span>
-                {modelHasFreeOffer
-                  ? signupOffer
-                    ? generationSignupLabel
-                    : 'Generate free'
-                  : signInNotice.billingEnabled
-                    ? signupLabel
-                    : 'Sign up to generate'}
-              </span>
+              <span>{signInPresentation.ctaLabel}</span>
               <kbd className={styles.shortcutHint} aria-hidden="true">
                 ⌘↵
               </kbd>
@@ -1967,20 +1969,26 @@ export function PlaygroundPricing({
           </div>
         </div>
       )}
-      {signInNotice && (
+      {signInNotice && signInPresentation && (
         <div className={styles.signInCallout} data-testid="playground-signin-callout">
-          <p>
-            {signInNotice.billingEnabled
-              ? 'No subscription · Pay as you go'
-              : '0% markup on official routes'}{' '}
-            ·{' '}
-            {signInNotice.hasDraft
-              ? 'Your current draft is saved through sign-in.'
-              : 'Keep your draft through sign-in.'}
-          </p>
+          <div className={styles.signInSummary}>
+            {signInPresentation.draftSavedBadge && (
+              <span className={styles.draftBadge} data-testid="playground-draft-saved-badge">
+                <span className={styles.draftBadgeDot} aria-hidden="true" />
+                {signInPresentation.draftSavedBadge}
+              </span>
+            )}
+            <p>
+              {signInPresentation.reassurancePrefix} · {signInPresentation.draftLine}
+            </p>
+            {signInPresentation.methodsSummary && (
+              <p className={styles.signInMethods}>
+                Continue with {signInPresentation.methodsSummary}
+              </p>
+            )}
+          </div>
           {secondarySignupPromo && (
             <p className={styles.signInPromo} data-testid="playground-signin-promo">
-              New account offer:{' '}
               <a
                 href={secondarySignupPromo.ctaHref}
                 onClick={signInNotice.onNavigate}
@@ -1988,7 +1996,7 @@ export function PlaygroundPricing({
                   secondarySignupPromo.ctaHref.startsWith('/auth/login') ? 'nofollow' : undefined
                 }
               >
-                {secondarySignupPromo.headline} →
+                <span>New account offer:</span> <strong>{secondarySignupPromo.headline} →</strong>
               </a>
             </p>
           )}

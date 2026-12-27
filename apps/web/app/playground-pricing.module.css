@@ -656,17 +656,49 @@
   border-color: var(--line);
 }
 .signInCallout {
-  border: none;
-  background: none;
-  padding: 0;
+  border: 1px solid var(--line-subtle);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 72%, var(--canvas));
+  padding: 10px 12px;
   flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.signInSummary {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 4px;
+}
+.draftBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #dcfa9a18;
+  border: 1px solid #b2d89e48;
+  color: var(--panel-stat);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.draftBadgeDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--panel-stat);
 }
 .signInCallout p {
   font-size: 12px;
   text-align: center;
-  color: var(--subtle);
+  color: var(--muted);
+  margin: 0;
   flex: none;
+}
+.signInCallout p.signInMethods {
+  font-size: 11.5px;
+  color: var(--subtle);
 }
 .actionDock :global(.generation-signup-note) {
   font-size: 12px;
@@ -676,12 +708,33 @@
   color: var(--muted);
 }
 .signInCallout p.signInPromo a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: #dcfa9a12;
+  border: 1px solid #b2d89e42;
+  color: var(--muted);
+  text-decoration: none;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+.signInCallout p.signInPromo a strong {
   color: var(--panel-stat);
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  font-weight: 650;
 }
 .signInCallout p.signInPromo a:hover {
+  background: #dcfa9a1e;
+  border-color: #b2d89e78;
+  color: var(--ink);
+}
+.signInCallout p.signInPromo a:hover strong {
   color: var(--ink);
 }
 .compareRow {
