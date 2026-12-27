@@ -223,6 +223,14 @@ export const MCP_TOOLS: readonly McpToolSummary[] = [
     endpoints: ['/mcp'],
   },
   {
+    name: 'check_blender_script',
+    title: 'Check Blender Script',
+    description:
+      'Try a Blender script for free before paying for its render: pictures of the video, measured notes, and the line and the fix when it fails.',
+    access: 'generate',
+    endpoints: ['/mcp'],
+  },
+  {
     name: 'world_session_create',
     title: 'Create Interactive World Session',
     description:
@@ -309,6 +317,12 @@ export const MCP_PROMPTS = [
     title: 'Reverse-engineer and recreate a video',
     description:
       'Ingest a reference video URL or upload, break it down into a shot-by-shot OpenGen generation plan, run a batch cost estimate, and generate with explicit spend approval.',
+  },
+  {
+    name: 'blender-video',
+    title: 'Make a video with a Blender script',
+    description:
+      'Write a Blender script, check it for free with pictures of the result, agree on the GPU price, then render the video.',
   },
 ] as const;
 

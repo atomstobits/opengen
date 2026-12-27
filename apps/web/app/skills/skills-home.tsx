@@ -18,6 +18,7 @@ import {
   REVERSE_VIDEO_PRESETS,
   buildReverseVideoMcpPrompt,
   detectSourceUrlPlatform,
+  listPublishedMcpSkills,
   type ReverseVideoBriefState as Draft,
 } from './skill-catalog-ui';
 import { SocialVideoSources } from './social-video-sources';
@@ -1146,6 +1147,18 @@ export function SkillsHome({
             <a href="/docs/clients/cli">CLI setup ↗</a>
             <a href={pagePath + '.md'}>Page as Markdown ↗</a>
           </div>
+        </section>
+        <section className={s.read} aria-labelledby="more-skills">
+          <h2 id="more-skills">More skills</h2>
+          {listPublishedMcpSkills()
+            .filter((skill) => skill.slug !== 'reverse-video')
+            .map((skill) => (
+              <a key={skill.slug} className={s.skillCard} href={`/skills/${skill.slug}`}>
+                <h3>{skill.title}</h3>
+                <p>{skill.tagline}</p>
+                <Icon name="arrow" size={18} />
+              </a>
+            ))}
         </section>
         <section className={s.questions} id="faq">
           <div>

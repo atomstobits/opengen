@@ -494,6 +494,7 @@ describe('Phase 1: Filtered GET /v1/generations, comparisons parity, typed MCP t
         'prepare_video_clip',
         'render_composition',
         'diff_video',
+        'check_blender_script',
         'world_session_create',
         'world_session_end',
       ];

@@ -359,7 +359,13 @@ describe('what OpenGen tells assistants', () => {
           const args = Object.fromEntries(
             wanted.map((field) => [
               field.name,
-              { mode: 'remix', reuseVisuals: 'yes', reuseAudio: 'yes' }[field.name] ?? 'example',
+              {
+                mode: 'remix',
+                reuseVisuals: 'yes',
+                reuseAudio: 'yes',
+                aspectRatio: '9:16',
+                resolution: '720p',
+              }[field.name] ?? 'example',
             ]),
           );
           const { messages } = await rpc('/mcp', 'prompts/get', { name, arguments: args });

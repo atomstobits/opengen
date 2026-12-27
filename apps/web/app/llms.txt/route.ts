@@ -105,7 +105,7 @@ ${agentEntry(origin)}
 - [Model catalog](${canonicalUrl('/models')}) ([Markdown](${canonicalUrl('/models.md')}))
 - [Curated examples & prompts](${canonicalUrl('/examples')}) ([Markdown](${canonicalUrl('/examples.md')})) — first-party curated video, image, and audio prompt examples with exact settings
 - [Playground](${canonicalUrl('/playground')}) (Model Playground — single-model browser execution)
-- [MCP Skills Playground](${canonicalUrl('/skills')}) ([Markdown](${canonicalUrl('/skills.md')})) — MCP-only playground for multi-step agent skills like [Reverse Video](${canonicalUrl('/skills/reverse-video')}) ([Markdown](${canonicalUrl('/skills/reverse-video.md')}))
+- [MCP Skills Playground](${canonicalUrl('/skills')}) ([Markdown](${canonicalUrl('/skills.md')})) — MCP-only playground for multi-step agent skills like [Reverse Video](${canonicalUrl('/skills/reverse-video')}) ([Markdown](${canonicalUrl('/skills/reverse-video.md')})) and [Blender Video](${canonicalUrl('/skills/blender-video')}) ([Markdown](${canonicalUrl('/skills/blender-video.md')}))
 - [Model providers](${canonicalUrl('/providers')}) ([Markdown](${canonicalUrl('/providers.md')}))
 - [Documentation hub](${canonicalUrl('/docs')}) ([Markdown](${canonicalUrl('/docs.md')}))
 - [Interactive API explorer](${canonicalUrl('/docs/api')}) ([Markdown](${canonicalUrl('/docs/api.md')}))

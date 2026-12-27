@@ -348,7 +348,7 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
         endpoints.push({ method, path, tags: opTags });
       }
     }
-    expect(endpoints).toHaveLength(38);
+    expect(endpoints).toHaveLength(39);
     expect(tags.size).toBe(8);
     expect(DOC_PAGES.length).toBeGreaterThanOrEqual(35);
 
@@ -363,7 +363,7 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
     }
   });
 
-  it('documents 100% of live /mcp (25) and /mcp/readonly (4 public unauth / 13 read-auth) tools in /docs/mcp and docs/agent/SKILL.md', async () => {
+  it('documents 100% of live /mcp (26) and /mcp/readonly (4 public unauth / 13 read-auth) tools in /docs/mcp and docs/agent/SKILL.md', async () => {
     const app = await buildApp({
       publicUrl: canonicalOrigin,
       apiToken: 'conformance-read-token',
@@ -430,7 +430,7 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
       const fullTools = await listTools('/mcp');
       const unauthReadonlyTools = await listTools('/mcp/readonly');
       const authReadonlyTools = await listTools('/mcp/readonly', 'Bearer conformance-read-token');
-      expect(fullTools).toHaveLength(25);
+      expect(fullTools).toHaveLength(26);
       expect(fullTools).toEqual(
         expect.arrayContaining([
           'world_session_create',

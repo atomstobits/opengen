@@ -1,4 +1,12 @@
-export const MEDIA_TASK_KINDS = ['inspect', 'prepare-clip', 'render', 'diff'] as const;
+import type { codeVideoRatios, codeVideoResolutions } from './code-video-options';
+
+export const MEDIA_TASK_KINDS = [
+  'inspect',
+  'prepare-clip',
+  'render',
+  'diff',
+  'check-script',
+] as const;
 export type MediaTaskKind = (typeof MEDIA_TASK_KINDS)[number];
 
 export const MEDIA_TASK_STATUSES = [
@@ -37,6 +45,9 @@ export const DEFAULT_UNFUNDED_INSPECT_LIMIT = 10;
 export const DEFAULT_UNFUNDED_INSPECT_MAX_ACTIVE = 1;
 export const DEFAULT_UNFUNDED_INSPECT_MAX_DURATION_SECONDS = 120;
 export const DEFAULT_UNFUNDED_INSPECT_MAX_FRAMES = 12;
+/** Script checks are counted apart from the other media tasks. */
+export const DEFAULT_SCRIPT_CHECK_DAILY_LIMIT = 50;
+export const DEFAULT_UNFUNDED_SCRIPT_CHECK_LIMIT = 10;
 
 export interface SpendScaledDailyQuotaPolicy {
   /** Base 24h allowance granted to an eligible workspace before spend scaling. */
@@ -139,8 +150,23 @@ export interface DiffVideoRequest {
   maxFrames?: number;
 }
 
+/** Tries a Blender script and returns pictures and advice. The fields are those of its render. */
+export interface CheckScriptRequest {
+  script: string;
+  /** Whole seconds, 1–30 (default 5). */
+  duration?: number;
+  /** Default 1080p. */
+  resolution?: (typeof codeVideoResolutions)[number];
+  /** Default 16:9. */
+  aspectRatio?: (typeof codeVideoRatios)[number];
+}
+
 export type MediaTaskInput =
-  InspectVideoRequest | PrepareVideoClipRequest | RenderCompositionRequest | DiffVideoRequest;
+  | InspectVideoRequest
+  | PrepareVideoClipRequest
+  | RenderCompositionRequest
+  | DiffVideoRequest
+  | CheckScriptRequest;
 
 export interface MediaTaskOutputAsset {
   kind: 'video' | 'image' | 'audio' | 'contact-sheet' | 'diff-sheet';
@@ -253,8 +279,32 @@ export interface DiffVideoResult {
   diffSheetAssetIndex?: number;
 }
 
+export interface CheckScriptResult {
+  /** False when the script has to change before it can become a video. */
+  passed: boolean;
+  /** What a render with the same settings makes. */
+  video: { width: number; height: number; fps: number; durationSeconds: number; frames: number };
+  /** Why the script did not pass, with the line of the script where Blender names one. */
+  problem: { code: string; message: string; detail: string; advice: string } | null;
+  /** What was measured in the scene: text that is cut off, too small or never seen, and the like. */
+  notes: string[];
+  /** All pictures in one image, in the order of `pictures`. */
+  contactSheetAssetIndex: number | null;
+  pictures: Array<{
+    frame: number;
+    timeSeconds: number;
+    assetIndex: number;
+    /** One of a few neighbouring frames that show the fastest movement. */
+    movement?: true;
+  }>;
+}
+
 export type MediaTaskResult =
-  InspectVideoResult | PrepareVideoClipResult | RenderCompositionResult | DiffVideoResult;
+  | InspectVideoResult
+  | PrepareVideoClipResult
+  | RenderCompositionResult
+  | DiffVideoResult
+  | CheckScriptResult;
 
 export interface MediaTask {
   id: string;

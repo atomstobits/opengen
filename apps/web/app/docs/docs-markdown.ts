@@ -18,7 +18,7 @@ Read ${cleanOrigin}/docs/llms.txt and ${cleanOrigin}/openapi.json (or connect ze
 - Quickstart (Raw HTTP, TypeScript, Python, MCP, CLI): ${cleanOrigin}/docs/quickstart.md
 - Authentication & Scopes: ${cleanOrigin}/docs/authentication.md
 - MCP Server & Portable CLI: ${cleanOrigin}/docs/mcp.md
-- Interactive OpenAPI 3.1 Reference (38 endpoints): ${cleanOrigin}/docs/api.md (${cleanOrigin}/openapi.json)
+- Interactive OpenAPI 3.1 Reference (39 endpoints): ${cleanOrigin}/docs/api.md (${cleanOrigin}/openapi.json)
 - Agent Client Setup Guides & Evidence Matrix: ${cleanOrigin}/docs/clients.md
 - World Sessions Control Plane: ${cleanOrigin}/docs/world-sessions.md
 - Operation & Platform Guides: ${cleanOrigin}/docs/guides/text-to-image.md, ${cleanOrigin}/docs/guides/image-to-video.md, ${cleanOrigin}/docs/guides/text-to-audio.md, ${cleanOrigin}/docs/guides/text-to-speech.md, ${cleanOrigin}/docs/guides/text-to-3d.md, ${cleanOrigin}/docs/guides/image-to-3d.md, ${cleanOrigin}/docs/guides/world-session.md, ${cleanOrigin}/docs/guides/webhooks-nextjs.md, ${cleanOrigin}/docs/guides/self-hosting.md

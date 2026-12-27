@@ -1,5 +1,54 @@
 import { test, expect } from '@playwright/test';
 
+test.describe('Blender Video', () => {
+  test('turns a wish into a prompt for the chosen agent', async ({ page }) => {
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+    );
+    let copied = '';
+    await page.exposeFunction('recordCopy', (value: string) => {
+      copied = value;
+    });
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: (window as Window & { recordCopy?: (text: string) => void }).recordCopy,
+        },
+      }),
+    );
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto('/skills');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Remix a video');
+    await page
+      .getByRole('main')
+      .getByRole('link', { name: /Blender Video/ })
+      .click();
+    await expect(page).toHaveURL(/\/skills\/blender-video$/);
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Make a Blender video');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+    const prompt = page.getByLabel('Prompt for your agent');
+    await expect(prompt).toHaveValue(/Ask me what the video should show/);
+    await page.getByLabel('What should the video show?').fill('A paper boat on a blue sea');
+    await page.getByRole('group', { name: 'Length' }).getByRole('button', { name: '10 s' }).click();
+    await page.getByRole('group', { name: 'Shape' }).getByRole('button', { name: '9:16' }).click();
+    await expect(prompt).toHaveValue(/The video: A paper boat on a blue sea/);
+    await expect(prompt).toHaveValue(/10 seconds, 9:16, 1080p/);
+    await expect(prompt).toHaveValue(/check_blender_script/);
+    await page.getByRole('button', { name: 'Copy prompt' }).click();
+    await expect.poll(() => copied).toBe(await prompt.inputValue());
+
+    await page.getByRole('button', { name: 'Codex', exact: true }).click();
+    await page.getByRole('button', { name: /Copy command/ }).click();
+    await expect.poll(() => copied).toContain('codex mcp add');
+    await expect(page.getByRole('link', { name: 'Codex setup guide' })).toHaveAttribute(
+      'href',
+      '/docs/clients/codex',
+    );
+  });
+});
+
 test.describe('Reverse Video', () => {
   test.use({ reducedMotion: 'reduce' });
 

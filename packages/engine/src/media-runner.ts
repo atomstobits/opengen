@@ -38,6 +38,8 @@ export interface MediaRunnerExecutionRequest {
   kind: MediaTaskKind;
   input: MediaTaskInput;
   resolvedAssets: MediaRunnerResolvedAsset[];
+  /** Only for script checks, which run inside this process. It is never sent anywhere. */
+  workspaceId?: string;
 }
 
 export interface MediaRunnerArtifact {
@@ -268,7 +270,27 @@ export function validateMediaRunnerOutput(
       );
     }
     assertValidIndex(record.diffSheetAssetIndex, 'diffSheetAssetIndex', false);
+    return;
   }
+
+  const problem = record.problem as Record<string, unknown> | null | undefined;
+  if (
+    typeof record.passed !== 'boolean' ||
+    !Array.isArray(record.notes) ||
+    !Array.isArray(record.pictures) ||
+    (record.passed ? !record.pictures.length : typeof problem?.message !== 'string')
+  ) {
+    throw new MediaRunnerError(
+      'media_runner_invalid_result',
+      'The script check returned neither pictures nor a problem.',
+      502,
+      false,
+    );
+  }
+  assertValidIndex(record.contactSheetAssetIndex, 'contactSheetAssetIndex', false);
+  record.pictures.forEach((picture: { assetIndex?: unknown } | null, index) =>
+    assertValidIndex(picture?.assetIndex, `pictures[${index}].assetIndex`, true),
+  );
 }
 
 /**

@@ -30,6 +30,7 @@ import {
 } from '@media-router/catalog/displayed-price';
 import { rateAtEstimate, withExpectedCosts } from '@media-router/catalog/expected-costs';
 import {
+  blenderVideoPrompt,
   canonicalModelId,
   featureSkillSlugs,
   operationLabel,
@@ -984,7 +985,7 @@ Use OpenGen at ${base} (AI index: ${base}/llms.txt, Docs index: ${base}/docs/llm
 - **Manage private workspace inputs and outputs:** upload, import, reuse, list, and delete workspace-private assets (\`/v1/assets\`) and retrieve outputs via first-party expiring \`/media\` capability URLs (all user generations stay private; there is no public gallery).
 - **Track workspace spend and latency:** query spend, job counts, and observed latency cohorts with \`GET /v1/analytics\` or MCP \`analytics\`.
 
-## Public Developer REST API (38 endpoints across 8 tags)
+## Public Developer REST API (39 endpoints across 8 tags)
 
 Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · Markdown Reference: [${base}/docs/api.md](${base}/docs/api.md) · Health check: [${base}/health](${base}/health)
 
@@ -993,7 +994,7 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 - **Generations:** \`POST /v1/generations\` (requires \`Idempotency-Key\`; supports \`Prefer: wait\`), \`GET /v1/generations\`, \`GET /v1/generations/lookup\`, \`GET /v1/generations/{id}\`, \`GET /v1/generations/{id}/status\`, \`GET /v1/generations/{id}/events\` (SSE), \`POST /v1/generations/{id}/cancel\`, \`DELETE /v1/generations/{id}/outputs\`
 - **World Sessions:** \`POST /v1/world-sessions\` (requires \`Idempotency-Key\`; deferred upstream start), \`GET /v1/world-sessions\`, \`GET /v1/world-sessions/lookup\`, \`GET /v1/world-sessions/{id}\`, \`POST /v1/world-sessions/{id}/signal\`, \`POST /v1/world-sessions/{id}/heartbeat\`, \`POST /v1/world-sessions/{id}/end\`
 - **Assets:** \`POST /v1/assets\` (multipart, base64, HTTPS import, owned output reuse, or presigned PUT <= 100 MiB, including \`.glb\` \`model/gltf-binary\`), \`POST /v1/assets/complete\`, \`GET /v1/assets\` (\`?key=\` to inspect one), \`DELETE /v1/assets?key=\`
-- **Media Processing:** \`POST /v1/media/inspect\`, \`POST /v1/media/prepare-clip\`, \`POST /v1/media/render\`, \`POST /v1/media/diff\`, \`GET /v1/media/tasks/{id}\`
+- **Media Processing:** \`POST /v1/media/inspect\`, \`POST /v1/media/prepare-clip\`, \`POST /v1/media/render\`, \`POST /v1/media/diff\`, \`POST /v1/media/check-script\` (free try of a Blender script), \`GET /v1/media/tasks/{id}\`
 - **Webhooks:** per-request \`webhookUrl\` and \`webhookEvents\` on \`POST /v1/generations\`, verified with Ed25519 keys from \`GET /.well-known/webhook-jwks.json\`
 - **Account:** \`GET /v1/balance\`, \`GET /v1/analytics\`, \`GET /health\` (plus internal \`GET /v1/doctor\` for workspace readiness)
 
@@ -1022,7 +1023,7 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 - [Model Catalog](${base}/models) ([Markdown](${base}/models.md))
 - [Curated Examples & Prompts](${base}/examples) ([Markdown](${base}/examples.md))
 - [Interactive Playground](${base}/playground)
-- [MCP Skills Playground](${base}/skills) ([Markdown](${base}/skills.md)) — MCP-only multi-step workflows including [Reverse Video](${base}/skills/reverse-video) ([Markdown](${base}/skills/reverse-video.md))
+- [MCP Skills Playground](${base}/skills) ([Markdown](${base}/skills.md)) — MCP-only multi-step workflows including [Reverse Video](${base}/skills/reverse-video) ([Markdown](${base}/skills/reverse-video.md)) and [Blender Video](${base}/skills/blender-video) ([Markdown](${base}/skills/blender-video.md))
 - [Self-Serve Sign In](${base}/auth/login) · [Workspace API Keys](${base}/app/keys)
 - [Model Providers](${base}/providers) ([Markdown](${base}/providers.md))${
     webEdition.features.pricingPage
@@ -1059,7 +1060,7 @@ export function renderDocsHubMarkdown(origin?: string): string {
 
   return `# OpenGen Documentation
 
-> Single-source developer documentation for OpenGen’s 38-endpoint Public Developer REST API, MCP server (plus zero-auth \`/mcp/readonly\`), all ${generationOperations.length} catalog media operations, interactive world sessions, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
+> Single-source developer documentation for OpenGen’s 39-endpoint Public Developer REST API, MCP server (plus zero-auth \`/mcp/readonly\`), all ${generationOperations.length} catalog media operations, interactive world sessions, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
 
 ## Agent Prompt
 
@@ -1103,7 +1104,7 @@ ${agentClients.map((client) => `- [${client.name}](${base}/docs/clients/${client
 
 ## Reference
 
-- [Public Developer API Reference (38 endpoints)](${base}/docs/api.md) ([Interactive HTML](${base}/docs/api)): All 38 OpenAPI 3.1 endpoints across 8 tags with auth, idempotency, rate-limit, and raw-HTTP guidance.
+- [Public Developer API Reference (39 endpoints)](${base}/docs/api.md) ([Interactive HTML](${base}/docs/api)): All 39 OpenAPI 3.1 endpoints across 8 tags with auth, idempotency, rate-limit, and raw-HTTP guidance.
 ${formatDocList(reference)}
 `;
 }
@@ -2269,7 +2270,7 @@ export function renderSkillsHubMarkdown(
 ## Agent Prompt
 
 \`\`\`text
-Use OpenGen MCP (${base}/mcp) for multi-step workflow skills listed at ${base}/skills.md. For Reverse Video, load ${base}/skills/reverse-video/SKILL.md (or MCP resource opengen://skills/reverse-video), inspect the reference video server-side with inspect_video, quote every planned generation in one batch via estimate_cost, and wait for explicit user approval before submitting any paid generate call.
+Use OpenGen MCP (${base}/mcp) for multi-step workflow skills listed at ${base}/skills.md. For Reverse Video, load ${base}/skills/reverse-video/SKILL.md (or MCP resource opengen://skills/reverse-video), inspect the reference video server-side with inspect_video, quote every planned generation in one batch via estimate_cost, and wait for explicit user approval before submitting any paid generate call. For Blender Video, load ${base}/skills/blender-video/SKILL.md (or MCP resource opengen://skills/blender-video), write the script, check it for free with check_blender_script, then follow the same price approval.
 \`\`\`
 
 ## Published MCP Skills (${skills.length})
@@ -2304,13 +2305,31 @@ export function renderSkillDetailMarkdown(
   const base = normalizeOrigin(origin);
   const examples = publishedExamples(skill.slug, snapshot);
   const updatedAt = latestSkillDate(skill.reviewedAt, examples);
-  const steps = buildReverseVideoPipelineSteps(DEFAULT_REVERSE_VIDEO_BRIEF);
-  const pipelineRows = steps
+  const rows = skill.steps
+    ? skill.steps.map((step, index) => ({
+        ...step,
+        index: String(index + 1).padStart(2, '0'),
+      }))
+    : buildReverseVideoPipelineSteps(DEFAULT_REVERSE_VIDEO_BRIEF).map((step) => ({
+        ...step,
+        billing: step.billingLabel,
+        detail: step.summary,
+      }));
+  const code = (text: string | undefined, absent: string) => (text ? `\`${text}\`` : absent);
+  const pipelineRows = rows
     .map(
       (step) =>
-        `| ${step.index} | \`${step.tool}\` | \`${step.restEndpoint}\` | ${escapeMdCell(step.billingLabel)} | ${escapeMdCell(step.summary)} |`,
+        `| ${step.index} | ${code(step.tool, 'Your agent')} | ${code(step.restEndpoint, '—')} | ${escapeMdCell(step.billing)} | ${escapeMdCell(step.detail)} |`,
     )
     .join('\n');
+  const agentPrompt =
+    skill.slug === 'blender-video'
+      ? blenderVideoPrompt({}, base)
+      : `Use OpenGen MCP (${base}/mcp) and follow the ${skill.slug} skill at ${base}${skill.skillDocPath} (MCP resource ${skill.resourceUri} or prompt "${skill.mcpPromptName}"). Keep all media inspection, clip prep, timeline or HTML/CSS/SVG composition, and visual diff QA server-side on OpenGen. Run batch estimate_cost and obtain explicit user approval before calling generate.`;
+  const related =
+    skill.slug === 'blender-video'
+      ? `- [Code to Video Guide](${base}/docs/guides/code-to-video.md) ([HTML](${base}/docs/guides/code-to-video))`
+      : `- [Media Processing & Reverse-Video Utilities API](${base}/docs/media-processing.md) ([HTML](${base}/docs/media-processing))`;
   const examplesBlock = formatSkillExampleMarkdownSection(examples, base, 'Side-by-Side Examples');
   const faqBlocks = skill.faqs.map((item) => `### ${item.question}\n\n${item.answer}`).join('\n\n');
 
@@ -2329,10 +2348,10 @@ export function renderSkillDetailMarkdown(
 ## Agent Prompt
 
 \`\`\`text
-Use OpenGen MCP (${base}/mcp) and follow the ${skill.slug} skill at ${base}${skill.skillDocPath} (MCP resource ${skill.resourceUri} or prompt "${skill.mcpPromptName}"). Keep all media inspection, clip prep, timeline or HTML/CSS/SVG composition, and visual diff QA server-side on OpenGen. Run batch estimate_cost and obtain explicit user approval before calling generate.
+${agentPrompt}
 \`\`\`
 ${examplesBlock}
-## 6-Step MCP Execution Pipeline
+## ${rows.length}-Step MCP Execution Pipeline
 
 | Step | MCP Tool | REST Endpoint | Billing | What It Does |
 | --- | --- | --- | --- | --- |
@@ -2346,7 +2365,7 @@ ${faqBlocks}
 
 - [All MCP Skills](${base}/skills.md) ([HTML](${base}/skills))
 - [Bundled ${skill.slug}/SKILL.md](${base}${skill.skillDocPath})
-- [Media Processing & Reverse-Video Utilities API](${base}/docs/media-processing.md) ([HTML](${base}/docs/media-processing))
+${related}
 - [MCP Integration Guide](${base}/docs/mcp.md) ([HTML](${base}/docs/mcp))
 - [Connect Claude, ChatGPT, Cursor, Claude Code, or Codex](${base}/docs/clients.md) ([HTML](${base}/docs/clients))
 `;
@@ -2376,7 +2395,7 @@ The requested path \`${safePath}\` was not found on OpenGen.
 - [Documentation Index (docs/llms.txt)](${canonicalUrl('/docs/llms.txt')}) — Markdown links for every guide, concept, API reference, and client setup page
 - [Full Documentation Corpus (llms-full.txt)](${canonicalUrl('/llms-full.txt')}) — complete single-file developer documentation
 - [Documentation Hub](${canonicalUrl('/docs')}) — quickstart, REST/MCP guides, client setup, and workflows
-- [OpenAPI 3.1 Specification](${canonicalUrl('/openapi.json')}) — 38 public Developer API endpoints across 8 tags
+- [OpenAPI 3.1 Specification](${canonicalUrl('/openapi.json')}) — 39 public Developer API endpoints across 8 tags
 - [Model Catalog](${canonicalUrl('/models')}) — browse all ${catalog.models.length} exact image, video, audio, 3D, and world variants
 - [Sitemap](${canonicalUrl('/sitemap.xml')}) — canonical list of all public pages
 `;

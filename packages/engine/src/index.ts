@@ -98,7 +98,7 @@ import {
   defaultGenerationWebhookEvents,
   inferModalityFromOperation,
   resolveCatalogRoute,
-  typicalDurationForModality,
+  typicalDurationForOperation,
   type CancellationState,
   type CancellationUnconfirmedDetails,
   type Catalog,
@@ -221,8 +221,10 @@ export * from './notifications.js';
 export * from './owned-output-access.js';
 export * from './owned-assets.js';
 export * from './media-runner.js';
+export * from './script-check.js';
 export * from './media-tasks.js';
 import { createHttpMediaRunnerFromEnv, type MediaRunner } from './media-runner.js';
+import { createScriptChecker } from './script-check.js';
 import { MediaTaskService, readMediaTaskQuotaConfiguration } from './media-tasks.js';
 import {
   inspectAudioDurationSeconds,
@@ -683,6 +685,8 @@ export interface EngineOptions {
   mediaRunner?: MediaRunner;
   /** Explicit override indicating media tasks can be enqueued on this server even if executed remotely by workers. */
   mediaRunnerConfigured?: boolean;
+  /** Tries Blender scripts for `/v1/media/check-script`. By default, the render service does. */
+  scriptChecker?: MediaRunner;
   /** Optional Option A quota/funding configuration for included media utility tasks. */
   mediaTaskQuotas?: {
     requireFundedWorkspace?: boolean;
@@ -695,6 +699,8 @@ export interface EngineOptions {
     dailyQuotaPerUsd?: number;
     maxDailyCapPerWorkspace?: number;
     spendWindowDays?: number;
+    unfundedScriptCheckLimit?: number;
+    maxDailyScriptChecks?: number;
   };
   /** Trusted transport injection for deterministic, unpaid provider fixtures. */
   providerFetch?: typeof fetch;
@@ -1405,6 +1411,9 @@ export class Engine {
       ownedOutputAccess: this.ownedOutputAccess,
       runner: mediaRunner,
       runnerConfigured: options.mediaRunnerConfigured ?? Boolean(mediaRunner),
+      scriptChecker:
+        options.scriptChecker ??
+        createScriptChecker(this.providerEnv, { fetch: options.providerFetch }),
       publicUrl: options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL,
       mediaSigningSecret,
       mediaCapabilityTtlSeconds,
@@ -1427,6 +1436,10 @@ export class Engine {
       maxDailyCapPerWorkspace:
         options.mediaTaskQuotas?.maxDailyCapPerWorkspace ?? mediaQuotaEnv.maxDailyCapPerWorkspace,
       spendWindowDays: options.mediaTaskQuotas?.spendWindowDays ?? mediaQuotaEnv.spendWindowDays,
+      unfundedScriptCheckLimit:
+        options.mediaTaskQuotas?.unfundedScriptCheckLimit ?? mediaQuotaEnv.unfundedScriptCheckLimit,
+      maxDailyScriptChecks:
+        options.mediaTaskQuotas?.maxDailyScriptChecks ?? mediaQuotaEnv.maxDailyScriptChecks,
       shouldPauseNewClaims: () => this.isWorkerDraining(),
     });
     this.providerFetch = options.providerFetch;
@@ -5922,8 +5935,10 @@ export class Engine {
       const modelModality =
         this.catalog.models.find((m) => m.id === row.route_snapshot.modelId)?.modality ??
         inferModalityFromOperation(row.input?.operation);
-      const { typicalDurationSeconds, recommendedWaitMs } =
-        typicalDurationForModality(modelModality);
+      const { typicalDurationSeconds, recommendedWaitMs } = typicalDurationForOperation(
+        row.input?.operation,
+        modelModality,
+      );
       const { min, max } = typicalDurationSeconds;
       const statusPollHint = `GET /v1/generations/${row.id}/status or MCP job_get (with waitMs=${recommendedWaitMs})`;
       const nextAction =

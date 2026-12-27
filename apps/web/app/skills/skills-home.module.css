@@ -430,6 +430,25 @@
 .resources a {
   color: var(--subtle);
 }
+.skillCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 20px;
+  margin-top: 22px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.skillCard:hover {
+  border-color: var(--control-line);
+  background: var(--raised-hover);
+}
+.skillCard svg {
+  grid-area: 1 / 2 / span 2;
+  color: var(--panel-stat);
+}
 .questions {
   display: grid;
   grid-template-columns: 1fr 1.45fr;

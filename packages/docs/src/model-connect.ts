@@ -71,6 +71,9 @@ function toPythonLiteral(value: unknown, indent = 0): string {
   return `{\n${lines.join(',\n')},\n${pad}}`;
 }
 
+/** Endpoints in `/openapi.json`; a test compares it with the real document. */
+export const PUBLIC_REST_ENDPOINT_COUNT = 39;
+
 function requireDocPage(pages: readonly DocPage[], slug: string): DocPage {
   const page = pages.find(
     (entry) => entry.frontmatter.section !== 'guides' && entry.frontmatter.slug === slug,
@@ -1222,7 +1225,7 @@ export function buildModelConnectGuideFromPages(
       path: '/docs/api',
       markdownPath: '/docs/api.md',
       kind: 'api',
-      description: 'All 38 public REST endpoints backed by /openapi.json',
+      description: `All ${PUBLIC_REST_ENDPOINT_COUNT} public REST endpoints backed by /openapi.json`,
     },
     {
       label: 'All Documentation',
