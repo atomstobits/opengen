@@ -7,6 +7,7 @@ import {
 } from '@media-router/contracts';
 import { catalog as defaultCatalog } from '../data';
 import { atlasCloudSeedanceTokenRateNano } from '../token-pricing';
+import { atlasCloudStartingPrices } from './atlascloud-starting-prices';
 import {
   compareListedPrices,
   extractFalModelPrices,
@@ -92,7 +93,12 @@ export interface RouteAuditResult {
   modelId: string;
   providerId: string;
   deploymentId: string;
-  status: 'verified' | 'drift' | 'warning' | 'error';
+  /**
+   * `unchanged`: the provider publishes a starting price only, and it has not changed since we
+   * recorded it. Our full prices were last confirmed on `pricesConfirmedOn`.
+   */
+  status: 'verified' | 'unchanged' | 'drift' | 'warning' | 'error';
+  pricesConfirmedOn?: string;
   checkedUrls: string[];
   checkedRates: number;
   findings: PricingAuditFinding[];
@@ -105,6 +111,7 @@ export interface PricingAuditReport {
   summary: {
     totalRoutes: number;
     verifiedRoutes: number;
+    unchangedRoutes: number;
     driftedRoutes: number;
     warningRoutes: number;
     errorRoutes: number;
@@ -198,8 +205,11 @@ export interface AtlasCloudExtractedModel {
   flatPriceUnit: AtlasCloudNormalizedUnit | null;
   gptImageSampleRowsMicros: Record<string, number>;
   hasRuntimeOnlyRows: boolean;
-  /** The page gives this model one rounded starting price, and no price per resolution or token. */
-  startingPriceOnly: boolean;
+  /**
+   * Set when the page gives this model one rounded starting price, and no price per resolution or
+   * token: that price, the list price and the discount, as text.
+   */
+  startingPrice: string | null;
 }
 
 export function assertAllowedPricingUrl(rawUrl: string): URL {
@@ -1288,6 +1298,20 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
   return { tiers, flatPriceMicros, flatMetric, deprecated };
 }
 
+/** For example `$0.125/s, list $0.167, 25% off`. */
+function describeAtlasCloudStartingPrice(
+  startingUsd: number | null,
+  unit: string,
+  listUsd: number | null,
+  discount: number | null,
+): string {
+  const usd = (amount: number | null) => (amount === null ? 'unknown' : `$${amount}`);
+  const percentOff = discount === null ? null : Math.round((1 - discount) * 10_000) / 100;
+  const off =
+    percentOff === null ? 'discount unknown' : percentOff ? `${percentOff}% off` : 'no discount';
+  return `${usd(startingUsd)}${unit}, list ${usd(listUsd)}, ${off}`;
+}
+
 /**
  * Extracts per-endpoint pricing from Atlas Cloud's public `/pricing/models` HTML
  * (embedded Next.js RSC payload) or directly from a JSON array of model entries.
@@ -1803,7 +1827,15 @@ export function extractAtlasCloudCatalogPricing(
       flatPriceUnit,
       gptImageSampleRowsMicros,
       hasRuntimeOnlyRows,
-      startingPriceOnly: validPriceRows.length === 1 && validPriceRows[0]!.row_id === 'base',
+      startingPrice:
+        validPriceRows.length === 1 && validPriceRows[0]!.row_id === 'base'
+          ? describeAtlasCloudStartingPrice(
+              parseFinitePrimitiveNumber(validPriceRows[0]!.our_price),
+              asString(validPriceRows[0]!.billing_unit),
+              parseFinitePrimitiveNumber(validPriceRows[0]!.official_price),
+              discount,
+            )
+          : null,
     });
   }
 
@@ -4495,6 +4527,7 @@ export async function auditCatalogPricing(
     const notes: string[] = [];
     const checkedUrls: string[] = [];
     let checkedRates = 0;
+    let pricesConfirmedOn: string | null = null;
 
     const recordError = (
       url: string,
@@ -5742,7 +5775,7 @@ export async function auditCatalogPricing(
           const cmp = compareResolutionRateMaps(route, providerId, url, compatibleLive, {
             operation: op as Operation,
             ratesToCheck: ratesForMapCompare,
-            ...(live.startingPriceOnly
+            ...(live.startingPrice !== null
               ? { toleranceMicros: ATLAS_CLOUD_STARTING_PRICE_ROUNDING_MICROS }
               : {}),
           });
@@ -5750,19 +5783,54 @@ export async function auditCatalogPricing(
           findings.push(...cmp.findings);
         }
       }
-      // One cause, so one finding for the route, not one for each resolution and operation.
-      const upstreamIds = Object.values(route.upstreamEndpoints ?? {});
-      const startingPricesOnly = (
-        upstreamIds.length > 0 ? upstreamIds : [route.upstreamModelId]
-      ).every((id) => !id || atlasCloudParsed?.get(id)?.startingPriceOnly);
-      if (startingPricesOnly && findings.some((finding) => finding.kind === 'parse-error')) {
-        const readable = findings.filter((finding) => finding.kind !== 'parse-error');
-        findings.splice(0, findings.length, ...readable);
-        recordError(
-          url,
-          'parse-error',
-          "Atlas Cloud's page gives one starting price per model, so the prices per resolution, option or token cannot be checked there.",
-        );
+      const endpointIds = Object.values(route.upstreamEndpoints ?? {}).filter(Boolean);
+      const endpoints = [
+        ...new Set(endpointIds.length > 0 ? endpointIds : [route.upstreamModelId]),
+      ].map((id) => ({ id, shown: atlasCloudParsed?.get(id)?.startingPrice ?? null }));
+      if (endpoints.every(({ shown }) => shown !== null)) {
+        // The page cannot confirm the prices per resolution, option or token, so what the code above
+        // did not find there is no error. Compare what the page does show with the last time.
+        const unread = findings.some((finding) => finding.kind === 'parse-error');
+        const differences = findings.filter((finding) => finding.kind !== 'parse-error');
+        findings.splice(0, findings.length, ...differences);
+
+        const changes = new Map<string, { recorded: string; shown: string; ids: string[] }>();
+        for (const { id, shown } of endpoints) {
+          const recorded = atlasCloudStartingPrices[id]?.[0];
+          if (recorded === undefined) {
+            recordError(
+              url,
+              'parse-error',
+              `Nobody has recorded what Atlas Cloud's page shows for "${id}" (now: ${shown}). See atlascloud-starting-prices.ts.`,
+            );
+          } else if (recorded !== shown) {
+            const key = `${recorded} ${shown}`;
+            const ids = [...(changes.get(key)?.ids ?? []), id];
+            changes.set(key, { recorded, shown: shown!, ids });
+          }
+        }
+        // A difference from our own price already says more than a changed starting price.
+        if (differences.length === 0) {
+          for (const { recorded, shown, ids } of changes.values()) {
+            findings.push({
+              providerId,
+              routeId: route.id,
+              modelId: route.modelId,
+              kind: 'rate-drift',
+              severity: 'drift',
+              tier: 'starting price',
+              catalogValue: recorded,
+              liveValue: shown,
+              sourceUrl: url,
+              message: `Atlas Cloud's page has changed for ${ids.join(', ')}. Compare our full prices with the model's own page, then update atlascloud-starting-prices.ts.`,
+            });
+          }
+        }
+        if (unread && findings.length === 0) {
+          pricesConfirmedOn = endpoints
+            .map(({ id }) => atlasCloudStartingPrices[id]![1])
+            .reduce((oldest, day) => (day < oldest ? day : oldest));
+        }
       }
     } else if (providerId === 'pika') {
       const url = 'https://api.dev.pika.art/catalog/apis';
@@ -6887,7 +6955,7 @@ export async function auditCatalogPricing(
     }
 
     // Safety invariant: a route with zero checked rates and no existing findings must never pass as verified.
-    if (checkedRates === 0 && findings.length === 0) {
+    if (checkedRates === 0 && findings.length === 0 && pricesConfirmedOn === null) {
       recordError(
         checkedUrls[0] ?? route.pricingSource.url,
         'parse-error',
@@ -6904,7 +6972,9 @@ export async function auditCatalogPricing(
         ? 'drift'
         : hasWarning
           ? 'warning'
-          : 'verified';
+          : pricesConfirmedOn !== null
+            ? 'unchanged'
+            : 'verified';
 
     routeResults.push({
       routeId: route.id,
@@ -6912,6 +6982,7 @@ export async function auditCatalogPricing(
       providerId,
       deploymentId: route.deploymentId,
       status,
+      ...(pricesConfirmedOn !== null ? { pricesConfirmedOn } : {}),
       checkedUrls,
       checkedRates,
       findings,
@@ -6921,6 +6992,7 @@ export async function auditCatalogPricing(
   }
 
   const verifiedRoutes = routeResults.filter((r) => r.status === 'verified').length;
+  const unchangedRoutes = routeResults.filter((r) => r.status === 'unchanged').length;
   const driftedRoutes = routeResults.filter((r) => r.status === 'drift').length;
   const warningRoutes = routeResults.filter((r) => r.status === 'warning').length;
   const errorRoutes = routeResults.filter((r) => r.status === 'error').length;
@@ -6931,6 +7003,7 @@ export async function auditCatalogPricing(
     summary: {
       totalRoutes: routeResults.length,
       verifiedRoutes,
+      unchangedRoutes,
       driftedRoutes,
       warningRoutes,
       errorRoutes,
@@ -6953,11 +7026,11 @@ export function formatPricingAuditMarkdown(report: PricingAuditReport): string {
     '',
     `- **Routes audited:** ${summary.totalRoutes} across ${summary.providersChecked.length} providers (${summary.providersChecked.join(', ')})`,
     `- **URLs fetched:** ${summary.urlsFetched} (${summary.fetchErrors} fetch errors)`,
-    `- **Verified clean:** ${summary.verifiedRoutes} | **Drift:** ${summary.driftedRoutes} | **Warnings:** ${summary.warningRoutes} | **Errors:** ${summary.errorRoutes}`,
+    `- **Verified clean:** ${summary.verifiedRoutes} | **Unchanged:** ${summary.unchangedRoutes} | **Drift:** ${summary.driftedRoutes} | **Warnings:** ${summary.warningRoutes} | **Errors:** ${summary.errorRoutes}`,
     '',
   ];
 
-  if (report.findings.length === 0) {
+  if (report.findings.length === 0 && summary.unchangedRoutes === 0) {
     lines.push(
       'All audited catalog routes match live primary-source provider pricing with zero detected drift.',
     );
@@ -6980,6 +7053,27 @@ export function formatPricingAuditMarkdown(report: PricingAuditReport): string {
   lines.push('## Price differences', '');
   lines.push(...(drift.length > 0 ? findingsTable(drift) : ['No price differences found.']), '');
   if (notices.length > 0) lines.push('## Provider notices', '', ...findingsTable(notices), '');
+
+  const unchanged = new Map<string, { providerId: string; since: string; routes: number }>();
+  for (const { status, providerId, pricesConfirmedOn: since } of report.routes) {
+    if (status !== 'unchanged' || !since) continue;
+    const key = `${providerId} ${since}`;
+    unchanged.set(key, { providerId, since, routes: (unchanged.get(key)?.routes ?? 0) + 1 });
+  }
+  if (unchanged.size > 0) {
+    lines.push(
+      '## Starting prices without a change',
+      '',
+      'The provider publishes one starting price per model. That price, the list price and the discount have not changed since we recorded them. The date is the last day on which our full prices were confirmed. A later change to a single resolution or option would not show here.',
+      '',
+      '| Provider | Routes | Full prices confirmed |',
+      '| --- | --- | --- |',
+      ...[...unchanged.values()].map(
+        (row) => `| ${row.providerId} | ${row.routes} | ${row.since} |`,
+      ),
+      '',
+    );
+  }
 
   // One line for each page: when a provider rewrites it, every route that uses it fails at once.
   const unread = new Map<string, PricingAuditFinding[]>();
