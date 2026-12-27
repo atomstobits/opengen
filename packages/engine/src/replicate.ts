@@ -464,7 +464,9 @@ export function createReplicateAdapter(
           (typeof body.metrics !== 'object' || Array.isArray(body.metrics));
         const predictTime = metrics.predict_time;
         const predictTimeAbsent = predictTime === undefined || predictTime === null;
-        const neverStarted = body.started_at === undefined || body.started_at === null;
+        // Require explicit `started_at: null` (not omitted) when `predict_time` is absent,
+        // so responses missing both timing fields stay fail-closed (`billedCostMicros: null`).
+        const neverStarted = body.started_at === null;
         const hasOutput =
           body.output !== undefined &&
           body.output !== null &&

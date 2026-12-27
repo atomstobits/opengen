@@ -1158,6 +1158,7 @@ export function normalizeInlineBase64Upload(
 function buildActiveJobPollGuidance(
   jobRecord: Record<string, unknown>,
   engine?: EngineLike,
+  runningCancelOverride?: boolean,
 ): ActiveJobPollGuidance | null {
   const status = typeof jobRecord.status === 'string' ? jobRecord.status : undefined;
   if (!status || !ACTIVE_JOB_STATUSES.has(status)) return null;
@@ -1221,17 +1222,20 @@ function buildActiveJobPollGuidance(
     nestedJob?.billing === 'byok'
       ? 'byok'
       : 'managed';
-  const supportsAdapterCancel = routeId
-    ? engine?.supportsRouteCancellation
-      ? engine.supportsRouteCancellation(routeId, rawBilling)
-      : Boolean(
-          resolvedRoute?.adapter &&
-          (rawBilling === 'byok'
-            ? DEFAULT_BYOK_CANCEL_ADAPTERS
-            : DEFAULT_MANAGED_CANCEL_ADAPTERS
-          ).has(resolvedRoute.adapter),
-        )
-    : false;
+  const supportsAdapterCancel =
+    runningCancelOverride !== undefined
+      ? runningCancelOverride
+      : routeId
+        ? engine?.supportsRouteCancellation
+          ? engine.supportsRouteCancellation(routeId, rawBilling)
+          : Boolean(
+              resolvedRoute?.adapter &&
+              (rawBilling === 'byok'
+                ? DEFAULT_BYOK_CANCEL_ADAPTERS
+                : DEFAULT_MANAGED_CANCEL_ADAPTERS
+              ).has(resolvedRoute.adapter),
+            )
+        : false;
   const cancellable =
     status === 'queued' ||
     (status === 'running' &&
@@ -1265,10 +1269,14 @@ function buildActiveJobPollGuidance(
   };
 }
 
-function withActiveJobPollGuidance(response: CallToolResult, engine?: EngineLike): CallToolResult {
+function applyActiveJobPollGuidance(
+  response: CallToolResult,
+  engine?: EngineLike,
+  runningCancelOverride?: boolean,
+): CallToolResult {
   if (response.isError || !response.structuredContent) return response;
   const record = response.structuredContent as Record<string, unknown>;
-  const guidance = buildActiveJobPollGuidance(record, engine);
+  const guidance = buildActiveJobPollGuidance(record, engine, runningCancelOverride);
   if (!guidance) return response;
   const merged = {
     ...record,
@@ -1279,6 +1287,46 @@ function withActiveJobPollGuidance(response: CallToolResult, engine?: EngineLike
     structuredContent: merged,
     content: [{ type: 'text' as const, text: JSON.stringify(merged) }],
   };
+}
+
+async function withActiveJobPollGuidance(
+  response: CallToolResult,
+  engine?: EngineLike,
+  workspaceId?: string,
+): Promise<CallToolResult> {
+  if (response.isError || !response.structuredContent) return response;
+  const record = response.structuredContent as Record<string, unknown>;
+  let runningCancelOverride: boolean | undefined;
+  if (record.status === 'running' && engine?.supportsRunningJobCancellation) {
+    const nestedJob =
+      record.job && typeof record.job === 'object' && !Array.isArray(record.job)
+        ? (record.job as Record<string, unknown>)
+        : undefined;
+    const jobId =
+      typeof record.id === 'string'
+        ? record.id
+        : typeof nestedJob?.id === 'string'
+          ? nestedJob.id
+          : undefined;
+    const resolvedWorkspaceId =
+      workspaceId ??
+      (typeof record.workspaceId === 'string'
+        ? record.workspaceId
+        : typeof nestedJob?.workspaceId === 'string'
+          ? nestedJob.workspaceId
+          : undefined);
+    if (jobId && resolvedWorkspaceId) {
+      try {
+        runningCancelOverride = await engine.supportsRunningJobCancellation(
+          resolvedWorkspaceId,
+          jobId,
+        );
+      } catch {
+        runningCancelOverride = undefined;
+      }
+    }
+  }
+  return applyActiveJobPollGuidance(response, engine, runningCancelOverride);
 }
 
 const unknownOutcomeAdvice =
@@ -3734,8 +3782,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           },
           async ({ id, idempotencyKey, afterRevision, waitMs, uiPoll }, extra) => {
             // The card asks every few seconds and shows its own words, so it needs no advice.
-            const withAdvice = async (response: CallToolResult) => {
-              const guided = withActiveJobPollGuidance(response, safeEngine());
+            const withAdvice = async (response: CallToolResult, workspaceId?: string) => {
+              const guided = await withActiveJobPollGuidance(response, safeEngine(), workspaceId);
               return uiPoll ? guided : withOutcomeAdvice(guided);
             };
             const safeEngine = () => {
@@ -3923,6 +3971,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     changed: finalSnapshot.changed,
                     timedOut: finalSnapshot.timedOut,
                   }),
+                  pinnedWorkspaceId,
                 ),
                 storageOrigins,
                 firstParty,
@@ -4352,15 +4401,21 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               const accepted = () =>
                 jobResult(
                   jobId,
-                  withActiveJobPollGuidance(submitted, safeEngine()),
+                  applyActiveJobPollGuidance(submitted, safeEngine()),
                   storageOrigins,
                   firstParty,
                   { attachUi: true, publicOrigin },
                 );
-              const finished = async (response: CallToolResult) =>
+              const finished = async (response: CallToolResult, workspaceId?: string) =>
                 jobResult(
                   jobId,
-                  await withOutcomeAdvice(withActiveJobPollGuidance(response, safeEngine())),
+                  await withOutcomeAdvice(
+                    await withActiveJobPollGuidance(
+                      response,
+                      safeEngine(),
+                      workspaceId ?? created.workspaceId,
+                    ),
+                  ),
                   storageOrigins,
                   firstParty,
                   { attachUi: true, publicOrigin },

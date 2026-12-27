@@ -280,6 +280,24 @@ describe('systematic unsettled credit hold prevention', () => {
     }).poll(baseCtx);
     expect(abortedWithCompute.billedCostMicros).toBeNull();
     expect(abortedWithCompute.verifiedZeroBill).toBeUndefined();
+
+    // 6. Both started_at and metrics.predict_time omitted -> MUST stay fail-closed (null)
+    //    across canceled, aborted, and failed (only explicit started_at: null or predict_time === 0 proves $0).
+    for (const status of ['canceled', 'aborted', 'failed'] as const) {
+      const missingTiming = await createReplicateAdapter({
+        env: { REPLICATE_API_TOKEN: 'r8_fixture' },
+        storeOutput: dummyStoreOutput,
+        fetch: async () =>
+          jsonResponse({
+            id: 'rep-pred-1',
+            status,
+            ...(status === 'failed' ? { error: 'NSFW content detected' } : {}),
+            output: null,
+          }),
+      }).poll(baseCtx);
+      expect(missingTiming.billedCostMicros, `status=${status}`).toBeNull();
+      expect(missingTiming.verifiedZeroBill, `status=${status}`).toBeUndefined();
+    }
   });
 
   it('classifies BytePlus 3D failures and verifies zero-bill failures & explicit-zero cancellations on BytePlus 3D/Video', async () => {
@@ -838,6 +856,211 @@ describe('systematic unsettled credit hold prevention', () => {
       });
     } finally {
       await engine.close();
+      await pg.close();
+    }
+  }, 30_000);
+
+  it('preserves BYOK cancellation on MCP long-poll job_get and evaluates frozen attempt credentials across restarts', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const vaultKey = 'cd'.repeat(32);
+
+    const providerFetch: typeof fetch = async (url, init) => {
+      const textUrl = String(url);
+      if (textUrl.includes('api.replicate.com')) {
+        if (textUrl.endsWith('/cancel')) {
+          return jsonResponse({ id: 'pred-rep-byok-1', status: 'canceled' });
+        }
+        if (init?.method === 'POST') {
+          return jsonResponse({ id: 'pred-rep-byok-1', status: 'starting' });
+        }
+        return jsonResponse({ id: 'pred-rep-byok-1', status: 'processing' });
+      }
+      if (textUrl.includes('queue.fal.run')) {
+        if (textUrl.endsWith('/cancel')) {
+          return jsonResponse({ status: 'CANCELLATION_REQUESTED' });
+        }
+        if (init?.method === 'POST') {
+          return jsonResponse({ request_id: `fal-req-${randomUUID().slice(0, 8)}` });
+        }
+        return jsonResponse({ status: 'IN_PROGRESS' });
+      }
+      throw new Error(`Unexpected fetch URL: ${textUrl}`);
+    };
+
+    // Boot #1: Replicate managed token + fal WITH FAL_BILLING_KEY
+    const engineWithBillingKey = createEngine({
+      pool,
+      publicUrl: 'https://opengen.example',
+      vaultKey,
+      storage,
+      providerEnv: {
+        REPLICATE_API_TOKEN: 'r8_managed_fixture',
+        FAL_KEY: 'fal_managed_fixture',
+        FAL_BILLING_KEY: 'fal_billing_frozen_fixture',
+      },
+      providerFetch,
+      pollIntervalMs: 0,
+    });
+    // Boot #2: Restarted WITHOUT FAL_BILLING_KEY (same DB & vaultKey)
+    const engineWithoutBillingKey = createEngine({
+      pool,
+      publicUrl: 'https://opengen.example',
+      vaultKey,
+      storage,
+      providerEnv: {
+        REPLICATE_API_TOKEN: 'r8_managed_fixture',
+        FAL_KEY: 'fal_managed_fixture',
+      },
+      providerFetch,
+      pollIntervalMs: 0,
+    });
+    const appWithoutBillingKey = await buildApp({
+      engine: engineWithoutBillingKey,
+      apiToken: 'owner-fixture-token',
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+    });
+    const appWithBillingKey = await buildApp({
+      engine: engineWithBillingKey,
+      apiToken: 'owner-fixture-token',
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+    });
+
+    try {
+      await engineWithBillingKey.initialize();
+      const ws = `ws-frozen-cancel-${randomUUID().slice(0, 8)}`;
+      await engineWithBillingKey.ensureWorkspace(ws, 10_000_000);
+      await engineWithBillingKey.accounts.putConnection(ws, 'replicate-undisclosed', {
+        apiKey: 'r8_byok_customer_key',
+      });
+      const key = await engineWithBillingKey.accounts.createKey(ws, {
+        name: 'frozen-cancel-test',
+        scopes: ['read', 'generate'],
+      });
+
+      const mcpJobGet = async (
+        app: Awaited<ReturnType<typeof buildApp>>,
+        args: Record<string, unknown>,
+      ) => {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/mcp',
+          headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+            authorization: `Bearer ${key.token}`,
+          },
+          payload: {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'job_get', arguments: args },
+          },
+        });
+        expect(res.statusCode).toBe(200);
+        return res.json().result as {
+          isError?: boolean;
+          structuredContent: Record<string, unknown>;
+        };
+      };
+
+      const driveUntilRunning = async (engine: ReturnType<typeof createEngine>, jobId: string) => {
+        for (let i = 0; i < 10; i += 1) {
+          const current = await engine.getJob(ws, jobId);
+          if (current.status === 'running') return;
+          await engine.workOnce();
+        }
+        throw new Error(`Job ${jobId} did not reach running state.`);
+      };
+
+      // 1. Running BYOK Replicate job: compact long-poll job_get (with waitMs) MUST report cancellable: true
+      const byokRepJob = await engineWithBillingKey.submit({
+        workspaceId: ws,
+        idempotencyKey: 'rep-byok-longpoll',
+        input: {
+          modelId: 'google/nano-banana-3',
+          routeId: 'replicate-undisclosed/google-nano-banana-3',
+          operation: 'text-to-image',
+          billing: 'byok',
+          routing: { fallback: false },
+          input: { prompt: 'BYOK cabin.', resolution: '2K', aspectRatio: '16:9' },
+        },
+      });
+      await driveUntilRunning(engineWithBillingKey, byokRepJob.id);
+      const byokLongPoll = await mcpJobGet(appWithoutBillingKey, {
+        id: byokRepJob.id,
+        waitMs: 50,
+      });
+      expect(byokLongPoll.isError).not.toBe(true);
+      expect(byokLongPoll.structuredContent.status).toBe('running');
+      expect(byokLongPoll.structuredContent.cancellable).toBe(true);
+      const cancelledByok = await engineWithoutBillingKey.cancel(ws, byokRepJob.id);
+      expect(cancelledByok.cancellationState).toBe('requested');
+      await pool.query("UPDATE mr_jobs SET next_poll_at = now() + interval '1 hour' WHERE id=$1", [
+        byokRepJob.id,
+      ]);
+
+      // 2. Managed fal job admitted WITH frozen FAL_BILLING_KEY remains cancellable even after
+      //    restarting without FAL_BILLING_KEY in process env.
+      const falFrozenWithKey = await engineWithBillingKey.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fal-frozen-with-billing-key',
+        input: {
+          modelId: 'minimax/h3-max',
+          routeId: 'fal-undisclosed/minimax-h3-max',
+          operation: 'text-to-video',
+          billing: 'managed',
+          routing: { fallback: false },
+          input: { prompt: 'Sunset waves.', resolution: '768p', duration: 6 },
+        },
+      });
+      await driveUntilRunning(engineWithBillingKey, falFrozenWithKey.id);
+      const falWithKeyPoll = await mcpJobGet(appWithoutBillingKey, {
+        id: falFrozenWithKey.id,
+        waitMs: 50,
+      });
+      expect(falWithKeyPoll.structuredContent.status).toBe('running');
+      expect(falWithKeyPoll.structuredContent.cancellable).toBe(true);
+      const cancelledFalWithKey = await engineWithoutBillingKey.cancel(ws, falFrozenWithKey.id);
+      expect(cancelledFalWithKey.cancellationState).toBe('requested');
+      await pool.query("UPDATE mr_jobs SET next_poll_at = now() + interval '1 hour' WHERE id=$1", [
+        falFrozenWithKey.id,
+      ]);
+
+      // 3. Managed fal job admitted WITHOUT FAL_BILLING_KEY stays blocked even when a restarted
+      //    server later adds FAL_BILLING_KEY to startup env (frozen attempt credentials lack it).
+      const falFrozenWithoutKey = await engineWithoutBillingKey.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fal-frozen-without-billing-key',
+        input: {
+          modelId: 'minimax/h3-max',
+          routeId: 'fal-undisclosed/minimax-h3-max',
+          operation: 'text-to-video',
+          billing: 'managed',
+          routing: { fallback: false },
+          input: { prompt: 'Desert canyon.', resolution: '768p', duration: 6 },
+        },
+      });
+      await driveUntilRunning(engineWithoutBillingKey, falFrozenWithoutKey.id);
+      const falWithoutKeyPoll = await mcpJobGet(appWithBillingKey, {
+        id: falFrozenWithoutKey.id,
+        waitMs: 50,
+      });
+      expect(falWithoutKeyPoll.structuredContent.status).toBe('running');
+      expect(falWithoutKeyPoll.structuredContent.cancellable).toBe(false);
+      await expect(engineWithBillingKey.cancel(ws, falFrozenWithoutKey.id)).rejects.toMatchObject({
+        code: 'cancellation_unconfirmed',
+        statusCode: 409,
+        details: { cancellable: false },
+      });
+    } finally {
+      await appWithoutBillingKey.close();
+      await appWithBillingKey.close();
+      await engineWithoutBillingKey.close();
+      await engineWithBillingKey.close();
       await pg.close();
     }
   }, 30_000);

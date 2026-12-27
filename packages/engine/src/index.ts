@@ -2173,9 +2173,10 @@ export class Engine {
   private async adaptersForAttempt(
     row: JobRow,
     captureOutputs: CaptureProviderOutputs = this.captureProviderOutputs,
+    client: Pick<PoolClient, 'query'> | Pool = this.pool,
   ): Promise<ProviderAdapter[]> {
     this.assertProviderExecutionEnabled();
-    const credential = await this.attemptCredentials.read(this.credentialScope(row));
+    const credential = await this.attemptCredentials.read(this.credentialScope(row), client);
     return credential.kind === 'injected'
       ? this.adapters
       : createDefaultAdapters({
@@ -5842,6 +5843,37 @@ export class Engine {
     return this.getWorkerDrainState();
   }
 
+  private async canCancelRunningAttempt(
+    row: JobRow,
+    client: Pick<PoolClient, 'query'> | Pool = this.pool,
+  ): Promise<boolean> {
+    if (!this.providerExecutionEnabled) return false;
+    let adapter: ProviderAdapter | undefined;
+    if (this.injectedAdapters) {
+      adapter = this.adapters.find((value) => value.id === row.route_snapshot.adapter);
+    } else {
+      try {
+        const adapters = await this.adaptersForAttempt(row, this.captureProviderOutputs, client);
+        adapter = adapters.find((value) => value.id === row.route_snapshot.adapter);
+      } catch {
+        return false;
+      }
+    }
+    if (typeof adapter?.cancel !== 'function') return false;
+    if (typeof adapter.supportsRunningCancel === 'function') {
+      const billing = row.input.billing ?? 'managed';
+      return adapter.supportsRunningCancel(row.route_snapshot, row.deployment_snapshot, billing);
+    }
+    return true;
+  }
+
+  async supportsRunningJobCancellation(workspaceId: string, id: string): Promise<boolean> {
+    if (!this.providerExecutionEnabled) return false;
+    const row = await this.privateJobRow(workspaceId, id);
+    if (!row || !row.upstream_id) return false;
+    return this.canCancelRunningAttempt(row);
+  }
+
   supportsRouteCancellation(routeId: string, billing: 'managed' | 'byok' = 'managed'): boolean {
     if (!this.providerExecutionEnabled) return false;
     const route = resolveCatalogRoute(this.catalog, routeId)?.route;
@@ -5905,19 +5937,12 @@ export class Engine {
         );
         return job(updated.rows[0]!);
       }
-      const adapter = this.adapters.find((value) => value.id === row.route_snapshot.adapter);
-      const billing = row.input.billing ?? 'managed';
       const adapterCanCancelRunning =
-        typeof adapter?.cancel === 'function' &&
-        (typeof adapter.supportsRunningCancel === 'function'
-          ? adapter.supportsRunningCancel(row.route_snapshot, row.deployment_snapshot, billing)
-          : true);
-      if (
         this.providerExecutionEnabled &&
         row.status === 'running' &&
-        row.upstream_id &&
-        adapterCanCancelRunning
-      ) {
+        Boolean(row.upstream_id) &&
+        (await this.canCancelRunningAttempt(row, client));
+      if (adapterCanCancelRunning) {
         if (row.cancellation_state === 'requested') return job(row);
         if (!row.cancellation_state || row.cancellation_state === 'none') {
           const updated = await client.query<JobRow>(
