@@ -223,6 +223,8 @@ test('phone picker switches modalities and hides galleries for operations withou
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/playground');
+  // A tap before the page's code runs is lost.
+  await expect(page.getByTestId('playground-signin-cta')).toBeVisible();
   const examples = page.getByTestId('playground-example-row');
   await examples.getByRole('button').first().click();
   await expect(page.getByRole('dialog').getByRole('img')).toBeVisible();
