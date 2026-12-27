@@ -223,7 +223,13 @@ describe('@media-router/docs engine', () => {
     expect(blocksOf('![A cube turns](/playground-examples/cube-1.mp4)')[0]).not.toHaveProperty(
       'caption',
     );
-    for (const other of ['![x](https://example.com/x.mp4)', '![x](/x.png)', 'See ![x](/x.mp4)'])
+    for (const other of [
+      '![x](https://example.com/x.mp4)',
+      '![x](//example.com/x.mp4)',
+      '![x](/x.png)',
+      'See ![x](/x.mp4)',
+      '![x](/x.mp4 "One") ![y](/y.mp4 "Two")',
+    ])
       expect(blocksOf(other)).toEqual([{ type: 'paragraph', text: other }]);
   });
 

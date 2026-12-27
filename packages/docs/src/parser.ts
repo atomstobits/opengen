@@ -637,7 +637,9 @@ function parseListLine(line: string): { ordered: boolean; text: string } | null 
 function parseVideoLine(
   line: string,
 ): { src: string; poster: string; alt: string; caption?: string } | null {
-  const match = /^!\[([^\]]+)\]\((\/[a-z0-9/-]+)\.mp4(?: (["'])(.+)\3)?\)\s*$/.exec(line);
+  const match = /^!\[([^\]]+)\]\((\/(?!\/)[a-z0-9/-]+)\.mp4(?: (["'])((?:(?!\3).)+)\3)?\)\s*$/.exec(
+    line,
+  );
   if (!match) return null;
   const [, alt, path, , caption] = match;
   return { src: `${path}.mp4`, poster: `${path}.webp`, alt: alt!, ...(caption && { caption }) };
