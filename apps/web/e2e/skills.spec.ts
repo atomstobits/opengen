@@ -1054,10 +1054,30 @@ test.describe('Reverse Video', () => {
     );
     await page.addInitScript(() => {
       const log: string[] = [];
+      const pausedState = new WeakMap<HTMLMediaElement, boolean>();
       (window as Window & { __videoCalls?: string[] }).__videoCalls = log;
+      Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+        configurable: true,
+        get() {
+          return 4;
+        },
+      });
+      Object.defineProperty(HTMLMediaElement.prototype, 'duration', {
+        configurable: true,
+        get() {
+          return 6;
+        },
+      });
+      Object.defineProperty(HTMLMediaElement.prototype, 'paused', {
+        configurable: true,
+        get() {
+          return pausedState.get(this) ?? true;
+        },
+      });
       Object.defineProperty(HTMLMediaElement.prototype, 'play', {
         configurable: true,
         value() {
+          pausedState.set(this, false);
           log.push('play');
           return Promise.resolve();
         },
@@ -1065,6 +1085,7 @@ test.describe('Reverse Video', () => {
       Object.defineProperty(HTMLMediaElement.prototype, 'pause', {
         configurable: true,
         value() {
+          pausedState.set(this, true);
           log.push('pause');
         },
       });
@@ -1077,17 +1098,35 @@ test.describe('Reverse Video', () => {
     await expect(videos.first()).toHaveAttribute('data-interactive', 'true');
     const playButton = dialog.getByRole('button', { name: 'Play both', exact: true });
     await expect(playButton).toBeEnabled();
-    const beforeCalls = await page.evaluate(
+    const beforePlayCalls = await page.evaluate(
       () => (window as Window & { __videoCalls?: string[] }).__videoCalls?.length ?? 0,
     );
     await videos.nth(1).click();
+    await expect(dialog.getByRole('button', { name: 'Pause both', exact: true })).toBeVisible();
     await expect
       .poll(() =>
         page.evaluate(() =>
-          ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(beforeCalls),
+          ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(
+            beforePlayCalls,
+          ),
         ),
       )
-      .toContain('play');
+      .toEqual(['play', 'play']);
+
+    const beforePauseCalls = await page.evaluate(
+      () => (window as Window & { __videoCalls?: string[] }).__videoCalls?.length ?? 0,
+    );
+    await videos.nth(0).click();
+    await expect(playButton).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(
+            beforePauseCalls,
+          ),
+        ),
+      )
+      .toEqual(['pause', 'pause']);
   });
 });
 
