@@ -947,3 +947,9 @@
 label.hint {
   cursor: pointer;
 }
+@media (max-width: 960px) {
+  /* The global form label margin would push the info button below its label. */
+  .labelTitleGroup .labelText {
+    margin: 0;
+  }
+}

@@ -184,10 +184,17 @@ export function Icon({
     | 'user'
     | 'layers'
     | 'plug'
-    | 'box';
+    | 'box'
+    | 'clock';
   size?: number;
 }) {
   const paths: Record<typeof name, React.ReactNode> = {
+    clock: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+      </>
+    ),
     arrow: (
       <>
         <path d="M4 12h16M14 6l6 6-6 6" />
