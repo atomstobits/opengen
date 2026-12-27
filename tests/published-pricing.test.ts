@@ -148,6 +148,12 @@ describe('informational provider tariffs', () => {
       expect(route.publishedPricing, `Missing publishedPricing on route ${route.id}`).toBeDefined();
       expect(route.publishedPricing!.summary.length).toBeGreaterThan(0);
       expect(route.publishedPricing!.source.url).toMatch(/^https:\/\//);
+      // The price follows the tokens and the GPU seconds, so there is none for a second of video.
+      if (route.operations.includes('code-to-video')) {
+        expect(allRates).toEqual([]);
+        expect(route.publishedPricing!.summary).toContain('$4.00 per GPU hour');
+        continue;
+      }
       expect(allRates.length, `Missing numeric outputRates on route ${route.id}`).toBeGreaterThan(
         0,
       );
@@ -185,9 +191,12 @@ describe('informational provider tariffs', () => {
       expect(tableHtml, `Unexpected unknown-price placeholder on ${model.id}`).not.toContain(
         'unknown-price',
       );
-      expect(tableHtml, `Unexpected tariff-only non-dollar badge on ${model.id}`).not.toContain(
-        'tariff-only',
-      );
+      if (routes.some((route) => route.operations.includes('code-to-video')))
+        expect(tableHtml, model.id).toContain('$4.00 per GPU hour');
+      else
+        expect(tableHtml, `Unexpected tariff-only non-dollar badge on ${model.id}`).not.toContain(
+          'tariff-only',
+        );
       for (const route of routes) {
         const draft = initialPlaygroundRequest(model, routes, route.id, route.operations[0]);
         const playgroundHtml = renderToStaticMarkup(
@@ -248,6 +257,8 @@ describe('informational provider tariffs', () => {
           expect(itemizedHtml, `Missing itemized quality rate on ${route.id}`).toMatch(
             /\$\d+\.\d+\s+USD \/ output image/,
           );
+        } else if (route.operations.includes('code-to-video')) {
+          expect(playgroundHtml, route.id).toContain('$4.00 per GPU hour');
         } else {
           expect(playgroundHtml, `Missing Playground USD rate on ${route.id}`).toMatch(
             /\$\d+\.\d+\s+USD \/ (output (image|second|megapixel)|1k characters|3D model|session-sec)/,

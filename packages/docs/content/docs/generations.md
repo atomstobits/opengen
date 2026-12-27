@@ -33,7 +33,7 @@ mcpTopic: generation
 
 ## All 8 generation endpoints
 
-Every endpoint under the `generations` OpenAPI tag is strictly workspace-private and served with `Cache-Control: no-store`. These 8 endpoints execute all 22 async generation operations across image, video, audio, and `.glb` 3D models (`text-to-3d`, `image-to-3d`, `3d-retexture`, `3d-rig`). Real-time interactive `operation: "world-session"` requests are rejected by `POST /v1/generations` with `400 operation_requires_world_session` — use [Real-Time World Sessions](/docs/world-sessions) (`POST /v1/world-sessions`) instead:
+Every endpoint under the `generations` OpenAPI tag is strictly workspace-private and served with `Cache-Control: no-store`. These 8 endpoints execute all 23 async generation operations across image, video, audio, and `.glb` 3D models (`text-to-3d`, `image-to-3d`, `3d-retexture`, `3d-rig`). Real-time interactive `operation: "world-session"` requests are rejected by `POST /v1/generations` with `400 operation_requires_world_session` — use [Real-Time World Sessions](/docs/world-sessions) (`POST /v1/world-sessions`) instead:
 
 | Method & Path                         | Operation ID        | Scope      | Purpose                                                                                                                                                                                                                                                  |
 | ------------------------------------- | ------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

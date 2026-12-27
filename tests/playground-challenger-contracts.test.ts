@@ -151,9 +151,13 @@ function minimalValidInput(
   if (isAudioTask(operation)) return audioTaskExample(operation);
   const allowed = new Set([...def.commonArguments, ...def.modelSpecificArguments]);
   const input: Record<string, unknown> = {};
-  if (def.promptRequired || (options.includeOptionalPrompt && operation !== 'text-to-speech')) {
+  if (
+    def.promptRequired ||
+    (options.includeOptionalPrompt && operation !== 'text-to-speech' && allowed.has('prompt'))
+  ) {
     input.prompt = 'A serene alpine valley at sunrise.';
   }
+  if (operation === 'code-to-video' && !def.promptRequired) input.script = 'import bpy';
   if (
     operation === 'image-edit' ||
     operation === 'image-upscale' ||
@@ -187,9 +191,9 @@ function minimalValidInput(
   return input as GenerateInput['input'];
 }
 
-describe('1. Exhaustive 99-model / 228-pair schema, UI field, duration, source, promptExpansion & compatibility sweep', () => {
-  it('validates all 99 models and all 228 (modelId, operation) pairs across schema, parser, UI fields, and route compatibility', () => {
-    expect(generationModelIds).toHaveLength(99);
+describe('1. Exhaustive 103-model / 232-pair schema, UI field, duration, source, promptExpansion & compatibility sweep', () => {
+  it('validates all 103 models and all 232 (modelId, operation) pairs across schema, parser, UI fields, and route compatibility', () => {
+    expect(generationModelIds).toHaveLength(103);
 
     let pairCount = 0;
     let textOnlyCount = 0;
@@ -314,7 +318,7 @@ describe('1. Exhaustive 99-model / 228-pair schema, UI field, duration, source, 
       }
     }
 
-    expect(pairCount).toBe(228);
+    expect(pairCount).toBe(232);
     expect(textOnlyCount).toBe(57);
     expect(activeVideoDurationPairs).toBe(96);
     expect(promptExpansionPairs).toBe(25);

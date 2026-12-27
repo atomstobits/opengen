@@ -1613,7 +1613,11 @@ function ProviderTariff({
       </summary>
       <div className="price-detail-body">
         <p className="published-tariff">{published.summary}</p>
-        <p>Published tariff · exact request cost unqualified</p>
+        <p>
+          {route.operations.includes('code-to-video')
+            ? 'You pay for what the job uses. The estimate shows a usual price first.'
+            : 'Published tariff · exact request cost unqualified'}
+        </p>
         {conditions.length > 0 && (
           <ul>
             {conditions.map((condition) => (

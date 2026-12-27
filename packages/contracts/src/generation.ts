@@ -8,7 +8,6 @@ import {
   seedAudioId,
 } from './audio';
 import { CODE_VIDEO_MAX_SCRIPT_CHARS } from './code-video-options';
-import { unreleasedOperations } from './unreleased';
 import { z } from './zod-browser';
 import type { Operation, Route } from './index';
 import {
@@ -231,6 +230,7 @@ const envelopeSchema = z
       'reference-to-video',
       'video-edit',
       'video-extend',
+      'code-to-video',
       'text-to-audio',
       'text-to-speech',
       'voice-cloning',
@@ -245,7 +245,6 @@ const envelopeSchema = z
       '3d-retexture',
       '3d-rig',
       'world-session',
-      ...unreleasedOperations,
     ]),
     reverseVideo: reverseVideoSchema.optional(),
     metadata: z
@@ -2037,6 +2036,7 @@ export function getGenerationSchema(
         minimum: caps.duration.minimum,
         maximum: caps.duration.maximum,
         default: definition.defaults.duration,
+        description: 'Length of the video in whole seconds.',
       };
   }
   if (isAudioTask(operation)) {

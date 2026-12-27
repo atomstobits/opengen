@@ -477,7 +477,7 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
   });
 
   it('provides a /docs/guides/<operation> guide with live @media-router/catalog Supported Models links for every generationOperation', () => {
-    expect(generationOperations).toHaveLength(23);
+    expect(generationOperations).toHaveLength(24);
     const catalogById = new Map(catalog.models.map((model) => [model.id, model]));
 
     for (const operation of generationOperations) {
@@ -2748,5 +2748,28 @@ class Client:
     }
     expect(checkedGuides).toBe(generationOperations.length);
     expect(checkedBlocks).toBeGreaterThanOrEqual(12);
+  });
+
+  it('counts live-verified and documented routes as the catalog does', async () => {
+    const docs = 'packages/docs/content/docs';
+    const [faq, models] = await Promise.all(
+      ['faq.md', 'models-and-catalog.md'].map((file) =>
+        readFile(join(repoRoot, docs, file), 'utf8'),
+      ),
+    );
+    const count = (status: 'live-verified' | 'documented') => {
+      const routes = catalog.routes.filter((route) => route.status === status);
+      const deployments = new Set(routes.map(({ deploymentId }) => deploymentId));
+      const providers = catalog.deployments.filter(({ id }) => deployments.has(id));
+      return [routes.length, new Set(providers.map(({ providerId }) => providerId)).size];
+    };
+    const [live, liveProviders] = count('live-verified');
+    const [documented, documentedProviders] = count('documented');
+    expect(faq).toContain(`\`${live}\` routes across \`${liveProviders}\` of the`);
+    expect(faq).toMatch(
+      new RegExp(`\`${documented}\` catalog routes .* across \`${documentedProviders}\` providers`),
+    );
+    expect(models).toContain(`**${live}** \`live-verified\``);
+    expect(models).toContain(`**${documented}** \`documented\``);
   });
 });

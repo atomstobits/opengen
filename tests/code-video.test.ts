@@ -1,14 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-// Read when the lists are built, so it has to be set before anything is imported.
-vi.hoisted(() => {
-  process.env.NEXT_PUBLIC_OPENGEN_UNRELEASED = '1';
-});
-
 import {
   buildPricingEstimate,
   catalog,
   codeVideoCharge,
+  usualCodeVideoMicros,
   gpuHourComparison,
   GPU_HOUR_USD_MICROS,
   modelSeries,
@@ -224,6 +220,18 @@ describe('prices', () => {
       expect(estimate).toBeGreaterThan(0);
       expect(estimate).toBeLessThan(reservation!);
     }
+  });
+  it('estimates each model from what it used in our own tests of 5 seconds in 1080p', () => {
+    const usual = (modelId: string) => usualCodeVideoMicros(routeOf(modelId))! / 1_000_000;
+    // Measured on 26 December 2026, with a chart as the cheapest and glass as the dearest scene.
+    expect(usual('anthropic/claude-opus-5.6')).toBeGreaterThan(0.6);
+    expect(usual('anthropic/claude-opus-5.6')).toBeLessThan(0.84);
+    expect(usual('openai/gpt-6.3-astra')).toBeGreaterThan(0.48);
+    expect(usual('openai/gpt-6.3-astra')).toBeLessThan(0.94);
+    expect(usual('openai/gpt-6.2-astra')).toBeGreaterThan(0.35);
+    expect(usual('openai/gpt-6.2-astra')).toBeLessThan(0.49);
+    expect(usual(OWN_SCRIPT_MODEL)).toBeGreaterThan(0.08);
+    expect(usual(OWN_SCRIPT_MODEL)).toBeLessThan(0.18);
   });
   it('explains the hold in the estimate', () => {
     const input = parseGenerationRequest(request(OWN_SCRIPT_MODEL));
@@ -605,7 +613,7 @@ describe('what customers read', () => {
   });
   it('shows only clips that exist in the guide', async () => {
     const guide = await readFile(
-      new URL('../packages/docs/unreleased/code-to-video.md', import.meta.url),
+      new URL('../packages/docs/content/guides/code-to-video.md', import.meta.url),
       'utf8',
     );
     const clips = parseMarkdownDocument(guide).blocks.flatMap((block) =>
@@ -618,7 +626,7 @@ describe('what customers read', () => {
   });
   it('states the prices of the catalog in the guide', async () => {
     const guide = await readFile(
-      new URL('../packages/docs/unreleased/code-to-video.md', import.meta.url),
+      new URL('../packages/docs/content/guides/code-to-video.md', import.meta.url),
       'utf8',
     );
     const rows = guide

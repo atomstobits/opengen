@@ -776,11 +776,22 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
         edition.features = { ...original, billing: false };
         const { lowest, proseSentences } = buildSeriesPricingSummary(series);
         const [selfHosted, ...comparison] = proseSentences;
-        const kind = lowest!.approximate ? 'an estimated' : 'a list price of';
+        if (!lowest) {
+          // Tokens and GPU time have no price per second of video. The answer is a usual video.
+          expect(selfHosted, series.id).toMatch(
+            new RegExp(
+              `a 5-second video in 1080p with ${series.name} costs about \\$0\\.\\d\\d( to \\$0\\.\\d\\d)?\\. `,
+            ),
+          );
+          expect(selfHosted, series.id).toContain('$4.00 per GPU hour');
+          expect(selfHosted, series.id).not.toContain('offer');
+          continue;
+        }
+        const kind = lowest.approximate ? 'an estimated' : 'a list price of';
         expect(selfHosted, series.id).toContain(
-          `${series.name} API pricing starts at ${kind} ${lowest!.unitPriceLabel} (`,
+          `${series.name} API pricing starts at ${kind} ${lowest.unitPriceLabel} (`,
         );
-        expect(lowest!.unitPriceLabel.includes('≈'), series.id).toBe(lowest!.approximate);
+        expect(lowest.unitPriceLabel.includes('≈'), series.id).toBe(lowest.approximate);
         expect(selfHosted, series.id).not.toContain('offer');
 
         edition.features = { ...original, billing: true };

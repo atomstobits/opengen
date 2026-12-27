@@ -4,7 +4,7 @@ path: /docs/guides/code-to-video
 section: guides
 order: 10
 title: Code to Video API & MCP with Blender on a GPU | OpenGen
-h1: Turn a description or a Blender script into a video
+h1: Make a video with code and Blender
 description: Claude Opus 5.6 or GPT Astra writes a Blender scene from your description, or you send your own script. OpenGen renders it on a GPU for $4.00 an hour, by the second.
 summary: Describe a scene and a model writes the Blender script for it, or send a script that you or your own assistant wrote. OpenGen renders it on a GPU and returns the video, the script and the Blender file. You pay for tokens at the model maker's list price and for GPU time by the second.
 agentPrompt: |
@@ -129,19 +129,19 @@ These are the prices of our own tests on 26 December 2026, one run each, 5 secon
 
 | Scene                | Model           | Tokens | GPU time | Total | Time from prompt to video |
 | -------------------- | --------------- | ------ | -------- | ----- | ------------------------- |
-| Perfume bottle       | GPT-6.3 Astra   | $0.68  | $0.13    | $0.81 | 9.9 minutes               |
-| Perfume bottle       | Claude Opus 5.6 | $0.67  | $0.09    | $0.76 | 10.5 minutes              |
-| Perfume bottle       | GPT-6.2 Astra   | $0.39  | $0.12    | $0.52 | 7.1 minutes               |
-| 3D chart             | Claude Opus 5.6 | $0.45  | $0.11    | $0.56 | 9.5 minutes               |
-| 3D chart             | GPT-6.3 Astra   | $0.37  | $0.09    | $0.46 | 6.5 minutes               |
-| 3D chart             | GPT-6.2 Astra   | $0.27  | $0.10    | $0.37 | 8.0 minutes               |
+| Perfume bottle       | GPT-6.3 Astra   | $0.76  | $0.18    | $0.94 | 11.2 minutes              |
+| Perfume bottle       | Claude Opus 5.6 | $0.69  | $0.14    | $0.84 | 10.7 minutes              |
+| Perfume bottle       | GPT-6.2 Astra   | $0.30  | $0.16    | $0.46 | 8.2 minutes               |
+| 3D chart             | Claude Opus 5.6 | $0.49  | $0.12    | $0.60 | 9.3 minutes               |
+| 3D chart             | GPT-6.3 Astra   | $0.44  | $0.09    | $0.53 | 7.6 minutes               |
+| 3D chart             | GPT-6.2 Astra   | $0.28  | $0.09    | $0.38 | 7.7 minutes               |
 | Chart, edited script | Blender Render  | none   | $0.09    | $0.09 | 4.8 minutes               |
 
-Totals are rounded from exact amounts, so they can differ from the sum by a cent.
+Totals are rounded from exact amounts, so they can differ from the sum by a cent. The perfume video at the top of this page is from an earlier test, which cost $0.81.
 
 ## If a script does not work
 
-OpenGen checks a script on a cheaper machine before it uses a GPU. If the script stops with an error, or the scene has no camera or nothing in it, the model reads the reason, repairs the script and tries again. Once the check passes, the model looks at four pictures of the scene and can improve it one time. Attempts and renders add to the cost of the job, within the hold. What you pay depends on how the job ends:
+OpenGen checks a script on a cheaper machine before it uses a GPU. If the script stops with an error, or the scene has no camera or nothing in it, the model reads the reason, repairs the script and tries again. Once the check passes, the model looks at up to eleven pictures of the scene and can improve it, up to three times, before a GPU renders it. Attempts and renders add to the cost of the job, within the hold. What you pay depends on how the job ends:
 
 | What happened                                        | What you pay                                                                                         |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |

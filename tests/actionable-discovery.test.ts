@@ -74,7 +74,7 @@ describe('actionable, compact catalog discovery', () => {
       (sum, model) => sum + generationProfiles(model.id).length,
       0,
     );
-    expect(total).toBe(228);
+    expect(total).toBe(232);
   });
   it.each(['video', 'image', 'audio', '3d', 'world'] as const)(
     'derives valid request templates for every registered %s model operation',

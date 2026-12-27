@@ -1,5 +1,4 @@
 import { z } from './zod-browser';
-import { unreleasedOperations } from './unreleased';
 import type {
   DeploymentScope,
   GenerationPlan,
@@ -30,6 +29,7 @@ export const pricingQuerySchema = z
         'reference-to-video',
         'video-edit',
         'video-extend',
+        'code-to-video',
         'text-to-audio',
         'text-to-speech',
         'voice-cloning',
@@ -44,7 +44,6 @@ export const pricingQuerySchema = z
         '3d-retexture',
         '3d-rig',
         'world-session',
-        ...unreleasedOperations,
       ])
       .optional(),
   })

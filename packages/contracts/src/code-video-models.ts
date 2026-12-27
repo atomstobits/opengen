@@ -51,7 +51,7 @@ function definition(options: {
 }
 
 const writes = (name: string) =>
-  `${name} writes a Blender script from your description, tests it, looks at four stills and repairs it. OpenGen then renders it on a GPU. You get the video, the script and the Blender file. The video has no sound.`;
+  `${name} writes a Blender script from your description, tests it, looks at up to eleven pictures of it and improves it. OpenGen then renders it on a GPU. You get the video, the script and the Blender file. The video has no sound.`;
 const openai = (id: string) => [
   { url: `https://developers.openai.com/api/docs/models/${id}`, checkedAt },
   blenderManual,

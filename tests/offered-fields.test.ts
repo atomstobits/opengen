@@ -57,6 +57,8 @@ function starts({ operation, ...definition }: GenerationDefinition): GenerationA
         ];
       case '3d-rig':
         return [{ sourceMesh: meshAsset }];
+      case 'code-to-video':
+        return [definition.promptRequired ? { prompt } : { script: 'import bpy' }];
       case 'world-session':
         return [
           { prompt, maxDurationSeconds: 60 },
@@ -91,6 +93,7 @@ const element = { id: 'hero', images: [asset, asset] };
 const samples: Partial<Record<Field, GenerationArguments[]>> = {
   prompt: [{ prompt: 'A calm sea.' }, { prompt: 'George: Hello.\nBella: Hi.' }],
   negativePrompt: [{ negativePrompt: 'blur' }],
+  script: [{ script: 'import bpy' }],
   systemPrompt: [{ systemPrompt: 'Speak slowly.' }],
   firstFrame: [{ firstFrame: asset }],
   lastFrame: [{ firstFrame: asset, lastFrame: asset }, { lastFrame: asset }],

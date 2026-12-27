@@ -5,7 +5,6 @@ import {
   routeResolutionsForOperation,
   type AssetRef,
   type Catalog,
-  unreleasedOperations,
   type GenerateInput,
   type GenerationArguments,
   type GenerationElement,

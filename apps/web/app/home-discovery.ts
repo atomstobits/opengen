@@ -45,6 +45,10 @@ function defaultSeriesDiscoveryMeta(series: ModelSeries): SeriesDiscoveryMeta | 
   };
 }
 
+const isPricedByUsage = (series: ModelSeries): boolean =>
+  getSeriesDetail(series.id)?.routes.some((route) => route.operations.includes('code-to-video')) ??
+  false;
+
 interface RankedSeries {
   series: ModelSeries;
   meta: SeriesDiscoveryMeta;
@@ -88,6 +92,7 @@ export function selectLatestModelSeries(
  * Deterministically selects featured homepage series covering video, image, audio, 3D, and world
  * ordered by catalog review recency and model launch date, preferring distinct creators
  * within each modality so newly launched flagship series surface automatically on `/`.
+ * The cards compare prices per unit, so a series that is priced by its usage has no place here.
  */
 export function selectHomepageFeaturedSeries(
   seriesList: readonly ModelSeries[] = modelSeries,
@@ -105,7 +110,7 @@ export function selectHomepageFeaturedSeries(
 
   for (const series of seriesList) {
     const meta = resolveMeta(series);
-    if (!meta) continue;
+    if (!meta || isPricedByUsage(series)) continue;
     buckets.get(meta.modality)?.push({ series, meta });
   }
   for (const bucket of buckets.values()) {

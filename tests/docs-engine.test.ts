@@ -479,8 +479,8 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
     expect(slugifyHeading('`POST /v1/assets` & Options')).toBe('post-v1-assets-options');
   });
 
-  it('returns live sorted catalog models for all 23 operations with valid links and honest pricing', () => {
-    expect(generationOperations).toHaveLength(23);
+  it('returns live sorted catalog models for all 24 operations with valid links and honest pricing', () => {
+    expect(generationOperations).toHaveLength(24);
     expect(getSupportedModelsForOperation('text-to-audio').map((model) => model.modelId)).toEqual([
       'bytedance/seed-audio-1.5',
     ]);

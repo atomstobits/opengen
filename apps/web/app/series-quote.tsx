@@ -201,12 +201,24 @@ function savingLabel(d: Saving) {
   );
 }
 
-export function SeriesHighlights({ fallback }: { fallback?: string }) {
+const usualVideo = (price: string) => `About ${price} for 5 seconds in 1080p`;
+
+export function SeriesHighlights({
+  fallback,
+  usualVideoPrice,
+}: {
+  fallback?: string;
+  usualVideoPrice?: string;
+}) {
   const { lowest, biggest, compare, choose } = useSeriesQuote();
   if (!lowest)
     return (
       <div className={styles.highlights}>
-        {fallback ? 'From ' + fallback : 'See provider pricing'}
+        {usualVideoPrice
+          ? usualVideo(usualVideoPrice)
+          : fallback
+            ? 'From ' + fallback
+            : 'See provider pricing'}
       </div>
     );
   const { model, preset, rate } = lowest;
@@ -308,7 +320,7 @@ export function PlaygroundLink({ quote, children }: { quote: Estimate; children:
   );
 }
 
-export function QuickEstimate() {
+export function QuickEstimate({ usualVideoPrice }: { usualVideoPrice?: string }) {
   const { models, modelId, operation, quote, starts, discounts, lowest, compare, choose } =
     useSeriesQuote();
   const matchOffer = webEditionClient.useRoutePromotionMatcher?.();
@@ -317,8 +329,9 @@ export function QuickEstimate() {
       <section id="estimate" className={styles.card} aria-labelledby="estimate-title">
         <h2 id="estimate-title">Pricing details</h2>
         <p>
-          The price depends on your request. See the provider rates below, or open the Playground
-          for an estimate.
+          {usualVideoPrice
+            ? `${usualVideo(usualVideoPrice)}. The final price depends on what the job uses. Open the Playground for an estimate.`
+            : 'The price depends on your request. See the provider rates below, or open the Playground for an estimate.'}
         </p>
         {lowest && (
           <button

@@ -1,10 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-
-// Read when the lists are built, so it has to be set before anything is imported.
-vi.hoisted(() => {
-  process.env.NEXT_PUBLIC_OPENGEN_UNRELEASED = '1';
-});
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { catalog, planGeneration } from '@media-router/catalog';
 import { OWN_SCRIPT_MODEL, type GenerateInput } from '@media-router/contracts';

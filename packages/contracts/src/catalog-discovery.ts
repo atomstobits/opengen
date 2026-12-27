@@ -1,5 +1,4 @@
 import { audioCapabilityIds } from './audio';
-import { unreleasedOperations } from './unreleased';
 import { z } from './zod-browser';
 
 /** Named media roles are shared by discovery and the canonical request input. */
@@ -41,6 +40,7 @@ export const catalogSearchFiltersSchema = z
         'reference-to-video',
         'video-edit',
         'video-extend',
+        'code-to-video',
         'text-to-audio',
         'text-to-speech',
         'voice-cloning',
@@ -55,7 +55,6 @@ export const catalogSearchFiltersSchema = z
         '3d-retexture',
         '3d-rig',
         'world-session',
-        ...unreleasedOperations,
       ])
       .optional(),
     inputRole: z.enum(catalogInputRoles).optional(),

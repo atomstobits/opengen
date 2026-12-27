@@ -31,6 +31,8 @@ const PROVIDER_ICON_FILES: Record<string, string> = {
   replicate: '/provider-icons/replicate.svg',
   google: '/provider-icons/google.svg',
   openai: '/provider-icons/openai.svg',
+  anthropic: '/agent-icons/claude.svg',
+  opengen: '/brand/opengen-mark-on-dark.svg',
   xai: '/provider-icons/xai.svg',
   bfl: '/provider-icons/bfl.svg',
   qwen: '/provider-icons/qwen.svg',

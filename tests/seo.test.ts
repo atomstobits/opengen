@@ -305,7 +305,7 @@ describe('public canonical identity', () => {
     }
 
     const guidePages = DOC_PAGES.filter((page) => page.frontmatter.section === 'guides');
-    expect(guidePages).toHaveLength(25);
+    expect(guidePages).toHaveLength(26);
     for (const guide of guidePages) {
       const title = guide.frontmatter.title;
       expect(title.length, `${guide.frontmatter.slug} title <= 60c`).toBeLessThanOrEqual(60);
@@ -822,8 +822,9 @@ describe('truthful server-rendered evidence', () => {
     for (const series of modelSeries) {
       const summary = buildSeriesPricingSummary(series);
       const [answer, ...comparison] = summary.proseSentences;
-      expect(summary.lowest, series.id).not.toBeNull();
-      expect(answer).toContain(summary.lowest!.unitPriceLabel);
+      // Code to video has no price per second. Its answer gives the price of a usual video.
+      const price = summary.lowest?.unitPriceLabel ?? 'a 5-second video in 1080p';
+      expect(answer, series.id).toContain(price);
 
       const html = renderToStaticMarkup(
         await pages.ModelSeriesPage({
@@ -848,9 +849,17 @@ describe('truthful server-rendered evidence', () => {
       expect(markdown, series.id).toContain(`## How much does ${series.name} cost?\n\n${answer}\n`);
       expect(markdown.split(answer!)).toHaveLength(2);
 
-      expect(JSON.stringify(seriesStructuredData(series)), series.id).toContain(
-        `pricing from ${summary.lowest!.compactUnitPrice}`,
-      );
+      const structured = JSON.stringify(seriesStructuredData(series));
+      if (summary.lowest)
+        expect(structured, series.id).toContain(`pricing from ${summary.lowest.compactUnitPrice}`);
+      else {
+        // Tokens and GPU time: a usual video says more than a price per unit. No customer key fits.
+        expect(structured, series.id).toMatch(/about \$0\.\d\d.*for 5 seconds/);
+        const usual = `About ${summary.usualVideoPrice} for 5 seconds in 1080p`;
+        expect(html.split(usual), series.id).toHaveLength(3);
+        expect(html, series.id).not.toContain('See provider pricing');
+        expect(String(seriesMetadata(series).description), series.id).not.toContain('BYOK');
+      }
     }
   }, 60_000);
 
@@ -1170,6 +1179,7 @@ describe('crawler discovery', () => {
     expect(modalities.filter((m) => m === 'audio')).toHaveLength(1);
     expect(modalities.filter((m) => m === '3d')).toHaveLength(1);
     expect(modalities.filter((m) => m === 'world')).toHaveLength(1);
+    // The cards compare prices per unit. Code to video has none, however new its models are.
     expect(featured[0]!.id).toBe('bytedance/seedance-2.6');
     expect(featured[1]!.id).toBe('google/nano-banana-3');
     expect(featured[2]!.id).toBe('elevenlabs/eleven-v4');
@@ -1225,7 +1235,7 @@ describe('crawler discovery', () => {
     );
     const latest = selectLatestModelSeries(modelSeries, { limit: 3 });
     expect(latest).toHaveLength(3);
-    expect(latest[0]!.id).toBe('tencent/hunyuan-3d-3.1');
+    expect(latest[0]!.id).toBe('openai/gpt-astra');
 
     const syntheticNewSeries = {
       id: 'acme/future-image-5',

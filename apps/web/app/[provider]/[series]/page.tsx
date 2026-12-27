@@ -329,7 +329,10 @@ export default async function ModelSeriesPage({ params }: Props) {
                   {series.name} <span className="sr-only">API &amp; MCP </span>Pricing
                 </h1>
               </div>
-              <SeriesHighlights fallback={pricingSummary.lowest?.compactUnitPrice} />
+              <SeriesHighlights
+                fallback={pricingSummary.lowest?.compactUnitPrice}
+                usualVideoPrice={pricingSummary.usualVideoPrice}
+              />
               <div className="series-meta">
                 <span>
                   {models.length} {models.length === 1 ? 'variant' : 'variants'}
@@ -350,7 +353,7 @@ export default async function ModelSeriesPage({ params }: Props) {
                 <SeriesSignup />
               </div>
             </div>
-            <QuickEstimate />
+            <QuickEstimate usualVideoPrice={pricingSummary.usualVideoPrice} />
           </header>
           <div className="series-layout">
             <SeriesSidebar

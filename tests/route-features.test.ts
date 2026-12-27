@@ -29,6 +29,7 @@ import {
 import { buildApp } from '../apps/server/src/app';
 import { openApiDocument } from '../apps/server/src/openapi';
 import { localCatalog } from '../apps/web/app/native-gateway';
+import { buildPrecomputedModelsCatalog } from '../apps/web/app/catalog-slice';
 import { buildProviderRouteRows } from '../apps/web/app/provider-order';
 import {
   formatDeploymentLabel,
@@ -469,6 +470,21 @@ describe('UI grouping, SSR table markup, and Playground operation switching', ()
       isGroupContinuation: true,
       isGroupEnd: true,
     });
+  });
+
+  it('offers every region of the model filter once, by its short name', () => {
+    const { regions, entries } = buildPrecomputedModelsCatalog(catalog);
+    const names = regions.map((region) => formatDisclosedRegion(region));
+    expect(names.filter((name) => !/^[A-Z]{2}$/.test(name ?? ''))).toEqual([]);
+    expect(new Set(names).size).toBe(names.length);
+
+    // Two regions in one country are one choice, and it finds the models of both.
+    const us = regions[names.indexOf('US')]!;
+    for (const id of ['opengen/blender-render', 'alibaba/wan-3.0']) {
+      const entry = entries.find(({ model }) => model.id === id)!;
+      expect(entry.regions).toContain(us);
+      expect(entry.byRegion[us]!.routeCount).toBeGreaterThan(0);
+    }
   });
 
   it('builds clean provider identities and Playground deep links for unified routes', () => {
