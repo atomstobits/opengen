@@ -438,12 +438,14 @@ export function resolveSeriesVariantQuery(
   const rawVariant = variants[0]!;
   const canonicalVariant = canonicalModelId(rawVariant);
   if (!series.modelIds.includes(canonicalVariant)) return { type: 'not-found' };
-  if (rawVariant !== canonicalVariant) {
+  if (series.modelIds.length === 1 || rawVariant !== canonicalVariant) {
     const destination = seriesHref(canonicalVariant);
     if (!destination) return { type: 'not-found' };
     const targetUrl = new URL(destination, 'https://opengen.dev');
-    const operation = searchParams.get('operation');
-    if (operation) targetUrl.searchParams.set('operation', operation);
+    for (const [key, value] of searchParams.entries()) {
+      if (key === 'variant') continue;
+      targetUrl.searchParams.append(key, value);
+    }
     return { type: 'redirect', destination: `${targetUrl.pathname}${targetUrl.search}` };
   }
   return { type: 'pass' };

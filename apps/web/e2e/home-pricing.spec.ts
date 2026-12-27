@@ -134,7 +134,7 @@ test('phone model picker shows provider icons, supports keyboard selection and s
   await expect(picker).toHaveText('Muse Video 2');
   await expect(panel.getByRole('link', { name: 'Detailed pricing' })).toHaveAttribute(
     'href',
-    /variant=meta%2Fmuse-video-2/,
+    '/meta/muse-video-2',
   );
   await panel.getByRole('searchbox').click();
   await panel.getByRole('button', { name: 'Image', exact: true }).click();
@@ -310,5 +310,5 @@ test('phone search preserves pinned settings on cancel and offers model pages wi
   await expect(panel.getByLabel('Duration')).toHaveCount(0);
   await search.fill('clarity');
   await details.click();
-  await expect(page).toHaveURL(/\/clarity\/clarity-upscaler\?variant=clarity%2Fclarity-upscaler/);
+  await expect(page).toHaveURL(/\/clarity\/clarity-upscaler$/);
 });

@@ -17,7 +17,7 @@ agentPrompt: |
 keywords: [text-to-3d API, AI 3D generation, glb, Tripo H3.5, Meshy 7.5, Hunyuan 3D, Rodin, OpenGen]
 schemaType: HowTo
 supportedOperation: text-to-3d
-reviewedAt: 2026-12-16
+reviewedAt: 2026-12-27
 mcpTopic: generation
 ---
 
@@ -29,16 +29,16 @@ Every 3D job uses the same canonical `{ modelId, operation: "text-to-3d", input 
 
 Compare flagship `text-to-3d` variants and their route-specific capabilities:
 
-| Model                                                                            | Serving Routes (`documented`)                                             | Default Published Rate              | Key `input` Controls                                                                            |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------- |
-| [Tripo H3.5](/tripo/tripo-h3.5) (`tripo/tripo-h3.5`)                             | `fal-undisclosed/tripo-tripo-h3.5`                                        | `$0.40 / model`                     | `geometryQuality` (`standard`/`high`), `faceCount` (`1K`–`5M`), `texture`, `pbr`, `1024`–`8192` |
-| [Tripo H3.1](/tripo/tripo-h3.1) (`tripo/tripo-h3.1`)                             | `fal-undisclosed/tripo-tripo-h3.1`, `runway-undisclosed/tripo-tripo-h3.1` | `$0.20 / model`                     | `geometryQuality`, `topology: "triangle"` (`.glb`), `faceCount` (`1K`–`2M`), `texture`, `pbr`   |
-| [Meshy 7.5](/meshy/meshy-7.5) (`meshy/meshy-7.5`)                                | `fal-undisclosed/meshy-meshy-7.5`                                         | `$1.20 / model`                     | `geometryQuality`, `topology` (`triangle`/`quad`), `faceCount` (`100`–`300K`), `pbr`, `pose`    |
-| [Hunyuan 3D 3.6](/tencent/hunyuan-3d-3.6) (`tencent/hunyuan-3d-3.6`)             | `replicate-undisclosed/tencent-hunyuan-3d-3.6`, `fal-undisclosed/...`     | `$0.50` (Replicate) / `$1.40` (fal) | `texture`, `pbr`, `faceCount` (`1K`–`2M`), `textureResolution` (`2048`–`8192` on fal)           |
-| [Hunyuan 3D 3.1 Pro](/tencent/hunyuan-3d-3.1) (`tencent/hunyuan-3d-3.1-pro`)     | `fal`, `runway`, `replicate`                                              | `$0.38`–`$0.50 / model`             | `texture`, `pbr`, `faceCount` (`40K`–`1.5M`, gated on Replicate)                                |
-| [Hunyuan 3D 3.1 Rapid](/tencent/hunyuan-3d-3.1) (`tencent/hunyuan-3d-3.1-rapid`) | `fal-undisclosed/tencent-hunyuan-3d-3.1-rapid`                            | `$0.30 / model`                     | Fast geometry-only `.glb` (prompts `≤ 200` chars); use 3.1 Pro for textured `.glb`              |
-| [Rodin V2.5](/hyper3d/rodin-2.5) (`hyper3d/rodin-2.5`, `hyper3d/rodin-2.5-fast`) | `fal-undisclosed/hyper3d-rodin-2.5`, `...-fast`                           | `$0.40` / `$0.10`                   | `geometryQuality` (`draft`–`ultra`), `topology`, `faceCount`, `pbr`, `pose` (`a-pose`/`t-pose`) |
-| [Rodin Gen-2](/hyper3d/rodin-2) (`hyper3d/rodin-2`)                              | `byteplus-modelark-ap-southeast-1/...`, `fal`, `replicate`                | `$0.399`–`$0.40 / model`            | `geometryQuality`, `topology`, `faceCount`, `pbr`, `pose` (`HighPack` gated on Replicate)       |
+| Model                                                                                                                   | Serving Routes & Support Status                                                                            | Default Published Rate              | Key `input` Controls                                                                            |
+| ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------- |
+| [Tripo H3.5](/tripo/tripo-h3.5) (`tripo/tripo-h3.5`)                                                                    | `fal-undisclosed/tripo-tripo-h3.5` (`live-verified`)                                                       | `$0.40 / model`                     | `geometryQuality` (`standard`/`high`), `faceCount` (`1K`–`5M`), `texture`, `pbr`, `1024`–`8192` |
+| [Tripo H3.1](/tripo/tripo-h3.1) (`tripo/tripo-h3.1`)                                                                    | `fal-undisclosed/tripo-tripo-h3.1` (`live-verified`), `runway-undisclosed/tripo-tripo-h3.1` (`documented`) | `$0.20 / model`                     | `geometryQuality`, `topology: "triangle"` (`.glb`), `faceCount` (`1K`–`2M`), `texture`, `pbr`   |
+| [Meshy 7.5](/meshy/meshy-7.5) (`meshy/meshy-7.5`)                                                                       | `fal-undisclosed/meshy-meshy-7.5` (`live-verified`)                                                        | `$1.20 / model`                     | `geometryQuality`, `topology` (`triangle`/`quad`), `faceCount` (`100`–`300K`), `pbr`, `pose`    |
+| [Hunyuan 3D 3.6](/tencent/hunyuan-3d-3.6) (`tencent/hunyuan-3d-3.6`)                                                    | `replicate-undisclosed/tencent-hunyuan-3d-3.6` (`live-verified`), `fal-undisclosed/...` (`documented`)     | `$0.50` (Replicate) / `$1.40` (fal) | `texture`, `pbr`, `faceCount` (`1K`–`2M`), `textureResolution` (`2048`–`8192` on fal)           |
+| [Hunyuan 3D 3.1 Pro](/tencent/hunyuan-3d-3.1?variant=tencent%2Fhunyuan-3d-3.1-pro) (`tencent/hunyuan-3d-3.1-pro`)       | `fal` (`live-verified`), `runway` (`documented`), `replicate` (`documented`)                               | `$0.38`–`$0.50 / model`             | `texture`, `pbr`, `faceCount` (`40K`–`1.5M`, gated on Replicate)                                |
+| [Hunyuan 3D 3.1 Rapid](/tencent/hunyuan-3d-3.1?variant=tencent%2Fhunyuan-3d-3.1-rapid) (`tencent/hunyuan-3d-3.1-rapid`) | `fal-undisclosed/tencent-hunyuan-3d-3.1-rapid` (`live-verified`)                                           | `$0.30 / model`                     | Fast geometry-only `.glb` (prompts `≤ 200` chars); use 3.1 Pro for textured `.glb`              |
+| [Rodin V2.5](/hyper3d/rodin-2.5) (`hyper3d/rodin-2.5`, `hyper3d/rodin-2.5-fast`)                                        | `fal-undisclosed/hyper3d-rodin-2.5` (`live-verified`), `...-fast` (`live-verified`)                        | `$0.40` / `$0.10`                   | `geometryQuality` (`draft`–`ultra`), `topology`, `faceCount`, `pbr`, `pose` (`a-pose`/`t-pose`) |
+| [Rodin Gen-2](/hyper3d/rodin-2) (`hyper3d/rodin-2`)                                                                     | `byteplus-modelark-ap-southeast-1/...` (`live-verified`), `fal` (`documented`), `replicate` (`documented`) | `$0.399`–`$0.40 / model`            | `geometryQuality`, `topology`, `faceCount`, `pbr`, `pose` (`HighPack` gated on Replicate)       |
 
 ```bash tab="cURL"
 # Discover all 3D models supporting text-to-3d
