@@ -57,7 +57,7 @@ async function running(job: Record<string, unknown>, minutesAgo: number) {
 it('gives a video that a model writes and Blender renders more time than other videos', () => {
   expect(typicalDurationForOperation('code-to-video', 'video').typicalDurationSeconds).toEqual({
     min: 180,
-    max: 900,
+    max: 1200,
   });
   expect(typicalDurationForOperation('text-to-video', 'video').typicalDurationSeconds).toEqual({
     min: 120,
@@ -69,20 +69,20 @@ it('gives a video that a model writes and Blender renders more time than other v
   });
 });
 
-it('does not tell an assistant that a render of ten minutes is late', async () => {
+it('does not tell an assistant that a video is late after fifteen minutes', async () => {
   const seen = await running(
     {
       routeId: 'opengen-render/anthropic-claude-opus-5.6',
       input: { modelId: 'anthropic/claude-opus-5.6', operation: 'code-to-video' },
     },
-    10,
+    15,
   );
-  expect(seen).toMatchObject({ typicalDurationSeconds: { min: 180, max: 900 } });
+  expect(seen).toMatchObject({ typicalDurationSeconds: { min: 180, max: 1200 } });
   expect(seen.pollGuidance).toContain('Do NOT call job_cancel while within typical duration');
   expect(seen.pollGuidance).not.toContain('longer than typical');
 });
 
 it('knows it from the route alone, because a short status names no operation', async () => {
   const seen = await running({ routeId: 'opengen-render/opengen-blender-render' }, 5);
-  expect(seen).toMatchObject({ typicalDurationSeconds: { min: 180, max: 900 } });
+  expect(seen).toMatchObject({ typicalDurationSeconds: { min: 180, max: 1200 } });
 });
