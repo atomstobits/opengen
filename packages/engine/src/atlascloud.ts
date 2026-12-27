@@ -712,11 +712,32 @@ export function createAtlasCloudAdapter(
           return seedanceObservedCost(context, completionTokens);
         }
       }
+      const rawStatus = typeof data.status === 'string' ? data.status.trim().toLowerCase() : '';
       const rawChargeStatus =
         typeof data.charge_status === 'string' ? data.charge_status.trim().toLowerCase() : '';
       const parsedPriceMicros = parseAtlasCloudPriceMicros(data.price);
+      const priceMalformed =
+        data.price !== undefined &&
+        data.price !== null &&
+        data.price !== '' &&
+        parsedPriceMicros === null;
+      const nsfwFlags = Array.isArray(data.has_nsfw_contents) ? data.has_nsfw_contents : [];
+      const isTerminalFailurePayload =
+        rawStatus === 'failed' ||
+        rawStatus === 'timeout' ||
+        ((rawStatus === 'completed' || rawStatus === 'succeeded') &&
+          rawOutputs.length === 0 &&
+          nsfwFlags.some((flag) => flag === true));
+      const hasBillableCharge =
+        (rawChargeStatus === 'charged' && (parsedPriceMicros === null || parsedPriceMicros > 0)) ||
+        (parsedPriceMicros !== null &&
+          parsedPriceMicros > 0 &&
+          rawChargeStatus !== 'refunded' &&
+          rawChargeStatus !== 'not_charged' &&
+          rawChargeStatus !== 'unbilled');
       const hasBillableUsage =
-        (parsedPriceMicros !== null && parsedPriceMicros > 0) ||
+        priceMalformed ||
+        hasBillableCharge ||
         hasNonEmptyOrMalformedArray(data.outputs) ||
         hasNonZeroUsage(data.usage, ['completion_tokens', 'total_tokens', 'output_tokens']) ||
         hasNonZeroUsage(data, ['completion_tokens', 'total_tokens', 'output_tokens']);
@@ -725,7 +746,11 @@ export function createAtlasCloudAdapter(
         !hasBillableUsage &&
         (rawChargeStatus === 'refunded' ||
           rawChargeStatus === 'not_charged' ||
-          rawChargeStatus === 'unbilled')
+          rawChargeStatus === 'unbilled' ||
+          (context.terminalStatus === 'failed' &&
+            isTerminalFailurePayload &&
+            rawChargeStatus !== 'pending' &&
+            rawChargeStatus !== 'charged'))
       ) {
         return { billedCostMicros: 0, supplierCostMicros: 0, verifiedZeroBill: true };
       }

@@ -148,7 +148,8 @@ export interface EngineLike
     filters?: ActivityFilters,
   ): Promise<{ items: unknown[]; nextCursor: string | null }>;
   cancel(workspaceId: string, id: string): Promise<unknown>;
-  supportsRouteCancellation?(routeId: string): boolean;
+  supportsRouteCancellation?(routeId: string, billing?: 'managed' | 'byok'): boolean;
+  supportsRunningJobCancellation?(workspaceId: string, id: string): Promise<boolean>;
   getBalance(workspaceId: string): Promise<unknown>;
   routeMetrics(configuration?: GenerateInput): Promise<RouteMetrics[]>;
   ledger?(workspaceId: string, options?: { after?: string; limit?: number }): Promise<unknown>;

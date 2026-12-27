@@ -315,6 +315,10 @@ export function createReplicateAdapter(
           isReplicateExtendedModel(upstream),
       ) &&
       Boolean(env.REPLICATE_API_TOKEN && (options.captureOutputs || options.storeOutput)),
+    // Replicate's official catalog models report supports_cancelation: false, warn that canceled
+    // runs may still be billed, and expose no per-prediction billing API — so cancelling a running
+    // managed job would discard output while stranding the reserved credit hold.
+    supportsRunningCancel: (_route, _deployment, billing = 'managed') => billing === 'byok',
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw preflightRejected(issue);
@@ -453,37 +457,62 @@ export function createReplicateAdapter(
         };
       const metrics = providerObject(body.metrics);
       const timings = providerExecutionTimings(metrics.predict_time);
-      if (body.status === 'canceled')
-        return {
-          status: 'cancelled',
-          error:
-            'Replicate canceled the prediction without delivered media. Billing requires reconciliation.',
-          billedCostMicros: null,
-          ...(timings ? { timings } : {}),
-        };
-      if (body.status === 'failed') {
-        const classified = classifyProviderErrorBody({
-          ...(body.error !== undefined ? { error: body.error } : {}),
-          ...(body.detail !== undefined ? { detail: body.detail } : {}),
-        });
+      const isPreComputeZeroBill = (): boolean => {
         const metricsMalformed =
           body.metrics !== undefined &&
           body.metrics !== null &&
           (typeof body.metrics !== 'object' || Array.isArray(body.metrics));
         const predictTime = metrics.predict_time;
         const predictTimeAbsent = predictTime === undefined || predictTime === null;
-        const neverStarted = body.started_at === undefined || body.started_at === null;
+        // Require explicit `started_at: null` (not omitted) when `predict_time` is absent,
+        // so responses missing both timing fields stay fail-closed (`billedCostMicros: null`).
+        const neverStarted = body.started_at === null;
         const hasOutput =
           body.output !== undefined &&
           body.output !== null &&
           (!Array.isArray(body.output) || body.output.length > 0);
+        return (
+          !metricsMalformed &&
+          !hasOutput &&
+          (predictTime === 0 || (predictTimeAbsent && neverStarted))
+        );
+      };
+      if (body.status === 'aborted' || body.status === 'canceled') {
+        const confirmedZeroBill = isPreComputeZeroBill();
+        if (confirmedZeroBill) {
+          const structuredError = providerFailureError('technical', 'cancelled');
+          return {
+            status: 'cancelled',
+            structuredError,
+            error:
+              body.status === 'aborted'
+                ? 'Replicate aborted the prediction before execution started.'
+                : 'Replicate canceled the prediction before execution started.',
+            billedCostMicros: 0,
+            supplierCostMicros: 0,
+            verifiedZeroBill: true,
+            ...(timings ? { timings } : {}),
+          };
+        }
+        return {
+          status: 'cancelled',
+          error:
+            body.status === 'aborted'
+              ? 'Replicate aborted the prediction without delivered media. Billing requires reconciliation.'
+              : 'Replicate canceled the prediction without delivered media. Billing requires reconciliation.',
+          billedCostMicros: null,
+          ...(timings ? { timings } : {}),
+        };
+      }
+      if (body.status === 'failed') {
+        const classified = classifyProviderErrorBody({
+          ...(body.error !== undefined ? { error: body.error } : {}),
+          ...(body.detail !== undefined ? { detail: body.detail } : {}),
+        });
         // Replicate bills GPU compute whenever predict_time > 0 (or when started with unknown predict_time).
         // Only mark $0 when execution provably never ran (predict_time === 0 or never started with no output).
         const confirmedZeroBill =
-          classified.failureCategory !== 'unknown' &&
-          !metricsMalformed &&
-          !hasOutput &&
-          (predictTime === 0 || (predictTimeAbsent && neverStarted));
+          classified.failureCategory !== 'unknown' && isPreComputeZeroBill();
         return {
           status: 'failed',
           failureCategory: classified.failureCategory,

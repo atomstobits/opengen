@@ -519,13 +519,16 @@ export class AttemptCredentialStore {
       env: this.readStoredEnv(scope, row),
     };
   }
-  async read(scope: AttemptCredentialScope): Promise<{
+  async read(
+    scope: AttemptCredentialScope,
+    client: Pick<PoolClient, 'query'> | Pool = this.pool,
+  ): Promise<{
     identity: string;
     kind: CredentialRow['kind'];
     env: NodeJS.ProcessEnv;
   }> {
     const row = (
-      await this.pool.query<CredentialRow>(
+      await client.query<CredentialRow>(
         'SELECT c.identity,c.kind,c.ciphertext FROM mr_attempt_credentials a JOIN mr_job_credentials c ON c.job_id=a.job_id AND c.workspace_id=a.workspace_id AND c.deployment_id=a.deployment_id AND c.identity=a.identity WHERE a.job_id=$1 AND a.attempt_number=$2 AND a.workspace_id=$3 AND a.deployment_id=$4',
         [scope.jobId, scope.attempt, scope.workspaceId, scope.deployment.id],
       )

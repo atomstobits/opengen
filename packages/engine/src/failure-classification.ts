@@ -1024,6 +1024,29 @@ export function hasNonZeroUsage(usage: unknown, fields: readonly string[]): bool
 }
 
 /**
+ * Strict explicit-zero usage check: returns true ONLY when `usage` is a plain object containing
+ * at least one listed billable field explicitly equal to `0` or `'0'`, and no listed billable
+ * field is non-zero or malformed. Absent, empty, or malformed `usage` stays fail-closed (`false`).
+ */
+export function hasExplicitZeroUsage(usage: unknown, fields: readonly string[]): boolean {
+  if (usage === undefined || usage === null || typeof usage !== 'object' || Array.isArray(usage)) {
+    return false;
+  }
+  const obj = usage as JsonObject;
+  let sawExplicitZero = false;
+  for (const field of fields) {
+    const value = obj[field];
+    if (value === undefined || value === null) continue;
+    if (value === 0 || value === '0') {
+      sawExplicitZero = true;
+    } else {
+      return false;
+    }
+  }
+  return sawExplicitZero;
+}
+
+/**
  * Conservative array-container check: returns true if `value` is present (not null/undefined)
  * and either malformed (non-array) or a non-empty array.
  */
