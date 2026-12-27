@@ -1,6 +1,5 @@
 import type { PublicSignup, WebPromotionBannerSummary } from './edition-contract';
 import { buildLoginHref } from './login-href';
-import { generationSignupLabel, hasGenerationOffer, signupLabel } from './signup-offer-copy';
 import {
   firstImageStep,
   publicPriceCheck,
@@ -145,11 +144,13 @@ export function buildWorkspaceDialogCta({
   oidcDisabled,
   initialSignup,
   promotionOffer,
+  labels = { signup: 'Sign up free', generationSignup: 'Sign up for free generations' },
 }: {
   signedIn: boolean;
   oidcDisabled: boolean;
   initialSignup?: PublicSignup;
   promotionOffer?: WebPromotionBannerSummary | null;
+  labels?: { readonly signup: string; readonly generationSignup: string };
 }): AgentDialogWorkspaceCta {
   if (signedIn) {
     return {
@@ -167,12 +168,15 @@ export function buildWorkspaceDialogCta({
       offer: null,
     };
   }
-  const offer = hasGenerationOffer(promotionOffer) ? promotionOffer : null;
+  const offer =
+    promotionOffer?.requiresSignUp && (promotionOffer.freeQuotaLimit ?? 0) > 0
+      ? promotionOffer
+      : null;
   const signupHref =
     offer?.ctaHref ?? initialSignup?.href ?? buildLoginHref({ returnTo: '/app/keys' });
   return {
     primary: {
-      label: offer ? generationSignupLabel : signupLabel,
+      label: offer ? labels.generationSignup : labels.signup,
       href: signupHref,
       nofollow: signupHref.startsWith('/auth/login'),
     },

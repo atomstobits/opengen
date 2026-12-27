@@ -15,7 +15,7 @@ import {
   supportsWorkspace,
   type SetupChoice,
 } from './agent-setup-content';
-import { SignupNote, usePublicSignup } from './signup-offer';
+import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
 import styles from './agent-setup-dialog.module.css';
 
 const steps = ['prompt', 'manual', 'verify', 'api'] as const;
@@ -36,6 +36,7 @@ export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: b
     oidcDisabled,
     initialSignup,
     promotionOffer,
+    labels: { signup: signupLabel, generationSignup: generationSignupLabel },
   });
   const [choice, setChoice] = useState(initialChoice);
   const [message, setMessage] = useState(

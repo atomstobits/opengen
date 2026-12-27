@@ -20,7 +20,6 @@ import {
   connectActions,
   connectCommand,
 } from '../apps/web/app/docs/clients/connect-actions';
-import { generationSignupLabel, signupLabel } from '../apps/web/app/signup-offer-copy';
 import { GET } from '../apps/web/app/setup.md/route';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { webEdition } from '@opengen/web-edition';
@@ -340,7 +339,7 @@ describe('agent setup', () => {
     });
     expect(withOffer).toEqual({
       primary: {
-        label: generationSignupLabel,
+        label: 'Sign up for free generations',
         href: offer.ctaHref,
         nofollow: true,
       },
@@ -356,7 +355,7 @@ describe('agent setup', () => {
     });
     expect(signedOutPlain).toEqual({
       primary: {
-        label: signupLabel,
+        label: 'Sign up free',
         href: '/auth/login?returnTo=%2Fapp%2Fkeys',
         nofollow: true,
       },
