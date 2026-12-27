@@ -1380,7 +1380,8 @@ export function sitemapEntries(snapshot?: readonly SkillShowcaseExample[]): Site
         ...(lastModified ? { lastModified } : {}),
       };
     }),
-    ...curatedExamples.map((example) => {
+    // An example keeps its page when its model retires.
+    ...getCuratedExamplesSync(undefined, { includeRetired: true }).map((example) => {
       const published = normalizeIsoDateOnly(example.publishedAt);
       return {
         path: `/examples/${exampleSlug(example)}`,

@@ -44,7 +44,10 @@ export const starterMedia: GalleryExample[] = Object.entries(playgroundExamples)
   },
 );
 
-/** An example of a retired model leaves every list. Only its own page asks for it. */
+/**
+ * An example of a retired model leaves every list. Only its own page, its model's page and the
+ * sitemap ask for it.
+ */
 export function collectExamples(
   catalog: Catalog,
   extra: readonly GalleryExample[] = [],
@@ -67,6 +70,24 @@ export function collectExamples(
     seen.add(id);
   }
   return entries.filter((item) => item.src && supported.has(item.modelId + ':' + item.operation));
+}
+
+/**
+ * The examples of one series. Those that can no longer be run come last and are named in
+ * `closedIds`: after a model retires, this is the only list that still links to their pages.
+ */
+export function collectSeriesExamples(
+  catalog: Catalog,
+  modelIds: readonly string[],
+  extra: readonly GalleryExample[] = [],
+) {
+  const open = examplesForModelIds(collectExamples(catalog, extra), modelIds);
+  const openIds = new Set(open.map(({ id }) => id));
+  const closed = examplesForModelIds(
+    collectExamples(catalog, extra, { includeRetired: true }),
+    modelIds,
+  ).filter(({ id }) => !openIds.has(id));
+  return { examples: [...open, ...closed], closedIds: closed.map(({ id }) => id) };
 }
 
 export function matchingExamples(

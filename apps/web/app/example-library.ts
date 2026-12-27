@@ -3,6 +3,7 @@ import type { Catalog } from '@media-router/contracts';
 import { webEdition } from '@opengen/web-edition';
 import {
   collectExamples,
+  collectSeriesExamples,
   examplesForModelIds,
   exampleSlug,
   findExampleBySlug,
@@ -16,6 +17,7 @@ import {
 
 export {
   collectExamples,
+  collectSeriesExamples,
   examplesForModelIds,
   exampleSlug,
   findExampleBySlug,
@@ -85,7 +87,8 @@ export async function findCuratedExampleBySlugAsync(
 }
 
 /**
- * Returns curated first-party examples belonging to a model series (by canonical series ID).
+ * Returns curated first-party examples belonging to a model series (by canonical series ID), with
+ * those of a retired model last.
  */
 export function curatedExamplesForSeries(
   seriesId: string,
@@ -93,5 +96,6 @@ export function curatedExamplesForSeries(
 ): GalleryExample[] {
   const series = getSeries(seriesId);
   if (!series) return [];
-  return examplesForModelIds(getCuratedExamplesSync(sourceCatalog), series.modelIds);
+  const editionExamples = webEdition.getGalleryExamplesSync?.() ?? [];
+  return collectSeriesExamples(sourceCatalog, series.modelIds, editionExamples).examples;
 }

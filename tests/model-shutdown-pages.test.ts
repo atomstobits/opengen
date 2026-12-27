@@ -3,11 +3,13 @@ import { createRequire } from 'node:module';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getModel, getSeries } from '@media-router/catalog';
+import { getModel, getSeries, getSeriesForModel } from '@media-router/catalog';
 import { buildModelConnectGuide, renderModelConnectMarkdown } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
+import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
 import { exampleSlug, starterMedia } from '../apps/web/app/example-library';
 import { playgroundDestination, playgroundTargets } from '../apps/web/app/playground/targets';
+import { sitemapPaths } from '../apps/web/app/seo';
 import {
   buildSeriesPricingSummary,
   buildSeriesSeoDescription,
@@ -193,8 +195,8 @@ describe('the page of a model that shuts down', () => {
     ]);
     expect(top(html)).toContain('<span>1 variant</span>');
     expect(top(html)).toMatch(/Retired · Shut down 2027-0/);
-    expect(top(html)).toMatch(
-      new RegExp(`href="${getModel(live)!.source.url.replace(/[.?]/g, '\\$&')}"[^>]*>Model source`),
+    expect(/href="([^"]+)"[^>]*>Model source/.exec(top(html))?.[1]).toBe(
+      getModel(live)!.source.url,
     );
     const connect = html.slice(html.indexOf('id="connect"'), html.indexOf('id="about"'));
     expect(connect).toContain(live);
@@ -368,4 +370,22 @@ describe('an example made with a retired model', () => {
       NOT_FOUND,
     );
   });
+
+  it.each([IMAGE, RAPID])(
+    'stays findable from the page of %s, without a way to run it',
+    async (id) => {
+      const made = starterMedia.find(({ modelId }) => modelId === id)!;
+      const path = `/examples/${exampleSlug(made)}`;
+      const tryLink = `aria-label="Try in Playground · ${made.title}"`;
+      const series = getSeriesForModel(id)!;
+      expect(await seriesPage(series.id)).toContain(tryLink);
+      after();
+      const html = await seriesPage(series.id);
+      expect(html).toContain(`href="${path}"`);
+      expect(html).not.toContain(tryLink);
+      expect(html).toContain(`${getModel(id)!.name} (retired)`);
+      expect(renderSeriesMarkdown(series, 'https://opengen.dev')).toContain(`${path}.md`);
+      expect(sitemapPaths()).toContain(path);
+    },
+  );
 });

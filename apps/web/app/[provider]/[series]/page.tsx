@@ -41,7 +41,7 @@ import {
   SeriesMobileStickyBar,
 } from '../../series-quote';
 import { webEdition } from '@opengen/web-edition';
-import { collectExamples, getEditionGalleryExamples } from '../../example-library';
+import { collectSeriesExamples, getEditionGalleryExamples } from '../../example-library';
 import { SeriesExamples } from '../../series-examples';
 import { SeriesSidebar } from '../../series-sidebar';
 import {
@@ -218,7 +218,15 @@ export default async function ModelSeriesPage({ params }: Props) {
   );
   const routes = models.flatMap((model) => routesByModel.get(model.id) ?? []);
   const seriesCatalog = sliceCatalogForModels(catalog, models, routes);
-  const examples = collectExamples(seriesCatalog, await getEditionGalleryExamples());
+  const { examples, closedIds } = collectSeriesExamples(
+    catalog,
+    series.modelIds,
+    await getEditionGalleryExamples(),
+  );
+  const variants = models.map((model) => ({
+    id: model.id,
+    name: isRetired(model) ? `${model.name} (retired)` : model.name,
+  }));
   const pricingSummary = buildSeriesPricingSummary(series, seriesCatalog);
   // The first sentence is the starting price; the rest compares providers and regions.
   const [priceAnswer, ...priceComparison] = pricingSummary.proseSentences;
@@ -408,15 +416,7 @@ export default async function ModelSeriesPage({ params }: Props) {
             )}
           </header>
           <div className={retired ? styles.retired : 'series-layout'}>
-            {!retired && (
-              <SeriesSidebar
-                exampleCount={examples.length}
-                variants={models.map((model) => ({
-                  id: model.id,
-                  name: isRetired(model) ? `${model.name} (retired)` : model.name,
-                }))}
-              />
-            )}
+            {!retired && <SeriesSidebar exampleCount={examples.length} variants={variants} />}
             <div className="series-main">
               <SeriesProviders
                 catalog={seriesCatalog}
@@ -426,10 +426,7 @@ export default async function ModelSeriesPage({ params }: Props) {
                 replacementsByModel={replacementsByModel}
               />
               {examples.length > 0 && (
-                <SeriesExamples
-                  examples={examples}
-                  models={models.map(({ id, name }) => ({ id, name }))}
-                />
+                <SeriesExamples examples={examples} closedIds={closedIds} models={variants} />
               )}
               {!retired && (
                 <SeriesConnectSection
