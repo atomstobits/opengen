@@ -109,28 +109,31 @@ export function buildPrecomputedModelsCatalog(
   collections: readonly CatalogCollectionSummary[] = listCollections(sourceCatalog),
 ): PrecomputedModelsCatalog {
   const rawEntries = buildCatalogModelEntries(sourceCatalog, regionNames);
-  const regions = [
-    ...new Set(
-      sourceCatalog.deployments
-        .map((deployment) => deployment.endpointRegion)
-        .filter(isFilterableRegion),
-    ),
-  ].sort((left, right) =>
-    (formatDisclosedRegion(left) ?? left).localeCompare(formatDisclosedRegion(right) ?? right),
-  );
+  // Regions with the same name, such as two in the US, are one choice: the first stands for both.
+  const regionByName = new Map<string, string>();
+  for (const { endpointRegion } of sourceCatalog.deployments)
+    if (isFilterableRegion(endpointRegion)) {
+      const name = formatDisclosedRegion(endpointRegion) ?? endpointRegion;
+      if (!regionByName.has(name)) regionByName.set(name, endpointRegion);
+    }
+  const filterRegion = ({ endpointRegion }: Catalog['deployments'][number]) =>
+    isFilterableRegion(endpointRegion)
+      ? regionByName.get(formatDisclosedRegion(endpointRegion) ?? endpointRegion)
+      : undefined;
+  const regions = [...regionByName]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([, region]) => region);
 
   const entries: PrecomputedCatalogModelEntry[] = rawEntries.map((entry) => {
     const entryRegions = [
-      ...new Set(
-        entry.deployments.map((deployment) => deployment.endpointRegion).filter(isFilterableRegion),
-      ),
+      ...new Set(entry.deployments.map(filterRegion).filter((region) => region !== undefined)),
     ];
     const byRegion: Record<string, PrecomputedCatalogRegionBucket> = {
       all: buildRegionBucket(entry.model, entry.routes, entry.deployments, sourceCatalog),
     };
     for (const region of entryRegions) {
       const matchingDeployments = entry.deployments.filter(
-        (deployment) => deployment.endpointRegion === region,
+        (deployment) => filterRegion(deployment) === region,
       );
       const matchingDeploymentIds = new Set(matchingDeployments.map((item) => item.id));
       const matchingRoutes = entry.routes.filter((route) =>
