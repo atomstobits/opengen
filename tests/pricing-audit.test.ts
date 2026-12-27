@@ -1,7 +1,7 @@
 import { link, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { catalog, planGeneration as quote } from '@media-router/catalog';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { publishedTariffQuote } from '../packages/engine/src/opaque-tariff.js';
@@ -33,6 +33,10 @@ import {
 } from '../packages/catalog/src/maintenance/pricing-audit.js';
 
 describe('provider pricing audit module (zero-network unit tests)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('enforces a strict credential-free HTTPS allowlist of provider pricing hosts', () => {
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('fal.ai');
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('api.dev.pika.art');
@@ -474,6 +478,9 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
   });
 
   it('catches published quality drift, component-swapped token drift, OpenAI model-page errors, Runway detail drift, and fal token/empty-body failures', async () => {
+    // GPT Image 2 is used below. The check leaves out a route once it has closed.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-27T17:00:00Z'));
     // 1. xAI medium quality drift detected alongside fixed low-quality route.rates
     const xaiRoute = catalog.routes.find(
       (r) => r.id === 'xai-undisclosed/xai-grok-imagine-image-2.0',
@@ -596,7 +603,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () => {
         const ov =
           'Text tokens (per 1M): $50.00 input. Image tokens (per 1M): $80.00 input, $300.00 output.';
-        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false,"endpointMessages":[]}`;
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -631,7 +638,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         const ov = isEdit
           ? 'Text/thinking tokens (per 1M): $17.64 input, $88.23 output. Image tokens (per 1M): $17.64 input, $352.94 output.'
           : 'Text/thinking tokens (per 1M): $1.764 input, $8.823 output. Image tokens (per 1M): $1.764 input, $35.294 output.';
-        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false,"endpointMessages":[]}`;
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -719,7 +726,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () => {
         const ov =
           'For 360p, $0.0273/second. For 720p, $0.0819/second. For 1080p, $0.1229/second. For 4K, $0.2457/second.';
-        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false,"endpointMessages":[]}`;
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -743,7 +750,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       providers: ['fal'],
       fetchImpl: async () => {
         const ov = 'Input tokens cost $1.50 per 1M input tokens.';
-        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false,"endpointMessages":[]}`;
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -768,7 +775,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () => {
         const ov =
           'Per 1M tokens: $8 text input; $5 image input; $10 text output; $30 generated picture tokens.';
-        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false,"endpointMessages":[]}`;
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -1190,6 +1197,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           publicEndpointBilling: { price: 0.018, billing_unit: 'seconds' },
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -1234,6 +1242,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           publicEndpointBilling: { price: 0.04, billing_unit: 'images' },
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -1287,6 +1296,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           pricingInfoOverride: ov,
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -1432,6 +1442,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           pricingInfoOverride: ov,
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -1460,6 +1471,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           pricingInfoOverride: ov,
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -1597,6 +1609,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           pricingInfoOverride: ov,
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -2768,7 +2781,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () => {
         const chunk =
           `140:T${Buffer.byteLength(falSeedance26Prose, 'utf8').toString(16)},${falSeedance26Prose}\n` +
-          '5:["$","div",null,{"pricingInfoOverride":"$140","deprecated":false,"removed":false,"status":"public"}]';
+          '5:["$","div",null,{"pricingInfoOverride":"$140","deprecated":false,"removed":false,"status":"public","endpointMessages":[]}]';
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(chunk)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -2805,7 +2818,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () => {
         const chunk =
           `140:T${Buffer.byteLength(fal26Drifted4kProse, 'utf8').toString(16)},${fal26Drifted4kProse}\n` +
-          '5:["$","div",null,{"pricingInfoOverride":"$140","deprecated":false,"removed":false,"status":"public"}]';
+          '5:["$","div",null,{"pricingInfoOverride":"$140","deprecated":false,"removed":false,"status":"public","endpointMessages":[]}]';
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(chunk)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -2878,7 +2891,9 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         pricingInfoOverride: override,
         deprecated: false,
         removed: false,
+        endpointMessages: [],
         status: 'public',
+        endpointMessages: [],
       });
       return new Response(
         `<script>self.__next_f.push([1,${JSON.stringify(`5:["$","div",null,${payload}]`)}])</script>`,
