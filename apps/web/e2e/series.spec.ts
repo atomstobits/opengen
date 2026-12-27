@@ -9,6 +9,7 @@ import {
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
+const isEe = process.env.OPENGEN_EDITION === 'ee';
 const evidenceDir = path.resolve(import.meta.dirname, '../../..', 'docs/evidence');
 const variant = (page: import('@playwright/test').Page, id: string) =>
   page.locator(`[data-testid="series-variant"][data-model-id="${id}"]`);
@@ -907,7 +908,11 @@ test('series pricing links, MCP instructions and route prompts use the selected 
 
   const hero = page.locator('.series-hero');
   const estimate = hero.locator('#estimate');
-  await expect(hero.getByRole('link', { name: /Get free API key/ })).toBeVisible();
+  await expect(
+    hero.getByRole('link', {
+      name: isEe ? /Sign up (?:free|for free generations)/ : /Get free API key/,
+    }),
+  ).toBeVisible();
   await expect(estimate.getByLabel('Model', { exact: true })).toHaveText('Seedance 2.5 Flash');
   await expect(estimate.getByRole('link', { name: 'Playground' })).toHaveAttribute(
     'href',
@@ -1234,9 +1239,15 @@ test('series pages hide Get free API key signup ingress when signed in and prefi
   );
 
   await page.goto('/bytedance/seedance-2.5');
-  await expect(page.getByRole('link', { name: /Get free API key/ })).toHaveCount(3);
+  await expect(page.getByRole('link', { name: /Get free API key/ })).toHaveCount(isEe ? 2 : 3);
   await expect(page.getByTestId('series-pricing-cta')).toHaveCount(0);
   await expect(page.getByTestId('series-hero-reassurance')).toBeVisible();
+  if (isEe) {
+    await expect(page.getByTestId('series-hero-reassurance')).toContainText(
+      /Sign up (?:free|for free generations)/,
+    );
+    await expect(page.locator('.series-hero')).toContainText('No card needed');
+  }
 
   // Signed-in visitors see zero signup ingress while TryActionGroup stays visible.
   authenticated = true;

@@ -232,6 +232,8 @@ function SetupRow({
   icon,
   text,
   what,
+  open,
+  onOpenChange,
   children,
 }: {
   title: string;
@@ -239,10 +241,11 @@ function SetupRow({
   icon: ReactNode;
   text: string;
   what: string;
+  open: boolean;
+  onOpenChange: (next: boolean) => void;
   children: ReactNode;
 }) {
   const id = useId();
-  const [open, setOpen] = useState(false);
   return (
     <div className={styles.setupRow}>
       <div className={styles.setupBar}>
@@ -251,7 +254,7 @@ function SetupRow({
           text={text}
           label={'Copy ' + what}
           className={styles.setupCopy}
-          onCopyStart={() => setOpen(true)}
+          onCopyStart={() => onOpenChange(true)}
           copiedLabel={'Copied ' + what}
           prefix={
             <>
@@ -269,7 +272,7 @@ function SetupRow({
           aria-label={(open ? 'Hide ' : 'Preview ') + title}
           aria-expanded={open}
           aria-controls={id}
-          onClick={() => setOpen(!open)}
+          onClick={() => onOpenChange(!open)}
         >
           <Icon name={open ? 'close' : 'plus'} size={20} />
         </button>
@@ -284,9 +287,13 @@ function SetupRow({
 function GuideLinks({
   guide,
   seriesLinks,
+  open,
+  onOpenChange,
 }: {
   guide: ModelConnectGuide;
   seriesLinks: readonly ModelConnectDocLink[];
+  open: boolean;
+  onOpenChange: (next: boolean) => void;
 }) {
   // Keep the current operation first and deduplicate series-wide guide links.
   const links = new Map([...guide.docLinks, ...seriesLinks].map((link) => [link.path, link]));
@@ -326,7 +333,6 @@ function GuideLinks({
     },
   ];
   const id = useId();
-  const [open, setOpen] = useState(false);
   return (
     <nav
       className={styles.resources}
@@ -338,7 +344,7 @@ function GuideLinks({
         className={styles.guideToggle}
         aria-expanded={open}
         aria-controls={id}
-        onClick={() => setOpen(!open)}
+        onClick={() => onOpenChange(!open)}
       >
         <Icon name="layers" size={19} />
         {open ? 'Hide guides' : 'Show guides'}
@@ -387,16 +393,74 @@ export function SeriesConnectSection({
       ? operation
       : (quote?.model.operation ?? variant?.operations[0]);
   const activeKey = modelId + '::' + selectedOperation;
-  const activeGuide = guidesByKey[activeKey];
+  const [loadedGuides, setLoadedGuides] = useState<Record<string, ModelConnectGuide>>(
+    () => guidesByKey,
+  );
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
+
+  useEffect(() => {
+    setLoadedGuides((prev) => ({ ...prev, ...guidesByKey }));
+  }, [guidesByKey]);
+
+  const activeGuide = loadedGuides[activeKey] ?? guidesByKey[activeKey];
+
+  useEffect(() => {
+    if (!variant || !selectedOperation || activeGuide) return;
+    const controller = new AbortController();
+    setFailedKey(null);
+    const params = new URLSearchParams({
+      modelId: variant.id,
+      operation: selectedOperation,
+    });
+    void fetch(`/api/model-connect?${params.toString()}`, {
+      signal: controller.signal,
+      credentials: 'same-origin',
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Unable to load connect guide');
+        const body = (await response.json()) as { data?: ModelConnectGuide };
+        if (
+          controller.signal.aborted ||
+          !body.data ||
+          body.data.modelId !== variant.id ||
+          body.data.operation !== selectedOperation
+        ) {
+          if (!controller.signal.aborted) setFailedKey(activeKey);
+          return;
+        }
+        setLoadedGuides((prev) => ({ ...prev, [activeKey]: body.data! }));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailedKey(activeKey);
+      });
+    return () => controller.abort();
+  }, [activeGuide, activeKey, retryToken, selectedOperation, variant]);
+
+  const loadingGuide = Boolean(
+    variant && selectedOperation && !activeGuide && failedKey !== activeKey,
+  );
+  const guideLoadFailed = Boolean(
+    variant && selectedOperation && !activeGuide && failedKey === activeKey,
+  );
   // Never attach a text-only price or payload to an edit, reference or different variant.
   const estimate =
-    quote?.model.id === modelId && quote.model.operation === selectedOperation ? quote : undefined;
+    activeGuide &&
+    quote?.model.id === activeGuide.modelId &&
+    quote.model.operation === activeGuide.operation
+      ? quote
+      : undefined;
   const draft = useSeriesDraft(activeGuide, estimate);
   const origin = usePublicOrigin();
   const [codeLabel, setCodeLabel] = useState('cURL');
-  if (!variant || !activeGuide) return null;
-  const selectedCode =
-    activeGuide.codeTabs.find((item) => item.label === codeLabel) ?? activeGuide.codeTabs[0]!;
+  const [agentSetupOpen, setAgentSetupOpen] = useState(false);
+  const [codeTemplatesOpen, setCodeTemplatesOpen] = useState(false);
+  const [guidesOpen, setGuidesOpen] = useState(false);
+  if (!variant || !selectedOperation) return null;
+  const displayedKey = activeGuide ? activeGuide.modelId + '::' + activeGuide.operation : activeKey;
+  const selectedCode = activeGuide
+    ? (activeGuide.codeTabs.find((item) => item.label === codeLabel) ?? activeGuide.codeTabs[0]!)
+    : undefined;
   const unitRate =
     (estimate?.model.operation === 'text-to-audio' ||
       estimate?.model.operation === 'text-to-speech') &&
@@ -407,15 +471,16 @@ export function SeriesConnectSection({
       className={styles.section}
       id="connect"
       aria-labelledby="series-connect-heading"
+      aria-busy={loadingGuide || undefined}
       data-testid="series-connect"
-      data-model-id={modelId}
-      data-operation={selectedOperation}
+      data-model-id={activeGuide?.modelId}
+      data-operation={activeGuide?.operation}
     >
       <div className={styles.line}>
         <h2 id="series-connect-heading">
-          {activeGuide.hasActiveRoutes ? 'Generate with ' : ''}MCP &amp; API
+          {activeGuide?.hasActiveRoutes ? 'Generate with ' : ''}MCP &amp; API
         </h2>
-        {showSignup && activeGuide.hasActiveRoutes && (
+        {showSignup && activeGuide?.hasActiveRoutes && (
           <a
             href={apiKeyHref}
             className={styles.keyLink}
@@ -488,10 +553,25 @@ export function SeriesConnectSection({
           )}
         </div>
 
-        {activeGuide.hasActiveRoutes ? (
+        {!activeGuide ? (
+          guideLoadFailed ? (
+            <p role="alert" className={styles.notice}>
+              Unable to load connect templates for {variant.name} (
+              {operationLabel(selectedOperation)}).{' '}
+              <button type="button" onClick={() => setRetryToken((count) => count + 1)}>
+                Retry
+              </button>
+            </p>
+          ) : (
+            <p role="status" className={styles.notice}>
+              Loading MCP &amp; API templates for {variant.name} (
+              {operationLabel(selectedOperation)})…
+            </p>
+          )
+        ) : activeGuide.hasActiveRoutes ? (
           <GenerationRequests
             key={JSON.stringify([
-              activeKey,
+              displayedKey,
               estimate?.rate.id,
               estimate?.preset.resolution,
               estimate?.preset.quality,
@@ -509,67 +589,86 @@ export function SeriesConnectSection({
           </p>
         )}
       </div>
-      <div className={styles.line}>
-        <h3>Setup &amp; guides</h3>
-        <div className={styles.identity}>
-          <ModelIcon modelId={modelId} size={16} />
-          <code>{modelId}</code>
-          <CopyButton key={modelId} text={modelId} label="Copy model ID" />
-        </div>
-      </div>
-      <div className={styles.generate}>
-        <SetupRow
-          title="Set up your agent"
-          subtitle="Paste these instructions into your agent."
-          icon={<McpIcon size={24} />}
-          text={resolveOriginPlaceholders(activeGuide.agentPrompt, origin).trim()}
-          what="instructions"
-        >
-          <AgentPromptBox
-            key={activeKey}
-            prompt={activeGuide.agentPrompt}
-            markdownUrl={activeGuide.markdownPath}
-            label={'Agent instructions for ' + modelId}
+      {activeGuide && selectedCode && (
+        <>
+          <div className={styles.line}>
+            <h3>Setup &amp; guides</h3>
+            <div className={styles.identity}>
+              <ModelIcon modelId={activeGuide.modelId} size={16} />
+              <code>{activeGuide.modelId}</code>
+              <CopyButton
+                key={activeGuide.modelId}
+                text={activeGuide.modelId}
+                label="Copy model ID"
+              />
+            </div>
+          </div>
+          <div className={styles.generate}>
+            <SetupRow
+              title="Set up your agent"
+              subtitle="Paste these instructions into your agent."
+              icon={<McpIcon size={24} />}
+              text={resolveOriginPlaceholders(activeGuide.agentPrompt, origin).trim()}
+              what="instructions"
+              open={agentSetupOpen}
+              onOpenChange={setAgentSetupOpen}
+            >
+              <AgentPromptBox
+                key={displayedKey}
+                prompt={activeGuide.agentPrompt}
+                markdownUrl={activeGuide.markdownPath}
+                label={'Agent instructions for ' + activeGuide.modelId}
+              />
+            </SetupRow>
+            {activeGuide.hasActiveRoutes && (
+              <SetupRow
+                title="Code templates"
+                subtitle={activeGuide.codeTabs.map((t) => t.label).join(' · ')}
+                icon={<Icon name="code" size={24} />}
+                text={resolveOriginPlaceholders(selectedCode.code, origin)}
+                what={selectedCode.label + ' template'}
+                open={codeTemplatesOpen}
+                onOpenChange={setCodeTemplatesOpen}
+              >
+                <p className={styles.hint}>
+                  These templates use default inputs for{' '}
+                  <ModelIcon modelId={activeGuide.modelId} size={15} inline />
+                  {activeGuide.modelName}.{' '}
+                  {activeGuide.requiresAssetUpload && (
+                    <>
+                      Upload <a href="/docs/assets">your own media</a> and replace{' '}
+                      <code>REPLACE_WITH_OWNED_ASSET_KEY</code>.{' '}
+                    </>
+                  )}
+                  <a href="/docs/pricing-and-analytics">Estimate your request</a>, set{' '}
+                  <code>maxCostMicros</code> and save a unique{' '}
+                  <a href="/docs/generations">Idempotency-Key</a> before submitting.
+                </p>
+                <CodeTabs
+                  tabs={activeGuide.codeTabs}
+                  onActiveLabelChange={setCodeLabel}
+                  ariaLabel={
+                    'Code examples for ' + activeGuide.modelId + ' ' + activeGuide.operation
+                  }
+                />
+                <ol className={styles.steps}>
+                  {activeGuide.steps.map((step) => (
+                    <li key={step.number}>
+                      <a href={step.docPath}>{step.title}</a>
+                    </li>
+                  ))}
+                </ol>
+              </SetupRow>
+            )}
+          </div>
+          <GuideLinks
+            guide={activeGuide}
+            seriesLinks={seriesGuideLinks}
+            open={guidesOpen}
+            onOpenChange={setGuidesOpen}
           />
-        </SetupRow>
-        {activeGuide.hasActiveRoutes && (
-          <SetupRow
-            title="Code templates"
-            subtitle={activeGuide.codeTabs.map((t) => t.label).join(' · ')}
-            icon={<Icon name="code" size={24} />}
-            text={resolveOriginPlaceholders(selectedCode.code, origin)}
-            what={selectedCode.label + ' template'}
-          >
-            <p className={styles.hint}>
-              These templates use default inputs for{' '}
-              <ModelIcon modelId={modelId} size={15} inline />
-              {activeGuide.modelName}.{' '}
-              {activeGuide.requiresAssetUpload && (
-                <>
-                  Upload <a href="/docs/assets">your own media</a> and replace{' '}
-                  <code>REPLACE_WITH_OWNED_ASSET_KEY</code>.{' '}
-                </>
-              )}
-              <a href="/docs/pricing-and-analytics">Estimate your request</a>, set{' '}
-              <code>maxCostMicros</code> and save a unique{' '}
-              <a href="/docs/generations">Idempotency-Key</a> before submitting.
-            </p>
-            <CodeTabs
-              tabs={activeGuide.codeTabs}
-              onActiveLabelChange={setCodeLabel}
-              ariaLabel={'Code examples for ' + modelId + ' ' + selectedOperation}
-            />
-            <ol className={styles.steps}>
-              {activeGuide.steps.map((step) => (
-                <li key={step.number}>
-                  <a href={step.docPath}>{step.title}</a>
-                </li>
-              ))}
-            </ol>
-          </SetupRow>
-        )}
-      </div>
-      <GuideLinks guide={activeGuide} seriesLinks={seriesGuideLinks} />
+        </>
+      )}
     </section>
   );
 }
