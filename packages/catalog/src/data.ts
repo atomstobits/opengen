@@ -32,6 +32,7 @@ const kling45CheckedAt = '2026-12-15';
 const kling45VerifiedAt = '2026-12-16';
 const museVideoCheckedAt = '2026-12-16';
 const threeDWorldCheckedAt = '2026-12-16';
+const falHunyuan3dCheckedAt = '2026-12-27';
 const threeDWorldVerifiedAt = '2026-12-25';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
@@ -6742,15 +6743,15 @@ route(
         resolution: '',
         operation: 'text-to-3d',
         unit: 'model',
-        usdMicros: 2_000_000,
-        note: 'Published fal Hunyuan 3D 3.6 text-to-3d Normal default ($2.00 / model; $0.80 Geometry untextured).',
+        usdMicros: 1_400_000,
+        note: 'Published fal Hunyuan 3D 3.6 text-to-3d Normal default ($1.40 / model; $0.60 Geometry untextured; 8K textures +$0.10).',
       },
       {
         resolution: '',
         operation: 'image-to-3d',
         unit: 'model',
-        usdMicros: 1_400_000,
-        note: 'Published fal Hunyuan 3D 3.6 single-view image-to-3d Normal default ($1.40 / model; $0.60 Geometry; multi-view $2.00 Normal / $0.80 Geometry).',
+        usdMicros: 1_300_000,
+        note: 'Published fal Hunyuan 3D 3.6 single-view image-to-3d Normal default ($1.30 / model; $0.50 Geometry; multi-view $1.70 Normal / $0.50 Geometry; 8K textures +$0.10).',
       },
     ],
     source: source(
@@ -6760,8 +6761,8 @@ route(
     ),
     pricingSource: source(
       'https://fal.ai/models/hunyuan-3d/v3.6/text-to-3d/llms.txt',
-      'Published fal Hunyuan 3D 3.6 tariff ($0.60–$2.00 / model).',
-      threeDWorldCheckedAt,
+      'Published fal Hunyuan 3D 3.6 tariff ($0.50–$1.80 / model).',
+      falHunyuan3dCheckedAt,
     ),
   },
 );
@@ -6829,8 +6830,8 @@ route(
       {
         resolution: '',
         unit: 'model',
-        usdMicros: 375_000,
-        note: 'Published fal Hunyuan 3D 3.1 Pro base ($0.375 / model; +$0.15 PBR, +$0.15 multi-view, +$0.15 custom faceCount).',
+        usdMicros: 500_000,
+        note: 'Published fal Hunyuan 3D 3.1 Pro base ($0.50 / model; $0.30 Geometry; +$0.20 PBR, +$0.20 multi-view, +$0.20 custom faceCount).',
       },
     ],
     source: source(
@@ -6840,8 +6841,8 @@ route(
     ),
     pricingSource: source(
       'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d/llms.txt',
-      'Published fal Hunyuan 3D 3.1 Pro additive tariff ($0.375–$0.825 / model).',
-      threeDWorldCheckedAt,
+      'Published fal Hunyuan 3D 3.1 Pro additive tariff ($0.30–$1.10 / model).',
+      falHunyuan3dCheckedAt,
     ),
   },
 );
@@ -6937,8 +6938,8 @@ route(
       {
         resolution: '',
         unit: 'model',
-        usdMicros: 225_000,
-        note: 'Published fal Hunyuan 3D 3.1 Rapid flat geometry-only GLB tariff ($0.225 / model).',
+        usdMicros: 300_000,
+        note: 'Published fal Hunyuan 3D 3.1 Rapid flat geometry-only GLB tariff ($0.30 / model).',
       },
     ],
     source: source(
@@ -6948,8 +6949,8 @@ route(
     ),
     pricingSource: source(
       'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d/llms.txt',
-      'Published fal Hunyuan 3D 3.1 Rapid tariff ($0.225 / model in geometry-only GLB mode).',
-      threeDWorldCheckedAt,
+      'Published fal Hunyuan 3D 3.1 Rapid tariff ($0.30 / model in geometry-only GLB mode).',
+      falHunyuan3dCheckedAt,
     ),
   },
 );

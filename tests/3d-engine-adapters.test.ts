@@ -2,7 +2,7 @@ import { deflateRawSync } from 'node:zlib';
 import { PGlite } from '@electric-sql/pglite';
 import type { Pool } from 'pg';
 import { afterEach, describe, expect, it } from 'vitest';
-import { catalog } from '@media-router/catalog';
+import { catalog, estimateGenerationPricing, planGeneration } from '@media-router/catalog';
 import type { GenerateInput, Job, Operation, Route } from '@media-router/contracts';
 import {
   getGenerationDefinition,
@@ -34,6 +34,7 @@ import { loadCoreMigrations } from '@media-router/engine';
 import { privateStorageFixture } from './helpers/private-storage.js';
 import {
   customerTariffFloorMicros,
+  listedPriceFallbackQuote,
   opaquePublishedTariffQuote,
   publishedTariffQuote,
 } from '../packages/engine/src/opaque-tariff.js';
@@ -439,6 +440,96 @@ describe('Opaque tariff pricing for 3D (model) and World Sessions (session-secon
         input: { prompt: 'statue', texture: true, pbr: true, faceCount: 1_000_000 },
       }),
     ).toMatchObject({ amountMicros: 900_000, unit: 'model' });
+  });
+
+  // fal's own price pages, read on 2026-12-27: https://fal.ai/models/<endpoint>/llms.txt
+  it.each<[string, Operation, string, GenerateInput['input'], number]>([
+    ['3.1-pro', 'text-to-3d', 'textured', {}, 500_000],
+    ['3.1-pro', 'text-to-3d', 'geometry only', { texture: false }, 300_000],
+    ['3.1-pro', 'text-to-3d', 'PBR', { pbr: true }, 700_000],
+    ['3.1-pro', 'text-to-3d', 'default face count', { faceCount: 500_000 }, 500_000],
+    ['3.1-pro', 'text-to-3d', 'custom face count', { faceCount: 800_000 }, 700_000],
+    ['3.1-pro', 'image-to-3d', 'one view', { references: [IMG(1)] }, 500_000],
+    ['3.1-pro', 'image-to-3d', 'several views', { references: [IMG(1), IMG(2)] }, 700_000],
+    [
+      '3.1-pro',
+      'image-to-3d',
+      'every extra',
+      { references: [IMG(1), IMG(2), IMG(3)], pbr: true, faceCount: 800_000 },
+      1_100_000,
+    ],
+    ['3.1-rapid', 'text-to-3d', 'flat', {}, 300_000],
+    ['3.1-rapid', 'image-to-3d', 'flat', { references: [IMG(1)] }, 300_000],
+    ['3.6', 'text-to-3d', 'textured', {}, 1_400_000],
+    ['3.6', 'text-to-3d', '8K textures', { textureResolution: '8192' }, 1_500_000],
+    ['3.6', 'text-to-3d', 'geometry only', { texture: false }, 600_000],
+    ['3.6', 'image-to-3d', 'one view', { references: [IMG(1)] }, 1_300_000],
+    [
+      '3.6',
+      'image-to-3d',
+      'one view, 8K textures',
+      { references: [IMG(1)], textureResolution: '8192' },
+      1_400_000,
+    ],
+    [
+      '3.6',
+      'image-to-3d',
+      'one view, geometry only',
+      { references: [IMG(1)], texture: false },
+      500_000,
+    ],
+    ['3.6', 'image-to-3d', 'several views', { references: [IMG(1), IMG(2)] }, 1_700_000],
+    [
+      '3.6',
+      'image-to-3d',
+      'several views, 8K textures',
+      { references: [IMG(1), IMG(2)], textureResolution: '8192' },
+      1_800_000,
+    ],
+    [
+      '3.6',
+      'image-to-3d',
+      'several views, geometry only',
+      { references: [IMG(1), IMG(2)], texture: false, textureResolution: '8192' },
+      500_000,
+    ],
+  ])(
+    "estimates, reserves and settles fal's own price for Hunyuan 3D %s %s (%s)",
+    (version, operation, _case, options, micros) => {
+      const route = findRoute(`tencent/hunyuan-3d-${version}`, 'fal');
+      const request = parseGenerationRequest({
+        modelId: route.modelId,
+        operation,
+        input: { ...(operation === 'text-to-3d' ? { prompt: 'a stool' } : {}), ...options },
+      });
+      const scope = { executableRouteIds: [route.id] };
+      const estimate = estimateGenerationPricing(request, scope);
+      expect(estimate).toMatchObject({
+        selectedRouteId: route.id,
+        recommendedMaxCostMicros: micros,
+      });
+      expect(estimate.candidates.find((candidate) => candidate.routeId === route.id)).toMatchObject(
+        { estimatedCostMicros: micros },
+      );
+      expect(planGeneration(request, scope).reservationMicros).toBe(micros);
+      expect(listedPriceFallbackQuote(route, request)?.amountMicros).toBe(micros);
+      expect(opaquePublishedTariffQuote(route, request)?.amountMicros).toBe(micros);
+    },
+  );
+
+  it.each([
+    ['3.1-pro', 'text-to-3d', 500_000],
+    ['3.1-pro', 'image-to-3d', 500_000],
+    ['3.1-rapid', 'text-to-3d', 300_000],
+    ['3.1-rapid', 'image-to-3d', 300_000],
+    ['3.6', 'text-to-3d', 1_400_000],
+    ['3.6', 'image-to-3d', 1_300_000],
+  ])('lists the default fal price of Hunyuan 3D %s %s', (version, operation, micros) => {
+    const route = findRoute(`tencent/hunyuan-3d-${version}`, 'fal');
+    for (const rates of [route.rates, route.publishedPricing!.outputRates!]) {
+      const rate = rates.find((entry) => !entry.operation || entry.operation === operation);
+      expect(rate).toMatchObject({ unit: 'model', usdMicros: micros });
+    }
   });
 
   it('handles session-second world routes safely without ever over-flooring short sessions', () => {

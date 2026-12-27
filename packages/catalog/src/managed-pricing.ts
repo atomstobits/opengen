@@ -3344,15 +3344,14 @@ function model3dManagedQuote(route: Route, input: GenerateInput): BoundedTokenEs
 
   if (route.modelId === 'tencent/hunyuan-3d-3.6' && route.adapter === 'fal') {
     const isGeometry = args.texture === false;
-    const isMultiView = input.operation === 'image-to-3d' && imgRefs > 1;
-    const unitMicros =
-      input.operation === 'text-to-3d' || isMultiView
-        ? isGeometry
-          ? 800_000
-          : 2_000_000
-        : isGeometry
-          ? 600_000
-          : 1_400_000;
+    const isText = input.operation === 'text-to-3d';
+    const isMultiView = !isText && imgRefs > 1;
+    const texturedMicros = isText ? 1_400_000 : isMultiView ? 1_700_000 : 1_300_000;
+    const unitMicros = isGeometry
+      ? isText
+        ? 600_000
+        : 500_000
+      : texturedMicros + (args.textureResolution === '8192' ? 100_000 : 0);
     return makeEstimate(
       route,
       input,
@@ -3377,15 +3376,15 @@ function model3dManagedQuote(route: Route, input: GenerateInput): BoundedTokenEs
 
   if (route.modelId === 'tencent/hunyuan-3d-3.1-pro' && route.adapter === 'fal') {
     const extras =
-      (args.pbr === true ? 150_000 : 0) +
-      (imgRefs > 1 ? 150_000 : 0) +
-      (args.faceCount !== undefined && args.faceCount !== 500_000 ? 150_000 : 0);
-    const unitMicros = 375_000 + extras;
+      (args.pbr === true ? 200_000 : 0) +
+      (imgRefs > 1 ? 200_000 : 0) +
+      (args.faceCount !== undefined && args.faceCount !== 500_000 ? 200_000 : 0);
+    const unitMicros = (args.texture === false ? 300_000 : 500_000) + extras;
     return makeEstimate(
       route,
       input,
       safeIntegerMicros(unitMicros * count),
-      `Published fal Hunyuan 3D 3.1 Pro tariff ($${(unitMicros / 1_000_000).toFixed(3)} / model).`,
+      `Published fal Hunyuan 3D 3.1 Pro tariff ($${(unitMicros / 1_000_000).toFixed(2)} / model).`,
     );
   }
 
@@ -3406,12 +3405,12 @@ function model3dManagedQuote(route: Route, input: GenerateInput): BoundedTokenEs
   }
 
   if (route.modelId === 'tencent/hunyuan-3d-3.1-rapid' && route.adapter === 'fal') {
-    const unitMicros = 225_000;
+    const unitMicros = 300_000;
     return makeEstimate(
       route,
       input,
       safeIntegerMicros(unitMicros * count),
-      `Published fal Hunyuan 3D 3.1 Rapid geometry-only GLB tariff ($${(unitMicros / 1_000_000).toFixed(3)} / model).`,
+      `Published fal Hunyuan 3D 3.1 Rapid geometry-only GLB tariff ($${(unitMicros / 1_000_000).toFixed(2)} / model).`,
     );
   }
 

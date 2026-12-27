@@ -1111,7 +1111,9 @@ describe('crawler discovery', () => {
         expect(prev.updated >= entry.updated).toBe(true);
       }
     }
-    expect(parsedEntries[0]!.id).toBe('https://opengen.dev/alibaba/abot-world-0');
+    expect(parsedEntries[0]!.id).toBe(
+      'https://opengen.dev/examples/hunyuan-3d-3-1-pro-carved-granite-garden-lantern-glb-a5b39abd',
+    );
 
     // Escapes XML entities, strips invalid XML 1.0 control chars, and merges extra feed items cleanly.
     expect(escapeXml(`A & B <tag> "q" 'a'\u0000`)).toBe(
@@ -1235,7 +1237,7 @@ describe('crawler discovery', () => {
     );
     const latest = selectLatestModelSeries(modelSeries, { limit: 3 });
     expect(latest).toHaveLength(3);
-    expect(latest[0]!.id).toBe('openai/gpt-astra');
+    expect(latest[0]!.id).toBe('tencent/hunyuan-3d-3.1');
 
     const syntheticNewSeries = {
       id: 'acme/future-image-5',
