@@ -2294,6 +2294,32 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           const sessionStore = typeof window !== 'undefined' ? window.sessionStorage : undefined;
           let pending = pendingCreateRef.current ?? readPendingWorldCreate(sessionStore);
           let idempotencyKey: string | null = null;
+          const clearPending = () => {
+            pendingCreateRef.current = null;
+            clearPendingWorldCreate(sessionStore);
+          };
+          // Stop, or leaving the page, came first: gives the hold back unless a newer start has it.
+          const releaseAbandoned = async (sessionId: string, key: string) => {
+            const ownsPending = () =>
+              (pendingCreateRef.current ?? readPendingWorldCreate(sessionStore))?.idempotencyKey ===
+              key;
+            const usedByNewerStart =
+              activeSessionRef.current?.id === sessionId ||
+              (start !== startsRef.current && phaseRef.current === 'creating' && ownsPending());
+            if (usedByNewerStart) return;
+            try {
+              await requestEnd(sessionId);
+              if (ownsPending()) clearPending();
+            } catch {
+              // The next start finds the session through the pending key.
+              if (start === startsRef.current) {
+                setError(
+                  'OpenGen could not confirm that the stopped session released its hold. An unused hold is released by itself within a few minutes.',
+                );
+              }
+            }
+            notifyHeaderBalanceChanged();
+          };
 
           // If a previous create request had an ambiguous/lost response, recover read-only via
           // GET /v1/world-sessions/lookup BEFORE ever minting another idempotency key or hold.
@@ -2322,16 +2348,18 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
               outcome = { kind: 'ambiguous' };
             }
 
-            if (abandoned()) return;
+            if (abandoned()) {
+              if (outcome.kind === 'found' && outcome.session.status === 'creating') {
+                await releaseAbandoned(outcome.session.id, pending.idempotencyKey);
+              }
+              return;
+            }
             const decision = reconcilePendingWorldCreateLookup(
               pending,
               payloadFingerprint,
               outcome,
             );
-            if (decision.clearPending) {
-              pendingCreateRef.current = null;
-              clearPendingWorldCreate(sessionStore);
-            }
+            if (decision.clearPending) clearPending();
             if (decision.action === 'resume_creating') {
               currentSession = decision.session;
               updateSession(decision.session);
@@ -2395,10 +2423,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
             }
 
             if (!createRes.ok) {
-              if (isDefinitiveCreateRejectionStatus(createRes.status)) {
-                pendingCreateRef.current = null;
-                clearPendingWorldCreate(sessionStore);
-              }
+              if (isDefinitiveCreateRejectionStatus(createRes.status)) clearPending();
               throw new Error(extractErrorMessage(createBody, 'Could not create world session.'));
             }
             if (!bodyParsed || !createBody || typeof createBody !== 'object') {
@@ -2413,31 +2438,8 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
                 'Session creation response was incomplete. Click Start again to recover the created session safely.',
               );
             }
-            const clearPending = () => {
-              pendingCreateRef.current = null;
-              clearPendingWorldCreate(sessionStore);
-            };
             if (abandoned()) {
-              // Stop, or leaving the page, came first, so the hold has to be released.
-              const ownsPending = () =>
-                (pendingCreateRef.current ?? readPendingWorldCreate(sessionStore))
-                  ?.idempotencyKey === idempotencyKey;
-              const usedByNewerStart =
-                activeSessionRef.current?.id === resolved.id ||
-                (start !== startsRef.current && phaseRef.current === 'creating' && ownsPending());
-              if (usedByNewerStart) return;
-              try {
-                await requestEnd(resolved.id);
-                if (ownsPending()) clearPending();
-              } catch {
-                // The next start finds the session through the pending key.
-                if (start === startsRef.current) {
-                  setError(
-                    'OpenGen could not confirm that the stopped session released its hold. An unused hold is released by itself within a few minutes.',
-                  );
-                }
-              }
-              notifyHeaderBalanceChanged();
+              await releaseAbandoned(resolved.id, idempotencyKey);
               return;
             }
             clearPending();

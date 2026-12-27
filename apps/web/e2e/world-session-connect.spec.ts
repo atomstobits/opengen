@@ -65,6 +65,9 @@ type Options = {
   signalGate?: Promise<void>;
   createGate?: Promise<void>;
   iceGate?: Promise<void>;
+  lookupGate?: Promise<void>;
+  /** The server creates the session, but its answer never arrives. */
+  createAnswerLost?: boolean;
   endOffline?: boolean;
   /** Opens the Playground without a prepared session. */
   unprepared?: boolean;
@@ -77,7 +80,7 @@ type Options = {
  * server keeps the session's state like the real one: an end during the activation changes nothing.
  */
 async function openPreparedSession(page: Page, attempts: Attempt[], options: Options = {}) {
-  const calls = { create: 0, ice: 0, signal: 0, heartbeat: 0, end: 0 };
+  const calls = { lookup: 0, create: 0, ice: 0, signal: 0, heartbeat: 0, end: 0 };
   const ended: string[] = [];
   await page.clock.install();
   await page.addInitScript((plan: Attempt[]) => {
@@ -157,7 +160,9 @@ async function openPreparedSession(page: Page, attempts: Attempt[], options: Opt
       .url()
       .match(/[0-9a-f-]{36}/)![0];
   let activating = false;
-  await page.route('**/v1/world-sessions/lookup**', (route) => {
+  await page.route('**/v1/world-sessions/lookup**', async (route) => {
+    calls.lookup += 1;
+    await options.lookupGate;
     const key = new URL(route.request().url()).searchParams.get('idempotencyKey')!;
     const found = sessions.get(idByKey.get(key) ?? '');
     return found
@@ -171,6 +176,7 @@ async function openPreparedSession(page: Page, attempts: Attempt[], options: Opt
     const id = idByKey.get(key) ?? NEW_SESSION_IDS[idByKey.size]!;
     idByKey.set(key, id);
     if (!sessions.has(id)) sessions.set(id, sessionView({ ...options.session, id }));
+    if (options.createAnswerLost) return route.abort();
     return route.fulfill({ status: 201, json: { data: sessions.get(id) } });
   });
   await page.route(/\/v1\/world-sessions\/[0-9a-f-]{36}$/, (route) =>
@@ -281,7 +287,7 @@ test('a connection that hangs is tried once more with the same ticket', async ({
   expect(opened[1]!.protocols).toEqual(opened[0]!.protocols);
   // The server counts from the activation, so the first sign of life cannot wait.
   await expect.poll(() => calls.heartbeat).toBe(1);
-  expect(calls).toEqual({ create: 0, ice: 0, signal: 1, heartbeat: 1, end: 0 });
+  expect(calls).toMatchObject({ create: 0, signal: 1, heartbeat: 1, end: 0 });
   await expect(player.getByRole('alert')).toHaveCount(0);
 });
 
@@ -427,6 +433,23 @@ test('a reservation that could not be released after Stop is found again', async
   await page.getByRole('button', { name: 'Start World Session' }).first().click();
   await expect(phase(player, 'live')).toBeVisible();
   expect(calls).toMatchObject({ create: 1, signal: 1 });
+});
+
+test('Stop while a lost reservation is looked up releases it', async ({ page }) => {
+  let answer!: () => void;
+  const { player, calls, ended } = await openPreparedSession(page, ['open'], {
+    unprepared: true,
+    createAnswerLost: true,
+    lookupGate: new Promise((resolve) => (answer = resolve)),
+  });
+  await expect(phase(player, 'error')).toBeVisible();
+  await page.getByRole('button', { name: 'Start World Session' }).first().click();
+  await expect.poll(() => calls.lookup).toBe(1);
+  await player.getByTestId('stop-world-session-btn').click();
+  answer();
+  await expect.poll(() => ended).toEqual([NEW_SESSION_IDS[0]]);
+  await expect(phase(player, 'idle')).toBeVisible();
+  expect(calls).toMatchObject({ create: 1, signal: 0 });
 });
 
 test('leaving while the session is being created starts nothing', async ({ page }) => {
