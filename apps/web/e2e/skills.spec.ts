@@ -1112,10 +1112,10 @@ test.describe('Reverse Video', () => {
     await expect(dialog.getByRole('button', { name: 'Pause both', exact: true })).toBeVisible();
     await expect
       .poll(() =>
-        page.evaluate(() =>
-          ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(
-            beforePlayCalls,
-          ),
+        page.evaluate(
+          (offset) =>
+            ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(offset),
+          beforePlayCalls,
         ),
       )
       .toEqual(['play', 'play']);
@@ -1127,10 +1127,10 @@ test.describe('Reverse Video', () => {
     await expect(playButton).toBeVisible();
     await expect
       .poll(() =>
-        page.evaluate(() =>
-          ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(
-            beforePauseCalls,
-          ),
+        page.evaluate(
+          (offset) =>
+            ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(offset),
+          beforePauseCalls,
         ),
       )
       .toEqual(['pause', 'pause']);
