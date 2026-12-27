@@ -23,7 +23,7 @@ mcpTopic: generation
 
 OpenGen `image-to-3d` reconstructs a workspace-private **glTF 2.0 binary (`.glb`, `model/gltf-binary`)** 3D model from one reference image or an ordered multi-view set of up to **8 images** inside `input.references`.
 
-Multi-view conditioning fits natively inside `image-to-3d` — pass 1 `{ "type": "image", "asset": { "assetKey": "..." } }` entry for single-view reconstruction, or pass multiple ordered views (for example front, back, left, right, and optional elevated angles) on models whose `capabilities.references.maximum.image` allows multi-view input.
+Multi-view conditioning fits natively inside `image-to-3d` — pass 1 `{ "type": "image", "asset": { "assetKey": "..." } }` entry for single-view reconstruction, or pass several views, in the [order the model expects](#order-of-the-views), on models whose `capabilities.references.maximum.image` allows multi-view input.
 
 ## 1. Compare single-view vs. multi-view `image-to-3d` models
 
@@ -93,7 +93,7 @@ opengen catalog get bytedance/seed3d-3.0
 
 ## 2. Upload your private single-view or multi-view images
 
-Upload each view privately via `POST /v1/assets` and verify `state: "ready"` before referencing its `assetKey`. For multi-view reconstruction, upload front, back, left, and right views (up to the model's `capabilities.references.maximum.image` cap, up to `8` on Hunyuan 3D 3.6 / 3.1 Pro on fal and Runway, or up to `6` on Seed3D 3.0) with consistent lighting and clean backgrounds — use [Background Removal](/docs/guides/background-remove) first if your photos have cluttered scenes.
+Upload each view privately via `POST /v1/assets` and verify `state: "ready"` before referencing its `assetKey`. For multi-view reconstruction, upload one image for each side of the object (up to the model's `capabilities.references.maximum.image` cap, up to `8` on Hunyuan 3D 3.6 / 3.1 Pro on fal and Runway, or up to `6` on Seed3D 3.0) with consistent lighting and clean backgrounds — use [Background Removal](/docs/guides/background-remove) first if your photos have cluttered scenes.
 
 ```bash tab="cURL"
 curl --fail-with-body \
@@ -105,8 +105,8 @@ curl --fail-with-body \
 curl --fail-with-body \
   -X POST "{{ORIGIN}}/v1/assets" \
   -H "Authorization: Bearer $OPENGEN_API_KEY" \
-  -H "Idempotency-Key: view-side-$(uuidgen | tr '[:upper:]' '[:lower:]')" \
-  -F "file=@./chair-side.png;type=image/png"
+  -H "Idempotency-Key: view-back-$(uuidgen | tr '[:upper:]' '[:lower:]')" \
+  -F "file=@./chair-back.png;type=image/png"
 ```
 
 ```ts tab="TypeScript"
@@ -132,7 +132,7 @@ async function uploadView(path: string, name: string): Promise<string> {
 }
 
 const frontKey = await uploadView('./chair-front.png', 'chair-front.png');
-const sideKey = await uploadView('./chair-side.png', 'chair-side.png');
+const backKey = await uploadView('./chair-back.png', 'chair-back.png');
 ```
 
 ```python tab="Python"
@@ -155,7 +155,7 @@ def upload_view(client: httpx.Client, path: str) -> str:
 
 with httpx.Client(timeout=60.0) as client:
     front_key = upload_view(client, "chair-front.png")
-    side_key = upload_view(client, "chair-side.png")
+    back_key = upload_view(client, "chair-back.png")
 ```
 
 ```json tab="MCP"
@@ -171,12 +171,26 @@ with httpx.Client(timeout=60.0) as client:
 
 ```bash tab="CLI"
 opengen upload /absolute/path/chair-front.png --media-type image/png
-opengen upload /absolute/path/chair-side.png --media-type image/png
+opengen upload /absolute/path/chair-back.png --media-type image/png
 ```
 
 ## 3. Estimate pricing and submit your `image-to-3d` request
 
-Place 1 to 8 uploaded image keys in `input.references` in view order. For token-billed models such as `bytedance/seed3d-3.0`, OpenGen reserves a conservative upper-bound hold (including token headroom) and settles against authoritative provider billing (`FAL_BILLING_KEY`) when available, releasing unused credit automatically.
+### Order of the views
+
+On these models, the position in `input.references` tells which side of the object an image shows:
+
+| Model                             | Order                                                          |
+| --------------------------------- | -------------------------------------------------------------- |
+| Hunyuan 3D 3.6 and 3.1 Pro on fal | front, back, left, right, top, bottom, left front, right front |
+| Seed3D 3.0                        | front, back, left, right, top, bottom                          |
+| Tripo H3.5 and H3.1               | front, left, back, right                                       |
+
+You can stop at any point in the order, but you cannot skip a side: on Hunyuan 3D 3.6, the second image is always read as the back. For the extra views, use PNG or JPG.
+
+### Submit the request
+
+Place 1 to 8 uploaded image keys in `input.references` in that order. For token-billed models such as `bytedance/seed3d-3.0`, OpenGen reserves a conservative upper-bound hold (including token headroom) and settles against authoritative provider billing (`FAL_BILLING_KEY`) when available, releasing unused credit automatically.
 
 ```bash tab="cURL"
 set -eu
@@ -193,7 +207,7 @@ cat <<'JSON' > i23d-request.json
   "input": {
     "references": [
       { "type": "image", "asset": { "assetKey": "inputs/YOUR_WORKSPACE/CHAIR_FRONT_UUID.png" } },
-      { "type": "image", "asset": { "assetKey": "inputs/YOUR_WORKSPACE/CHAIR_SIDE_UUID.png" } }
+      { "type": "image", "asset": { "assetKey": "inputs/YOUR_WORKSPACE/CHAIR_BACK_UUID.png" } }
     ],
     "geometryQuality": "standard",
     "texture": true,
@@ -223,7 +237,7 @@ curl --fail-with-body \
     "input": {
       "references": [
         { "type": "image", "asset": { "assetKey": "inputs/YOUR_WORKSPACE/CHAIR_FRONT_UUID.png" } },
-        { "type": "image", "asset": { "assetKey": "inputs/YOUR_WORKSPACE/CHAIR_SIDE_UUID.png" } }
+        { "type": "image", "asset": { "assetKey": "inputs/YOUR_WORKSPACE/CHAIR_BACK_UUID.png" } }
       ],
       "geometryQuality": "standard",
       "texture": true,
@@ -273,7 +287,7 @@ const i23dPayload = {
   input: {
     references: [
       { type: 'image', asset: { assetKey: frontKey } },
-      { type: 'image', asset: { assetKey: sideKey } },
+      { type: 'image', asset: { assetKey: backKey } },
     ],
     geometryQuality: 'standard',
     texture: true,
@@ -338,7 +352,7 @@ i23d_payload = {
     "input": {
         "references": [
             {"type": "image", "asset": {"assetKey": front_key}},
-            {"type": "image", "asset": {"assetKey": side_key}},
+            {"type": "image", "asset": {"assetKey": back_key}},
         ],
         "geometryQuality": "standard",
         "texture": True,
@@ -389,7 +403,7 @@ with httpx.Client(timeout=45.0) as client:
     "input": {
       "references": [
         { "type": "image", "asset": { "assetKey": "inputs/YOUR_WORKSPACE/CHAIR_FRONT_UUID.png" } },
-        { "type": "image", "asset": { "assetKey": "inputs/YOUR_WORKSPACE/CHAIR_SIDE_UUID.png" } }
+        { "type": "image", "asset": { "assetKey": "inputs/YOUR_WORKSPACE/CHAIR_BACK_UUID.png" } }
       ],
       "geometryQuality": "standard",
       "texture": true,

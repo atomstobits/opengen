@@ -1974,6 +1974,7 @@ mesh3d('tencent/hunyuan-3d-3.6', {
   ],
   notices: [
     'Documented Tencent Hunyuan 3D 3.6 across fal (1–8 views, up to 2M faces, 2K/4K/8K textures; $0.50–$1.80) and Replicate (single view, 40K–1.5M faces; $0.30–$0.90). Output .glb meshes may reach ~70 MB. Live execution remains unverified.',
+    'Several images on fal must be in this order: front, back, left, right, top, bottom, left front, right front.',
   ],
 });
 
