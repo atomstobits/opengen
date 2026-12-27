@@ -21,7 +21,7 @@ import {
   normalizeMcpAcceptHeader,
   skillBySlug,
   skillCatalog,
-  typicalDurationForModality,
+  typicalDurationForOperation,
   worldSessionStatuses,
   type ActiveJobPollGuidance,
   catalogModelsSortSchema,
@@ -1166,7 +1166,13 @@ function buildActiveJobPollGuidance(
     ? catalog.models.find((item) => item.id === canonicalModelId(modelId))
     : undefined;
   const modality = catalogModel?.modality ?? inferModalityFromOperation(operation);
-  const { typicalDurationSeconds, recommendedWaitMs } = typicalDurationForModality(modality);
+  // A short status has the route but not the request. A route with one operation still tells it.
+  const routeOperation =
+    resolvedRoute?.operations.length === 1 ? resolvedRoute.operations[0] : undefined;
+  const { typicalDurationSeconds, recommendedWaitMs } = typicalDurationForOperation(
+    operation ?? routeOperation,
+    modality,
+  );
   const createdAtRaw =
     typeof jobRecord.createdAt === 'string'
       ? jobRecord.createdAt

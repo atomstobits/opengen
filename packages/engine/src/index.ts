@@ -98,7 +98,7 @@ import {
   defaultGenerationWebhookEvents,
   inferModalityFromOperation,
   resolveCatalogRoute,
-  typicalDurationForModality,
+  typicalDurationForOperation,
   type CancellationState,
   type CancellationUnconfirmedDetails,
   type Catalog,
@@ -5935,8 +5935,10 @@ export class Engine {
       const modelModality =
         this.catalog.models.find((m) => m.id === row.route_snapshot.modelId)?.modality ??
         inferModalityFromOperation(row.input?.operation);
-      const { typicalDurationSeconds, recommendedWaitMs } =
-        typicalDurationForModality(modelModality);
+      const { typicalDurationSeconds, recommendedWaitMs } = typicalDurationForOperation(
+        row.input?.operation,
+        modelModality,
+      );
       const { min, max } = typicalDurationSeconds;
       const statusPollHint = `GET /v1/generations/${row.id}/status or MCP job_get (with waitMs=${recommendedWaitMs})`;
       const nextAction =

@@ -19,7 +19,7 @@ export type {
   ActiveJobPollGuidance,
   CancellationUnconfirmedDetails,
 } from './core-types';
-export { inferModalityFromOperation, typicalDurationForModality } from './core-types';
+export { inferModalityFromOperation, typicalDurationForOperation } from './core-types';
 import type { GenerationRequest } from './generation-types';
 export { canonicalModelId } from './model-identity';
 export const keyScopes = [
