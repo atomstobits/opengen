@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CODE_VIDEO_FPS,
   CODE_VIDEO_MAX_SECONDS,
@@ -21,6 +21,8 @@ import {
 } from '../apps/web/app/skills/skill-catalog-ui';
 
 const origin = 'https://opengen.dev';
+beforeEach(() => vi.stubEnv('OPENGEN_PUBLIC_URL', origin));
+afterEach(() => vi.unstubAllEnvs());
 const wish = {
   brief: 'Our logo, a copper hexagon, turns once and stops.',
   duration: 8,
