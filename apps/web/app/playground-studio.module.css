@@ -712,15 +712,17 @@
   .offer small {
     font-size: 11.5px;
   }
+  /* The icons stand in the middle of 44px buttons. This lines the last one up with the card. */
   .tools {
     gap: 0;
+    margin-right: -10px;
   }
   .tools a {
     display: none;
   }
   /* An icon beside the copy icon, so the tabs keep one row for signed-in visitors. */
   .historyButton {
-    width: 36px;
+    width: 44px;
   }
   .historyButton > svg {
     display: inline-block;

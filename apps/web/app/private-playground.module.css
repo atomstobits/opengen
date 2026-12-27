@@ -1308,15 +1308,16 @@
   }
 }
 @media (max-width: 550px) {
+  /* Leaves room for two 44px buttons in the same row on a 360px phone. */
+  .workspaceTabsGroup {
+    gap: 0;
+  }
   .workspaceTabs button,
   .workspaceTabs a {
-    padding: 0 7px;
+    padding: 0 6px;
     font-size: 13.5px;
   }
   .workspaceTabs button svg {
     display: none;
-  }
-  .copyLinkBtn {
-    width: 36px;
   }
 }

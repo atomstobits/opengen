@@ -210,10 +210,11 @@ for (const { width, height } of narrow)
 
     // The rest of the ideas open from the end of the row, also while the JSON editor is open.
     await page.getByRole('button', { name: 'JSON', exact: true }).click();
-    await row(page)
-      .getByRole('button', { name: /^See all \d+$/ })
-      .click();
-    await expect(page.getByRole('dialog', { name: 'Prompt ideas' })).toBeVisible();
+    const seeAll = row(page).getByRole('button', { name: /^See all \d+$/ });
+    const count = Number((await seeAll.innerText()).match(/\d+/)![0]);
+    await seeAll.click();
+    const dialog = page.getByRole('dialog', { name: 'Prompt ideas' });
+    await expect(dialog.getByRole('button', { name: /^Preview example from/ })).toHaveCount(count);
   });
 
 test('a phone shows the prompt without scrolling', async ({ page }) => {
@@ -239,12 +240,14 @@ for (const [width, session] of [
     await expect(row(page)).toBeVisible();
     const copy = page.getByRole('button', { name: 'Copy link', exact: true });
     await expect(copy).toBeInViewport({ ratio: 1 });
+    expect((await box(copy)).width).toBeGreaterThanOrEqual(44);
     if (session === signedIn) {
       const history = page.getByRole('button', { name: 'History', exact: true });
       await expect(history).toBeInViewport({ ratio: 1 });
       // One row: only a very small phone needs a second one.
       const tab = await box(page.getByRole('tab', { name: 'Playground', exact: true }));
       if (width >= 360) expect((await box(history)).y).toBeLessThan(tab.y + tab.height / 2);
+      expect((await box(history)).width).toBeGreaterThanOrEqual(44);
     }
     if (width >= 360) {
       const mode = await box(page.locator('[data-operation="text-to-video"]'));
@@ -405,12 +408,47 @@ test('typing during the request keeps a phone at the form', async ({ page }) => 
   await page.goto('/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image');
   await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
   await prompt(page).fill('A paper sailboat on a quiet lake');
+  const sent = page.waitForRequest('**/api/generations');
   await generate(page).click();
+  await sent;
   await prompt(page).fill('A paper sailboat at night');
   answer();
   await expect(panes(page).getByRole('button', { name: 'Result' })).toBeVisible();
   await expect(prompt(page)).toBeVisible();
   await expect(prompt(page)).toBeFocused();
+});
+
+test('an unfinished size during the request keeps a phone at the form', async ({ page }) => {
+  await signedIn(page);
+  let answer = () => {};
+  const gate = new Promise<void>((resolve) => (answer = resolve));
+  await page.route('**/api/generations', async (route) => {
+    await gate;
+    return route.fallback();
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image');
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  await prompt(page).fill('A paper sailboat on a quiet lake');
+  await page
+    .locator('details')
+    .filter({ hasText: 'Additional settings' })
+    .locator('summary')
+    .click();
+  const sent = page.waitForRequest('**/api/generations');
+  await generate(page).click();
+  await sent;
+  // One side alone is not a size yet, so the request itself does not change.
+  const width = page.getByRole('spinbutton', { name: 'Width (px)', exact: true });
+  await width.fill('1024');
+  answer();
+  await expect(panes(page).getByRole('button', { name: 'Result' })).toBeVisible();
+  await expect(width).toBeFocused();
+  await expect(width).toHaveValue('1024');
+
+  // The form is not stuck on the finished request.
+  await width.fill('');
+  await expect(page.getByRole('button', { name: 'Prepare a new attempt' })).toBeEnabled();
 });
 
 test('a new sign-in starts at the form, not at an old result', async ({ page }) => {

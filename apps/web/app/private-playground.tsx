@@ -782,6 +782,8 @@ export function Playground({
   const [json, setJson] = useState('');
   const [jsonDirty, setJsonDirty] = useState(false);
   const [controlsValid, setControlsValid] = useState(true);
+  const controlsValidNow = useRef(true);
+  controlsValidNow.current = controlsValid;
   const [controlsRevision, setControlsRevision] = useState(0);
   const regionOf = (route?: Route) =>
     catalog.deployments.find((deployment) => deployment.id === route?.deploymentId)?.endpointRegion;
@@ -1705,8 +1707,11 @@ export function Playground({
         if (snapshot.version === live.current.version) {
           setNewAttempt(null);
           setNotice(recover ? 'Recovered the existing request.' : '');
-          setMobilePane('result');
-          setResultFocusNonce((nonce) => nonce + 1);
+          // A half-typed size changes no request yet, but its visitor is still at the form.
+          if (controlsValidNow.current || !controlsValid) {
+            setMobilePane('result');
+            setResultFocusNonce((nonce) => nonce + 1);
+          }
         }
       }
     } catch (cause) {
