@@ -106,12 +106,14 @@ export function ProviderIcon({
   size = 20,
   className,
   style,
+  loading = 'lazy',
 }: {
   providerId: string;
   fallback?: string;
   size?: number;
   className?: string;
   style?: CSSProperties;
+  loading?: 'lazy' | 'eager';
 }) {
   const src = providerIconSrc(providerId);
   if (src) {
@@ -122,7 +124,7 @@ export function ProviderIcon({
         aria-hidden="true"
         width={size}
         height={size}
-        loading="lazy"
+        loading={loading}
         decoding="async"
         className={className}
         style={{ display: 'block', flexShrink: 0, objectFit: 'contain', ...style }}
@@ -159,16 +161,19 @@ export function ModelIcon({
   modelId,
   size = 20,
   inline = false,
+  loading = 'lazy',
 }: {
   modelId: string;
   size?: number;
   inline?: boolean;
+  loading?: 'lazy' | 'eager';
 }) {
   const providerId = modelId.split('/')[0]!;
   return (
     <ProviderIcon
       providerId={providerId}
       size={size}
+      loading={loading}
       style={
         inline
           ? {

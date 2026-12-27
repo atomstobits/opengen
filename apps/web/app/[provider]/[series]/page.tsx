@@ -27,7 +27,7 @@ import { SeriesConnectSection, type SeriesConnectVariantOption } from '../../ser
 import { SeriesProviders, type VariantCapabilitySummary } from '../../series-content';
 import { SeriesSignup, SeriesWalkthroughCallout } from '../../series-query-sync';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
-import { cheapest, quoteLabel } from '../../series-estimates';
+import { cheapest, quoteLabel, seriesEstimates } from '../../series-estimates';
 import { seriesPriceModels } from '../../home-price-data';
 import {
   SeriesPricing,
@@ -229,6 +229,9 @@ export default async function ModelSeriesPage({ params }: Props) {
   const connectGuidesByKey: Record<string, ModelConnectGuide> = {};
   const agentPromptByModel: Record<string, string> = {};
   const priceModels = seriesPriceModels(series.modelIds);
+  const initialEstimate = seriesEstimates(priceModels).lowest;
+  const defaultConnectModelId = initialEstimate?.model.id ?? first.id;
+  const defaultConnectOperation = initialEstimate?.model.operation;
   const compareResolution = priceModels[0]?.sample.resolution;
   const fiveSecondQuotes = priceModels.flatMap((model) => {
     const estimate = cheapest(
@@ -251,18 +254,23 @@ export default async function ModelSeriesPage({ params }: Props) {
       name: model.name,
       operations: defaultGuide.operations,
     });
-    for (const operation of defaultGuide.operations) {
-      const guide =
-        operation === defaultGuide.operation
+    // Serialize only the initial active variant/operation guide into SSR HTML; alternate
+    // variants/operations are fetched on demand from /api/model-connect to keep RSC payload lean.
+    if (model.id === defaultConnectModelId) {
+      const targetOperation =
+        defaultConnectOperation && defaultGuide.operations.includes(defaultConnectOperation)
+          ? defaultConnectOperation
+          : defaultGuide.operation;
+      const initialGuide =
+        targetOperation === defaultGuide.operation
           ? defaultGuide
           : buildModelConnectGuide({
               modelId: model.id,
-              operation,
+              operation: targetOperation,
               origin: '{{ORIGIN}}',
               catalog: seriesCatalog,
             });
-      const key = `${model.id}::${operation}`;
-      connectGuidesByKey[key] = guide;
+      connectGuidesByKey[`${model.id}::${targetOperation}`] = initialGuide;
     }
   }
 
@@ -323,6 +331,7 @@ export default async function ModelSeriesPage({ params }: Props) {
                     providerId={modelProvider.id}
                     fallback={modelProvider.name.slice(0, 1)}
                     size={30}
+                    loading="eager"
                   />
                 </span>
                 <h1>
@@ -333,6 +342,7 @@ export default async function ModelSeriesPage({ params }: Props) {
                 fallback={pricingSummary.lowest?.compactUnitPrice}
                 usualVideoPrice={pricingSummary.usualVideoPrice}
               />
+              <SeriesSignup />
               <div className="series-meta">
                 <span>
                   {models.length} {models.length === 1 ? 'variant' : 'variants'}
@@ -350,7 +360,6 @@ export default async function ModelSeriesPage({ params }: Props) {
                 <a href={first.source.url} target="_blank" rel="noreferrer">
                   Model source <Icon name="external" size={12} />
                 </a>
-                <SeriesSignup />
               </div>
             </div>
             <QuickEstimate usualVideoPrice={pricingSummary.usualVideoPrice} />
