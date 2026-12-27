@@ -1,5 +1,4 @@
 import {
-  unreleasedOperations,
   type GenerationArguments,
   type Operation,
   type ReferenceType,
@@ -88,7 +87,7 @@ export const inputMediaRules: Partial<Record<Adapter, readonly InputMediaRule[]>
   kling: klingMediaRules,
   minimax: minimaxMediaRules,
   openai: openaiMediaRules,
-  opengen: unreleasedOperations.includes('code-to-video') ? opengenMediaRules : [],
+  opengen: opengenMediaRules,
   pika: pikaMediaRules,
   replicate: replicateMediaRules,
   runway: runwayMediaRules,

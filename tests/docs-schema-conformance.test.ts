@@ -477,7 +477,7 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
   });
 
   it('provides a /docs/guides/<operation> guide with live @media-router/catalog Supported Models links for every generationOperation', () => {
-    expect(generationOperations).toHaveLength(23);
+    expect(generationOperations).toHaveLength(24);
     const catalogById = new Map(catalog.models.map((model) => [model.id, model]));
 
     for (const operation of generationOperations) {

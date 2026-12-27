@@ -71,6 +71,8 @@ interface Writer {
   aliases: string[];
   /** USD micros for a million tokens. */
   rates: { input: number; cacheRead: number; cacheWrite: number; output: number };
+  /** Average of our own 5-second tests, with the up to three looks a model takes at its work. */
+  usual: Omit<CodeVideoUsageCounts, 'gpuSeconds'>;
   source: string;
   description: string;
 }
@@ -83,6 +85,12 @@ export const codeVideoWriters: readonly Writer[] = [
     upstream: 'claude-opus-5-6',
     aliases: ['claude-opus-5.6', 'claude-opus-5-6', 'opus-5.6', 'anthropic/claude-opus-5-6'],
     rates: { input: 4_000_000, cacheRead: 200_000, cacheWrite: 5_000_000, output: 20_000_000 },
+    usual: {
+      inputTokens: 10,
+      cacheReadTokens: 12_000,
+      cacheWriteTokens: 28_000,
+      outputTokens: 23_000,
+    },
     source: 'https://platform.claude.com/docs/en/about-claude/pricing',
     description:
       'Writes and repairs a Blender script from your description. OpenGen renders it as a 1–30s video.',
@@ -94,6 +102,12 @@ export const codeVideoWriters: readonly Writer[] = [
     upstream: 'gpt-6.3-astra',
     aliases: ['gpt-6.3-astra', 'astra-6.3'],
     rates: astra,
+    usual: {
+      inputTokens: 3_000,
+      cacheReadTokens: 6_000,
+      cacheWriteTokens: 13_000,
+      outputTokens: 9_000,
+    },
     source: 'https://developers.openai.com/api/docs/pricing',
     description:
       'Writes and repairs a Blender script from your description. OpenGen renders it as a 1–30s video.',
@@ -105,6 +119,12 @@ export const codeVideoWriters: readonly Writer[] = [
     upstream: 'gpt-6.2-astra',
     aliases: ['gpt-6.2-astra', 'astra-6.2'],
     rates: astra,
+    usual: {
+      inputTokens: 3_500,
+      cacheReadTokens: 7_000,
+      cacheWriteTokens: 11_000,
+      outputTokens: 4_000,
+    },
     source: 'https://developers.openai.com/api/docs/pricing',
     description:
       'The previous Astra model. Writes and repairs a Blender script that OpenGen renders as a 1–30s video.',
@@ -167,16 +187,19 @@ function usualRenderSeconds(args: GenerateInput['input'], seconds: number): numb
   );
 }
 
+const noTokens = { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 };
 const usd = (micros: number) => `$${(micros / 1_000_000).toFixed(2)}`;
+
+/** What a usual 5-second video in 1080p costs. */
+export const usualCodeVideoMicros = (route: Route): number | undefined =>
+  codeVideoQuote(route, { modelId: route.modelId, operation: 'code-to-video', input: {} })
+    ?.estimatedCostMicros;
 
 export function codeVideoQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
   if (route.adapter !== 'opengen' || input.operation !== 'code-to-video') return null;
   const seconds = typeof input.input.duration === 'number' ? input.input.duration : 5;
   const usual = codeVideoCharge(route.modelId, {
-    inputTokens: 5_000,
-    cacheReadTokens: 45_000,
-    cacheWriteTokens: 25_000,
-    outputTokens: 20_000,
+    ...(codeVideoWriters.find((writer) => writer.id === route.modelId)?.usual ?? noTokens),
     gpuSeconds: usualRenderSeconds(input.input, seconds),
   }).micros;
   // The held amount covers everything one job may use, with every input token at its highest price.

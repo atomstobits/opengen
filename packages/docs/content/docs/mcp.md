@@ -286,7 +286,7 @@ Both `/mcp` and `/mcp/readonly` register six MCP Resources and four guided Promp
   - `opengen://skills/{slug}` (`text/markdown`) — ResourceTemplate listing and serving OpenGen's core and workflow feature skills (for example `opengen://skills/reverse-video`).
   - `opengen://llms` (`text/plain`) — compact endpoint and discovery index.
   - `opengen://pricing` (`application/json`) — full single-source published route pricing table from `@media-router/catalog`.
-  - `opengen://models/{provider}/{model}` (`application/json`) — resource template listing all 99 exact models with schemas, regional routes, privacy disclosures, and pricing.
+  - `opengen://models/{provider}/{model}` (`application/json`) — resource template listing all 103 exact models with schemas, regional routes, privacy disclosures, and pricing.
     `reverse-video` generates new images and sound in both modes. Request exceptions explicitly. Pass `reuseVisuals="yes"` or `reuseAudio="yes"` only to retain the entire corresponding channel. Name individual exceptions in your message instead. See [asset reuse rules](/docs/media-processing).
 
 - **Prompts**: `generate-image`, `image-to-video`, `troubleshoot-job`, and `reverse-video`.

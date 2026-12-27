@@ -62,8 +62,8 @@ describe('source-backed catalog', () => {
         }),
       ]),
     );
-    expect(catalog.models).toHaveLength(99);
-    expect(catalog.routes).toHaveLength(347);
+    expect(catalog.models).toHaveLength(103);
+    expect(catalog.routes).toHaveLength(351);
   });
   it('resolves Omni Flash as a search alias without creating duplicate live releases', () => {
     expect(searchCatalog('Gemini Omni Flash').map((model) => model.id)).toEqual([
@@ -210,6 +210,10 @@ describe('source-backed catalog', () => {
       'vast/eden-live-14b-game',
       'vast/eden-live-5b-game',
       'robbyant/lingbot-world-2',
+      // OpenGen runs these three through its own render service.
+      'anthropic/claude-opus-5.6',
+      'openai/gpt-6.3-astra',
+      'openai/gpt-6.2-astra',
     ]);
 
     expect(getModelRoutes('kling/kling-4.0')[0]).toMatchObject({
@@ -493,7 +497,7 @@ describe('regional quote selection', () => {
     }
   });
 
-  it('covers all 15 providers with scoped live verification while leaving sibling routes documented', () => {
+  it('covers all 15 outside providers with scoped live verification while leaving sibling routes documented', () => {
     const deployments = new Map(
       catalog.deployments.map((deployment) => [deployment.id, deployment]),
     );
@@ -502,7 +506,9 @@ describe('regional quote selection', () => {
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
     );
-    expect(verifiedProviders).toEqual(new Set(catalog.providers.map((provider) => provider.id)));
+    // OpenGen renders Blender scenes itself. That route has no live verification yet.
+    const outside = catalog.providers.map(({ id }) => id).filter((id) => id !== 'opengen');
+    expect(verifiedProviders).toEqual(new Set(outside));
     expect(verifiedProviders.size).toBe(15);
 
     const providerCoverage: Array<{

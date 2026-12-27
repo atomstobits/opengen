@@ -1,9 +1,4 @@
-import { afterAll, describe, expect, it, vi } from 'vitest';
-
-// Read when the lists are built, so it has to be set before anything is imported.
-vi.hoisted(() => {
-  process.env.NEXT_PUBLIC_OPENGEN_UNRELEASED = '1';
-});
+import { afterAll, describe, expect, it } from 'vitest';
 
 import { build } from 'esbuild';
 import { mkdtemp, rm } from 'node:fs/promises';

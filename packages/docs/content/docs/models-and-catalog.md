@@ -5,8 +5,8 @@ section: concepts
 order: 1
 title: Models, Variants, Schemas & Collections | OpenGen
 h1: Models & Catalog
-description: Discover 99 exact image, video, audio, 3D, and world model variants, 12 collections, effective JSON input schemas, and 347 regional routes across 15 providers.
-summary: OpenGen catalogs 99 exact image, video, audio, 3D, and interactive world model variants across 68 series, 15 serving providers, and 347 regional routes. Every variant retains its exact execution identity without merging derivatives by name. Discover models via compact GET /v1/models summaries, curated collections, or single-call GET /v1/models/{provider}/{model} detail responses.
+description: Discover 103 exact image, video, audio, 3D, and world model variants, 13 collections, effective JSON input schemas, and 351 regional routes across 16 providers.
+summary: OpenGen catalogs 103 exact image, video, audio, 3D, and interactive world model variants across 71 series, 16 serving providers, and 351 regional routes. Every variant retains its exact execution identity without merging derivatives by name. Discover models via compact GET /v1/models summaries, curated collections, or single-call GET /v1/models/{provider}/{model} detail responses.
 agentPrompt: |
   Discover and inspect exact OpenGen model contracts using {{ORIGIN}}/docs/models-and-catalog:
   1. Search compact model summaries via GET {{ORIGIN}}/v1/models (filters: q, modality, providerId, region, familyId, operation, inputRole, collection; omit expand=schemas unless bulk schemas are needed) or MCP find_models on {{ORIGIN}}/mcp/readonly.
@@ -30,10 +30,10 @@ mcpTopic: models
 
 OpenGen separates four concepts so execution choices stay explicit and auditable:
 
-- **Exact model variant (`modelId`)**: A fixed `<creator>/<variant>` execution identity (for example `openai/gpt-image-2`, `bytedance/seedance-2.6`, `bytedance/seedance-2.5`, `meta/muse-video-2`, `kling/kling-4.5-preview`, `alibaba/wan-3.0`, `alibaba/happy-wan`, `google/nano-banana-3`, `kling/kling-image-4.0`, `tripo/tripo-h3.5`, `tencent/hunyuan-3d-3.6`, `bytedance/seed3d-3.0`, `google/genie-4`, or `minimax/h3-max`). OpenGen catalogs **99** exact variants (**14** published with `open-weights`, each retaining its own license — including research-only licenses like `robbyant/lingbot-world-2` under `CC BY-NC-SA 4.0`). Derivatives and speed tiers (`Fast`, `Flash`, `Lite`, `Mini`, `Turbo`, `Prime`, `Klein`) are never merged by marketing name. Where equivalence is explicitly confirmed — such as `minimax/h3-max` served by MiniMax and fal — legacy aliases (`fal/h3-max`) resolve cleanly without merging distinct derivatives (`fal/h3-max-turbo`, `pika/h3-flex`).
-- **Model series**: A public grouping of closely related variants for browsing (68 series across 21 model providers — for example [GPT Image 2](/openai/gpt-image-2), [Seedance 2.6](/bytedance/seedance-2.6), [Seedance 2.5](/bytedance/seedance-2.5), [Muse Video 2](/meta/muse-video-2), [Kling 4.5](/kling/kling-4.5), [HappyWan](/alibaba/happy-wan), [Wan 3.0](/alibaba/wan-3.0), [Kling 4.0](/kling/kling-4.0), [Kling Image 4](/kling/kling-image-4), [Nano Banana 3](/google/nano-banana-3), [FLUX 3 Image](/bfl/flux-3-image), [MiniMax H3](/minimax/h3), [Eleven v4](/elevenlabs/eleven-v4), [Eleven Flash v2.5](/elevenlabs/flash-v2.5), [MiniMax Speech 2.8](/minimax/speech-2.8), [Seed TTS 3.0](/bytedance/seed-tts-3.0), [Seed Audio 1.5](/bytedance/seed-audio-1.5), [GPT-4o mini TTS](/openai/gpt-4o-mini-tts), 3D mesh families like [Tripo H3.5](/tripo/tripo-h3.5), [Meshy 7.5](/meshy/meshy-7.5), [Seed3D 3.0](/bytedance/seed3d-3.0), [Hunyuan 3D 3.6](/tencent/hunyuan-3d-3.6), [Rodin V2.5](/hyper3d/rodin-2.5), [TRELLIS 2](/microsoft/trellis-2), and [Sperid Labs Idol](/speridlabs/idol), plus interactive world series like [Genie 4](/google/genie-4), [ABot-World-0](/alibaba/abot-world-0), [Eden Live](/vast/eden-live), [MiniMax H3 Max Director](/minimax/h3-max-director), and [LingBot World 2](/robbyant/lingbot-world-2)).
-- **Regional deployment (`deploymentId`)**: A serving provider's specific API endpoint region and scope (28 deployments across 15 serving providers: Alibaba Cloud, Atlas Cloud, Black Forest Labs, BytePlus, ElevenLabs, fal, Google, Kling AI, Meta, MiniMax, OpenAI, Pika, Replicate, Runway, and xAI).
-- **Regional route (`routeId`)**: One exact `modelId` served on one `deploymentId` with explicit supported operations, resolutions, durations, single-source pricing, privacy disclosure, and verification status (347 total routes: **76** `live-verified` with scoped `liveVerification` metadata and **271** `documented`).
+- **Exact model variant (`modelId`)**: A fixed `<creator>/<variant>` execution identity (for example `openai/gpt-image-2`, `bytedance/seedance-2.6`, `bytedance/seedance-2.5`, `meta/muse-video-2`, `kling/kling-4.5-preview`, `alibaba/wan-3.0`, `alibaba/happy-wan`, `google/nano-banana-3`, `kling/kling-image-4.0`, `tripo/tripo-h3.5`, `tencent/hunyuan-3d-3.6`, `bytedance/seed3d-3.0`, `google/genie-4`, or `minimax/h3-max`). OpenGen catalogs **103** exact variants (**14** published with `open-weights`, each retaining its own license — including research-only licenses like `robbyant/lingbot-world-2` under `CC BY-NC-SA 4.0`). Derivatives and speed tiers (`Fast`, `Flash`, `Lite`, `Mini`, `Turbo`, `Prime`, `Klein`) are never merged by marketing name. Where equivalence is explicitly confirmed — such as `minimax/h3-max` served by MiniMax and fal — legacy aliases (`fal/h3-max`) resolve cleanly without merging distinct derivatives (`fal/h3-max-turbo`, `pika/h3-flex`).
+- **Model series**: A public grouping of closely related variants for browsing (71 series across 23 model providers — for example [GPT Image 2](/openai/gpt-image-2), [Seedance 2.6](/bytedance/seedance-2.6), [Seedance 2.5](/bytedance/seedance-2.5), [Muse Video 2](/meta/muse-video-2), [Kling 4.5](/kling/kling-4.5), [HappyWan](/alibaba/happy-wan), [Wan 3.0](/alibaba/wan-3.0), [Kling 4.0](/kling/kling-4.0), [Kling Image 4](/kling/kling-image-4), [Nano Banana 3](/google/nano-banana-3), [FLUX 3 Image](/bfl/flux-3-image), [MiniMax H3](/minimax/h3), [Eleven v4](/elevenlabs/eleven-v4), [Eleven Flash v2.5](/elevenlabs/flash-v2.5), [MiniMax Speech 2.8](/minimax/speech-2.8), [Seed TTS 3.0](/bytedance/seed-tts-3.0), [Seed Audio 1.5](/bytedance/seed-audio-1.5), [GPT-4o mini TTS](/openai/gpt-4o-mini-tts), 3D mesh families like [Tripo H3.5](/tripo/tripo-h3.5), [Meshy 7.5](/meshy/meshy-7.5), [Seed3D 3.0](/bytedance/seed3d-3.0), [Hunyuan 3D 3.6](/tencent/hunyuan-3d-3.6), [Rodin V2.5](/hyper3d/rodin-2.5), [TRELLIS 2](/microsoft/trellis-2), and [Sperid Labs Idol](/speridlabs/idol), plus interactive world series like [Genie 4](/google/genie-4), [ABot-World-0](/alibaba/abot-world-0), [Eden Live](/vast/eden-live), [MiniMax H3 Max Director](/minimax/h3-max-director), and [LingBot World 2](/robbyant/lingbot-world-2)).
+- **Regional deployment (`deploymentId`)**: A serving provider's specific API endpoint region and scope (29 deployments across 16 serving providers: Alibaba Cloud, Atlas Cloud, Black Forest Labs, BytePlus, ElevenLabs, fal, Google, Kling AI, Meta, MiniMax, OpenAI, OpenGen for Blender renders, Pika, Replicate, Runway, and xAI).
+- **Regional route (`routeId`)**: One exact `modelId` served on one `deploymentId` with explicit supported operations, resolutions, durations, single-source pricing, privacy disclosure, and verification status (351 total routes: **76** `live-verified` with scoped `liveVerification` metadata and **275** `documented`).
 
 > [!IMPORTANT]
 > A `documented` catalog listing is **not** a claim of live execution availability or live-verified behavior on this gateway ({{ORIGIN}}). Check `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting.
@@ -145,7 +145,7 @@ opengen collections image-to-video
 
 ## Supported operations and input roles
 
-Every generation or world-session request declares an exact `operation` from the **23** canonical operations in `@media-router/contracts`. Each operation has a dedicated walkthrough guide with live supported-model tables:
+Every generation or world-session request declares an exact `operation` from the **24** canonical operations in `@media-router/contracts`. Each operation has a dedicated walkthrough guide with live supported-model tables:
 
 | Operation            | Modality      | Primary Input Roles                                                  | Guide                                                   |
 | -------------------- | ------------- | -------------------------------------------------------------------- | ------------------------------------------------------- |
@@ -158,6 +158,7 @@ Every generation or world-session request declares an exact `operation` from the
 | `reference-to-video` | Video         | `references.image` / `video` / `audio` / `document`, `elements`      | [Reference to Video](/docs/guides/reference-to-video)   |
 | `video-edit`         | Video         | `sourceVideo`, `prompt`, optional `references` / `elements`          | [Video Edit](/docs/guides/video-edit)                   |
 | `video-extend`       | Video         | `sourceVideo` or `previousJobId`                                     | [Video Extend](/docs/guides/video-extend)               |
+| `code-to-video`      | Video         | `prompt`, or `script` for your own Blender scene                     | [Code to Video](/docs/guides/code-to-video)             |
 | `voice-cloning`      | Audio         | `references.audio`                                                   | [Voice cloning](/docs/guides/voice-cloning)             |
 | `voice-design`       | Audio         | `systemPrompt`                                                       | [Voice design](/docs/guides/voice-design)               |
 | `image-to-audio`     | Audio         | `references.image`                                                   | [Image to audio](/docs/guides/image-to-audio)           |
@@ -181,7 +182,7 @@ Filter `GET /v1/models` or MCP `find_models` by `capability`, and optionally by 
 
 Check the exact generation profile, `capabilities.audioTasks`, `capabilities.audio`, available routes, lifecycle and effective input schema before planning. A provider feature may be unavailable on a partner route. Use `estimate_cost` with real inputs to verify execution and the required hold.
 
-## Curated factual collections (12 slugs)
+## Curated factual collections (13 slugs)
 
 Collections are computed deterministically from live catalog metadata via `GET /v1/collections` and `GET /v1/collections/{slug}` (or MCP `find_models({ listCollections: true })` / `find_models({ collection: "<slug>" })`). REST returns full detail. MCP returns one short row per model, so an assistant can read the whole list:
 
@@ -194,6 +195,7 @@ Collections are computed deterministically from live catalog metadata via `GET /
 - `reference-consistent-video` — Video models supporting `reference-to-video`.
 - `text-to-audio` — Music, effects, ambience and dialogue from a written prompt.
 - `text-to-speech` — Audio speech synthesis models supporting `text-to-speech`.
+- `code-to-video` — Models that write a Blender scene from your description, and your own script, rendered on a GPU.
 - `3d-generation` — 3D asset generation, multi-view reconstruction, retexturing, and auto-rigging models producing verified `.glb` meshes.
 - `world-models` — Real-time interactive streaming World Models executed through `/v1/world-sessions`.
 - `open-weights` — Exact catalog variants published with open weights across all modalities (each retaining its own license).

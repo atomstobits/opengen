@@ -34,7 +34,6 @@ export const keyScopes = [
 ] as const;
 export type KeyScope = (typeof keyScopes)[number];
 export * from './audio';
-export * from './unreleased';
 export * from './lifecycle';
 export type Operation =
   | import('./audio').AudioTask

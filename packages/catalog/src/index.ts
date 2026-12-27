@@ -83,6 +83,7 @@ export {
   codeVideoCharge,
   gpuHourComparison,
   GPU_HOUR_USD_MICROS,
+  usualCodeVideoMicros,
   type CodeVideoUsageCounts,
 } from './code-video';
 export { nextScheduledPriceAt, startedScheduledPrices } from './published-pricing';

@@ -1,7 +1,13 @@
-import { catalog, getModelProvider, getSeriesDetail } from '@media-router/catalog';
+import {
+  catalog,
+  getModelProvider,
+  getSeriesDetail,
+  usualCodeVideoMicros,
+} from '@media-router/catalog';
 import { expectedRateUnitsForModality } from '@media-router/catalog/rate-units';
 import { webEdition } from '@opengen/web-edition';
 import {
+  OWN_SCRIPT_MODEL,
   routePublishedPricingForOperation,
   routeResolutionsForOperation,
   type Catalog,
@@ -103,6 +109,8 @@ export interface SeriesPricingSummary {
   costPer1kColumnHeader: string;
   costPer1kProseUnit: string;
   lowest: SeriesLowestSummary | null;
+  /** Code to video has no price per unit. This is what 5 seconds in 1080p usually cost, or a range. */
+  usualVideoPrice?: string;
   savings: CardPricingSummary['savings'];
   /**
    * Honest apples-to-apples savings strictly across >= 2 distinct serving providers in the same
@@ -746,6 +754,14 @@ export function buildSeriesPricingSummary(
   const costPer1kColumnHeader = costPer1kHeaderForUnit(commonUnit);
   const costPer1kProseUnit = costPer1kProseUnitForUnit(commonUnit);
 
+  const usualVideoMicros = routes.flatMap((route) => usualCodeVideoMicros(route) ?? []);
+  const usualVideoPrice = [
+    ...new Set([Math.min(...usualVideoMicros), Math.max(...usualVideoMicros)]),
+  ]
+    .filter(Number.isFinite)
+    .map((micros) => formatUsdPrice(micros))
+    .join(' to ');
+
   const proseSentences = buildProseSentences({
     seriesName: series.name,
     reviewDate,
@@ -758,15 +774,8 @@ export function buildSeriesPricingSummary(
     costPer1kProseUnit,
     allDisclosedRegions,
     hasApproximateRates,
-    usagePrices: [
-      ...new Set(
-        routes.flatMap((route) =>
-          route.operations.includes('code-to-video') && route.publishedPricing
-            ? [route.publishedPricing.summary]
-            : [],
-        ),
-      ),
-    ],
+    ...(usualVideoPrice ? { usualVideoPrice } : {}),
+    usagePrices: [...new Set(routes.flatMap((route) => route.publishedPricing?.summary ?? []))],
   });
 
   const creatorName =
@@ -794,6 +803,7 @@ export function buildSeriesPricingSummary(
     proseSentences,
     hasApproximateRates,
     allDisclosedRegions,
+    ...(usualVideoPrice ? { usualVideoPrice } : {}),
   };
 }
 
@@ -809,6 +819,7 @@ function buildProseSentences({
   costPer1kProseUnit,
   allDisclosedRegions,
   hasApproximateRates,
+  usualVideoPrice,
   usagePrices,
 }: {
   seriesName: string;
@@ -823,6 +834,7 @@ function buildProseSentences({
   allDisclosedRegions: readonly string[];
   hasApproximateRates: boolean;
   /** What a video costs where the price follows the tokens and the GPU time, not a unit. */
+  usualVideoPrice?: string;
   usagePrices: readonly string[];
 }): string[] {
   const sentences: string[] = [];
@@ -858,9 +870,9 @@ function buildProseSentences({
     sentences.push(
       `${datePrefix}${seriesName} API pricing starts at ${priceKind} ${lowest.unitPriceLabel} (${lowest.costPer1kLabel} ${costPer1kProseUnit}${tierQualifier})${providerClause}, ${coverageClause}.${offerNote}`,
     );
-  } else if (usagePrices.length) {
+  } else if (usualVideoPrice) {
     sentences.push(
-      `${datePrefix}this is what a video with ${seriesName} costs. ${usagePrices.join(' ')}`,
+      `${datePrefix}a 5-second video in 1080p with ${seriesName} costs about ${usualVideoPrice}. ${usagePrices.join(' ')}`,
     );
   } else {
     const providerWord = providerCount === 1 ? 'serving provider' : 'serving providers';
@@ -1074,6 +1086,11 @@ export function buildSeriesSeoDescription(
     const core = `Compare ${subject} API & MCP pricing from ${summary.lowest.compactUnitPrice}${providerClause ? ` ${providerClause}` : ''}${savingsClause}.`;
     const withPayg = `${core} Pay-as-you-go & BYOK.`;
     return withPayg.length <= SERIES_DESCRIPTION_MAX_CHARS ? withPayg : core;
+  }
+
+  if (summary.usualVideoPrice) {
+    const what = series.id === OWN_SCRIPT_MODEL ? 'your own script' : series.name;
+    return `Make a video with ${what} and Blender on our GPUs, by API & MCP or on the website: about ${summary.usualVideoPrice} for 5 seconds in 1080p.`;
   }
 
   const variantWord = summary.variantCount === 1 ? 'exact variant' : 'exact variants';

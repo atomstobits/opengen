@@ -22,7 +22,6 @@ import {
   createBytePlusAdapter,
   createFalAdapter,
 } from '@media-router/engine';
-import { codeVideoExamples } from '../apps/web/app/code-video-examples';
 import { detectInputMediaType, inspectInputBytes } from '../packages/engine/src/input-media';
 import {
   buildPreviewGenerationPlan,
@@ -1052,8 +1051,8 @@ describe('Black-box acceptance: R3 Cost/Savings Pill, Compare Cheapest vs. Faste
     );
   });
 
-  it('covers 99/99 models in starter examples with zero fabricated preview files and <= $25 budget cap', async () => {
-    expect(catalog.models).toHaveLength(99);
+  it('covers 103/103 models in starter examples with zero fabricated preview files and <= $25 budget cap', async () => {
+    expect(catalog.models).toHaveLength(103);
 
     // Every catalog model resolves via getPlaygroundExample and passes parseGenerationRequest
     for (const model of catalog.models) {
@@ -1081,11 +1080,7 @@ describe('Black-box acceptance: R3 Cost/Savings Pill, Compare Cheapest vs. Faste
     const diskFiles = new Set(await readdir(examplesPublicDir));
     const referencedFiles = new Set<string>();
 
-    // The code-to-video examples wait behind the switch in packages/contracts/src/unreleased.ts.
-    for (const example of [
-      ...Object.values(web.playgroundExamples),
-      ...Object.values(codeVideoExamples),
-    ]) {
+    for (const example of Object.values(web.playgroundExamples)) {
       if (!example) continue;
       for (const media of [example.reference, example.result]) {
         if (media?.src.startsWith('/playground-examples/')) {

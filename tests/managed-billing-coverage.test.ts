@@ -71,6 +71,7 @@ function buildCanonicalRequest(
   if (allowed.has('prompt') && (definition.promptRequired || operation !== 'image-upscale')) {
     input.prompt = 'Managed billing invariant verification prompt';
   }
+  if (operation === 'code-to-video' && !definition.promptRequired) input.script = 'import bpy';
   if (operation === 'image-to-video') {
     if (definition.capabilities.frames.first && allowed.has('firstFrame')) {
       input.firstFrame = IMAGE_ASSET;
@@ -533,6 +534,10 @@ describe('managed billing platform invariant across all executable routes, REST,
               `measured listedPriceFallbackQuote must succeed for ${route.id} (${operation}, ${resolution})`,
             ).toBeGreaterThan(0);
             expect(measuredFallback!.amountMicros).toBeLessThanOrEqual(candidateReserve);
+          } else if (operation === 'code-to-video') {
+            // The render service reports every token and GPU second. Without that report the job
+            // waits for it: an estimate is no bill.
+            expect(listedPriceFallbackQuote(route, parsed, deployment)).toBeNull();
           } else {
             const fallback = listedPriceFallbackQuote(route, parsed, deployment);
             // fal lists two rates for this model. With no bill, we charge the higher one: $0.014
@@ -1587,12 +1592,13 @@ describe('managed billing platform invariant across all executable routes, REST,
       pairCount++;
     }
 
-    // Confirm all 23 executable operations across the catalog were tested over both REST and MCP.
+    // Confirm all 24 executable operations across the catalog were tested over both REST and MCP.
     expect([...coveredOps].sort()).toEqual([
       '3d-retexture',
       '3d-rig',
       'audio-separation',
       'background-remove',
+      'code-to-video',
       'image-edit',
       'image-to-3d',
       'image-to-audio',

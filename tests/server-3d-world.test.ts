@@ -433,7 +433,7 @@ describe('OpenAPI 3.1 parity for 3D and World Sessions', () => {
 
     const opEnum = (schemas.GenerateInput!.properties as Record<string, { enum: string[] }>)
       .operation.enum;
-    expect(opEnum).toHaveLength(23);
+    expect(opEnum).toHaveLength(24);
     expect(opEnum).toEqual(
       expect.arrayContaining([
         'text-to-3d',
