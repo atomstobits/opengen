@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
+import * as oidc from 'openid-client';
 import {
   createEngine,
   McpOAuthStore,
   type AccountStore,
   type Principal,
 } from '@media-router/engine';
-import { registerAccounts } from '../apps/server/src/accounts';
+import { parseVerifiedOAuthCallbackError, registerAccounts } from '../apps/server/src/accounts';
 import { registerMcpAuthorization } from '../apps/server/src/mcp-authorization';
 import { buildApp } from '../apps/server/src/app';
 
@@ -109,6 +110,161 @@ describe('native authorization configuration', () => {
       expect(identity).toHaveBeenCalledWith('https://identity.example', 'verified-human');
       expect(createSession).toHaveBeenCalledWith(principal);
       expect(pendingAuthorization).toHaveBeenCalledWith(pendingRequestId);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('redirects cleanly on verified OAuth access_denied cancel and classifies client callback errors as 401 instead of 503', async () => {
+    const app = Fastify();
+    const principal: Principal = {
+      workspaceId: 'signed-in-fixture',
+      scopes: ['read', 'generate'],
+      keyId: 'browser-key-fixture',
+      keyKind: 'browser',
+      identity: { issuer: 'https://identity.example', subject: 'verified-human' },
+    };
+    const identity = vi.fn(async () => principal);
+    const createSession = vi.fn(async () => 'b'.repeat(64));
+    const pendingRequestId = `og_req_${'m'.repeat(43)}`;
+    const pendingAuthorization = vi.fn(async (request: string) => request === pendingRequestId);
+    await registerAccounts(app, {
+      engine: {
+        accounts: { identity, createSession } as unknown as AccountStore,
+        mcpOAuth: { pendingAuthorization } as unknown as McpOAuthStore,
+      },
+      publicUrl: issuer,
+      env: {
+        NODE_ENV: 'test',
+        OIDC_ISSUER: 'https://identity.example',
+        OIDC_CLIENT_ID: 'client-fixture',
+        OIDC_CLIENT_SECRET: 'server-only-fixture',
+        MR_SESSION_SECRET: 'a'.repeat(32),
+      },
+    });
+    try {
+      const startWithReturn = async (query = '', consentRequest?: string) => {
+        const pendingCookie = consentRequest ? [`og_mcp_consent=${consentRequest}`] : [];
+        const begin = await app.inject({
+          url: `/auth/login${query}`,
+          headers: { cookie: pendingCookie.join('; ') },
+        });
+        expect(begin.statusCode).toBe(302);
+        const call = vi.mocked(oidc.buildAuthorizationUrl).mock.lastCall;
+        const state = (call?.[1] as Record<string, string> | undefined)?.state;
+        expect(state).toBeTruthy();
+        const oidcCookie = cookies(begin.headers).find((value) => value.startsWith('og_oidc='))!;
+        return {
+          state: state!,
+          cookie: [oidcCookie, ...pendingCookie].join('; '),
+        };
+      };
+
+      // 1. User cancels sign-in (access_denied with matching state) -> 303 to returnTo (never 503).
+      const plainTx = await startWithReturn('?returnTo=%2Fplayground');
+      vi.mocked(oidc.authorizationCodeGrant).mockClear();
+      const canceledPlain = await app.inject({
+        url: `/auth/callback?error=access_denied&state=${encodeURIComponent(plainTx.state)}`,
+        headers: { cookie: plainTx.cookie },
+      });
+      expect(canceledPlain.statusCode).toBe(303);
+      expect(canceledPlain.headers.location).toBe(`${issuer}/playground`);
+      expect(cookies(canceledPlain.headers)).toContain('og_oidc=');
+      expect(oidc.authorizationCodeGrant).not.toHaveBeenCalled();
+      expect(identity).not.toHaveBeenCalled();
+      expect(createSession).not.toHaveBeenCalled();
+
+      // 2. User cancels during pending MCP OAuth -> 303 to / while preserving og_mcp_consent.
+      const mcpTx = await startWithReturn('', pendingRequestId);
+      const canceledMcp = await app.inject({
+        url: `/auth/callback?error=access_denied&state=${encodeURIComponent(mcpTx.state)}`,
+        headers: { cookie: mcpTx.cookie },
+      });
+      expect(canceledMcp.statusCode).toBe(303);
+      expect(canceledMcp.headers.location).toBe(`${issuer}/`);
+      expect(cookies(canceledMcp.headers)).toContain('og_oidc=');
+      expect(cookies(canceledMcp.headers).some((c) => c.startsWith('og_mcp_consent='))).toBe(false);
+
+      // 3. Forged / malformed error callbacks fail closed with 401 (never redirect).
+      for (const badTemplate of [
+        'error=access_denied&state=wrong-state',
+        'error=access_denied',
+        'error=access_denied&code=fixture&state=__STATE__',
+        'error=access_denied&error=other&state=__STATE__',
+        'error=access_denied&iss=https%3A%2F%2Fattacker.example&state=__STATE__',
+      ]) {
+        const tx = await startWithReturn();
+        const forged = await app.inject({
+          url: `/auth/callback?${badTemplate.replace('__STATE__', encodeURIComponent(tx.state))}`,
+          headers: { cookie: tx.cookie },
+        });
+        expect(forged.statusCode, badTemplate).toBe(401);
+        expect(forged.headers.location).toBeUndefined();
+      }
+
+      // 4. Provider server_error / temporarily_unavailable with valid state stays 503 in Core-only mode.
+      const providerOutageTx = await startWithReturn();
+      const providerOutage = await app.inject({
+        url: `/auth/callback?error=temporarily_unavailable&state=${encodeURIComponent(providerOutageTx.state)}`,
+        headers: { cookie: providerOutageTx.cookie },
+      });
+      expect(providerOutage.statusCode).toBe(503);
+      expect(providerOutage.json()).toMatchObject({ error: { code: 'sign_in_unavailable' } });
+
+      // 5. openid-client callback validation (ClientError OAUTH_INVALID_RESPONSE) & 400 invalid_grant
+      //    classify as 401 login_intent_invalid instead of 503.
+      const invalidStateTx = await startWithReturn();
+      vi.mocked(oidc.authorizationCodeGrant).mockRejectedValueOnce(
+        new oidc.ClientError('invalid response encountered', { code: 'OAUTH_INVALID_RESPONSE' }),
+      );
+      const invalidState = await app.inject({
+        url: '/auth/callback?code=fixture&state=wrong-state',
+        headers: { cookie: invalidStateTx.cookie },
+      });
+      expect(invalidState.statusCode).toBe(401);
+      expect(invalidState.json()).toMatchObject({ error: { code: 'login_intent_invalid' } });
+
+      const replayedCodeTx = await startWithReturn();
+      vi.mocked(oidc.authorizationCodeGrant).mockRejectedValueOnce(
+        new oidc.ResponseBodyError('server responded with an error in the response body', {
+          cause: { error: 'invalid_grant' },
+          response: new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 }),
+        }),
+      );
+      const replayedCode = await app.inject({
+        url: `/auth/callback?code=replayed&state=${encodeURIComponent(replayedCodeTx.state)}`,
+        headers: { cookie: replayedCodeTx.cookie },
+      });
+      expect(replayedCode.statusCode).toBe(401);
+      expect(replayedCode.json()).toMatchObject({ error: { code: 'login_intent_invalid' } });
+
+      // 6. Genuine upstream network failure still returns 503.
+      const upstreamTx = await startWithReturn();
+      vi.mocked(oidc.authorizationCodeGrant).mockRejectedValueOnce(new TypeError('fetch failed'));
+      const upstreamFail = await app.inject({
+        url: `/auth/callback?code=fixture&state=${encodeURIComponent(upstreamTx.state)}`,
+        headers: { cookie: upstreamTx.cookie },
+      });
+      expect(upstreamFail.statusCode).toBe(503);
+      expect(upstreamFail.json()).toMatchObject({ error: { code: 'sign_in_unavailable' } });
+
+      // 7. Helper validates RFC 9207 iss match when present and classifies access_denied vs provider error.
+      expect(
+        parseVerifiedOAuthCallbackError(
+          new URL(
+            `${issuer}/auth/callback?error=access_denied&state=good-state&iss=https%3A%2F%2Fidentity.example`,
+          ),
+          'good-state',
+          'https://identity.example',
+        ),
+      ).toEqual({ kind: 'cancelled', error: 'access_denied' });
+      expect(
+        parseVerifiedOAuthCallbackError(
+          new URL(`${issuer}/auth/callback?error=temporarily_unavailable&state=good-state`),
+          'good-state',
+          'https://identity.example',
+        ),
+      ).toEqual({ kind: 'provider_error', error: 'temporarily_unavailable' });
     } finally {
       await app.close();
     }
