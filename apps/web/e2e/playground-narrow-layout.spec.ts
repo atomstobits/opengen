@@ -124,6 +124,17 @@ for (const viewport of narrow) {
     const dialog = page.getByRole('dialog');
     await expect(dialog.locator('video')).toBeVisible();
     await expect(dialog.locator('video')).toHaveJSProperty('muted', true);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    // The wide-screen gallery is in the page but hidden. Its video must neither load nor play.
+    await expect(page.locator('video:visible')).toHaveCount(0);
+    expect(
+      await page
+        .locator('video')
+        .evaluateAll((all) => all.every((v) => (v as HTMLVideoElement).paused)),
+    ).toBe(true);
+    expect(new Set(videoRequests).size).toBe(1);
+    await row(page).getByRole('button').first().click();
     await dialog.getByRole('button', { name: 'Use prompt' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(prompt(page)).not.toHaveValue('');
