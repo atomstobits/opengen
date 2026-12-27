@@ -139,6 +139,13 @@ for (const viewport of [
     await page.keyboard.press('Enter');
     const result = page.locator('#playground-result');
     if (viewport.name === 'phone') {
+      // Generate opens the result. Back at the form, the bar still links to it.
+      await expect(result).toBeFocused();
+      await expect(result).toBeInViewport();
+      await page
+        .getByRole('group', { name: 'Studio pane' })
+        .getByRole('button', { name: 'Input', exact: true })
+        .click();
       const resultLink = page.getByRole('link', { name: 'Result · succeeded' });
       await expect(resultLink).toBeInViewport();
       await resultLink.click();
