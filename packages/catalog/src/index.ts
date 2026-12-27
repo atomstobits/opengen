@@ -23,6 +23,7 @@ import {
   routePricingSourceForOperation,
   routeResolutionsForOperation,
   routeRetirementNotice,
+  isRetired,
 } from '@media-router/contracts';
 import type {
   Catalog,
@@ -138,6 +139,9 @@ export {
   getCompany,
   getSeries,
   getSeriesForModel,
+  isListedSeries,
+  listedModels,
+  listedSeries,
   getModelProviderSeries,
   getCompanySeries,
   getModelProviderModels,
@@ -411,6 +415,7 @@ export function searchCatalog(query = '', filters: CatalogSearchFilters = {}) {
       })()
     : null;
   return catalog.models.filter((model) => {
+    if (isRetired(model)) return false;
     if (collectionModelIds && !collectionModelIds.has(model.id)) return false;
     if (filters.modality && model.modality !== filters.modality) return false;
     if (filters.familyId && model.familyId !== filters.familyId) return false;

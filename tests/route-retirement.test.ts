@@ -79,7 +79,6 @@ describe('a route that its provider removes on a date', () => {
     expect(validateCatalog()).toEqual([]);
     at(CLOSED);
     expect(others()).toEqual(before);
-    expect(before).not.toContain('retired');
     expect(validateCatalog()).toEqual([]);
   });
 

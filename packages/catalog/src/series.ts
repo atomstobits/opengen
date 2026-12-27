@@ -1,5 +1,6 @@
 import {
   canonicalModelId,
+  isRetired,
   type Model,
   type ModelProvider,
   type ModelSeries,
@@ -24,6 +25,18 @@ export function getSeriesForModel(modelId: string): ModelSeries | undefined {
   modelId = canonicalModelId(modelId);
   return modelSeries.find((series) => series.modelIds.includes(modelId));
 }
+
+/**
+ * What every list and count shows. A retired model leaves the lists, but it keeps its page and its
+ * place in `catalog.models`, where old jobs, links and saved routing policies look it up.
+ */
+export const listedModels = (): Model[] => catalog.models.filter((model) => !isRetired(model));
+
+/** A series stays listed while one of its models does. */
+export function isListedSeries(series: ModelSeries): boolean {
+  return catalog.models.some((model) => series.modelIds.includes(model.id) && !isRetired(model));
+}
+export const listedSeries = (): ModelSeries[] => modelSeries.filter(isListedSeries);
 
 /** Parent provider pages include their explicitly registered creator brands. */
 export function getModelProviderSeries(providerId: string): ModelSeries[] {
