@@ -548,6 +548,20 @@ describe('removal dates on fal pages', () => {
     ]);
   });
 
+  it('says so too when the page has a status it does not know', async () => {
+    const url = 'https://fal.ai/models/hyper3d/rigging';
+    const renamed = change(['hyper3d/rigging'], 'endpointMessages', 'messages')[url]!;
+    const unknown = renamed.replace(/(\\"status\\":\\")public/g, '$1deprecating');
+    expect(unknown).not.toBe(renamed);
+    const report = await audit([findRoute('fal-undisclosed/hyper3d-rigging')], { [url]: unknown });
+    expect(report.findings).toEqual([
+      expect.objectContaining({
+        kind: 'parse-error',
+        message: expect.stringContaining('removal date'),
+      }),
+    ]);
+  });
+
   it('takes the date as the notice of a model that fal also marks deprecated', async () => {
     const marked = change([TEXT, IMAGE], '\\"deprecated\\":false', '\\"deprecated\\":true');
     expect((await audit([findRoute(PRO)], marked)).findings).toEqual([]);

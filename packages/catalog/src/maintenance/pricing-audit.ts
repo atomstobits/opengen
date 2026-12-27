@@ -4581,15 +4581,14 @@ export async function auditCatalogPricing(
   const xaiParsed = xaiDoc && !xaiDoc.error ? extractXaiPricing(xaiDoc.body) : null;
   const xaiInputParsed = xaiDoc && !xaiDoc.error ? extractXaiInputSurcharges(xaiDoc.body) : null;
 
-  // A model page always says what state the model is in. Only there is a missing list an error.
+  // Every fal model page has a list of notices, mostly an empty one. A page without it is an error.
   const falRemovalDates = new Map<string, Array<string | null> | null>();
   for (const route of targetRoutes) {
     if (getRouteProviderId(route, sourceCatalog) !== 'fal') continue;
     for (const url of falNoticeUrlsForRoute(route)) {
       const doc = sourceBodies.get(url);
       if (!doc || doc.error) continue;
-      const dates = extractFalRemovalDates(doc.body);
-      if (dates || extractFalModelPricing(doc.body).status) falRemovalDates.set(url, dates);
+      falRemovalDates.set(url, extractFalRemovalDates(doc.body));
     }
   }
   const falShowsNotices = [...falRemovalDates.values()].some((dates) => dates !== null);

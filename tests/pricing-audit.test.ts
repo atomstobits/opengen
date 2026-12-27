@@ -603,7 +603,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () => {
         const ov =
           'Text tokens (per 1M): $50.00 input. Image tokens (per 1M): $80.00 input, $300.00 output.';
-        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false,"endpointMessages":[]}`;
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -638,7 +638,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         const ov = isEdit
           ? 'Text/thinking tokens (per 1M): $17.64 input, $88.23 output. Image tokens (per 1M): $17.64 input, $352.94 output.'
           : 'Text/thinking tokens (per 1M): $1.764 input, $8.823 output. Image tokens (per 1M): $1.764 input, $35.294 output.';
-        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false,"endpointMessages":[]}`;
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -726,7 +726,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () => {
         const ov =
           'For 360p, $0.0273/second. For 720p, $0.0819/second. For 1080p, $0.1229/second. For 4K, $0.2457/second.';
-        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false,"endpointMessages":[]}`;
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -750,7 +750,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       providers: ['fal'],
       fetchImpl: async () => {
         const ov = 'Input tokens cost $1.50 per 1M input tokens.';
-        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false,"endpointMessages":[]}`;
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -775,7 +775,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () => {
         const ov =
           'Per 1M tokens: $8 text input; $5 image input; $10 text output; $30 generated picture tokens.';
-        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false,"endpointMessages":[]}`;
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -1197,6 +1197,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           publicEndpointBilling: { price: 0.018, billing_unit: 'seconds' },
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -1241,6 +1242,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           publicEndpointBilling: { price: 0.04, billing_unit: 'images' },
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -1294,6 +1296,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           pricingInfoOverride: ov,
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -1439,6 +1442,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           pricingInfoOverride: ov,
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -1467,6 +1471,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           pricingInfoOverride: ov,
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -1604,6 +1609,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
           pricingInfoOverride: ov,
           deprecated: false,
           removed: false,
+          endpointMessages: [],
         });
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
           status: 200,
@@ -2885,6 +2891,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         pricingInfoOverride: override,
         deprecated: false,
         removed: false,
+        endpointMessages: [],
         status: 'public',
         endpointMessages: [],
       });
