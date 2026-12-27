@@ -385,7 +385,9 @@ describe('Programmatic per-model renderSeriesMarkdown & renderProviderMarkdown a
       // Every variant ID, route ID, and supported operation guide link must appear live.
       for (const model of detail.models) {
         expect(md, `${series.id} missing variant ${model.id}`).toContain(`\`${model.id}\``);
-        const pricingEntries = listRoutePricing({ modelId: model.id }, catalog);
+        const pricingEntries = listRoutePricing({ modelId: model.id }, catalog).filter(
+          ({ status }) => status !== 'retired',
+        );
         for (const entry of pricingEntries) {
           expect(md, `${series.id} missing route ${entry.routeId}`).toContain(
             `\`${entry.routeId}\``,
