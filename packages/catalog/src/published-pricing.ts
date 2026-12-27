@@ -43,6 +43,7 @@ const elevenLabsCheckedAt = pricingAuditDate;
 const museVideoCheckedAt = pricingAuditDate;
 const metaPricingUrl = 'https://dev.meta.ai/docs/pricing-rate-limits';
 const threeDWorldCheckedAt = '2026-12-16';
+const falHunyuan3dCheckedAt = '2026-12-27';
 const outputRates = (unit: Rate['unit'], amounts: [string, number][], note?: string): Rate[] =>
   amounts.map(([resolution, usdMicros]) => ({
     resolution,
@@ -3934,13 +3935,13 @@ const published: Record<string, PublishedPricing> = {
     ],
   ),
   'fal-undisclosed|tencent/hunyuan-3d-3.6': tariff(
-    'Text-to-3D $2.00 Normal / $0.80 Geometry; Image-to-3D single-view $1.40 Normal / $0.60 Geometry; multi-view (2–8 views) $2.00 / $0.80.',
+    'Text-to-3D $1.40 Normal / $0.60 Geometry; Image-to-3D single-view $1.30 Normal / $0.50 Geometry; multi-view (2–8 views) $1.70 / $0.50; 8K textures +$0.10.',
     'https://fal.ai/models/hunyuan-3d/v3.6/text-to-3d',
     ['Supports up to 2M faces, 1–8 views, and 2K/4K/8K textures.'],
-    threeDWorldCheckedAt,
+    falHunyuan3dCheckedAt,
     [
-      { resolution: '', operation: 'text-to-3d', unit: 'model', usdMicros: 2_000_000 },
-      { resolution: '', operation: 'image-to-3d', unit: 'model', usdMicros: 1_400_000 },
+      { resolution: '', operation: 'text-to-3d', unit: 'model', usdMicros: 1_400_000 },
+      { resolution: '', operation: 'image-to-3d', unit: 'model', usdMicros: 1_300_000 },
     ],
   ),
   'replicate-undisclosed|tencent/hunyuan-3d-3.6': tariff(
@@ -3953,11 +3954,11 @@ const published: Record<string, PublishedPricing> = {
     outputRates('model', [['', 500_000]]),
   ),
   'fal-undisclosed|tencent/hunyuan-3d-3.1-pro': tariff(
-    '$0.375 / 3D model base (+$0.15 PBR, +$0.15 multi-view 2–8 images, +$0.15 custom faceCount != 500K; max $0.825).',
+    '$0.50 / 3D model base, $0.30 Geometry (+$0.20 PBR, +$0.20 multi-view 2–8 images, +$0.20 custom faceCount != 500K; max $1.10).',
     'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d',
     ['Identical additive schedule across text-to-3d and 1–8 view image-to-3d.'],
-    threeDWorldCheckedAt,
-    outputRates('model', [['', 375_000]]),
+    falHunyuan3dCheckedAt,
+    outputRates('model', [['', 500_000]]),
   ),
   'runway-undisclosed|tencent/hunyuan-3d-3.1-pro': tariff(
     '38 credits ($0.38 base; +15 cr each for PBR, multi-view, custom faceCount rounded up once: 38/53/68/83 cr = $0.38–$0.83).',
@@ -3976,13 +3977,13 @@ const published: Record<string, PublishedPricing> = {
     outputRates('model', [['', 500_000]]),
   ),
   'fal-undisclosed|tencent/hunyuan-3d-3.1-rapid': tariff(
-    '$0.225 / 3D model flat (geometry-only GLB mode; textured/PBR modes return OBJ on fal).',
+    '$0.30 / 3D model flat (geometry-only GLB mode; textured/PBR modes return OBJ on fal).',
     'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d',
     [
       'Text-to-3D (max 200 Unicode characters) and single-view image-to-3D geometry-only GLB fast variant.',
     ],
-    threeDWorldCheckedAt,
-    outputRates('model', [['', 225_000]]),
+    falHunyuan3dCheckedAt,
+    outputRates('model', [['', 300_000]]),
   ),
   'fal-undisclosed|hyper3d/rodin-2.5': tariff(
     '$0.40 / 3D model base; $1.20 with geometryQuality "ultra" (HighPack).',

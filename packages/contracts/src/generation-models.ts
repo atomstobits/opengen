@@ -1973,7 +1973,7 @@ mesh3d('tencent/hunyuan-3d-3.6', {
     'https://replicate.com/tencent/hunyuan-3d-3.6',
   ],
   notices: [
-    'Documented Tencent Hunyuan 3D 3.6 across fal (1–8 views, up to 2M faces, 2K/4K/8K textures; $0.60–$2.00) and Replicate (single view, 40K–1.5M faces; $0.30–$0.90). Output .glb meshes may reach ~70 MB. Live execution remains unverified.',
+    'Documented Tencent Hunyuan 3D 3.6 across fal (1–8 views, up to 2M faces, 2K/4K/8K textures; $0.50–$1.80) and Replicate (single view, 40K–1.5M faces; $0.30–$0.90). Output .glb meshes may reach ~70 MB. Live execution remains unverified.',
   ],
 });
 
@@ -1994,7 +1994,7 @@ mesh3d('tencent/hunyuan-3d-3.1-pro', {
     'https://replicate.com/tencent/hunyuan-3d-3.1',
   ],
   notices: [
-    'Documented Tencent Hunyuan 3D 3.1 Pro across fal ($0.375–$0.825, 1–8 views), Runway ($0.38–$0.83, 1–8 views), and Replicate ($0.50 base single-view without PBR/custom faceCount). Live execution remains unverified.',
+    'Documented Tencent Hunyuan 3D 3.1 Pro across fal ($0.30–$1.10, 1–8 views), Runway ($0.38–$0.83, 1–8 views), and Replicate ($0.50 base single-view without PBR/custom faceCount). Live execution remains unverified.',
   ],
 });
 
@@ -2012,7 +2012,7 @@ mesh3d('tencent/hunyuan-3d-3.1-rapid', {
     'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/rapid/image-to-3d',
   ],
   notices: [
-    'Documented Tencent Hunyuan 3D 3.1 Rapid on fal (text-to-3d max 200 Unicode characters and single-view image-to-3d; $0.225 flat). OpenGen delivers .glb only, so Hunyuan 3D 3.1 Rapid runs in geometry-only mode (enable_geometry: true); textured and PBR modes return OBJ on fal—use tencent/hunyuan-3d-3.1-pro for textured .glb.',
+    'Documented Tencent Hunyuan 3D 3.1 Rapid on fal (text-to-3d max 200 Unicode characters and single-view image-to-3d; $0.30 flat). OpenGen delivers .glb only, so Hunyuan 3D 3.1 Rapid runs in geometry-only mode (enable_geometry: true); textured and PBR modes return OBJ on fal—use tencent/hunyuan-3d-3.1-pro for textured .glb.',
   ],
 });
 
