@@ -105,7 +105,7 @@ describe('a model that shuts down on a date', () => {
     expect(plan().selectedRouteId).not.toBeNull();
     expect(plan().candidates[0]!.notices.join(' ')).toContain('2027-02-10');
     at(closing('2027-02-10'));
-    const said = /This model is retired\. Its last day is 2027-02-10.*openai\/gpt-image-2\.6/;
+    const said = /This model is retired\. Its shutdown date is 2027-02-10.*openai\/gpt-image-2\.6/;
     expect(() => plan()).toThrow(said);
     for (const routeId of executableRouteIds) expect(() => plan(routeId)).toThrow(said);
   });
@@ -145,10 +145,10 @@ describe('the words for it', () => {
     expect(routeBefore).toContain('The provider removes this route on 2027-02-08. OpenGen takes');
     const [modelAfter, routeAfter] = notice('2027-02-09T00:00:00Z');
     expect(modelAfter).toContain(
-      'This model is retired. Its last day is 2027-02-10. OpenGen has taken no new jobs on it since 2027-02-09 00:00 UTC.',
+      'This model is retired. Its shutdown date is 2027-02-10. OpenGen has taken no new jobs on it since 2027-02-09 00:00 UTC.',
     );
     expect(routeAfter).toContain(
-      'This route is closed. Its provider removes it on 2027-02-08. OpenGen has taken',
+      'This route is closed. Its provider set 2027-02-08 as the removal date. OpenGen has taken',
     );
   });
 });

@@ -305,7 +305,9 @@ describe('the Playground and a model that shuts down', () => {
   it('says that one route is closed and opens the model on another provider', async () => {
     after();
     const html = await playground(`model=${PRO}&route=fal-undisclosed/tencent-hunyuan-3d-3.1-pro`);
-    expect(html).toContain('This route is closed. Its provider removes it on 2027-02-08.');
+    expect(html).toContain(
+      'This route is closed. Its provider set 2027-02-08 as the removal date.',
+    );
     expect(html).toContain(`href="/playground?model=${encodeURIComponent(PRO)}"`);
     expect(html).not.toContain('Choose generation model');
     expect(await playground(`model=${PRO}`)).toContain('Choose generation model');

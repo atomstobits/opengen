@@ -187,10 +187,10 @@ export function routeRetirementNotice(retirement: RouteRetirement): string {
   const what =
     scope === 'model'
       ? closed
-        ? `This model is retired. Its last day is ${removedOn}.`
+        ? `This model is retired. Its shutdown date is ${removedOn}.`
         : `This model shuts down on ${removedOn}.`
       : closed
-        ? `This route is closed. Its provider removes it on ${removedOn}.`
+        ? `This route is closed. Its provider set ${removedOn} as the removal date.`
         : `The provider removes this route on ${removedOn}.`;
   return [
     what,
