@@ -7,12 +7,14 @@ import {
 } from '@media-router/catalog';
 import { generationRequests } from '@media-router/docs/generation-request';
 import { seriesPriceModels } from '../apps/web/app/home-price-data';
+import { priceSampleId } from '../apps/web/app/home-price-input';
 import { percentOff } from '../apps/web/app/price-discount';
 import {
   cheapest,
   generationLimit,
   playgroundRoute,
   requestFor,
+  resolveSampleQuote,
   seriesEstimates,
   savings,
   unitLabel,
@@ -196,6 +198,35 @@ describe('series quick estimates', () => {
       seriesPriceModels(['qwen/image-2.1', 'bria/remove-background', 'clarity/clarity-upscaler']),
     ).toEqual([]);
   }, 20000);
+
+  it('restores non-default pinned samples on single-model series without ?variant= while keeping multi-model callers strict', () => {
+    const [gpt] = seriesPriceModels(['openai/gpt-image-2']);
+    const highPreset = gpt!.presets.find((p) => p.resolution === '1K' && p.quality === 'high')!;
+    const replicateQuote = highPreset.quotes.find(
+      ([i]) => gpt!.rates[i]?.id === 'replicate-undisclosed/openai-gpt-image-2',
+    )!;
+    const params = new URLSearchParams({
+      operation: gpt!.operation,
+      route: 'replicate-undisclosed/openai-gpt-image-2',
+      sample: priceSampleId(highPreset),
+    });
+
+    // Multi-model callers (PriceLab) still require an explicit ?variant= match.
+    expect(resolveSampleQuote(gpt, params)).toBeUndefined();
+
+    // Single-model series pages infer their sole model when ?variant= is omitted.
+    expect(resolveSampleQuote(gpt, params, { allowImplicitVariant: true })).toMatchObject({
+      model: { id: 'openai/gpt-image-2' },
+      preset: { resolution: '1K', quality: 'high' },
+      rate: { id: 'replicate-undisclosed/openai-gpt-image-2' },
+      cost: replicateQuote[1],
+    });
+
+    // Explicit mismatched ?variant= is rejected even with allowImplicitVariant.
+    const mismatched = new URLSearchParams(params);
+    mismatched.set('variant', 'bytedance/seedance-2.5');
+    expect(resolveSampleQuote(gpt, mismatched, { allowImplicitVariant: true })).toBeUndefined();
+  });
 });
 
 describe('playground links', () => {

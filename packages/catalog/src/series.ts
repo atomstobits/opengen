@@ -99,8 +99,11 @@ export function seriesHref(modelId: string): string | undefined {
   modelId = canonicalModelId(modelId);
   const series = getSeriesForModel(modelId);
   if (!series) return undefined;
-  // Bare series URLs choose the lowest estimate. A model link always pins
-  // the canonical ID, even when the model shares the family's slug.
+  // Single-model series have no variant ambiguity, so link straight to the
+  // canonical series path instead of a redundant `?variant=` query string.
+  if (series.modelIds.length === 1) return `/${series.id}`;
+  // Multi-variant series: bare series URLs choose the lowest estimate. A model
+  // link pins the exact canonical ID so variant links stay specific.
   return `/${series.id}?variant=${encodeURIComponent(modelId)}`;
 }
 
