@@ -301,6 +301,8 @@ export function createCodeVideoAdapter(
       return { ...result, ...cost };
     },
 
+    supportsRunningCancel: () => true,
+
     async cancel(context) {
       const { base, headers } = await service();
       const response = await request(

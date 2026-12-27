@@ -872,13 +872,33 @@ export function createRunwayAdapter(
           }),
         };
       }
-      if (body.status === 'CANCELLED')
+      const hasExplicitZeroCredits =
+        body.cost !== null &&
+        typeof body.cost === 'object' &&
+        !Array.isArray(body.cost) &&
+        typeof (body.cost as Record<string, unknown>).credits === 'number' &&
+        Number.isFinite((body.cost as Record<string, unknown>).credits) &&
+        (body.cost as Record<string, unknown>).credits === 0;
+      if (body.status === 'CANCELLED') {
+        const hasOutputs = hasNonEmptyOrMalformedArray(body.output);
+        if (!hasOutputs && hasExplicitZeroCredits) {
+          const structuredError = providerFailureError('technical', 'cancelled');
+          return {
+            status: 'cancelled',
+            structuredError,
+            error: structuredError.message,
+            billedCostMicros: 0,
+            supplierCostMicros: 0,
+            verifiedZeroBill: true,
+          };
+        }
         return {
           status: 'cancelled',
           error:
             'Runway cancelled this task without a delivered asset. Billing requires reconciliation.',
           billedCostMicros: null,
         };
+      }
       if (body.status === 'FAILED') {
         const classified = classifyProviderErrorBody(body, { provider: 'runway' });
         const rawFailureCode =
@@ -888,13 +908,6 @@ export function createRunwayAdapter(
         // (including third-party moderation blocks such as `INPUT_PREPROCESSING.SAFETY.THIRD_PARTY`).
         // Without explicit `cost.credits === 0`, only non-safety INPUT_PREPROCESSING.* failures prove
         // pre-compute zero bill; absent/malformed/non-zero cost stays fail-closed (`null`).
-        const hasExplicitZeroCredits =
-          body.cost !== null &&
-          typeof body.cost === 'object' &&
-          !Array.isArray(body.cost) &&
-          typeof (body.cost as Record<string, unknown>).credits === 'number' &&
-          Number.isFinite((body.cost as Record<string, unknown>).credits) &&
-          (body.cost as Record<string, unknown>).credits === 0;
         const confirmedPreComputeZero =
           !hasOutputs &&
           classified.failureCategory !== 'unknown' &&

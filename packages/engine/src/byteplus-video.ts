@@ -29,6 +29,7 @@ import {
   classifyProviderErrorBody,
   configurationRejected,
   credentialsRejected,
+  hasExplicitZeroUsage,
   hasNonEmptyStringField,
   hasNonZeroUsage,
   preflightRejected,
@@ -769,13 +770,36 @@ export function createBytePlusVideoAdapter(
           status: 'unknown',
           error: 'BytePlus task expired; billing requires reconciliation.',
         };
-      if (body.status === 'cancelled')
+      if (body.status === 'cancelled') {
+        const usageFields = [
+          'completion_tokens',
+          'total_tokens',
+          'output_tokens',
+          'billed_tokens',
+        ] as const;
+        const hasOutput = hasNonEmptyStringField(body.content, 'video_url');
+        const confirmedZeroBill =
+          !hasOutput &&
+          !hasNonZeroUsage(body.usage, usageFields) &&
+          hasExplicitZeroUsage(body.usage, usageFields);
+        if (confirmedZeroBill) {
+          const structuredError = providerFailureError('technical', 'cancelled');
+          return {
+            status: 'cancelled',
+            structuredError,
+            error: structuredError.message,
+            billedCostMicros: 0,
+            supplierCostMicros: 0,
+            verifiedZeroBill: true,
+          };
+        }
         return {
           status: 'cancelled',
           error:
             'BytePlus cancelled this task without a delivered video. Billing requires reconciliation.',
           billedCostMicros: null,
         };
+      }
       if (body.status === 'failed') {
         const error = body.error ?? undefined;
         const classified = classifyProviderErrorBody(error === undefined ? body : { error }, {
