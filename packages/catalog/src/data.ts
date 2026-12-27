@@ -3653,7 +3653,7 @@ route(
             'Per 1M tokens: $1.50 input; $7.50 text/thinking output; $30.00 image output (2K $0.0504, 4K $0.1134, 8K $0.3402 image-output component).',
           source: {
             url: 'https://ai.google.dev/gemini-api/docs/pricing#gemini-nano-banana-3',
-            checkedAt: nanoBanana3CheckedAt,
+            checkedAt: pricingAuditDate,
           },
           conditions: [
             'Direct upsampling supports 2K (1,680 tokens / $0.0504), 4K (3,780 tokens / $0.1134), and 8K (11,340 tokens / $0.3402) image-output components; input image tokens add cost and upsampling uses bounded max-token managed reservations.',
@@ -7704,49 +7704,34 @@ route(
   },
 );
 
+/** The later of the date on a price's source and the date the price itself was checked. */
+const checkedWithPrice = (pricing: Source, price: Source | undefined): Source =>
+  price && price.checkedAt > pricing.checkedAt
+    ? { ...pricing, checkedAt: price.checkedAt }
+    : pricing;
+
+// Each published price carries the date somebody checked it. Never raise that date for every route
+// at once: a route added after an audit was not part of it.
 for (const route of routes) {
-  if (route.pricingSource.checkedAt < pricingAuditDate) {
-    route.pricingSource = { ...route.pricingSource, checkedAt: pricingAuditDate };
-  }
   const publishedPricing = publishedPricingFor(route);
-  if (publishedPricing) {
-    route.publishedPricing = publishedPricing;
-  } else if (route.publishedPricing && route.publishedPricing.source.checkedAt < pricingAuditDate) {
-    route.publishedPricing = {
-      ...route.publishedPricing,
-      source: { ...route.publishedPricing.source, checkedAt: pricingAuditDate },
-    };
-  }
+  if (publishedPricing) route.publishedPricing = publishedPricing;
+  const routePrice = route.publishedPricing?.source;
+  route.pricingSource = checkedWithPrice(route.pricingSource, routePrice);
   if (route.operationCapabilities) {
-    let updatedOps = false;
-    const nextOps = { ...route.operationCapabilities };
-    for (const [op, cap] of Object.entries(route.operationCapabilities) as Array<
-      [Operation, NonNullable<Route['operationCapabilities']>[Operation]]
-    >) {
-      if (!cap) continue;
-      let nextCap = cap;
-      if (cap.pricingSource && cap.pricingSource.checkedAt < pricingAuditDate) {
-        nextCap = {
-          ...nextCap,
-          pricingSource: { ...cap.pricingSource, checkedAt: pricingAuditDate },
-        };
-        updatedOps = true;
-      }
-      if (cap.publishedPricing && cap.publishedPricing.source.checkedAt < pricingAuditDate) {
-        nextCap = {
-          ...nextCap,
-          publishedPricing: {
-            ...cap.publishedPricing,
-            source: { ...cap.publishedPricing.source, checkedAt: pricingAuditDate },
-          },
-        };
-        updatedOps = true;
-      }
-      nextOps[op] = nextCap;
-    }
-    if (updatedOps) {
-      route.operationCapabilities = nextOps;
-    }
+    route.operationCapabilities = Object.fromEntries(
+      Object.entries(route.operationCapabilities).map(([operation, cap]) => [
+        operation,
+        cap.pricingSource
+          ? {
+              ...cap,
+              pricingSource: checkedWithPrice(
+                cap.pricingSource,
+                cap.publishedPricing?.source ?? routePrice,
+              ),
+            }
+          : cap,
+      ]),
+    );
   }
   addAudioOperations(route);
 }

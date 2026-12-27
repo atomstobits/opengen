@@ -7,6 +7,12 @@ import {
 } from '@media-router/contracts';
 import { catalog as defaultCatalog } from '../data';
 import { atlasCloudSeedanceTokenRateNano } from '../token-pricing';
+import {
+  compareListedPrices,
+  extractFalModelPrices,
+  falPriceForSize,
+  type FalPricePage,
+} from './fal-price-sentence';
 
 /**
  * Strict allowlist of public, credential-free HTTPS provider pricing documentation hosts.
@@ -32,6 +38,9 @@ export const PRICING_AUDIT_ALLOWED_HOSTS = Object.freeze([
   'docs.x.ai',
   'docs.grok.com',
 ] as const);
+
+/** Since about 25 December 2026, Atlas Cloud's page rounds its prices to a tenth of a cent. */
+const ATLAS_CLOUD_STARTING_PRICE_ROUNDING_MICROS = 500;
 
 const ALLOWED_HOST_SET = new Set<string>(PRICING_AUDIT_ALLOWED_HOSTS);
 
@@ -189,6 +198,8 @@ export interface AtlasCloudExtractedModel {
   flatPriceUnit: AtlasCloudNormalizedUnit | null;
   gptImageSampleRowsMicros: Record<string, number>;
   hasRuntimeOnlyRows: boolean;
+  /** The page gives this model one rounded starting price, and no price per resolution or token. */
+  startingPriceOnly: boolean;
 }
 
 export function assertAllowedPricingUrl(rawUrl: string): URL {
@@ -857,7 +868,8 @@ export function extractFalModelPricing(html: string): FalExtractedPricing {
       const refMatch = parsed.match(/^\$([0-9a-f]+)$/);
       if (refMatch && refMatch[1] && rscTextMap.has(refMatch[1])) {
         pricingInfoOverride = rscTextMap.get(refMatch[1]) ?? parsed;
-      } else {
+      } else if (parsed !== '$undefined') {
+        // React writes a value that is not there as "$undefined".
         pricingInfoOverride = parsed;
       }
     } catch {
@@ -884,7 +896,13 @@ export function extractFalModelPricing(html: string): FalExtractedPricing {
     if (priceOnly?.[1]) unitPriceUsd = Number(priceOnly[1]);
   }
 
-  const deprecated = /"deprecated":true\b/.test(combined);
+  // Input fields carry a `deprecated` flag too, so read the first one after the model's price or
+  // status: the model's own. `removed` is on the model alone.
+  const recordStart = Math.max(
+    0,
+    combined.search(/"pricingInfoOverride":|"status":"(?:public|unlisted|private|archived)"/),
+  );
+  const deprecated = combined.slice(recordStart).match(/"deprecated":(true|false)/)?.[1] === 'true';
   const removed = /"removed":true\b/.test(combined);
   const statusMatch = combined.match(/"status":"(public|unlisted|private|archived|deprecated)"/);
   const status = statusMatch?.[1] ?? null;
@@ -1144,6 +1162,50 @@ export function extractResolutionRatesFromProse(prose: string): Record<string, n
   }
 
   return rates;
+}
+
+/**
+ * Reads the price of a live world from its `/llms.txt`, the page fal writes for assistants: a
+ * sentence, or a table with one price per billing unit. Some worlds bill more units per second at
+ * higher resolutions, and list those factors further down.
+ */
+function extractFalWorldPricing(text: string): FalExtractedPricing {
+  const section =
+    text.match(/^## Pricing[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1]?.trim() ?? '';
+  const row = section.match(/^\|\s*([a-z][a-z ]*?)\s*\|\s*\$(\d+(?:\.\d+)?)\s*\|/im);
+  const perSecond = [
+    ...new Set(
+      [...section.replace(/\*\*/g, '').matchAll(/\$(\d+(?:\.\d+)?) per second\b/gi)].map((m) =>
+        Number(m[1]),
+      ),
+    ),
+  ];
+  const unitPriceUsd = row ? Number(row[2]) : perSecond.length === 1 ? perSecond[0]! : null;
+  const factors = text.match(
+    /`billable_units_per_playable_second`.*\n\s*- Default: `\{([^`]*)\}`/,
+  )?.[1];
+  const resolutionRatesMicros = row ? {} : extractResolutionRatesFromProse(section);
+  if (factors && unitPriceUsd !== null) {
+    for (const [, resolution, factor] of factors.matchAll(/"([^"]+)":(\d+(?:\.\d+)?)/g)) {
+      resolutionRatesMicros[normalizeTierKey(resolution!)] = usdToMicros(
+        unitPriceUsd * Number(factor),
+      );
+    }
+  }
+  return {
+    pricingInfoOverride: row || !section ? null : section,
+    billingUnit: row ? row[1]!.toLowerCase() : unitPriceUsd === null ? null : 'second',
+    unitPriceUsd,
+    deprecated: false,
+    removed: false,
+    status: null,
+    resolutionRatesMicros,
+    inputImageSurchargeMicros: null,
+    inputVideoSecondSurchargeMicros: null,
+    dollarNumbers: parseUsdNumbers(section),
+    denominatedTokenRates: [],
+    tokenRatesPerMillionUsd: {},
+  };
 }
 
 /**
@@ -1741,6 +1803,7 @@ export function extractAtlasCloudCatalogPricing(
       flatPriceUnit,
       gptImageSampleRowsMicros,
       hasRuntimeOnlyRows,
+      startingPriceOnly: validPriceRows.length === 1 && validPriceRows[0]!.row_id === 'base',
     });
   }
 
@@ -3485,6 +3548,7 @@ function compareResolutionRateMaps(
   options?: {
     operation?: Operation;
     ratesToCheck?: ReadonlyArray<TargetRateEntry>;
+    toleranceMicros?: number;
   },
 ): { checked: number; findings: PricingAuditFinding[] } {
   const findings: PricingAuditFinding[] = [];
@@ -3528,7 +3592,7 @@ function compareResolutionRateMaps(
     }
 
     checked += 1;
-    if (!approxEqualMicros(rate.usdMicros, liveMicros)) {
+    if (!approxEqualMicros(rate.usdMicros, liveMicros, options?.toleranceMicros)) {
       findings.push({
         providerId,
         routeId: route.id,
@@ -4013,16 +4077,11 @@ function resolveFalFlatRateMicros(
   }
 
   if (unit === 'model') {
-    const buOk = /^(?:models?|meshes?|generations?|requests?|outputs?|units?)$/.test(bu);
-    const overrideOk =
-      !bu &&
-      /(?:per\s+(?:3d\s+)?(?:model|mesh|generation|request|output)\b|\/\s*(?:model|generation)\b)/i.test(
-        override,
-      ) &&
-      !/(?:per\s+(?:second|minute|megapixel|1,?000\s*char|token)|\/\s*(?:s(?:ec)?|min|mp)\b)/i.test(
-        override,
-      );
-    return buOk || overrideOk ? usdToMicros(unitPriceUsd) : null;
+    // Only for pages without a price sentence. fal's "units" and "credits" are not models: one
+    // Hunyuan 3D 3.6 model is 65 units of $0.02.
+    return /^(?:models?|meshes?|generations?|requests?|outputs?)$/.test(bu)
+      ? usdToMicros(unitPriceUsd)
+      : null;
   }
 
   if (unit === 'output-second' || unit === 'session-second') {
@@ -5682,10 +5741,27 @@ export async function auditCatalogPricing(
           const cmp = compareResolutionRateMaps(route, providerId, url, compatibleLive, {
             operation: op as Operation,
             ratesToCheck: ratesForMapCompare,
+            ...(live.startingPriceOnly
+              ? { toleranceMicros: ATLAS_CLOUD_STARTING_PRICE_ROUNDING_MICROS }
+              : {}),
           });
           checkedRates += cmp.checked;
           findings.push(...cmp.findings);
         }
+      }
+      // One cause, so one finding for the route, not one for each resolution and operation.
+      const upstreamIds = Object.values(route.upstreamEndpoints ?? {});
+      const startingPricesOnly = (
+        upstreamIds.length > 0 ? upstreamIds : [route.upstreamModelId]
+      ).every((id) => !id || atlasCloudParsed?.get(id)?.startingPriceOnly);
+      if (startingPricesOnly && findings.some((finding) => finding.kind === 'parse-error')) {
+        const readable = findings.filter((finding) => finding.kind !== 'parse-error');
+        findings.splice(0, findings.length, ...readable);
+        recordError(
+          url,
+          'parse-error',
+          "Atlas Cloud's page gives one starting price per model, so the prices per resolution, option or token cannot be checked there.",
+        );
       }
     } else if (providerId === 'pika') {
       const url = 'https://api.dev.pika.art/catalog/apis';
@@ -6275,15 +6351,19 @@ export async function auditCatalogPricing(
       const verifiedHybridTokenComponents = new Set<string>();
       let checkedSharedFalTokenEndpoint = false;
       let falPrimaryTokenUrl = '';
+      const falEndpoints = falEndpointUrlsForRoute(route);
+      const falModelPrices: FalPricePage[] = [];
 
-      for (const ep of falEndpointUrlsForRoute(route)) {
+      for (const ep of falEndpoints) {
         if (!checkedUrls.includes(ep.url)) checkedUrls.push(ep.url);
         const doc = sourceBodies.get(ep.url);
         if (!doc || doc.error) {
           recordError(ep.url, 'fetch-error', doc?.error ?? `Failed to fetch ${ep.url}`);
           continue;
         }
-        const extracted = extractFalModelPricing(doc.body);
+        const extracted = ep.url.endsWith('/llms.txt')
+          ? extractFalWorldPricing(doc.body)
+          : extractFalModelPricing(doc.body);
         if (extracted.removed) {
           findings.push({
             providerId,
@@ -6330,6 +6410,49 @@ export async function auditCatalogPricing(
                   extracted.denominatedTokenRates.length === 0)
               ? collectExpectedExactRates(route, ep.operation, effectivePublished, true)
               : [];
+
+        if (
+          extracted.pricingInfoOverride !== null &&
+          extracted.denominatedTokenRates.length === 0 &&
+          allOpRates.length > 0 &&
+          allOpRates.every((rate) => rate.unit === 'model')
+        ) {
+          const prices = extractFalModelPrices(extracted.pricingInfoOverride);
+          if (!prices) {
+            recordError(
+              ep.url,
+              'parse-error',
+              `Could not read the price of one 3D model in fal's sentence: "${extracted.pricingInfoOverride.replace(/\*\*/g, '')}"`,
+              ep.operation,
+            );
+            continue;
+          }
+          falModelPrices.push({ ...prices, operation: ep.operation });
+          const liveModelRates: Record<string, number> = {};
+          for (const { resolution } of allOpRates) {
+            const live = resolution ? falPriceForSize(prices, resolution) : prices.defaultMicros;
+            if (live !== undefined) liveModelRates[normalizeTierKey(resolution)] = live;
+          }
+          // `allOpRates` takes a price from `route.rates` where it can. Customers see the published
+          // one, so check that too when it is not the same.
+          const publishedOnly = (effectivePublished?.outputRates ?? []).filter(
+            (rate) =>
+              (!ep.operation || !rate.operation || rate.operation === ep.operation) &&
+              !allOpRates.some(
+                (checked) =>
+                  checked.resolution === rate.resolution && checked.usdMicros === rate.usdMicros,
+              ),
+          );
+          for (const ratesToCheck of [allOpRates, publishedOnly]) {
+            const cmp = compareResolutionRateMaps(route, providerId, ep.url, liveModelRates, {
+              ...(ep.operation ? { operation: ep.operation } : {}),
+              ratesToCheck,
+            });
+            checkedRates += cmp.checked;
+            findings.push(...cmp.findings);
+          }
+          continue;
+        }
 
         const liveRates: Record<string, number> = { ...extracted.resolutionRatesMicros };
         if (
@@ -6679,6 +6802,36 @@ export async function auditCatalogPricing(
         }
       }
 
+      // The rates hold a 3D model's default price only. Its other prices and its extras are in the
+      // text that customers read, so check that text against all of fal's sentences.
+      if (falModelPrices.length === falEndpoints.length) {
+        const listed = compareListedPrices(
+          route.publishedPricing?.summary ?? '',
+          falModelPrices,
+          formatMicrosUsd,
+        );
+        checkedRates += listed.checked;
+        for (const { kind, catalog, live } of listed.mismatches) {
+          if (findings.some((finding) => finding.catalogValue === catalog)) continue;
+          findings.push({
+            providerId,
+            routeId: route.id,
+            modelId: route.modelId,
+            ...(kind === 'different'
+              ? { kind: 'rate-drift', severity: 'drift' }
+              : { kind: 'parse-error', severity: 'error' }),
+            tier: 'listed price',
+            catalogValue: catalog,
+            liveValue: live ?? '(missing)',
+            sourceUrl: falEndpoints[0]!.url,
+            message:
+              kind === 'different'
+                ? `The catalog text says ${catalog}, and fal's pages say ${live}.`
+                : `The catalog text says ${catalog} for an extra that fal's pages do not name.`,
+          });
+        }
+      }
+
       // Ensure every expected hybrid surcharge component (e.g. Gemini Omni 1.2 Flash +$1.50/1M input)
       // was verified by at least one endpoint so omitted surcharges cannot silently pass.
       for (const ec of expectedHybridTokenComponents.values()) {
@@ -6811,14 +6964,49 @@ export function formatPricingAuditMarkdown(report: PricingAuditReport): string {
     return lines.join('\n');
   }
 
-  lines.push('## Findings');
-  lines.push('');
-  lines.push('| Severity | Provider | Route | Kind | Tier | Catalog | Live | Source |');
-  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
+  const findingsTable = (findings: readonly PricingAuditFinding[]) => [
+    '| Provider | Route | Kind | Tier | Catalog | Live | Source |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    ...findings.map(
+      (f) =>
+        `| ${f.providerId} | \`${f.routeId}\`${f.operation ? ` (${f.operation})` : ''} | ${f.kind} | ${f.tier ?? '—'} | ${f.catalogValue ?? '—'} | ${f.liveValue ?? '—'} | [source](${f.sourceUrl}) |`,
+    ),
+  ];
+  const isNotice = (f: PricingAuditFinding) => f.severity === 'warning' || f.kind === 'removed';
+  const drift = report.findings.filter((f) => f.severity === 'drift' && !isNotice(f));
+  const notices = report.findings.filter(isNotice);
+
+  lines.push('## Price differences', '');
+  lines.push(...(drift.length > 0 ? findingsTable(drift) : ['No price differences found.']), '');
+  if (notices.length > 0) lines.push('## Provider notices', '', ...findingsTable(notices), '');
+
+  // One line for each page: when a provider rewrites it, every route that uses it fails at once.
+  const unread = new Map<string, PricingAuditFinding[]>();
   for (const f of report.findings) {
+    if (f.severity !== 'error') continue;
+    const key = `${f.providerId} ${f.sourceUrl}`;
+    unread.set(key, [...(unread.get(key) ?? []), f]);
+  }
+  if (unread.size > 0) {
     lines.push(
-      `| ${f.severity} | ${f.providerId} | \`${f.routeId}\`${f.operation ? ` (${f.operation})` : ''} | ${f.kind} | ${f.tier ?? '—'} | ${f.catalogValue ?? '—'} | ${f.liveValue ?? '—'} | [source](${f.sourceUrl}) |`,
+      '## Prices that could not be checked',
+      '',
+      'These are not price differences: the check could not read the page, or not find the price on it.',
+      '',
+      '| Provider | Routes | First reason | Source |',
+      '| --- | --- | --- | --- |',
     );
+    for (const [first, ...rest] of unread.values()) {
+      const routes = new Set([first!, ...rest].map((f) => f.routeId));
+      lines.push(
+        `| ${first!.providerId} | ${routes.size} | ${first!.message.replace(/\s+/g, ' ').replaceAll('|', '\\|')} | [source](${first!.sourceUrl}) |`,
+      );
+    }
+    lines.push('', '<details><summary>Routes that could not be checked</summary>', '');
+    for (const routeId of new Set([...unread.values()].flat().map((f) => f.routeId))) {
+      lines.push(`- \`${routeId}\``);
+    }
+    lines.push('', '</details>');
   }
   lines.push('');
   return lines.join('\n');

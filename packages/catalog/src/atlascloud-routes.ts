@@ -9,6 +9,8 @@ import type {
 } from '@media-router/contracts';
 
 export const atlasCloudCheckedAt = '2026-12-17';
+/** The last day somebody checked these prices against Atlas Cloud's page. */
+const atlasCloudPricesCheckedAt = '2026-12-22';
 export const atlasCloudPricingUrl = 'https://www.atlascloud.ai/pricing/models';
 const atlasCloudModelUrl = (upstream: string) => `https://www.atlascloud.ai/models/${upstream}`;
 
@@ -73,7 +75,7 @@ const tariff = (
   regional = false,
 ): RoutePublishedPricing => ({
   summary,
-  source: { url, checkedAt: atlasCloudCheckedAt },
+  source: { url, checkedAt: atlasCloudPricesCheckedAt },
   conditions: regional ? conditions : [...conditions, regionUnknown],
   ...(outputRates?.length ? { outputRates } : {}),
 });
