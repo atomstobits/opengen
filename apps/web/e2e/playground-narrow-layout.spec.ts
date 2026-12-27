@@ -334,6 +334,7 @@ test('Generate opens the result on a phone, and Input brings the prompt back', a
   await expect(panes(page).getByRole('button', { name: 'Examples' })).toHaveCount(0);
 
   // Also after a scroll inside the result, which would otherwise hold the page at the result.
+  await expect.poll(async () => (await box(result)).y).toBeLessThanOrEqual(73);
   await page.evaluate(() => window.scrollBy({ top: 150, behavior: 'instant' }));
   expect((await box(result)).y).toBeLessThan(60);
   await panes(page).getByRole('button', { name: 'Input', exact: true }).click();
@@ -383,11 +384,13 @@ test('reusing a result with another model shows a phone the new form', async ({ 
   await expect(page.locator('#playground-input')).toBeFocused();
   await expect(page.locator('#playground-input')).toBeInViewport();
   await expect(page.locator('#playground-input')).toContainText('Wan 3.0');
-  const tabs = panes(page);
-  const top = (await box(page.locator('#playground-input'))).y;
-  expect(top).toBeGreaterThanOrEqual(0);
-  expect(top).toBeLessThan(200);
-  if (await tabs.count()) expect(top).toBeGreaterThanOrEqual((await box(tabs)).y);
+  // The page glides there, so wait for the place where it stops: just below the tabs.
+  const gap = async () => {
+    const tabs = await box(panes(page));
+    return (await box(page.locator('#playground-input'))).y - (tabs.y + tabs.height);
+  };
+  await expect.poll(gap).toBeGreaterThanOrEqual(0);
+  expect(await gap()).toBeLessThan(60);
 });
 
 test('typing during the request keeps a phone at the form', async ({ page }) => {
@@ -524,7 +527,9 @@ test('the drawing of a sound stands in the middle of its card', async ({ page })
         .flatMap((sheet) => [...sheet.cssRules])
         .map(
           (rule) =>
-            (rule as CSSStyleRule).selectorText?.match(/^\.(gallery-media_wave[\w-]*) svg$/)?.[1],
+            (rule as CSSStyleRule).selectorText?.match(
+              /^\.(gallery-media_wave__[\w-]+|[\w-]+_wave) svg$/,
+            )?.[1],
         )
         .find(Boolean);
       if (!wave) throw new Error('The style of the drawing was not found.');

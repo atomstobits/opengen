@@ -585,7 +585,7 @@ test('Start on a phone opens the world at its top', async ({ page }) => {
   const { player } = await openPreparedSession(page, ['open'], { unprepared: true });
   await expect(page.locator('#playground-result')).toBeFocused();
   await expect(player).toBeInViewport();
-  const top = (await page.locator('#playground-result').boundingBox())!.y;
-  expect(top).toBeGreaterThanOrEqual(0);
-  expect(top).toBeLessThan(200);
+  const top = async () => (await page.locator('#playground-result').boundingBox())!.y;
+  await expect.poll(top).toBeGreaterThanOrEqual(0);
+  await expect.poll(top).toBeLessThan(200);
 });
