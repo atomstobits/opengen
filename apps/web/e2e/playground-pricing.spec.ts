@@ -189,7 +189,7 @@ for (const viewport of [
     await expect(pricing).not.toContainText(/not disclosed/i);
     await expect(
       pricing.locator('li', { hasText: 'OpenAI' }).getByRole('link', { name: 'Price source ↗' }),
-    ).toHaveAttribute('href', /image-generation-models/);
+    ).toHaveAttribute('href', /models\/gpt-image-2\.5-flare$/);
     await pricing.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath(`gpt-edit-pricing-${viewport.name}.png`) });
 
