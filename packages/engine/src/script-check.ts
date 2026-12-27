@@ -109,10 +109,13 @@ export function createScriptChecker(
       if (response && [400, 429].includes(response.status)) {
         const answer = await providerJson(response).catch(() => providerObject(null));
         const { message } = providerObject(answer.error);
-        if (typeof message === 'string')
+        if (typeof message === 'string') {
+          // As long as the message of a finished run may be. An assistant reads all of it.
+          const reason = message.slice(0, 4000);
           throw response.status === 429
-            ? new MediaRunnerError('script_check_limit', message, 429, false)
-            : new MediaRunnerError('invalid_script', message, 400, false);
+            ? new MediaRunnerError('script_check_limit', reason, 429, false)
+            : new MediaRunnerError('invalid_script', reason, 400, false);
+        }
       }
       if (attempt === 3 || (response && response.status < 500 && response.status !== 408))
         throw failed('The render service did not take the script.');

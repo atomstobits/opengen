@@ -581,20 +581,27 @@ describe('the free script check of a workspace', () => {
       fault: 'script',
       error: { code: 'script_error', message: 'm'.repeat(4000), detail: 'd'.repeat(8000) },
     });
-    const cases: Array<[string, CodeVideoRun, Buffer, string[], number]> = [
+    const refusal = (status: number) => async () =>
+      Response.json({ error: { code: 'x', message: 'r'.repeat(900_000) } }, { status });
+    const cases: Array<[string, CodeVideoRun | typeof fetch, Buffer, string[], number]> = [
       // Measured: 693 KB, of which the picture is 683 KB.
       ['picture', largest(sheetOf(512 * KB)), sheetOf(512 * KB), ['text', 'image'], 704 * KB],
       // Measured: 19 KB. A larger sheet comes as a link.
       ['link', largest(sheetOf(512 * KB + 1)), sheetOf(512 * KB + 1), ['text'], 22 * KB],
       // Measured: 24 KB.
       ['problem', problem, JPEG, ['text'], 28 * KB],
+      // Measured: 8 KB, cut from 1.8 MB.
+      ['refused', refusal(400), JPEG, ['text'], 10 * KB],
+      ['limit', refusal(429), JPEG, ['text'], 10 * KB],
     ];
     const answers = [...cases];
     const { engine, tool, close } = await gateway({
       scriptChecker: {
         execute: async (request) => {
           const [, state, sheet] = answers.shift()!;
-          return checker(service([state], { '/sheet.jpg': sheet }).fetch).execute(request, go());
+          const answer =
+            typeof state === 'function' ? state : service([state], { '/sheet.jpg': sheet }).fetch;
+          return checker(answer).execute(request, go());
         },
       },
     });
