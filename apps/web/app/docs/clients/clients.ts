@@ -413,11 +413,11 @@ export const agentClients: AgentClient[] = [
     source: { label: 'OpenGen MCP & CLI guide', url: '/docs/mcp' },
     snippet: (origin) => ({
       label: 'Sign in, diagnose your workspace, and search the catalog',
-      code: `export OPENGEN_API_URL="${origin}"\nopengen login\nopengen doctor\nopengen catalog search "gpt-image-2"`,
+      code: `export OPENGEN_API_URL="${origin}"\nopengen login\nopengen doctor\nopengen catalog search "gpt-image-2.5"`,
     }),
     secondarySnippet: () => ({
       label: 'Submit once with a persisted idempotency key',
-      code: `cat <<'EOF' > request.json\n{\n  "modelId": "openai/gpt-image-2",\n  "operation": "text-to-image",\n  "input": {\n    "prompt": "A matte ceramic teapot on dark slate, studio lighting",\n    "resolution": "1K",\n    "quality": "low"\n  },\n  "billing": "managed",\n  "maxCostMicros": 50000\n}\nEOF\n\nopengen pricing estimate --input request.json\n\n# After confirming the route and price, and your balance if the price is above $0 (save OPENGEN_IDEMPOTENCY_KEY once and reuse it on retry):\nopengen generate --input request.json --idempotency-key "\${OPENGEN_IDEMPOTENCY_KEY:?Set and save a unique ID before submitting}"`,
+      code: `cat <<'EOF' > request.json\n{\n  "modelId": "openai/gpt-image-2.5-flare",\n  "operation": "text-to-image",\n  "input": {\n    "prompt": "A matte ceramic teapot on dark slate, studio lighting",\n    "resolution": "1K",\n    "quality": "low"\n  },\n  "billing": "managed",\n  "maxCostMicros": 50000\n}\nEOF\n\nopengen pricing estimate --input request.json\n\n# After confirming the route and price, and your balance if the price is above $0 (save OPENGEN_IDEMPOTENCY_KEY once and reuse it on retry):\nopengen generate --input request.json --idempotency-key "\${OPENGEN_IDEMPOTENCY_KEY:?Set and save a unique ID before submitting}"`,
     }),
   },
 ];

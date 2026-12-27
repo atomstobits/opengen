@@ -6,12 +6,13 @@ import {
   catalog,
   getSeries,
   getSeriesDetail,
+  isListedSeries,
   listRoutePricing,
   modelProviders,
   modelSeries,
   searchCatalog,
 } from '@media-router/catalog';
-import { agentEntry } from '@media-router/contracts';
+import { agentEntry, isRetired } from '@media-router/contracts';
 import { DOC_PAGES } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
 import { buildApp } from '../apps/server/src/app.js';
@@ -152,7 +153,7 @@ describe('Sitewide .md twins and Accept: text/markdown negotiation', () => {
           '# OpenGen AI Model Catalog',
           '## Agent Prompt',
           'https://opengen.dev/bytedance/seedance-2.5.md',
-          'https://opengen.dev/openai/gpt-image-2.md',
+          'https://opengen.dev/openai/gpt-image-2.6.md',
         ],
       },
       {
@@ -377,10 +378,8 @@ describe('Programmatic per-model renderSeriesMarkdown & renderProviderMarkdown a
 
       expect(md, series.id).toContain(`# ${series.name}`);
       expect(md, series.id).toContain('## Agent Prompt');
-      expect(md, series.id).toContain('### cURL');
-      expect(md, series.id).toContain('### TypeScript');
-      expect(md, series.id).toContain('### Python');
-      expect(md, series.id).toContain('### MCP');
+      for (const heading of ['### cURL', '### TypeScript', '### Python', '### MCP'])
+        expect(md.includes(heading), `${series.id} ${heading}`).toBe(isListedSeries(series));
 
       // Every variant ID, route ID, and supported operation guide link must appear live.
       for (const model of detail.models) {
@@ -423,18 +422,20 @@ describe('Programmatic per-model renderSeriesMarkdown & renderProviderMarkdown a
         }
       }
 
+      // Never represent unknown/zero pricing as $0 or Free.
+      expect(md, `${series.id} must never show $0`).not.toMatch(/\$0(?:\.0+)?\s*\//);
+
       // Verify MCP get_model snippet uses "id" (matching apps/server/src/mcp.ts), never "modelId".
+      const firstListed = detail.models.find((model) => !isRetired(model));
+      if (!firstListed) continue;
       const mcpMatch = /### MCP \([^\n]+\)\n\n```json\n([\s\S]*?)\n```/.exec(md);
       expect(mcpMatch, `${series.id} missing MCP JSON block`).not.toBeNull();
       const mcpSnippet = JSON.parse(mcpMatch![1]!) as {
         discover: { tool: string; arguments: Record<string, unknown> };
       };
       expect(mcpSnippet.discover.tool).toBe('get_model');
-      expect(mcpSnippet.discover.arguments.id).toBe(detail.models[0]!.id);
+      expect(mcpSnippet.discover.arguments.id).toBe(firstListed.id);
       expect(mcpSnippet.discover.arguments).not.toHaveProperty('modelId');
-
-      // Never represent unknown/zero pricing as $0 or Free.
-      expect(md, `${series.id} must never show $0`).not.toMatch(/\$0(?:\.0+)?\s*\//);
     }
 
     // Verify provider Markdown renders live series/models cleanly.

@@ -136,7 +136,7 @@ describe('assistant setup pages', () => {
   it('promise no free image on a self-hosted copy', () => {
     host(false);
     expect(freeImageNote()).toBeNull();
-    expect(firstPrompt(cli, ORIGIN)).toContain('openai/gpt-image-2');
+    expect(firstPrompt(cli, ORIGIN)).toContain('openai/gpt-image-2.5-flare');
     for (const client of agentClients) {
       expect(clientExample(client, ORIGIN)).toEqual(client.secondarySnippet?.(ORIGIN));
       for (const markdown of [

@@ -2138,14 +2138,13 @@ export function ProviderTable({
                 : evidence.status === 'documented'
                   ? 'Documented by the provider.'
                   : null;
+              // When the whole model ends, the notice above the table says it for every route.
+              const removal = route.retirement?.scope === 'route' ? route.retirement : undefined;
               const providerTooltip =
-                [verified, route.retirement && routeRetirementNotice(route.retirement)]
-                  .filter(Boolean)
-                  .join(' ') || null;
-              const closing = route.retirement && (
-                <span className="provider-model-name">
-                  Closes {routeClosesAt(route.retirement)}
-                </span>
+                [verified, removal && routeRetirementNotice(removal)].filter(Boolean).join(' ') ||
+                null;
+              const closing = removal && (
+                <span className="provider-model-name">Closes {routeClosesAt(removal)}</span>
               );
               const providerTooltipId = `${providerTooltipPrefix}-${route.id}`;
               const opResolutions = routeResolutionsForOperation(route, activeOperation);

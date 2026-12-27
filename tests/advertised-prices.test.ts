@@ -9,6 +9,7 @@ import {
   estimateAwaitsFirstBill,
   estimateGenerationPricing,
   getSeriesDetail,
+  listedModels,
   listRoutePricing,
   modelProviders,
   modelSeries,
@@ -348,7 +349,7 @@ describe('advertised prices agree with the live estimate', () => {
         checkFrom(cells(row)[6]!, model, undefined, wrong);
       }
     }
-    expect(seen.size).toBe(modelById.size);
+    expect(seen.size).toBe(listedModels().filter(({ id }) => modelById.has(id)).length);
     expect(wrong).toEqual([]);
   });
 

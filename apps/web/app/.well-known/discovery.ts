@@ -1,4 +1,10 @@
-import { catalog, listCollections, modelProviders, modelSeries } from '@media-router/catalog';
+import {
+  catalog,
+  listCollections,
+  listedModels,
+  listedSeries,
+  modelProviders,
+} from '@media-router/catalog';
 import { generationOperations } from '@media-router/contracts/generation';
 import { webEdition } from '@opengen/web-edition';
 import webPackage from '../../package.json';
@@ -359,10 +365,11 @@ export function buildServerNamespace(origin: string): string {
 }
 
 export function getCatalogCoverage() {
-  const modalities = [...new Set(catalog.models.map((model) => model.modality))].sort();
+  const models = listedModels();
+  const modalities = [...new Set(models.map((model) => model.modality))].sort();
   return {
-    models: catalog.models.length,
-    series: modelSeries.length,
+    models: models.length,
+    series: listedSeries().length,
     routes: catalog.routes.length,
     activeRoutes: catalog.routes.filter((route) => route.status !== 'retired').length,
     servingProviders: catalog.providers.length,
@@ -378,9 +385,9 @@ export function getCatalogCoverage() {
  * ServerCard `description` limit (`maxLength: 100`).
  */
 export function buildGatewayDescription(coverage: ReturnType<typeof getCatalogCoverage>): string {
-  const candidate = `Open-source media generation API & MCP (${coverage.models} models, ${coverage.routes} routes, ${coverage.servingProviders} providers).`;
+  const candidate = `Open-source media generation API & MCP (${coverage.models} models, ${coverage.activeRoutes} routes, ${coverage.servingProviders} providers).`;
   if (candidate.length <= 100) return candidate;
-  return `Open-source media generation API & MCP (${coverage.models} models, ${coverage.routes} routes).`;
+  return `Open-source media generation API & MCP (${coverage.models} models, ${coverage.activeRoutes} routes).`;
 }
 
 export function buildWellKnownHeaders(

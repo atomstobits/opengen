@@ -3,6 +3,7 @@ import {
   catalog,
   collectionNotFound,
   listCollections,
+  listedModels,
   modelNotFound,
   searchCatalog,
 } from '@media-router/catalog';
@@ -355,7 +356,7 @@ describe('a model search that finds no name', () => {
       expect(ids(data)).toEqual(
         ids((await mcp({ query: 'cheap video' })).body.models.slice(0, 3) as Row[]),
       );
-      expect((await rest({ sort: 'price' })).body.data).toHaveLength(catalog.models.length);
+      expect((await rest({ sort: 'price' })).body.data).toHaveLength(listedModels().length);
       expect((await rest({ sort: 'name' })).status).toBe(400);
     });
 
@@ -485,7 +486,7 @@ describe('a model search that finds no name', () => {
   });
 
   it('changes nothing about a search that finds a name', async () => {
-    const queries = catalog.models.flatMap((model) => [model.id, model.name, ...model.aliases]);
+    const queries = listedModels().flatMap((model) => [model.id, model.name, ...model.aliases]);
     expect(queries.length).toBeGreaterThan(150);
     for (const query of queries) {
       const expected = searchCatalog(query);

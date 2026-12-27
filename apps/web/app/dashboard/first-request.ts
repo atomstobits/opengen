@@ -44,10 +44,13 @@ export function freeImageFrom(estimate: PricingEstimateResponse | undefined): Fr
     : null;
 }
 
-/** Every image model that needs only a prompt, starting with the one that can cost least. */
+/**
+ * Every image model that needs only a prompt, starting with the one that can cost least. A new
+ * workspace should not start on a model that its maker is withdrawing.
+ */
 function cheapestImages(billing: 'managed' | 'byok'): GenerateInput[] {
   return catalog.models
-    .filter((model) => model.modality === 'image')
+    .filter((model) => model.modality === 'image' && !model.lifecycle)
     .flatMap((model) => {
       const request: GenerateInput = {
         modelId: model.id,

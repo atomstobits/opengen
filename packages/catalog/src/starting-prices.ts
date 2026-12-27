@@ -68,6 +68,8 @@ function estimatedMicros(
   operation: Operation,
   rate: Pick<ListedRate, 'resolution' | 'quality'>,
 ): number | null {
+  // A closed route has no estimate any more, also when one was made while it was open.
+  if (route.status === 'retired') return null;
   const key = [route.routeId, operation, rate.resolution, rate.quality].join(' ');
   const known = estimates.get(key);
   if (known !== undefined) return known;
@@ -204,6 +206,7 @@ export function startingPrices(
       },
       catalog,
     )) {
+      if (entry.status === 'retired') continue;
       // A custom voice ID only works on xAI's own route.
       if (
         filters.capability === 'custom-voice-id' &&

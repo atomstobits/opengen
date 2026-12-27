@@ -23,6 +23,9 @@ import {
   type AdapterContext,
   type StoreProviderOutput,
 } from '@media-router/engine';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 const IMAGE_ASSET = { url: 'https://assets.example.com/source.png' } as const;
 const VIDEO_ASSET = { url: 'https://assets.example.com/clip.mp4' } as const;

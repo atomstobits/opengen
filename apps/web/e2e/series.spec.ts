@@ -692,21 +692,21 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
 test('model series pages render SSR API inputs, limits, and schema links per variant', async ({
   page,
 }) => {
-  await page.goto('/openai/gpt-image-2');
-  const gptImage2 = variant(page, 'openai/gpt-image-2');
-  const specs = gptImage2.getByTestId('variant-specs');
+  await page.goto('/openai/gpt-image-2.5');
+  const flare = variant(page, 'openai/gpt-image-2.5-flare');
+  const specs = flare.getByTestId('variant-specs');
   await expect(specs).toBeVisible();
   await specs.locator('summary').click();
   await expect(specs).toContainText('text-to-image, image-edit');
   await expect(specs).toContainText('1K, 2K, 4K');
   await expect(specs).toContainText('Aspect ratios (5)');
   await expect(specs).toContainText('1:1, 16:9, 9:16, 4:3, 3:4');
-  await expect(specs).toContainText('auto, low, medium, high');
+  await expect(specs).toContainText('auto, low, medium, high, xhigh, max');
   await expect(specs).toContainText('Up to 10 per request');
   await expect(specs).toContainText('background');
   await expect(specs.getByRole('link', { name: 'Inspect model schema ↗' })).toHaveAttribute(
     'href',
-    '/v1/models/schema?modelId=openai%2Fgpt-image-2&operation=text-to-image',
+    '/v1/models/schema?modelId=openai%2Fgpt-image-2.5-flare&operation=text-to-image',
   );
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
@@ -718,13 +718,13 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   context,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto('/openai/gpt-image-2');
+  await page.goto('/google/nano-banana-3');
   const connect = page.getByTestId('series-connect');
   await expect(connect).toBeVisible();
-  await expect(connect).toHaveAttribute('data-model-id', 'openai/gpt-image-2');
+  await expect(connect).toHaveAttribute('data-model-id', 'google/nano-banana-3');
   await expect(connect).toHaveAttribute('data-operation', 'text-to-image');
 
-  // Visible AgentPromptBox matches GET /openai/gpt-image-2.md verbatim
+  // Visible AgentPromptBox matches GET /google/nano-banana-3.md verbatim
   const promptBox = connect.getByTestId('agent-prompt-box');
   await expect(promptBox).toBeHidden();
   await connect.getByText('Set up your agent', { exact: true }).click();
@@ -732,7 +732,7 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   const htmlPrompt = (await promptBox.locator('pre code').innerText()).trim();
   await expect(connect.getByText('Copied instructions', { exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(htmlPrompt);
-  expect(htmlPrompt).toContain('openai/gpt-image-2');
+  expect(htmlPrompt).toContain('google/nano-banana-3');
   expect(htmlPrompt).toContain('text-to-image');
   expect(htmlPrompt).toContain('/docs/guides/text-to-image.md');
 
@@ -740,9 +740,9 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await promptBox.getByRole('button', { name: 'Copy page as Markdown', exact: true }).click();
   await expect(promptBox.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
   const copiedSeriesMd = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copiedSeriesMd).toContain('## Connect & Call `openai/gpt-image-2` (`text-to-image`)');
+  expect(copiedSeriesMd).toContain('## Connect & Call `google/nano-banana-3` (`text-to-image`)');
 
-  const mdRes = await page.request.get('/openai/gpt-image-2.md');
+  const mdRes = await page.request.get('/google/nano-banana-3.md');
   expect(mdRes.status()).toBe(200);
   const mdText = await mdRes.text();
   const mdPromptMatch = /## Agent Prompt\n\n```text\n([\s\S]*?)\n```/.exec(mdText);
@@ -766,7 +766,7 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
     await expect(tab).toHaveAttribute('aria-selected', 'true');
   }
   await expect(codeTabs.locator('pre code')).toContainText(
-    'opengen catalog get openai/gpt-image-2',
+    'opengen catalog get google/nano-banana-3',
   );
 
   await connect.getByText('Code templates', { exact: true }).click();
@@ -796,7 +796,7 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await expect(promptBox.locator('pre code')).toContainText('/v1/assets');
   await expect(promptBox.getByRole('link', { name: 'View raw .md ↗' })).toHaveAttribute(
     'href',
-    '/openai/gpt-image-2.md?operation=image-edit',
+    '/google/nano-banana-3.md?operation=image-edit',
   );
   const docLinksNav = connect.getByTestId('series-guides-links');
   const guides = docLinksNav.getByRole('button', { name: 'Show guides', exact: true });
@@ -805,21 +805,21 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await guides.click();
   await expect(docLinksNav.getByRole('link', { name: 'Model page in Markdown' })).toHaveAttribute(
     'href',
-    '/openai/gpt-image-2.md?operation=image-edit',
+    '/google/nano-banana-3.md?operation=image-edit',
   );
   await expect(docLinksNav.getByRole('link', { name: 'JSON Schema' })).toHaveAttribute(
     'href',
-    '/v1/models/schema?modelId=openai%2Fgpt-image-2&operation=image-edit',
+    '/v1/models/schema?modelId=google%2Fnano-banana-3&operation=image-edit',
   );
   await expect(docLinksNav.locator('a[href="/docs/guides/image-edit"]')).toHaveCount(1);
   const hrefs = await docLinksNav
     .getByRole('link')
     .evaluateAll((els) => els.map((el) => el.getAttribute('href')));
   expect(new Set(hrefs).size).toBe(hrefs.length);
-  const editMdRes = await page.request.get('/openai/gpt-image-2.md?operation=image-edit');
+  const editMdRes = await page.request.get('/google/nano-banana-3.md?operation=image-edit');
   expect(editMdRes.status()).toBe(200);
   const editMdText = await editMdRes.text();
-  expect(editMdText).toContain('## Connect & Call `openai/gpt-image-2` (`image-edit`)');
+  expect(editMdText).toContain('## Connect & Call `google/nano-banana-3` (`image-edit`)');
   expect(editMdText).toContain('/v1/assets');
 
   // Doc backlinks resolve cleanly and link back bidirectionally
@@ -839,7 +839,9 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await expect(page).toHaveURL(/\/docs\/guides\/image-edit$/);
   await expect(page.locator('#supported-models')).toBeVisible();
   await expect(
-    page.locator('a[href="/openai/gpt-image-2?operation=image-edit#variant-openai-gpt-image-2"]'),
+    page.locator(
+      'a[href="/google/nano-banana-3?operation=image-edit#variant-google-nano-banana-3"]',
+    ),
   ).toBeVisible();
 
   // Multi-variant switching updates modelId across prompt & code tabs + zero mobile overflow
@@ -1064,12 +1066,12 @@ test('series pricing links, MCP instructions and route prompts use the selected 
     'Seedance 2.5',
   );
   await expect(page.getByTestId('agent-prompt-box')).toContainText('"bytedance/seedance-2.5"');
-  await page.goto('/openai/gpt-image-2');
-  await variant(page, 'openai/gpt-image-2')
+  await page.goto('/openai/gpt-image-2.5');
+  await variant(page, 'openai/gpt-image-2.5-flare')
     .getByRole('button', { name: 'Agent prompt', exact: true })
     .click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-    '"openai/gpt-image-2" (text-to-image)',
+    '"openai/gpt-image-2.5-flare" (text-to-image)',
   );
   // Horizontal pill rail activates at <= 960px (tested at 920px).
   await page.setViewportSize({ width: 920, height: 900 });
@@ -1401,7 +1403,7 @@ test('mobile pricing stays readable, without empty galleries on video, image, sp
     'google/nano-banana-3',
     'elevenlabs/eleven-v4',
     'bria/remove-background',
-    'openai/gpt-image-2',
+    'openai/gpt-image-2.5',
     'qwen/image-2.1',
   ]) {
     await page.goto('/' + slug);
@@ -1411,9 +1413,7 @@ test('mobile pricing stays readable, without empty galleries on video, image, sp
       slug,
     ).toBeLessThanOrEqual(320);
     const results = page.locator('#examples article');
-    if (
-      ['minimax/h3', 'google/nano-banana-3', 'openai/gpt-image-2', 'qwen/image-2.1'].includes(slug)
-    )
+    if (['minimax/h3', 'google/nano-banana-3', 'qwen/image-2.1'].includes(slug))
       await expect(results.first()).toBeVisible();
     if (await results.count()) {
       await expect(page.locator('.series-hero a[href="#examples"]')).toBeVisible();

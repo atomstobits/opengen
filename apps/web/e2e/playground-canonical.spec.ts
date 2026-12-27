@@ -7,7 +7,7 @@ import { expectPlaygroundOperation } from './playground-selector-helpers';
 const modelId = 'alibaba/wan-3.0';
 const routeId = 'alibaba/ap-southeast-1/wan-3.0';
 const playground = `/playground?model=${encodeURIComponent(modelId)}&route=${encodeURIComponent(routeId)}`;
-const imagePlayground = '/playground?model=openai%2Fgpt-image-2';
+const imagePlayground = '/playground?model=openai%2Fgpt-image-2.5-flare';
 const authorizedSession = {
   authenticated: true,
   workspaceId: 'fixture-workspace-a',
@@ -214,7 +214,7 @@ test('invalid JSON import is atomic and valid advanced image settings survive fo
   const stub = await gateway(page);
   await page.goto(imagePlayground);
   const request: GenerateInput = {
-    modelId: 'openai/gpt-image-2',
+    modelId: 'openai/gpt-image-2.5-flare',
     operation: 'text-to-image',
     input: {
       prompt: 'A private paper garden.',
@@ -230,7 +230,7 @@ test('invalid JSON import is atomic and valid advanced image settings survive fo
   };
   await applyJson(page, request);
   const editor = await jsonEditor(page);
-  await editor.fill('{ "modelId": "openai/gpt-image-2", "input":');
+  await editor.fill('{ "modelId": "openai/gpt-image-2.5-flare", "input":');
   await page.getByRole('button', { name: 'Apply JSON', exact: true }).click();
   await expect(
     page.getByRole('region', { name: 'Generation workspace' }).getByRole('alert'),
@@ -732,7 +732,7 @@ test('phone uploads and pasted images append ordered, named private references',
       },
     }),
   );
-  await page.goto('/playground?model=openai%2Fgpt-image-2&operation=image-edit');
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-flare&operation=image-edit');
   await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
   await page
     .getByRole('textbox', { name: 'Prompt', exact: true })
@@ -769,7 +769,7 @@ test('operation picker and asset shortcuts protect pending JSON and structured e
     .getByRole('group', { name: 'Add assets' })
     .getByRole('button', { name: /Edit/ });
   const editor = await jsonEditor(page);
-  const pending = '{ "modelId": "openai/gpt-image-2", "input":';
+  const pending = '{ "modelId": "openai/gpt-image-2.5-flare", "input":';
   await editor.fill(pending);
   await picker.click();
   await expectPlaygroundOperation(page, 'text-to-image');

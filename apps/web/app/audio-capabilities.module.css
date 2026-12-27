@@ -13,6 +13,9 @@
   border-radius: 8px;
   color: #ffe7ba;
   margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .notice strong {
   display: block;
@@ -20,6 +23,50 @@
 .notice a {
   text-decoration: underline;
   color: inherit;
+}
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+}
+.summary a {
+  background: #342e1e;
+  border: 1px solid #80683a;
+  padding: 4px 9px;
+  border-radius: 7px;
+  color: #ffe7ba;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.summary a:hover {
+  text-decoration: underline;
+}
+/* A page whose models are all retired has no prices, side menu or intro to space it out. */
+.retired {
+  padding-top: 34px;
+}
+.retired :global(.series-section-heading) {
+  margin-bottom: 18px;
+}
+.retiredMeta {
+  margin-top: 14px;
+}
+.closed {
+  max-width: 680px;
+  padding-block: 32px;
+}
+.closed h1 {
+  margin: 0 0 16px;
+  font: 700 clamp(26px, 4vw, 38px) / 1.15 var(--heading);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.closed p {
+  margin: 16px 0 0;
+}
+.closed p a {
+  color: var(--link);
 }
 .tags,
 .links {

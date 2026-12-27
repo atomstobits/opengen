@@ -192,7 +192,7 @@ describe('which request a new key starts with', () => {
 
   it('skips a cheaper model this workspace cannot run', () => {
     const [batch] = firstRequestChoices({ hosted: false });
-    const only = 'openai/gpt-image-2';
+    const only = 'openai/gpt-image-2.6-flare';
     const picked = pickFirstRequest(
       batch!,
       batch!.map((r) => estimate(r, { runs: (id) => id === only })),

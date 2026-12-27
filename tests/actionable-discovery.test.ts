@@ -6,7 +6,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import {
   catalog,
   closestModelIds,
-  modelSeries,
+  listedModels,
+  listedSeries,
   generationProfiles,
   planGeneration as quote,
   searchCatalog,
@@ -231,7 +232,7 @@ describe('actionable, compact catalog discovery', () => {
   it.each([
     ['/v1/models?limit=2', 2],
     ['/v1/models?limit=3&modality=audio&expand=schemas', 3],
-    ['/v1/models?limit=999', catalog.models.length],
+    ['/v1/models?limit=999', listedModels().length],
   ])('shortens the model list on %s', async (path, count) => {
     const response = await (await fixture()).inject({ url: path });
     expect(response.statusCode).toBe(200);
@@ -279,8 +280,8 @@ describe('actionable, compact catalog discovery', () => {
     ['kling/kling-4.5', ['kling/kling-4.5-preview']],
     ['minimax/speech-2.8', ['minimax/speech-2.8-hd', 'minimax/speech-2.8-turbo']],
     // Only the letter case or the spelling differs, so nothing else is close.
-    ['OpenAI/GPT-Image-2', ['openai/gpt-image-2']],
-    ['GPT Image 2', ['openai/gpt-image-2']],
+    ['Google/Nano-Banana-3', ['google/nano-banana-3']],
+    ['Nano Banana 3', ['google/nano-banana-3']],
   ])('names the exact model IDs when an estimate asks for %s', async (modelId, ids) => {
     const response = await (
       await fixture()
@@ -309,7 +310,7 @@ describe('actionable, compact catalog discovery', () => {
   });
 
   it('leads from every model page address to exact models of that series', () => {
-    for (const { id, modelIds } of modelSeries)
+    for (const { id, modelIds } of listedSeries())
       if (!catalog.models.some((model) => model.id === id))
         expect(modelIds, id).toContain(closestModelIds(id)[0]);
   });

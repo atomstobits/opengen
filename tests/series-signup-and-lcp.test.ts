@@ -218,7 +218,7 @@ describe('Series page Desktop LCP, CSS, and RSC payload hygiene', () => {
     expect(seriesPageSrc).toContain('loading="eager"');
     const highlightsIdx = seriesPageSrc.indexOf('<SeriesHighlights');
     const signupIdx = seriesPageSrc.indexOf('<SeriesSignup />');
-    const metaIdx = seriesPageSrc.indexOf('<div className="series-meta">');
+    const metaIdx = seriesPageSrc.indexOf("'series-meta'");
     expect(highlightsIdx).toBeGreaterThan(-1);
     expect(signupIdx).toBeGreaterThan(highlightsIdx);
     expect(metaIdx).toBeGreaterThan(signupIdx);

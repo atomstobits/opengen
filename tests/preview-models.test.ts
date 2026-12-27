@@ -8,6 +8,7 @@ import {
   getModelProviderPreviewSeries,
   getPreviewModelSeries,
   getSeries,
+  listedSeries,
   modelProviders,
   modelSeries,
   previewModelSeries,
@@ -165,7 +166,7 @@ describe('preview model system and Kling 4.5 Preview graduation', () => {
     const klingProvider = getModelProvider('kling')!;
 
     const modelsMd = renderModelsCatalogMarkdown('https://opengen.dev');
-    expect(modelsMd).toContain(`## Model Series (${modelSeries.length})`);
+    expect(modelsMd).toContain(`## Model Series (${listedSeries().length})`);
     expect(modelsMd).not.toContain('## Preview Models (');
     expect(modelsMd).toContain('/kling/kling-4.5.md');
 

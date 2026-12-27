@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { build } from 'esbuild';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -422,6 +422,31 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
 });
 
 describe('Compare Cheapest vs. Fastest route resolution', () => {
+  it('names no route that closed after the page was opened', () => {
+    const closing = 'openai-undisclosed/openai-gpt-image-2';
+    const model = catalog.models.find((m) => m.id === 'fal/qwen-image-3')!;
+    const link = () =>
+      resolveCompareCheapestVsFastest({
+        modelId: model.id,
+        operation: 'text-to-image',
+        routes: catalog.routes.filter((route) => route.modelId === model.id),
+        metrics: [
+          makeMetric(closing, 900, 20),
+          makeMetric('bfl-undisclosed/bfl-flux-3-klein', 1500),
+        ],
+        input: { prompt: '' },
+        catalog,
+      }).href ?? '';
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-02-08T12:00:00Z') });
+    try {
+      expect(decodeURIComponent(link())).toContain(closing);
+      vi.setSystemTime(new Date('2027-02-09T00:01:00Z'));
+      expect(decodeURIComponent(link())).not.toContain(closing);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('picks cheapest vs fastest measured route on active model when >= 2 routes have >= 5 samples', () => {
     const model = catalog.models.find((m) => m.id === 'bytedance/seedream-5.5')!;
     const routes = catalog.routes.filter(

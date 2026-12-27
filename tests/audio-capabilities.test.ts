@@ -13,9 +13,8 @@ const ids = (capability: AudioCapability, providerId?: string) =>
     .sort();
 describe('Audio discovery and workflow contracts', () => {
   it('returns capabilities only for compatible regional model operations', () => {
-    expect(ids('voice-cloning')).toEqual([
+    expect(ids('voice-cloning').filter((id) => id !== 'alibaba/cosyvoice-v3-plus')).toEqual([
       'alibaba/cosyvoice-v3-flash',
-      'alibaba/cosyvoice-v3-plus',
       seed,
       'qwen/qwen3-tts',
     ]);

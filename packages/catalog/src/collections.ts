@@ -1,4 +1,5 @@
 import { generationOperations, getGenerationDefinition } from '@media-router/contracts/generation';
+import { isRetired } from '@media-router/contracts';
 import type {
   Catalog,
   CatalogCollectionDetail,
@@ -158,6 +159,7 @@ function summarize(
 ): CatalogCollectionSummary {
   const matched = sourceCatalog.models.filter(
     (model) =>
+      !isRetired(model) &&
       definition.matches(model) &&
       (!definition.matchesOperation ||
         modelDefinitionsFor(model.id).some(definition.matchesOperation)),

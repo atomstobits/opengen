@@ -1,8 +1,11 @@
-import { catalog, modelProviders, modelSeries } from '@media-router/catalog';
+import { catalog, listedModels, listedSeries, modelProviders } from '@media-router/catalog';
 import { Footer, SiteHeader } from '../ui';
 import { JsonLd, pageMetadata } from '../seo';
 import { buildStaticEntityPageJsonLd } from '../docs/docs-jsonld';
 import styles from './company-page.module.css';
+
+/** The counts follow a model that closes. */
+export const revalidate = 3600;
 
 export const metadata = pageMetadata({
   title: 'About — Open-Source AI Media API & MCP Gateway | OpenGen',
@@ -51,15 +54,17 @@ export default function AboutPage() {
 
         <section className={styles.stats} aria-label="Live catalog scale">
           <div className={styles.statCard}>
-            <span className={styles.statValue}>{modelSeries.length}</span>
+            <span className={styles.statValue}>{listedSeries().length}</span>
             <span className={styles.statLabel}>Model series</span>
           </div>
           <div className={styles.statCard}>
-            <span className={styles.statValue}>{catalog.models.length}</span>
+            <span className={styles.statValue}>{listedModels().length}</span>
             <span className={styles.statLabel}>Exact model variants</span>
           </div>
           <div className={styles.statCard}>
-            <span className={styles.statValue}>{catalog.routes.length}</span>
+            <span className={styles.statValue}>
+              {catalog.routes.filter(({ status }) => status !== 'retired').length}
+            </span>
             <span className={styles.statLabel}>Documented regional routes</span>
           </div>
           <div className={styles.statCard}>

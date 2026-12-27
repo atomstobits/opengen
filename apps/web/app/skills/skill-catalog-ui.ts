@@ -582,7 +582,7 @@ export function buildReverseVideoPipelineSteps(
       payload: {
         requests: [
           {
-            modelId: 'openai/gpt-image-2',
+            modelId: 'openai/gpt-image-2.5-flare',
             operation: 'text-to-image',
             reverseVideo: { project: 'reverse-plan:demo' },
             input: {
@@ -703,7 +703,7 @@ export function buildReverseVideoPipelineSteps(
 export const SAMPLE_BATCH_ESTIMATE_REQUEST = {
   requests: [
     {
-      modelId: 'openai/gpt-image-2',
+      modelId: 'openai/gpt-image-2.5-flare',
       operation: 'text-to-image',
       billing: 'managed',
       input: {

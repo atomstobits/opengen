@@ -279,6 +279,17 @@ export default async function SeriesOpenGraphImage({
   const servingProviders = detail.providers.map((provider) => provider.name);
   const visibleProviders = servingProviders.slice(0, 5);
   const extraProviders = Math.max(0, servingProviders.length - visibleProviders.length);
+  const { retired, variantCount } = pricingSummary;
+  const tiles = retired
+    ? [['Retired', `Shutdown date ${retired.shutdownOn}`]]
+    : [
+        [variantCount, variantCount === 1 ? 'Exact variant' : 'Exact variants'],
+        [
+          servingProviders.length,
+          servingProviders.length === 1 ? 'Serving provider' : 'Serving providers',
+        ],
+        [detail.routes.length, detail.routes.length === 1 ? 'Regional route' : 'Regional routes'],
+      ];
 
   return new ImageResponse(
     <div
@@ -393,65 +404,24 @@ export default async function SeriesOpenGraphImage({
       {/* Bottom stats + providers + canonical path */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
         <div style={{ display: 'flex', gap: '16px', alignItems: 'stretch' }}>
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'center',
-              padding: '16px 24px',
-              borderRadius: '14px',
-              backgroundColor: '#0c271e',
-              border: '1px solid rgba(246, 243, 236, 0.2)',
-              minWidth: '170px',
-            }}
-          >
-            <span style={{ fontSize: '30px', fontWeight: 700, color: '#faf8f2' }}>
-              {detail.models.length}
-            </span>
-            <span style={{ fontSize: '16px', color: '#b8c9bf', marginTop: '2px' }}>
-              {detail.models.length === 1 ? 'Exact variant' : 'Exact variants'}
-            </span>
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'center',
-              padding: '16px 24px',
-              borderRadius: '14px',
-              backgroundColor: '#0c271e',
-              border: '1px solid rgba(246, 243, 236, 0.2)',
-              minWidth: '190px',
-            }}
-          >
-            <span style={{ fontSize: '30px', fontWeight: 700, color: '#faf8f2' }}>
-              {servingProviders.length}
-            </span>
-            <span style={{ fontSize: '16px', color: '#b8c9bf', marginTop: '2px' }}>
-              {servingProviders.length === 1 ? 'Serving provider' : 'Serving providers'}
-            </span>
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'center',
-              padding: '16px 24px',
-              borderRadius: '14px',
-              backgroundColor: '#0c271e',
-              border: '1px solid rgba(246, 243, 236, 0.2)',
-              minWidth: '190px',
-            }}
-          >
-            <span style={{ fontSize: '30px', fontWeight: 700, color: '#faf8f2' }}>
-              {detail.routes.length}
-            </span>
-            <span style={{ fontSize: '16px', color: '#b8c9bf', marginTop: '2px' }}>
-              {detail.routes.length === 1 ? 'Regional route' : 'Regional routes'}
-            </span>
-          </div>
+          {tiles.map(([value, label], i) => (
+            <div
+              key={label}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                padding: '16px 24px',
+                borderRadius: '14px',
+                backgroundColor: '#0c271e',
+                border: '1px solid rgba(246, 243, 236, 0.2)',
+                minWidth: i ? '190px' : '170px',
+              }}
+            >
+              <span style={{ fontSize: '30px', fontWeight: 700, color: '#faf8f2' }}>{value}</span>
+              <span style={{ fontSize: '16px', color: '#b8c9bf', marginTop: '2px' }}>{label}</span>
+            </div>
+          ))}
 
           {lowestPrice && (
             <div

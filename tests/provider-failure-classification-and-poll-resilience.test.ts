@@ -57,6 +57,9 @@ import { createReplicateAdapter } from '../packages/engine/src/replicate.js';
 import { createRunwayAdapter } from '../packages/engine/src/runway.js';
 import { createXaiAdapter } from '../packages/engine/src/xai.js';
 import { privateStorageFixture } from './helpers/private-storage.js';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 const SECRET_SENTINEL = 'sk-live-secret-prompt-do-not-leak-7744';
 

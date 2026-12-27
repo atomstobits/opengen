@@ -32,6 +32,7 @@ import {
   agentEntry,
   agentSkill,
   featureSkillSlugs,
+  isRetired,
   modelGetQuerySchema,
   normalizeModelSchemaQuery,
   pricingQuerySchema,
@@ -59,6 +60,7 @@ import {
   getModelDetail,
   getModelRoutes,
   listCollections,
+  listedModels,
   listRoutePricing,
   modelNotFound,
   withRoutePrivacyDisclosure,
@@ -695,7 +697,7 @@ export async function buildApp(options: AppOptions = {}) {
   });
   app.get('/v1/models', async (request, reply) => {
     const rawQuery = (request.query ?? {}) as Record<string, unknown>;
-    if (Object.keys(rawQuery).length === 0) return { data: catalog.models };
+    if (Object.keys(rawQuery).length === 0) return { data: listedModels() };
     const parsedQuery = readQuery(catalogSearchQuerySchema, rawQuery);
     const { q: _q, query: _query, expand, limit, sort, ...filters } = parsedQuery;
     const searchTerm = resolveCatalogSearchTerm(parsedQuery);
@@ -705,7 +707,7 @@ export async function buildApp(options: AppOptions = {}) {
       Boolean(searchTerm || sort) || Object.values(filters).some((value) => value !== undefined);
     if (!hasFilters) {
       const all = expand === 'schemas' ? discoveredModels : catalog.models;
-      return { data: all.slice(0, limit) };
+      return { data: all.filter((model) => !isRetired(model)).slice(0, limit) };
     }
     const found = findModels(
       searchTerm,

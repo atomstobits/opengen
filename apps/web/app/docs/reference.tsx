@@ -13,7 +13,7 @@ import styles from './resources.module.css';
 import tools from './mcp-directory.module.css';
 
 function defaultQuote() {
-  const [model] = seriesPriceModels(['openai/gpt-image-2']);
+  const [model] = seriesPriceModels(['openai/gpt-image-2.5-flare']);
   return model && cheapest(model);
 }
 

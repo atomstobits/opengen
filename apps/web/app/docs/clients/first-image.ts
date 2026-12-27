@@ -29,7 +29,7 @@ export function freeImageMarkdown(origin: string): string[] {
 
 /** What setup.md prices on a self-hosted copy: the same image as the prompt below asks for. */
 export const pricedFirstImage = {
-  modelId: 'openai/gpt-image-2',
+  modelId: 'openai/gpt-image-2.5-flare',
   operation: 'text-to-image',
   billing: 'managed',
   input: {
@@ -49,7 +49,7 @@ export function firstPrompt(client: AgentClient, origin: string): string {
       : `Use OpenGen to make one image: ${freeFirstImageStep()}`;
   }
   const price =
-    'inspect `openai/gpt-image-2` for `text-to-image`, and estimate the price of a 1K low-quality studio product photo of a matte ceramic teapot on dark slate with';
+    'inspect `openai/gpt-image-2.5-flare` for `text-to-image`, and estimate the price of a 1K low-quality studio product photo of a matte ceramic teapot on dark slate with';
   const approval =
     'Check my balance only if that price is above $0. Confirm the route and maxCostMicros spend cap, and wait for my approval before';
   return cli

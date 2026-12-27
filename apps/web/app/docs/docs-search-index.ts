@@ -1,4 +1,5 @@
-import { catalog, getModelRoutes, seriesHref } from '@media-router/catalog';
+import { catalog, getModelRoutes, listedModels, seriesHref } from '@media-router/catalog';
+import { lifecycleLabel } from '@media-router/contracts/route-helpers';
 import { DOC_PAGES, type DocSection, type DocsSearchItem } from '@media-router/docs';
 import { siteOrigin } from '../seo';
 import { buildBaselineEndpoints, endpointAnchor } from './api/baseline';
@@ -367,7 +368,7 @@ export function buildDocsSearchIndex(): DocsSearchItem[] {
     });
   }
 
-  for (const model of catalog.models) {
+  for (const model of listedModels()) {
     const routes = getModelRoutes(model.id, catalog);
     const operations = Array.from(new Set(routes.flatMap((route) => route.operations)));
     const href = seriesHref(model.id) ?? '/models';
@@ -376,7 +377,10 @@ export function buildDocsSearchIndex(): DocsSearchItem[] {
       kind: 'model',
       title: model.name,
       path: href,
-      section: `Model · ${model.creator} (${model.modality})`,
+      section: [
+        `Model · ${model.creator} (${model.modality})`,
+        ...(model.lifecycle ? [lifecycleLabel(model.lifecycle)] : []),
+      ].join(' · '),
       summary: model.description,
       keywords: [
         model.id,
