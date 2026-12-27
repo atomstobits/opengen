@@ -84,6 +84,9 @@ async function signedIn(page: Page) {
 const row = (page: Page) => page.getByTestId('playground-example-row');
 const prompt = (page: Page) => page.locator('textarea[name="prompt"]');
 const panes = (page: Page) => page.getByRole('group', { name: 'Studio pane' });
+/** The server's HTML has no sign-in button, and a tap before the page's code runs is lost. */
+const readyForVisitor = (page: Page) =>
+  expect(page.getByTestId('playground-signin-cta')).toBeVisible();
 const generate = (page: Page) => page.getByRole('button', { name: 'Generate', exact: true });
 
 async function box(locator: Locator) {
@@ -109,6 +112,7 @@ for (const viewport of narrow) {
     });
     await page.setViewportSize(viewport);
     await page.goto(video);
+    await readyForVisitor(page);
     await expect(row(page)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Prompt ideas', exact: true })).toBeHidden();
     await expect(page.getByTestId('playground-gallery')).toBeHidden();
@@ -204,6 +208,7 @@ for (const { width, height } of narrow)
     await signedOut(page);
     await page.setViewportSize({ width, height });
     await page.goto('/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image');
+    await readyForVisitor(page);
     await expect(row(page)).toBeVisible();
     await expect(row(page)).not.toContainText('Made with');
     await expect(row(page)).toContainText('Ideas from other models');
@@ -263,12 +268,35 @@ test('switching to JSON and back keeps a phone at the editor', async ({ page }) 
   await signedOut(page);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(video);
+  await readyForVisitor(page);
   await expect(row(page)).toBeVisible();
   await page.getByRole('button', { name: 'JSON', exact: true }).click();
   const editor = page.getByRole('textbox', { name: 'Canonical request JSON', exact: true });
   await expect(editor).toBeInViewport({ ratio: 1 });
   await page.getByRole('button', { name: 'Form', exact: true }).click();
   await expect(prompt(page)).toBeInViewport({ ratio: 1 });
+});
+
+test('Tab goes into the editor after JSON or Form on a phone', async ({ page }) => {
+  await signedOut(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(video);
+  await readyForVisitor(page);
+  await expect(row(page)).toBeVisible();
+  const editor = page.getByRole('textbox', { name: 'Canonical request JSON', exact: true });
+  await page.getByRole('button', { name: 'JSON', exact: true }).press('Enter');
+  await expect(editor).toBeInViewport({ ratio: 1 });
+  // A focused text field would open the on-screen keyboard before anyone asks for it.
+  await expect(editor).not.toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(editor).toBeFocused();
+
+  await page.getByRole('button', { name: 'Form', exact: true }).press('Enter');
+  await expect(prompt(page)).toBeInViewport({ ratio: 1 });
+  await expect(prompt(page)).not.toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(prompt(page)).toBeFocused();
 });
 
 test('Reset, Form and JSON end below the pane tabs, with the notice in view', async ({ page }) => {
@@ -295,12 +323,14 @@ test('Reset, Form and JSON end below the pane tabs, with the notice in view', as
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(prompt(page)).toHaveValue('');
   await belowTabs(page.getByText('Inputs reset to model defaults.', { exact: true }));
+  await expect(page.locator('#playground-input')).toBeFocused();
 });
 
 test('the MCP & API tab keeps the modes and their help on one line', async ({ page }) => {
   await signedOut(page);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(video);
+  await readyForVisitor(page);
   await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   const mode = await box(page.locator('[data-operation="text-to-video"]'));
   const help = await box(page.locator('[data-operation-help="text-to-video"]'));
@@ -312,7 +342,7 @@ test('no example row and no gap for a model without examples', async ({ page }) 
   await signedOut(page);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/playground?model=elevenlabs%2Fflash-v2.5&operation=text-to-speech');
-  await expect(page.getByTestId('playground-signin-cta')).toBeVisible();
+  await readyForVisitor(page);
   await expect(row(page)).toHaveCount(0);
   await expect(panes(page)).toHaveCount(0);
   await expectNoSidewaysScroll(page, 375);

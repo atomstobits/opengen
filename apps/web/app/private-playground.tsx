@@ -2218,7 +2218,7 @@ export function Playground({
     update(fresh);
     setNotice('Inputs reset to model defaults.');
     // On narrow screens Reset stands at the end of the form, far below this notice.
-    if (isNarrowScreen()) setInputReveal({ focus: false });
+    if (isNarrowScreen()) setInputReveal({ focus: true });
   };
 
   const canReadWorkspace = !authorityPending && !!context?.scopes.includes('read');
@@ -2578,9 +2578,12 @@ export function Playground({
               setMode(value);
               // On narrow screens these buttons stand below an editor that changes its height.
               if (value !== mode && isNarrowScreen())
-                requestAnimationFrame(() =>
-                  document.getElementById('playground-input-form')?.scrollIntoView(),
-                );
+                requestAnimationFrame(() => {
+                  // Not the text field itself: that would open the on-screen keyboard.
+                  const form = document.getElementById('playground-input-form');
+                  form?.focus({ preventScroll: true });
+                  form?.scrollIntoView();
+                });
             }}
           >
             {value === 'form' ? 'Form' : 'JSON'}
@@ -2820,7 +2823,7 @@ export function Playground({
               preview={openPreview}
               seeAll={() => setIdeasOpen(true)}
             />
-            <div className="playground-form" id="playground-input-form">
+            <div className="playground-form" id="playground-input-form" tabIndex={-1}>
               <h2 className={styles.srOnly}>Input</h2>
               <div className={studio.formTools}>{formTools}</div>
 
