@@ -23,7 +23,7 @@ import {
   routePricingSourceForOperation,
   routeResolutionsForOperation,
   routeRetirementNotice,
-  routeClosesAt,
+  closingNotice,
   isRetired,
   lifecycleLabel,
 } from '@media-router/contracts';
@@ -253,11 +253,7 @@ export function lifecycleNotice(lifecycle: ModelLifecycle): string {
   const { status, closesAt, recommendation, replacements } = lifecycle;
   return [
     `${lifecycleLabel(lifecycle)}.`,
-    ...(closesAt
-      ? [
-          `OpenGen ${status === 'retired' ? 'has taken no new jobs on it since' : 'takes no new jobs on it from'} ${routeClosesAt({ closesAt })}.`,
-        ]
-      : []),
+    ...(closesAt ? [closingNotice(closesAt, status === 'retired')] : []),
     recommendation,
     ...(replacements?.length ? [`On OpenGen, use ${replacements.join(' or ')}.`] : []),
   ].join(' ');

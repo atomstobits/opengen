@@ -6,12 +6,10 @@ import { catalog, getModel, getModelProvider, getSeriesForModel } from '@media-r
 import { isRetired, operationLabel } from '@media-router/contracts';
 import { ModelIcon } from '../../brand-icons';
 import {
-  collectExamples,
   exampleSlug,
   findCuratedExampleBySlug,
-  findExampleBySlug,
+  findCuratedExampleBySlugAsync,
   getCuratedExamples,
-  getEditionGalleryExamples,
   parseExampleSettings,
   type GalleryExample,
 } from '../../example-library';
@@ -29,14 +27,9 @@ type Props = {
   params: Promise<{ slug: string }>;
 };
 
-async function findExample(slug: string) {
-  const extra = await getEditionGalleryExamples();
-  return findExampleBySlug(collectExamples(catalog, extra, { includeRetired: true }), slug);
-}
-
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const example = await findExample(slug);
+  const example = await findCuratedExampleBySlugAsync(slug);
   if (!example) {
     return {
       title: 'Example Not Found | OpenGen',
@@ -63,7 +56,7 @@ function selectRelatedExamples(
 
 export default async function ExampleDetailPage({ params }: Props) {
   const { slug } = await params;
-  const example = await findExample(slug);
+  const example = await findCuratedExampleBySlugAsync(slug);
   if (!example) notFound();
 
   const canonicalSlug = exampleSlug(example);

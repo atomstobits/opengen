@@ -68,6 +68,9 @@ import {
 } from '../apps/server/src/owned-assets';
 import { help as cliHelp } from '../apps/cli/src/index';
 import { KNOWN_STATIC_WEB_ROUTES, renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const canonicalOrigin = 'https://opengen.dev';

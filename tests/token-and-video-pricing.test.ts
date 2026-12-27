@@ -11,6 +11,9 @@ import {
   observedGoogleVideoCostMicros,
 } from '../packages/engine/src/google-usage.js';
 import { catalogSmokeCases } from '../scripts/live-smoke.js';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 const png = Buffer.from('89504e470d0a1a0a00000000', 'hex');
 const mp4 = Buffer.from('000000186674797069736f6d00000200', 'hex');

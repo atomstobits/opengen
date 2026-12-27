@@ -38,6 +38,7 @@ import {
   isRetired,
   lifecycleLabel,
   operationLabel,
+  closingNotice,
   routeClosesAt,
   sortOperations,
   type Model,
@@ -1569,11 +1570,7 @@ function lifecycleNote(
     ...(links.length
       ? [`On OpenGen, use ${new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(links)}.`]
       : []),
-    ...(closesAt
-      ? [
-          `OpenGen ${retired ? 'has taken no new jobs on it since' : 'takes no new jobs on it from'} ${routeClosesAt({ closesAt })}.`,
-        ]
-      : []),
+    ...(closesAt ? [closingNotice(closesAt, retired)] : []),
     `[Provider notice (${source.checkedAt})](${source.url})`,
   ].join(' ');
 }

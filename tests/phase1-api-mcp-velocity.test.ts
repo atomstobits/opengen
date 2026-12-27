@@ -23,6 +23,9 @@ import { openApiDocument } from '../apps/server/src/openapi';
 import { nativeGateway } from '../apps/web/app/native-gateway';
 import { createForwarder } from '../apps/web/app/proxy';
 import { registeredBackendPath } from '../apps/web/app/registered-http';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen('openai/gpt-image-2');
 
 const apps: Awaited<ReturnType<typeof buildApp>>[] = [];
 afterEach(async () => {

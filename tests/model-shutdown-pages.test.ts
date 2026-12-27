@@ -305,7 +305,7 @@ describe('the Playground and a model that shuts down', () => {
   it('says that one route is closed and opens the model on another provider', async () => {
     after();
     const html = await playground(`model=${PRO}&route=fal-undisclosed/tencent-hunyuan-3d-3.1-pro`);
-    expect(html).toContain('The provider removes this route on 2027-02-08.');
+    expect(html).toContain('This route is closed. Its provider removes it on 2027-02-08.');
     expect(html).toContain(`href="/playground?model=${encodeURIComponent(PRO)}"`);
     expect(html).not.toContain('Choose generation model');
     expect(await playground(`model=${PRO}`)).toContain('Choose generation model');
@@ -352,7 +352,7 @@ describe('an example made with a retired model', () => {
     expect(html).toContain(example.title);
     expect(html).toContain('Made with GPT Image 2, which is now retired.');
     expect(html).not.toContain(tryLink);
-    expect(html).not.toContain(`/examples/${slug}.md`);
+    expect(html).toContain(`/examples/${slug}.md`);
     expect(renderToStaticMarkup(await ui.ExamplesPage())).not.toContain(slug);
     await expect(ui.ExamplePage({ params: Promise.resolve({ slug: 'missing' }) })).rejects.toThrow(
       NOT_FOUND,

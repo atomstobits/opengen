@@ -42,9 +42,12 @@ export async function getEditionGalleryExamples(): Promise<readonly GalleryExamp
  * Used by synchronous surfaces (`sitemap()` and `proxy()` Markdown twins).
  * Strictly first-party curated showcase data — never user-generated outputs.
  */
-export function getCuratedExamplesSync(sourceCatalog: Catalog = defaultCatalog): GalleryExample[] {
+export function getCuratedExamplesSync(
+  sourceCatalog: Catalog = defaultCatalog,
+  options?: { includeRetired?: boolean },
+): GalleryExample[] {
   const editionExamples = webEdition.getGalleryExamplesSync?.() ?? [];
-  return collectExamples(sourceCatalog, editionExamples);
+  return collectExamples(sourceCatalog, editionExamples, options);
 }
 
 /**
@@ -55,18 +58,20 @@ export function getCuratedExamplesSync(sourceCatalog: Catalog = defaultCatalog):
  */
 export async function getCuratedExamples(
   sourceCatalog: Catalog = defaultCatalog,
+  options?: { includeRetired?: boolean },
 ): Promise<GalleryExample[]> {
-  return collectExamples(sourceCatalog, await getEditionGalleryExamples());
+  return collectExamples(sourceCatalog, await getEditionGalleryExamples(), options);
 }
 
 /**
- * Resolves a curated first-party example synchronously by its deterministic URL slug.
+ * Resolves a curated first-party example synchronously by its deterministic URL slug. An example
+ * keeps its page when its model retires, although it leaves the lists.
  */
 export function findCuratedExampleBySlug(
   slug: string,
   sourceCatalog: Catalog = defaultCatalog,
 ): GalleryExample | undefined {
-  return findExampleBySlug(getCuratedExamplesSync(sourceCatalog), slug);
+  return findExampleBySlug(getCuratedExamplesSync(sourceCatalog, { includeRetired: true }), slug);
 }
 
 /**
@@ -76,7 +81,7 @@ export async function findCuratedExampleBySlugAsync(
   slug: string,
   sourceCatalog: Catalog = defaultCatalog,
 ): Promise<GalleryExample | undefined> {
-  return findExampleBySlug(await getCuratedExamples(sourceCatalog), slug);
+  return findExampleBySlug(await getCuratedExamples(sourceCatalog, { includeRetired: true }), slug);
 }
 
 /**

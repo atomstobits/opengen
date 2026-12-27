@@ -270,8 +270,15 @@ async function withEditionHookMode<T>(
   }
 }
 
-beforeEach(() => vi.stubEnv('OPENGEN_PUBLIC_URL', 'https://opengen.dev'));
-afterEach(() => vi.unstubAllEnvs());
+beforeEach(() => {
+  vi.stubEnv('OPENGEN_PUBLIC_URL', 'https://opengen.dev');
+  // While every model with an example is still sold.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-28T00:00:00Z') });
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
 
 describe('synchronous curated gallery contract and slug helpers', () => {
   it('generates deterministic, URL-safe, collision-free slugs for all curated examples and edge cases', () => {

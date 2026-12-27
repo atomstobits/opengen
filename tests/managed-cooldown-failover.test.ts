@@ -4,6 +4,9 @@ import type { Pool } from 'pg';
 import { describe, expect, it } from 'vitest';
 import { createEngine, SubmissionRejected, type ProviderAdapter } from '@media-router/engine';
 import { privateStorageFixture } from './helpers/private-storage.js';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 function createSerializedPglitePool(pg: PGlite): Pool {
   let chain = Promise.resolve();

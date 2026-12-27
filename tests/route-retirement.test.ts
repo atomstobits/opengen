@@ -212,7 +212,7 @@ describe('the API and assistants', () => {
       expect(await listed()).toMatchObject({ status: 'retired' });
       const after = await getModel(PRO);
       expect(after.line).toContain('retired');
-      expect(after.notice).toBe(before.notice);
+      expect(after.notice).toMatch(/route is closed.*2027-02-08.*since 2027-02-07 00:00 UTC/);
       const refused = await estimate(FAL_PRO);
       expect(refused.statusCode).toBe(400);
       expect(refused.json().error.message).toContain('2027-02-08');

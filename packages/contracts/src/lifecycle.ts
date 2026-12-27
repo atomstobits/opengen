@@ -176,18 +176,29 @@ export function modelRetirement(id: string): RouteRetirement | undefined {
 export const routeClosesAt = ({ closesAt }: Pick<RouteRetirement, 'closesAt'>): string =>
   `${closesAt.slice(0, 10)} ${closesAt.slice(11, 16)} UTC`;
 
-/** What a customer who names the route needs to know. True before and after it closes. */
-export const routeRetirementNotice = (retirement: RouteRetirement): string =>
-  [
-    retirement.scope === 'model'
-      ? `This model shuts down on ${retirement.removedOn}.`
-      : `The provider removes this route on ${retirement.removedOn}.`,
-    `OpenGen takes no new jobs on it from ${routeClosesAt(retirement)}.`,
-    retirement.recommendation,
-    ...(retirement.replacements
-      ? [`On OpenGen, use ${retirement.replacements.join(' or ')}.`]
-      : []),
+/** From when, or since when, no new job starts. */
+export const closingNotice = (closesAt: string, closed: boolean): string =>
+  `OpenGen ${closed ? 'has taken no new jobs on it since' : 'takes no new jobs on it from'} ${routeClosesAt({ closesAt })}.`;
+
+/** What a customer who names the route needs to know, before and after it closes. */
+export function routeRetirementNotice(retirement: RouteRetirement): string {
+  const { scope, removedOn, closesAt, recommendation, replacements } = retirement;
+  const closed = Date.now() >= Date.parse(closesAt);
+  const what =
+    scope === 'model'
+      ? closed
+        ? `This model is retired. Its last day is ${removedOn}.`
+        : `This model shuts down on ${removedOn}.`
+      : closed
+        ? `This route is closed. Its provider removes it on ${removedOn}.`
+        : `The provider removes this route on ${removedOn}.`;
+  return [
+    what,
+    closingNotice(closesAt, closed),
+    recommendation,
+    ...(replacements ? [`On OpenGen, use ${replacements.join(' or ')}.`] : []),
   ].join(' ');
+}
 
 /** No new job can start on this model any more. It stays in the catalog for old jobs and links. */
 export const isRetired = (model: { lifecycle?: ModelLifecycle }): boolean =>

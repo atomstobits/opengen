@@ -115,10 +115,12 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(() => {
+  vi.stubEnv('OPENGEN_PUBLIC_URL', ORIGIN);
   vi.useFakeTimers({ toFake: ['Date'] });
   at(TODAY);
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
@@ -346,6 +348,8 @@ describe('the date before the shutdown', () => {
     expect(row).toContain(`(${LABEL})`);
     const entries = getSupportedModelsForOperation('text-to-image');
     expect(entries.find(({ modelId }) => modelId === IMAGE)!.lifecycleLabel).toBe(LABEL);
+    const html = renderToStaticMarkup(createElement(ui.DocPageView, { page, breadcrumbs: [] }));
+    expect(html).toContain(`<small>${LABEL}</small>`);
     expect(entries.find(({ modelId }) => modelId === 'google/nano-banana-3')).not.toHaveProperty(
       'lifecycleLabel',
     );

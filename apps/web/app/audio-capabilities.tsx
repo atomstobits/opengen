@@ -1,9 +1,9 @@
 import { Fragment } from 'react';
 import {
   audioCapabilityLabel,
+  closingNotice,
   lifecycleLabel,
   operationLabel,
-  routeClosesAt,
   sortOperations,
 } from '@media-router/contracts/route-helpers';
 import type { Model, Operation } from '@media-router/contracts';
@@ -31,8 +31,7 @@ export function LifecycleNotice({
         {named && model.name + ': '}
         {lifecycleLabel(lifecycle)}
       </strong>{' '}
-      {closesAt &&
-        `OpenGen ${status === 'retired' ? 'has taken no new jobs on it since' : 'takes no new jobs on it from'} ${routeClosesAt({ closesAt })}. `}
+      {closesAt && closingNotice(closesAt, status === 'retired') + ' '}
       {recommendation}{' '}
       {replacements.length > 0 && (
         <>
