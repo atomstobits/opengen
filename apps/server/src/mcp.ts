@@ -45,6 +45,7 @@ import {
   codeVideoRatios,
   codeVideoResolutions,
   reverseVideoInstructions,
+  routeRetirementNotice,
 } from '@media-router/contracts';
 export { normalizeMcpAcceptHeader } from '@media-router/contracts';
 import { createHash } from 'node:crypto';
@@ -312,6 +313,7 @@ function compactRouteSummary(route: Route & { privacyDisclosure?: PublicPrivacyD
     processingScope: deployment?.scope ?? null,
     adapter: route.adapter,
     status: route.status,
+    ...(route.retirement ? { retirement: route.retirement } : {}),
     operations: route.operations,
     resolutions: route.resolutions,
     durations: route.durations,
@@ -659,9 +661,7 @@ function renderCompactModelText(params: {
   }
   if (params.pricing.length > 0) {
     lines.push('', '## Routes & Starting Prices');
-    const privacyByRoute = new Map(
-      params.routes.map((route) => [route.id, route.privacyDisclosure]),
-    );
+    const routesById = new Map(params.routes.map((route) => [route.id, route]));
     for (const entry of params.pricing.slice(0, 12)) {
       const priceLabel =
         entry.startingRateMicros !== null && entry.startingRateUnit !== null
@@ -677,11 +677,12 @@ function renderCompactModelText(params: {
           : entry.summary
             ? entry.summary.slice(0, 120)
             : 'unknown';
-      const priv = privacyByRoute.get(entry.routeId);
+      const { privacyDisclosure: priv, retirement } = routesById.get(entry.routeId) ?? {};
       const zdr = priv ? `ZDR=${priv.zeroDataRetention ?? 'unknown'}` : '';
       lines.push(
         `- \`${entry.routeId}\` (${entry.providerName}, ${entry.endpointRegion}, ${entry.status}): ${priceLabel}${zdr ? ` · ${zdr}` : ''}`,
       );
+      if (retirement) lines.push(`  ${routeRetirementNotice(retirement)}`);
     }
     if (params.pricing.length > 12) {
       lines.push(`- … ${params.pricing.length - 12} more routes in structuredContent`);

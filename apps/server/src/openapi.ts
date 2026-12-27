@@ -1758,6 +1758,16 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             resolutions: array(string),
             durations: array({ type: 'number', exclusiveMinimum: 0 }),
             status: { enum: ['documented', 'live-verified', 'retired'] },
+            retirement: {
+              ...object({
+                removedOn: { type: 'string', format: 'date' },
+                closesAt: { type: 'string', format: 'date-time' },
+                recommendation: string,
+                source: ref('Source'),
+              }),
+              description:
+                'Present when the provider has announced that it removes this route. From closesAt the status is retired and no new job can start on it.',
+            },
             rates: array(ref('Rate')),
             publishedPricing: ref('RoutePublishedPricing'),
             pricingSource: ref('Source'),

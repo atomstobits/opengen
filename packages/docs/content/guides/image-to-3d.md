@@ -41,6 +41,9 @@ View limits, open-weight licenses, token vs. fixed pricing, and route-specific r
 | [TRELLIS 2](/microsoft/trellis-2) (`microsoft/trellis-2`, **MIT open-weights**)                                         | **1**                                     | `fal` (`live-verified`) and `runway` (`documented`) (`$0.25` at `512`, `$0.30` at `1024`, `$0.35` at `1536`)                                                                 |
 | [Sperid Labs Idol](/speridlabs/idol) (`speridlabs/idol`, **Apache-2.0**)                                                | **1**                                     | `fal` (`live-verified`; `$0.10` flat on `idol`; `$0.20` + `$0.10` PBR on `speridlabs/idol-max`)                                                                              |
 
+> [!NOTE]
+> fal removes both Hunyuan 3D 3.1 models on February 8, 2027. OpenGen takes no new jobs on those two fal routes from February 7, 2027, 00:00 UTC. Hunyuan 3D 3.1 Pro then runs on Runway (1–8 views) or Replicate (1 view). Only fal serves 3.1 Rapid, and fal recommends [Hunyuan 3D 3.6](/tencent/hunyuan-3d-3.6) instead.
+
 ```bash tab="cURL"
 # List all image-to-3d variants
 curl --fail-with-body \

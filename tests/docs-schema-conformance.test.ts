@@ -499,7 +499,10 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
           (profile) => profile.operation === operation,
         );
         const hasRoute = catalog.routes.some(
-          (route) => route.modelId === model.id && route.operations.includes(operation),
+          (route) =>
+            route.modelId === model.id &&
+            route.status !== 'retired' &&
+            route.operations.includes(operation),
         );
         if (hasProfile && hasRoute) {
           expect(
@@ -2765,14 +2768,15 @@ class Client:
         readFile(join(repoRoot, docs, file), 'utf8'),
       ),
     );
-    const count = (status: 'live-verified' | 'documented') => {
-      const routes = catalog.routes.filter((route) => route.status === status);
+    // A route that closes on a date keeps its evidence, and its place in these counts, until it is deleted.
+    const count = (verified: boolean) => {
+      const routes = catalog.routes.filter((route) => !!route.liveVerification === verified);
       const deployments = new Set(routes.map(({ deploymentId }) => deploymentId));
       const providers = catalog.deployments.filter(({ id }) => deployments.has(id));
       return [routes.length, new Set(providers.map(({ providerId }) => providerId)).size];
     };
-    const [live, liveProviders] = count('live-verified');
-    const [documented, documentedProviders] = count('documented');
+    const [live, liveProviders] = count(true);
+    const [documented, documentedProviders] = count(false);
     expect(faq).toContain(`\`${live}\` routes across \`${liveProviders}\` of the`);
     expect(faq).toMatch(
       new RegExp(`\`${documented}\` catalog routes .* across \`${documentedProviders}\` providers`),

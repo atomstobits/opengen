@@ -23,6 +23,7 @@ import {
   routePricingSourceForOperation,
   routePublishedPricingForOperation,
   OWN_SCRIPT_MODEL,
+  routeRetirementNotice,
   routeResolutionsForOperation,
   type Catalog,
   type GenerateInput,
@@ -1787,6 +1788,11 @@ export function PlaygroundPricing({
                         : 'Lowest estimate'
                       : ''}
                 </small>
+                {item.route.retirement && (
+                  <small className={studio.full}>
+                    {routeRetirementNotice(item.route.retirement)}
+                  </small>
+                )}
                 {item.issue ? (
                   <small className={studio.full}>{item.issue}</small>
                 ) : (

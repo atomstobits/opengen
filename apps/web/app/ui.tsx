@@ -72,9 +72,11 @@ import {
   operationLabel,
   withAudioOperationEvidence,
   operationLabels,
+  routeClosesAt,
   routeFeatureDiscriminator,
   routePublishedPricingForOperation,
   routeResolutionsForOperation,
+  routeRetirementNotice,
   sortOperations,
   variantHasFeatureDistinctions,
 } from '@media-router/contracts/route-helpers';
@@ -2131,11 +2133,20 @@ export function ProviderTable({
                 deployment.scope === 'undisclosed' ? null : scopeNames[deployment.scope];
               const evidence = withAudioOperationEvidence(route, activeOperation);
               const verification = evidence.liveVerification;
-              const providerTooltip = verification
+              const verified = verification
                 ? `Verified on ${verification.checkedAt} for ${(verification.operations ?? [verification.operation]).map((operation) => operationNames[operation].toLowerCase()).join(' and ')}${verification.resolution ? ` at ${verification.resolution}` : ''}${verification.duration === undefined ? '' : ` and ${verification.duration}s`}.`
                 : evidence.status === 'documented'
                   ? 'Documented by the provider.'
                   : null;
+              const providerTooltip =
+                [verified, route.retirement && routeRetirementNotice(route.retirement)]
+                  .filter(Boolean)
+                  .join(' ') || null;
+              const closing = route.retirement && (
+                <span className="provider-model-name">
+                  Closes {routeClosesAt(route.retirement)}
+                </span>
+              );
               const providerTooltipId = `${providerTooltipPrefix}-${route.id}`;
               const opResolutions = routeResolutionsForOperation(route, activeOperation);
               const resolutions = opResolutions.length ? opResolutions : [''];
@@ -2240,6 +2251,7 @@ export function ProviderTable({
                               Listed as {route.providerModelName}
                             </span>
                           )}
+                        {!isGrouped && closing}
                         {(endpointKnown || scope) && (
                           <div className="region-line">
                             {endpointKnown && (
@@ -2293,6 +2305,7 @@ export function ProviderTable({
                             Listed as {route.providerModelName}
                           </span>
                         )}
+                        {closing}
                         {route.feature?.summary && (
                           <span className="route-feature-summary">{route.feature.summary}</span>
                         )}

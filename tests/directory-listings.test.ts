@@ -59,7 +59,7 @@ describe('catalog counts', () => {
 
   it('match the catalog where the docs state them', () => {
     const providers = new Set(catalog.deployments.map((deployment) => deployment.providerId)).size;
-    const verified = catalog.routes.filter((route) => route.status === 'live-verified').length;
+    const verified = catalog.routes.filter((route) => route.liveVerification).length;
     const models = text('packages/docs/content/docs/models-and-catalog.md');
     for (const claim of [
       `description: Discover ${catalog.models.length} exact`,

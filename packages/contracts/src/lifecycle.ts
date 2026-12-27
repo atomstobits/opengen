@@ -21,7 +21,12 @@ const openaiNotice: Source = {
   checkedAt: '2026-12-23',
 };
 
-/** Models that their maker is withdrawing, from the maker's own page. */
+const falNotice = (endpoint: string): Source => ({
+  url: `https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/${endpoint}/text-to-3d`,
+  checkedAt: '2026-12-27',
+});
+
+/** Models that their maker, or the only provider that serves them, is withdrawing. */
 export const modelLifecycles: Record<string, ModelLifecycle> = {
   'openai/gpt-4o-mini-tts': {
     status: 'deprecated',
@@ -67,9 +72,56 @@ export const modelLifecycles: Record<string, ModelLifecycle> = {
     recommendation: 'ElevenLabs recommends Eleven Flash v2.5 for new requests.',
     source: { url: 'https://elevenlabs.io/docs/overview/models', checkedAt: '2026-12-22' },
   },
+  'tencent/hunyuan-3d-3.1-rapid': {
+    status: 'deprecated',
+    shutdownOn: '2027-02-08',
+    recommendation:
+      'Only fal serves this model. OpenGen takes no new jobs from 2027-02-07 00:00 UTC. fal recommends Hunyuan 3D 3.6.',
+    source: falNotice('rapid'),
+  },
 };
 
 export function modelLifecycle(id: string): { lifecycle?: ModelLifecycle } {
   const lifecycle = modelLifecycles[id];
   return lifecycle ? { lifecycle } : {};
 }
+
+/** One provider removes one route. The model itself can stay on other providers. */
+export interface RouteRetirement {
+  /** The day the provider removes the route. */
+  removedOn: string;
+  /** From this moment on OpenGen starts no new job on it. */
+  closesAt: string;
+  recommendation: string;
+  source: Source;
+}
+
+/**
+ * Routes that their provider has announced it will remove, by route ID. A provider that names no
+ * time zone can mean the start of that day at UTC+14, which is 10:00 UTC the day before. Close the
+ * route earlier than that, so that jobs already running can finish. Delete the route once the day
+ * has passed and no job on it is left to settle.
+ */
+export const routeRetirements: Record<string, RouteRetirement> = {
+  'fal-undisclosed/tencent-hunyuan-3d-3.1-pro': {
+    removedOn: '2027-02-08',
+    closesAt: '2027-02-07T00:00:00.000Z',
+    recommendation:
+      'Runway and Replicate still list Hunyuan 3D 3.1 Pro. fal recommends Hunyuan 3D 3.6.',
+    source: falNotice('pro'),
+  },
+  'fal-undisclosed/tencent-hunyuan-3d-3.1-rapid': {
+    removedOn: '2027-02-08',
+    closesAt: '2027-02-07T00:00:00.000Z',
+    recommendation: 'fal recommends Hunyuan 3D 3.6.',
+    source: falNotice('rapid'),
+  },
+};
+
+/** The closing moment in words, such as "2027-02-07 00:00 UTC". */
+export const routeClosesAt = ({ closesAt }: RouteRetirement): string =>
+  `${closesAt.slice(0, 10)} ${closesAt.slice(11, 16)} UTC`;
+
+/** What a customer who names the route needs to know. True before and after it closes. */
+export const routeRetirementNotice = (retirement: RouteRetirement): string =>
+  `The provider removes this route on ${retirement.removedOn}. OpenGen takes no new jobs on it from ${routeClosesAt(retirement)}. ${retirement.recommendation}`;

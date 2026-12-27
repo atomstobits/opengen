@@ -39,6 +39,9 @@ OpenGen separates four concepts so execution choices stay explicit and auditable
 > A `documented` catalog listing is **not** a claim of live execution availability or live-verified behavior on this gateway ({{ORIGIN}}). Check `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting.
 
 > [!NOTE]
+> **Routes that a provider removes** carry `route.retirement` with the provider's date (`removedOn`), the moment OpenGen stops taking new jobs (`closesAt`), a recommendation and the source. From `closesAt` on, `route.status` is `retired`: automatic routing uses the model's other routes, a request that names the route is refused without a charge, and jobs that are already running finish and settle as usual.
+
+> [!NOTE]
 > **Preview models** (tracked separately in `previewModelSeries` before official API launch) publish curated pre-launch showcases, observed traits, `.md` twins, and `API Coming Soon` / `Pricing TBA` notices while staying excluded from `GET /v1/models`, MCP `find_models` / `get_model`, and Playground generation until official API routes and tariffs launch — once live, they graduate into `modelSeries` and `catalog.models` (as [Kling 4.5 Preview](/kling/kling-4.5) did on `2026-12-15`).
 
 ## Public catalog endpoints (6 routes)

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { build } from 'esbuild';
@@ -197,7 +197,7 @@ describe('informational provider tariffs', () => {
         expect(tableHtml, `Unexpected tariff-only non-dollar badge on ${model.id}`).not.toContain(
           'tariff-only',
         );
-      for (const route of routes) {
+      for (const route of routes.filter(({ status }) => status !== 'retired')) {
         const draft = initialPlaygroundRequest(model, routes, route.id, route.operations[0]);
         const playgroundHtml = renderToStaticMarkup(
           createElement(PlaygroundPricing, {
@@ -265,6 +265,39 @@ describe('informational provider tariffs', () => {
           );
         }
       }
+    }
+  });
+
+  it('says on the model page and in the Playground that a provider removes a route', () => {
+    const model = catalog.models.find(({ id }) => id === 'tencent/hunyuan-3d-3.1-pro')!;
+    const routes = catalog.routes.filter((route) => route.modelId === model.id);
+    const { closesAt } = routes.find((route) => route.retirement)!.retirement!;
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(closesAt) - 1 });
+    onTestFinished(() => void vi.useRealTimers());
+    const pages = [
+      renderToStaticMarkup(createElement(ProviderTable, { model, routes, catalog })),
+      renderToStaticMarkup(
+        createElement(PlaygroundPricing, {
+          catalog,
+          model,
+          routes,
+          draft: initialPlaygroundRequest(model, routes),
+          quote: null,
+          job: null,
+          readiness: 'Ready',
+          mobileStatus: 'Ready',
+          busy: null,
+          ready: false,
+          canGenerate: false,
+          onQuote: () => {},
+          onGenerate: () => {},
+          error: '',
+        }),
+      ),
+    ];
+    for (const html of pages) {
+      expect(html).toContain('OpenGen takes no new jobs on it from 2027-02-07 00:00 UTC.');
+      expect(html).toContain('Runway and Replicate still list Hunyuan 3D 3.1 Pro.');
     }
   });
 

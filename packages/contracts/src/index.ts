@@ -198,6 +198,8 @@ export interface Route {
     | 'opengen'
     | null;
   status: 'documented' | 'live-verified' | 'retired';
+  /** Set when the provider has announced that it removes this route. */
+  retirement?: import('./lifecycle').RouteRetirement;
   /** Configuration covered by a live generation and delivery test. */
   liveVerification?: {
     checkedAt: string;

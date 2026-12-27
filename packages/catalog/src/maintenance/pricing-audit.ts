@@ -4150,6 +4150,7 @@ export async function auditCatalogPricing(
   }
 
   const targetRoutes = sourceCatalog.routes.filter((route) => {
+    if (route.status === 'retired') return false;
     const providerId = getRouteProviderId(route, sourceCatalog);
     return !providerFilter || providerFilter.has(providerId);
   });

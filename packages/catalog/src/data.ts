@@ -1,4 +1,4 @@
-import { audioModelInfo, modelLifecycle } from '@media-router/contracts';
+import { audioModelInfo, modelLifecycle, routeRetirements } from '@media-router/contracts';
 import { addAudioOperations } from './audio-routes';
 import { codeVideoCatalog } from './code-video';
 import type {
@@ -1302,7 +1302,7 @@ const models: Model[] = [
     'hunyuan-3d',
     '3d',
     'https://fal.ai/models/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d',
-    'Tencent Hunyuan 3D 3.1 Pro text-to-3D and up to 8-view image-to-3D model across fal, Runway, and Replicate.',
+    'Tencent Hunyuan 3D 3.1 Pro text-to-3D and up to 8-view image-to-3D model.',
     {
       aliases: ['hunyuan-3d/v3.1/pro', 'hunyuan_3d_3_1_pro', 'tencent/hunyuan-3d-3.1'],
       source: source(
@@ -7756,6 +7756,21 @@ const orderedRoutes: Route[] = [
   ...unifiedRoutes.filter((item) => !catalogModelIds.has(item.modelId)),
 ];
 applyScheduledPrices(orderedRoutes);
+
+// The clock is read each time, so a server that is already running closes the route on time.
+for (const [id, retirement] of Object.entries(routeRetirements)) {
+  const route = orderedRoutes.find((entry) => entry.id === id);
+  const closesAt = Date.parse(retirement.closesAt);
+  if (!route || !Number.isFinite(closesAt))
+    throw new Error(`Route retirement for ${id} must name one route and a moment.`);
+  const { status } = route;
+  route.retirement = retirement;
+  Object.defineProperty(route, 'status', {
+    configurable: true,
+    enumerable: true,
+    get: () => (Date.now() >= closesAt ? 'retired' : status),
+  });
+}
 
 export const catalog: Catalog = {
   providers,

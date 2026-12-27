@@ -8,6 +8,17 @@ import {
 
 const RUNWAY_3D_MODELS = new Set(['trellis_2', 'tripo3d_h3_1', 'hunyuan_3d_3_1_pro']);
 const TRIPO_VIEW_TYPES = ['front', 'left', 'back', 'right'] as const;
+// The order in which fal names the views of the same model, so a job means the same on both.
+const HUNYUAN_VIEW_TYPES = [
+  'front',
+  'back',
+  'left',
+  'right',
+  'top',
+  'bottom',
+  'left_front',
+  'right_front',
+] as const;
 
 export function isRunway3dModel(upstreamModelId: string): boolean {
   return RUNWAY_3D_MODELS.has(upstreamModelId);
@@ -218,7 +229,7 @@ export function runway3dInput(context: Omit<AdapterContext, 'jobId'>): Runway3dI
     endpoint: 'image_to_mesh',
     body: {
       ...shared,
-      referenceImages: imageRefs.map((uri) => ({ uri })),
+      referenceImages: imageRefs.map((uri, index) => ({ uri, type: HUNYUAN_VIEW_TYPES[index]! })),
     },
   };
 }

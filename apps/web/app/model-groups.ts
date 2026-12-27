@@ -42,7 +42,7 @@ export function buildCatalogModelEntries(
   return catalog.models.map((model) => {
     const series = getSeriesForModel(model.id);
     const provider = series ? getModelProvider(series.providerId) : undefined;
-    const routes = getModelRoutes(model.id, catalog);
+    const routes = getModelRoutes(model.id, catalog).filter((route) => route.status !== 'retired');
     const deployments = catalog.deployments.filter((deployment) =>
       routes.some((route) => route.deploymentId === deployment.id),
     );
