@@ -9,6 +9,9 @@ import {
   getModelProviderSeries,
   getSeriesDetail,
   getSeriesForModel,
+  isListedSeries,
+  listedModels,
+  listedSeries,
   modelSeries,
   previewModelSeries,
   seriesHref,
@@ -145,7 +148,7 @@ function selectFeaturedProviderSeriesNames(seriesList: readonly ModelSeries[], m
 }
 
 export function providerMetadata(provider: ModelProvider): Metadata {
-  const seriesList = getModelProviderSeries(provider.id);
+  const seriesList = getModelProviderSeries(provider.id).filter(isListedSeries);
   const featured = selectFeaturedProviderSeriesNames(seriesList, 3);
   const remaining = seriesList.length - featured.length;
   const featuredClause =
@@ -177,7 +180,9 @@ export function seriesMetadata(series: ModelSeries): Metadata {
       url: canonicalUrl(`/${series.id}/opengraph-image`),
       width: 1200,
       height: 630,
-      alt: `${series.name} API providers, variants & pricing — OpenGen`,
+      alt: summary.retired
+        ? `${series.name} is retired — OpenGen`
+        : `${series.name} API providers, variants & pricing — OpenGen`,
     },
   });
 }
@@ -398,8 +403,8 @@ export function modelsStructuredData(): JsonLdValue {
     ]),
     mainEntity: {
       '@type': 'ItemList',
-      numberOfItems: catalog.models.length,
-      itemListElement: catalog.models.map((model, index) => {
+      numberOfItems: listedModels().length,
+      itemListElement: listedModels().map((model, index) => {
         const series = getSeriesForModel(model.id);
         return {
           '@type': 'ListItem',
@@ -425,7 +430,7 @@ export function modelsDatasetStructuredData(): JsonLdValue {
     '@type': 'Dataset',
     '@id': `${canonicalUrl('/models')}#dataset`,
     name: 'OpenGen AI Image, Video, Audio, 3D & World Model Catalog',
-    description: `Structured catalog of ${catalog.models.length} exact AI image, video, audio, 3D, and interactive world model variants across ${modelSeries.length} series, ${modelProviders.length} model providers, and ${catalog.routes.length} documented regional API routes with source-linked metadata and privacy disclosures.`,
+    description: `Structured catalog of ${listedModels().length} exact AI image, video, audio, 3D, and interactive world model variants across ${listedSeries().length} series, ${modelProviders.length} model providers, and ${catalog.routes.filter((route) => route.status !== 'retired').length} documented regional API routes with source-linked metadata and privacy disclosures.`,
     url: canonicalUrl('/models'),
     license: 'https://www.apache.org/licenses/LICENSE-2.0',
     isAccessibleForFree: true,
@@ -490,7 +495,7 @@ export function providerDirectoryStructuredData(): JsonLdValue {
 export const companyDirectoryStructuredData = providerDirectoryStructuredData;
 
 export function providerStructuredData(provider: ModelProvider): JsonLdValue {
-  const series = getModelProviderSeries(provider.id);
+  const series = getModelProviderSeries(provider.id).filter(isListedSeries);
   return {
     '@context': 'https://schema.org',
     '@graph': [
@@ -932,7 +937,7 @@ export function seriesStructuredData(
       {
         '@type': 'CollectionPage',
         '@id': `${pageUrl}#page`,
-        name: `${series.name} API & MCP Pricing & Providers`,
+        name: `${series.name} API & MCP${summary.retired ? ': Retired' : ' Pricing & Providers'}`,
         url: pageUrl,
         description: buildSeriesSeoDescription(series, summary),
         isPartOf: { '@id': websiteId() },
@@ -1375,7 +1380,8 @@ export function sitemapEntries(snapshot?: readonly SkillShowcaseExample[]): Site
         ...(lastModified ? { lastModified } : {}),
       };
     }),
-    ...curatedExamples.map((example) => {
+    // An example keeps its page when its model retires.
+    ...getCuratedExamplesSync(undefined, { includeRetired: true }).map((example) => {
       const published = normalizeIsoDateOnly(example.publishedAt);
       return {
         path: `/examples/${exampleSlug(example)}`,
@@ -1461,7 +1467,7 @@ export function HomeOverview() {
     createElement(
       'ul',
       { className: 'operation-tags' },
-      ...[...modelSeries, ...previewModelSeries].map((series) =>
+      ...[...listedSeries(), ...previewModelSeries].map((series) =>
         createElement(
           'li',
           { key: series.id },

@@ -13,7 +13,13 @@ import {
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
 import type { StoreProviderOutput } from './openai.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
+import {
+  classifyProviderErrorBody,
+  hasExplicitZeroUsage,
+  hasNonEmptyStringField,
+  hasNonZeroUsage,
+} from './failure-classification.js';
 import { outputLimitBytes } from './output.js';
 import { createPublicPinnedFetch, type PublicResolver } from './public-network.js';
 import { isValidGlb } from './glb.js';
@@ -473,13 +479,61 @@ export function createBytePlus3dAdapter(options: BytePlus3dAdapterOptions = {}):
           error: 'BytePlus 3D task expired; billing requires reconciliation.',
         };
       }
-      if (body.status === 'failed' || body.status === 'cancelled') {
+      if (body.status === 'cancelled') {
+        const usageFields = [
+          'completion_tokens',
+          'total_tokens',
+          'output_tokens',
+          'billed_tokens',
+        ] as const;
+        const hasOutput =
+          hasNonEmptyStringField(body.content, 'file_url') ||
+          hasNonEmptyStringField(body.content, 'model_url');
+        const confirmedZeroBill =
+          !hasOutput &&
+          !hasNonZeroUsage(body.usage, usageFields) &&
+          hasExplicitZeroUsage(body.usage, usageFields);
+        if (confirmedZeroBill) {
+          const structuredError = providerFailureError('technical', 'cancelled');
+          return {
+            status: 'cancelled',
+            structuredError,
+            error: structuredError.message,
+            billedCostMicros: 0,
+            supplierCostMicros: 0,
+            verifiedZeroBill: true,
+          };
+        }
         return {
-          status: body.status,
-          failureCategory: 'unknown',
+          status: 'cancelled',
           error:
-            'BytePlus ended this 3D task without a delivered mesh. Billing requires reconciliation.',
+            'BytePlus cancelled this 3D task without a delivered mesh. Billing requires reconciliation.',
           billedCostMicros: null,
+        };
+      }
+      if (body.status === 'failed') {
+        const error = body.error ?? undefined;
+        const classified = classifyProviderErrorBody(error === undefined ? body : { error }, {
+          provider: 'byteplus',
+        });
+        const hasOutput =
+          hasNonEmptyStringField(body.content, 'file_url') ||
+          hasNonEmptyStringField(body.content, 'model_url');
+        const hasUsage = hasNonZeroUsage(body.usage, [
+          'completion_tokens',
+          'total_tokens',
+          'output_tokens',
+          'billed_tokens',
+        ]);
+        const confirmedZeroBill =
+          classified.failureCategory !== 'unknown' && !hasOutput && !hasUsage;
+        return {
+          status: 'failed',
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          billedCostMicros: confirmedZeroBill ? 0 : null,
+          ...(confirmedZeroBill ? { supplierCostMicros: 0, verifiedZeroBill: true } : {}),
         };
       }
       const content = providerObject(body.content);

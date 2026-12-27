@@ -1,5 +1,5 @@
 import { preconnect, preload } from 'react-dom';
-import { catalog, modelSeries } from '@media-router/catalog';
+import { listedModels, modelSeries } from '@media-router/catalog';
 import { Footer, HomeHero, Icon, SiteHeader } from './ui';
 import { HomePriceComparison } from './home-price-comparison';
 import { comparisonDirectory } from './home-price-data';
@@ -115,7 +115,7 @@ function HomeContent() {
                 </h2>
               </div>
               <a className="text-link" href="/models">
-                Explore all {catalog.models.length} models <Icon name="arrow" size={16} />
+                Explore all {listedModels().length} models <Icon name="arrow" size={16} />
               </a>
             </div>
             <SeriesCards series={featured} compact />

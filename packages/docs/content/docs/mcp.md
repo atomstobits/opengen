@@ -135,7 +135,7 @@ curl --fail-with-body -X POST "{{ORIGIN}}/mcp/readonly" \
     "params": {
       "name": "estimate_cost",
       "arguments": {
-        "modelId": "openai/gpt-image-2",
+        "modelId": "openai/gpt-image-2.5-flare",
         "operation": "text-to-image",
         "input": { "prompt": "Studio portrait of a ceramic vase", "resolution": "1K", "quality": "low" }
       },

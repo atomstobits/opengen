@@ -46,6 +46,9 @@ import {
   codeVideoResolutions,
   reverseVideoInstructions,
   routeRetirementNotice,
+  isRetired,
+  lifecycleLabel,
+  type ModelLifecycle,
 } from '@media-router/contracts';
 export { normalizeMcpAcceptHeader } from '@media-router/contracts';
 import { createHash } from 'node:crypto';
@@ -64,13 +67,17 @@ import {
   catalog,
   catalogSearchFiltersSchema,
   collectionNotFound,
+  findRetiredModel,
   generationProfiles,
   getCollection,
   getModelRoutes,
   getSeriesDetail,
   getSeriesForModel,
+  lifecycleNotice,
   listCollections,
+  listedModels,
   listRoutePricing,
+  modelLifecycleNotice,
   resolveRoute,
   searchedOperations,
   searchCatalog,
@@ -469,7 +476,7 @@ function freeOffersFor(
           (operation) =>
             route.operations.includes(operation) && (operations?.includes(operation) ?? true),
         );
-      if (!covers || !routeIds.includes(route.routeId)) continue;
+      if (!covers || route.status === 'retired' || !routeIds.includes(route.routeId)) continue;
       modelIdsByNote.set(note, (modelIdsByNote.get(note) ?? new Set()).add(route.modelId));
     }
   }
@@ -527,7 +534,10 @@ export function findModels(
     // The other words count when they mean something. Words such as "stuff" do not.
     const others = findCatalogModels(rest, filters, options);
     const meant =
-      others.models.length || searchCatalog(rest).length || findUnsoldModel(rest)
+      others.models.length ||
+      searchCatalog(rest).length ||
+      findUnsoldModel(rest) ||
+      findRetiredModel(rest)
         ? others
         : findCatalogModels('', filters, options);
     const covered = new Set(
@@ -592,7 +602,7 @@ function renderModelMatchesText(
           : []),
         ...(lifecycle
           ? [
-              `${lifecycle.status}${lifecycle.shutdownOn ? `, shuts down ${lifecycle.shutdownOn}` : ''}`,
+              `${lifecycleLabel(lifecycle)}${lifecycle.replacements ? `, use ${lifecycle.replacements.join(' or ')} instead` : ''}`,
             ]
           : []),
       ].join('; ');
@@ -619,6 +629,10 @@ function compactGenerationProfile(profile: GenerationProfile) {
   };
 }
 
+/** What to use when every one of these models is retired. */
+const replacementFor = (models: ReadonlyArray<{ lifecycle?: ModelLifecycle }>) =>
+  models.every(isRetired) ? models[0]?.lifecycle?.replacements?.[0] : undefined;
+
 function renderCompactModelText(params: {
   heading: string;
   modelId?: string;
@@ -628,6 +642,8 @@ function renderCompactModelText(params: {
   routes: Array<ReturnType<typeof compactRouteSummary>>;
   resourceHint?: string;
   notes?: readonly string[];
+  /** Set when no new job can start on what was asked for. */
+  useInstead?: string;
 }): string {
   const lines: string[] = [`# ${params.heading}`, ...(params.notes ?? [])];
   if (params.models && params.models.length > 1) {
@@ -682,7 +698,8 @@ function renderCompactModelText(params: {
       lines.push(
         `- \`${entry.routeId}\` (${entry.providerName}, ${entry.endpointRegion}, ${entry.status}): ${priceLabel}${zdr ? ` · ${zdr}` : ''}`,
       );
-      if (retirement) lines.push(`  ${routeRetirementNotice(retirement)}`);
+      // The end of the whole model is in the notes at the top.
+      if (retirement?.scope === 'route') lines.push(`  ${routeRetirementNotice(retirement)}`);
     }
     if (params.pricing.length > 12) {
       lines.push(`- … ${params.pricing.length - 12} more routes in structuredContent`);
@@ -690,7 +707,7 @@ function renderCompactModelText(params: {
   }
   lines.push(
     '',
-    `Next: call \`estimate_cost\` before \`generate\`. Pass \`detail: "full"\`${params.resourceHint ? ` or read \`${params.resourceHint}\`` : ''} for complete raw JSON Schemas and full publishedPricing matrices.`,
+    `Next: ${params.useInstead ? `call \`get_model\` with \`${params.useInstead}\` and use that model instead` : 'call `estimate_cost` before `generate`'}. Pass \`detail: "full"\`${params.resourceHint ? ` or read \`${params.resourceHint}\`` : ''} for complete raw JSON Schemas and full publishedPricing matrices.`,
   );
   return lines.join('\n');
 }
@@ -1086,7 +1103,8 @@ function storagePreviewOrigins(env: Readonly<Record<string, string | undefined>>
   return [`https://${bucket}.${host}`, `https://${host}`];
 }
 
-const DEFAULT_CANCEL_ADAPTERS = new Set(['fal', 'replicate']);
+const DEFAULT_MANAGED_CANCEL_ADAPTERS = new Set(['fal', 'opengen']);
+const DEFAULT_BYOK_CANCEL_ADAPTERS = new Set(['fal', 'opengen', 'replicate']);
 const ACTIVE_JOB_STATUSES = new Set(['queued', 'submitting', 'running']);
 
 export type NormalizedInlineBase64Result =
@@ -1157,6 +1175,7 @@ export function normalizeInlineBase64Upload(
 function buildActiveJobPollGuidance(
   jobRecord: Record<string, unknown>,
   engine?: EngineLike,
+  runningCancelOverride?: boolean,
 ): ActiveJobPollGuidance | null {
   const status = typeof jobRecord.status === 'string' ? jobRecord.status : undefined;
   if (!status || !ACTIVE_JOB_STATUSES.has(status)) return null;
@@ -1209,11 +1228,31 @@ function buildActiveJobPollGuidance(
       : typeof nestedJob?.cancellationState === 'string'
         ? nestedJob.cancellationState
         : 'none';
-  const supportsAdapterCancel = routeId
-    ? engine?.supportsRouteCancellation
-      ? engine.supportsRouteCancellation(routeId)
-      : Boolean(resolvedRoute?.adapter && DEFAULT_CANCEL_ADAPTERS.has(resolvedRoute.adapter))
-    : false;
+  const nestedInput =
+    nestedJob?.input && typeof nestedJob.input === 'object' && !Array.isArray(nestedJob.input)
+      ? (nestedJob.input as Record<string, unknown>)
+      : undefined;
+  const rawBilling =
+    rawInput?.billing === 'byok' ||
+    nestedInput?.billing === 'byok' ||
+    jobRecord.billing === 'byok' ||
+    nestedJob?.billing === 'byok'
+      ? 'byok'
+      : 'managed';
+  const supportsAdapterCancel =
+    runningCancelOverride !== undefined
+      ? runningCancelOverride
+      : routeId
+        ? engine?.supportsRouteCancellation
+          ? engine.supportsRouteCancellation(routeId, rawBilling)
+          : Boolean(
+              resolvedRoute?.adapter &&
+              (rawBilling === 'byok'
+                ? DEFAULT_BYOK_CANCEL_ADAPTERS
+                : DEFAULT_MANAGED_CANCEL_ADAPTERS
+              ).has(resolvedRoute.adapter),
+            )
+        : false;
   const cancellable =
     status === 'queued' ||
     (status === 'running' &&
@@ -1247,10 +1286,14 @@ function buildActiveJobPollGuidance(
   };
 }
 
-function withActiveJobPollGuidance(response: CallToolResult, engine?: EngineLike): CallToolResult {
+function applyActiveJobPollGuidance(
+  response: CallToolResult,
+  engine?: EngineLike,
+  runningCancelOverride?: boolean,
+): CallToolResult {
   if (response.isError || !response.structuredContent) return response;
   const record = response.structuredContent as Record<string, unknown>;
-  const guidance = buildActiveJobPollGuidance(record, engine);
+  const guidance = buildActiveJobPollGuidance(record, engine, runningCancelOverride);
   if (!guidance) return response;
   const merged = {
     ...record,
@@ -1261,6 +1304,46 @@ function withActiveJobPollGuidance(response: CallToolResult, engine?: EngineLike
     structuredContent: merged,
     content: [{ type: 'text' as const, text: JSON.stringify(merged) }],
   };
+}
+
+async function withActiveJobPollGuidance(
+  response: CallToolResult,
+  engine?: EngineLike,
+  workspaceId?: string,
+): Promise<CallToolResult> {
+  if (response.isError || !response.structuredContent) return response;
+  const record = response.structuredContent as Record<string, unknown>;
+  let runningCancelOverride: boolean | undefined;
+  if (record.status === 'running' && engine?.supportsRunningJobCancellation) {
+    const nestedJob =
+      record.job && typeof record.job === 'object' && !Array.isArray(record.job)
+        ? (record.job as Record<string, unknown>)
+        : undefined;
+    const jobId =
+      typeof record.id === 'string'
+        ? record.id
+        : typeof nestedJob?.id === 'string'
+          ? nestedJob.id
+          : undefined;
+    const resolvedWorkspaceId =
+      workspaceId ??
+      (typeof record.workspaceId === 'string'
+        ? record.workspaceId
+        : typeof nestedJob?.workspaceId === 'string'
+          ? nestedJob.workspaceId
+          : undefined);
+    if (jobId && resolvedWorkspaceId) {
+      try {
+        runningCancelOverride = await engine.supportsRunningJobCancellation(
+          resolvedWorkspaceId,
+          jobId,
+        );
+      } catch {
+        runningCancelOverride = undefined;
+      }
+    }
+  }
+  return applyActiveJobPollGuidance(response, engine, runningCancelOverride);
 }
 
 const unknownOutcomeAdvice =
@@ -2190,7 +2273,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         'OpenGen model schema and pricing',
         new ResourceTemplate('opengen://models/{provider}/{model}', {
           list: async () => ({
-            resources: catalog.models.map((item) => ({
+            resources: listedModels().map((item) => ({
               uri: `opengen://models/${item.id}`,
               name: item.name,
               description: `${item.modality} model (${item.id}) — effective generation schemas, routes, and published pricing.`,
@@ -2242,7 +2325,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             modelId: z
               .string()
               .optional()
-              .describe('Optional exact model ID (for example "openai/gpt-image-2").'),
+              .describe('Optional exact model ID (for example "openai/gpt-image-2.5-flare").'),
           },
         },
         async ({ prompt, modelId }) => ({
@@ -2864,7 +2947,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .max(200)
               .optional()
               .describe(
-                'Exact model ID (e.g. "openai/gpt-image-2", "bytedance/seedance-2.5"), alias, series ID, or route ID. Alias: modelId.',
+                'Exact model ID (e.g. "openai/gpt-image-2.5-flare", "bytedance/seedance-2.5"), alias, series ID, or route ID. Alias: modelId.',
               ),
             modelId: z
               .string()
@@ -2902,8 +2985,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 error: {
                   code: 'invalid_request',
                   message:
-                    'get_model requires id (or modelId) — for example { "id": "openai/gpt-image-2" }. Call find_models first to discover model IDs.',
-                  example: { id: 'openai/gpt-image-2', operation: 'text-to-image' },
+                    'get_model requires id (or modelId) — for example { "id": "openai/gpt-image-2.5-flare" }. Call find_models first to discover model IDs.',
+                  example: { id: 'openai/gpt-image-2.5-flare', operation: 'text-to-image' },
                 },
               }),
               isError: true,
@@ -2990,7 +3073,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 pricing: compactPricing,
                 routes: compactRoutes,
                 resourceHint: `opengen://models/${model.id}`,
-                notes: free.map((offer) => offer.note),
+                notes: [
+                  ...(model.lifecycle ? [lifecycleNotice(model.lifecycle)] : []),
+                  ...free.map((offer) => offer.note),
+                ],
+                useInstead: replacementFor([model]),
               }),
             );
           }
@@ -3015,6 +3102,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 isError: true,
               };
             }
+            // The series lists what a new job can use. A retired model is only in the notes.
+            const open = series.models.filter((item) => !isRetired(item) || item === model);
+            const models = open.length ? open : series.models;
+            const seriesInfo = { ...series.series, modelIds: models.map((item) => item.id) };
             const routes = series.routes
               .filter((route) => !operation || route.operations.includes(operation))
               .map((route) =>
@@ -3028,8 +3119,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               return result({
                 detail: 'full',
                 ...series,
+                series: seriesInfo,
                 ...(matchedModel ? { model: matchedModel } : {}),
-                models: series.models.map((item) => ({
+                models: models.map((item) => ({
                   ...item,
                   generationProfiles: generationProfiles(item.id).filter(
                     (profile) => !operation || profile.operation === operation,
@@ -3039,7 +3131,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 pricing,
               });
             }
-            const compactModels = series.models.map((item) => ({
+            const compactModels = models.map((item) => ({
               id: item.id,
               name: item.name,
               creator: item.creator,
@@ -3065,10 +3157,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 name: series.company.name,
               },
               series: {
-                id: series.series.id,
-                name: series.series.name,
-                description: series.series.description,
-                modelIds: series.series.modelIds,
+                id: seriesInfo.id,
+                name: seriesInfo.name,
+                description: seriesInfo.description,
+                modelIds: seriesInfo.modelIds,
               },
               ...(matchedCompactModel ? { model: matchedCompactModel } : {}),
               ...(free.length ? { offers: free } : {}),
@@ -3086,7 +3178,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 profiles: compactModels.flatMap((item) => item.generationProfiles),
                 pricing: compactPricing,
                 routes: compactRoutes,
-                notes: free.map((offer) => offer.note),
+                notes: [
+                  ...series.models.filter((item) => item.lifecycle).map(modelLifecycleNotice),
+                  ...free.map((offer) => offer.note),
+                ],
+                useInstead: replacementFor(models),
               }),
             );
           }
@@ -3164,16 +3260,21 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 pricing: compactPricing,
                 routes: [compactRoute],
                 resourceHint: `opengen://models/${route.modelId}`,
-                notes: free.map((offer) => offer.note),
+                notes: [
+                  ...(routeModel?.lifecycle ? [lifecycleNotice(routeModel.lifecycle)] : []),
+                  ...free.map((offer) => offer.note),
+                ],
+                useInstead: replacementFor(routeModel ? [routeModel] : []),
               }),
             );
           }
-          const unsold = findUnsoldModel(id);
+          const retired = findRetiredModel(id);
+          const unsold = retired ? undefined : findUnsoldModel(id);
           return {
             ...result({
               error: {
                 code: 'not_found',
-                message: `Model, series, or route "${id}" was not found.${unsold ? ` ${describeUnsoldModel(unsold)}` : ''} Call find_models({ query }) to discover valid exact model IDs.`,
+                message: `Model, series, or route "${id}" was not found.${retired ? ` ${modelLifecycleNotice(retired)}` : ''}${unsold ? ` ${describeUnsoldModel(unsold)}` : ''} Call find_models({ query }) to discover valid exact model IDs.`,
               },
             }),
             isError: true,
@@ -3716,8 +3817,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           },
           async ({ id, idempotencyKey, afterRevision, waitMs, uiPoll }, extra) => {
             // The card asks every few seconds and shows its own words, so it needs no advice.
-            const withAdvice = async (response: CallToolResult) => {
-              const guided = withActiveJobPollGuidance(response, safeEngine());
+            const withAdvice = async (response: CallToolResult, workspaceId?: string) => {
+              const guided = await withActiveJobPollGuidance(response, safeEngine(), workspaceId);
               return uiPoll ? guided : withOutcomeAdvice(guided);
             };
             const safeEngine = () => {
@@ -3905,6 +4006,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     changed: finalSnapshot.changed,
                     timedOut: finalSnapshot.timedOut,
                   }),
+                  pinnedWorkspaceId,
                 ),
                 storageOrigins,
                 firstParty,
@@ -4334,15 +4436,21 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               const accepted = () =>
                 jobResult(
                   jobId,
-                  withActiveJobPollGuidance(submitted, safeEngine()),
+                  applyActiveJobPollGuidance(submitted, safeEngine()),
                   storageOrigins,
                   firstParty,
                   { attachUi: true, publicOrigin },
                 );
-              const finished = async (response: CallToolResult) =>
+              const finished = async (response: CallToolResult, workspaceId?: string) =>
                 jobResult(
                   jobId,
-                  await withOutcomeAdvice(withActiveJobPollGuidance(response, safeEngine())),
+                  await withOutcomeAdvice(
+                    await withActiveJobPollGuidance(
+                      response,
+                      safeEngine(),
+                      workspaceId ?? created.workspaceId,
+                    ),
+                  ),
                   storageOrigins,
                   firstParty,
                   { attachUi: true, publicOrigin },

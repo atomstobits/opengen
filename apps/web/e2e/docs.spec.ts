@@ -548,7 +548,7 @@ test('client setup pages avoid 390px overflow, expose AgentPromptBox, first-prom
   await expect(page.locator('main')).toContainText('opengen generate --input request.json');
   await page.getByRole('button', { name: 'Copy first prompt', exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-    isOss ? 'openai/gpt-image-2' : firstImage.modelId,
+    isOss ? 'openai/gpt-image-2.5-flare' : firstImage.modelId,
   );
 
   await page.goto('/bytedance/seedance-2.5');
@@ -660,8 +660,11 @@ test('single-model comparison links omit ?variant= and restore non-default provi
 }) => {
   await page.goto('/docs');
   const lab = page.getByTestId('docs-price-lab');
-  await expect(lab.getByRole('combobox', { name: 'Model' })).toHaveText('GPT Image 2');
-  await lab.getByLabel('Sample settings').selectOption({ label: '1K · high' });
+  const model = lab.getByRole('combobox', { name: 'Model' });
+  await expect(model).toHaveText('GPT Image 2.5 Flare');
+  await model.click();
+  await lab.getByRole('option', { name: 'Nano Banana 3', exact: true }).click();
+  await lab.getByLabel('Sample settings').selectOption({ label: '4K' });
   await lab
     .getByRole('group', { name: 'Provider estimates' })
     .getByRole('button', { name: /Replicate/ })
@@ -671,34 +674,33 @@ test('single-model comparison links omit ?variant= and restore non-default provi
     .getByRole('link', { name: 'Model & settings' })
     .getAttribute('href');
   const detailsUrl = new URL(detailsHref!, 'https://opengen.dev');
-  expect(detailsUrl.pathname).toBe('/openai/gpt-image-2');
+  expect(detailsUrl.pathname).toBe('/google/nano-banana-3');
   expect(detailsUrl.searchParams.has('variant')).toBe(false);
   expect(detailsUrl.searchParams.get('operation')).toBe('text-to-image');
-  expect(detailsUrl.searchParams.get('route')).toBe('replicate-undisclosed/openai-gpt-image-2');
-  expect(detailsUrl.searchParams.get('sample')).toContain('1K');
-  expect(detailsUrl.searchParams.get('sample')).toContain('high');
+  expect(detailsUrl.searchParams.get('route')).toBe('replicate-undisclosed/google-nano-banana-3');
+  expect(detailsUrl.searchParams.get('sample')).toContain('4K');
 
   await lab.getByRole('link', { name: 'Model & settings' }).click();
-  await expect(page).toHaveURL(/\/openai\/gpt-image-2\?operation=text-to-image/);
+  await expect(page).toHaveURL(/\/google\/nano-banana-3\?operation=text-to-image/);
   expect(new URL(page.url()).searchParams.has('variant')).toBe(false);
   const connect = page.getByTestId('series-connect');
-  await expect(connect).toHaveAttribute('data-model-id', 'openai/gpt-image-2');
+  await expect(connect).toHaveAttribute('data-model-id', 'google/nano-banana-3');
   await expect(connect).toContainText('Replicate');
   const pgLink = page.locator('#estimate').getByRole('link', { name: 'Playground' });
   const pgParams = new URL((await pgLink.getAttribute('href'))!, page.url()).searchParams;
-  expect(pgParams.get('route')).toBe('replicate-undisclosed/openai-gpt-image-2');
+  expect(pgParams.get('route')).toBe('replicate-undisclosed/google-nano-banana-3');
   expect(pgParams.get('sample')).toBe(detailsUrl.searchParams.get('sample'));
 
   // Legacy single-model ?variant= sample URLs 308-redirect without variant and still restore the pinned sample.
   const legacyParams = new URLSearchParams(detailsUrl.searchParams);
-  legacyParams.set('variant', 'openai/gpt-image-2');
-  await page.goto(`/openai/gpt-image-2?${legacyParams.toString()}#connect`);
-  expect(new URL(page.url()).pathname).toBe('/openai/gpt-image-2');
+  legacyParams.set('variant', 'google/nano-banana-3');
+  await page.goto(`/google/nano-banana-3?${legacyParams.toString()}#connect`);
+  expect(new URL(page.url()).pathname).toBe('/google/nano-banana-3');
   expect(new URL(page.url()).searchParams.has('variant')).toBe(false);
-  await expect(connect).toHaveAttribute('data-model-id', 'openai/gpt-image-2');
+  await expect(connect).toHaveAttribute('data-model-id', 'google/nano-banana-3');
   await expect(connect).toContainText('Replicate');
   const legacyPgParams = new URL((await pgLink.getAttribute('href'))!, page.url()).searchParams;
-  expect(legacyPgParams.get('route')).toBe('replicate-undisclosed/openai-gpt-image-2');
+  expect(legacyPgParams.get('route')).toBe('replicate-undisclosed/google-nano-banana-3');
   expect(legacyPgParams.get('sample')).toBe(detailsUrl.searchParams.get('sample'));
 });
 test('guide links and model actions preserve the requested operation', async ({ page }) => {
@@ -831,7 +833,7 @@ test('a section link preserves a changed sample and a same-page MCP search opens
   await expect(lab.getByLabel('Model', { exact: true })).toHaveText('Seedance 2.5');
   await lab.getByRole('button', { name: 'Image', exact: true }).click();
   await page.locator('aside a[href="#prerequisites"]').click();
-  await expect(lab.getByLabel('Model', { exact: true })).toHaveText('GPT Image 2');
+  await expect(lab.getByLabel('Model', { exact: true })).toHaveText('GPT Image 2.5 Flare');
   await page.goto('/docs/mcp');
   const input = await openDocsSearch(page);
   await input.fill('job_get');
@@ -1291,7 +1293,7 @@ test('docs above-the-fold conversion bridge copies inline with zero shift, syncs
 
   // Guide pages carry rel="nofollow" on compatible model+operation /playground links and load Playground HTTP 200
   for (const [guidePath, expectedModel, expectedOp] of [
-    ['/docs/guides/text-to-image', 'openai/gpt-image-2', 'text-to-image'],
+    ['/docs/guides/text-to-image', 'openai/gpt-image-2.5-flare', 'text-to-image'],
     ['/docs/guides/text-to-video', 'bytedance/seedance-2.5', 'text-to-video'],
     ['/docs/guides/text-to-speech', 'elevenlabs/eleven-v4', 'text-to-speech'],
   ] as const) {

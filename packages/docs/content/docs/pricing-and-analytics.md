@@ -93,13 +93,13 @@ export OPENGEN_API_URL="{{ORIGIN}}"
 
 # Inspect published pricing across all serving providers for one exact variant
 curl --fail-with-body \
-  "$OPENGEN_API_URL/v1/pricing?modelId=openai%2Fgpt-image-2&operation=text-to-image"
+  "$OPENGEN_API_URL/v1/pricing?modelId=openai%2Fgpt-image-2.5-flare&operation=text-to-image"
 
 # Stateless dry-run cost and route-eligibility estimate (no credit hold)
 curl --fail-with-body -X POST "$OPENGEN_API_URL/v1/pricing/estimate" \
   -H "Content-Type: application/json" \
   -d '{
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
       "prompt": "Technical isometric diagram of a copper espresso boiler",
@@ -114,7 +114,7 @@ curl --fail-with-body -X POST "$OPENGEN_API_URL/v1/pricing/estimate" \
 const baseUrl = process.env.OPENGEN_API_URL ?? '{{ORIGIN}}';
 
 const tariffs = await fetch(
-  `${baseUrl}/v1/pricing?modelId=${encodeURIComponent('openai/gpt-image-2')}`,
+  `${baseUrl}/v1/pricing?modelId=${encodeURIComponent('openai/gpt-image-2.5-flare')}`,
 ).then((r) => r.json());
 
 const estimate = await fetch(`${baseUrl}/v1/pricing/estimate`, {
@@ -123,7 +123,7 @@ const estimate = await fetch(`${baseUrl}/v1/pricing/estimate`, {
     'Content-Type': 'application/json',
   },
   body: JSON.stringify({
-    modelId: 'openai/gpt-image-2',
+    modelId: 'openai/gpt-image-2.5-flare',
     operation: 'text-to-image',
     input: {
       prompt: 'Technical isometric diagram of a copper espresso boiler',
@@ -150,13 +150,13 @@ base_url = os.environ.get("OPENGEN_API_URL", "{{ORIGIN}}")
 with httpx.Client(base_url=base_url, timeout=30.0) as client:
     tariffs = client.get(
         "/v1/pricing",
-        params={"modelId": "openai/gpt-image-2", "operation": "text-to-image"},
+        params={"modelId": "openai/gpt-image-2.5-flare", "operation": "text-to-image"},
     ).raise_for_status().json()
 
     estimate = client.post(
         "/v1/pricing/estimate",
         json={
-            "modelId": "openai/gpt-image-2",
+            "modelId": "openai/gpt-image-2.5-flare",
             "operation": "text-to-image",
             "input": {
                 "prompt": "Technical isometric diagram of a copper espresso boiler",
@@ -174,7 +174,7 @@ print(len(tariffs["data"]), estimate["recommendedMaxCostMicros"])
 {
   "tool": "estimate_cost",
   "arguments": {
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
       "prompt": "Technical isometric diagram of a copper espresso boiler",
@@ -187,7 +187,7 @@ print(len(tariffs["data"]), estimate["recommendedMaxCostMicros"])
 ```
 
 ```bash tab="CLI"
-opengen pricing --model openai/gpt-image-2 --operation text-to-image
+opengen pricing --model openai/gpt-image-2.5-flare --operation text-to-image
 opengen pricing estimate --input request.json
 ```
 

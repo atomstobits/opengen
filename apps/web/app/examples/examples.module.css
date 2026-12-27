@@ -555,6 +555,11 @@
   color: var(--subtle);
 }
 
+.priceHint a {
+  color: var(--link);
+  text-decoration: underline;
+}
+
 .specHeading {
   margin: 4px 0 0;
   font: 650 14px / 1.3 var(--heading);

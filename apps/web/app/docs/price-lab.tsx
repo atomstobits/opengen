@@ -22,7 +22,7 @@ import { estimateExample, languages, quoteAt, type Language } from './estimate-e
 import styles from './price-lab.module.css';
 
 const modes = [
-  ['text-to-image', 'Image', 'grid', 'openai/gpt-image-2'],
+  ['text-to-image', 'Image', 'grid', 'openai/gpt-image-2.5-flare'],
   ['text-to-video', 'Video', 'play', 'bytedance/seedance-2.5'],
   ['text-to-audio', 'Audio', 'activity', 'bytedance/seed-audio-1.5'],
   ['text-to-speech', 'Speech', 'activity', 'elevenlabs/eleven-v4'],

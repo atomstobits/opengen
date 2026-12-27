@@ -60,7 +60,7 @@ function monogramFor(providerId: string, name: string): string {
   return (letters || providerId.slice(0, 2)).toUpperCase();
 }
 
-function buildProviderGroups(): ProviderGroup[] {
+export function buildProviderGroups(): ProviderGroup[] {
   const byokDeployments = catalog.deployments.filter((item) => item.credentialEnv);
   const grouped = new Map<string, Deployment[]>();
   for (const deployment of byokDeployments) {
@@ -74,6 +74,7 @@ function buildProviderGroups(): ProviderGroup[] {
   );
   const modelsByProvider = new Map<string, Set<string>>();
   for (const route of catalog.routes) {
+    if (route.status === 'retired') continue;
     const providerId = deploymentProvider.get(route.deploymentId);
     if (!providerId) continue;
     let set = modelsByProvider.get(providerId);

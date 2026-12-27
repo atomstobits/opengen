@@ -1,10 +1,17 @@
-import { catalog, modelProviders, modelSeries, previewModelSeries } from '@media-router/catalog';
+import {
+  catalog,
+  listedModels,
+  listedSeries,
+  modelProviders,
+  previewModelSeries,
+} from '@media-router/catalog';
 import { agentEntry, skillCatalog } from '@media-router/contracts';
 import { listDocsBySection, renderWhenToUseOpenGenMarkdown } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
 import { mcpTools } from '../.well-known/discovery';
 import { CLI_NPM_PACKAGE_URL } from '../agentic-markdown';
 import { agentClients } from '../docs/clients/clients';
+import { seriesLifecycleLabel } from '../model-groups';
 import { canonicalUrl, siteOrigin } from '../seo';
 
 export const dynamic = 'force-dynamic';
@@ -152,11 +159,11 @@ ${modelProviders
 
 ## Model series
 
-${modelSeries
-  .map(
-    (series) =>
-      `- [${series.name}](${canonicalUrl(`/${series.id}`)}) ([Markdown](${canonicalUrl(`/${series.id}.md`)})): ${series.description}`,
-  )
+${listedSeries()
+  .map((series) => {
+    const ending = seriesLifecycleLabel(series);
+    return `- [${series.name}](${canonicalUrl(`/${series.id}`)}) ([Markdown](${canonicalUrl(`/${series.id}.md`)})): ${ending ? `[${ending}] ` : ''}${series.description}`;
+  })
   .join('\n')}
 ${
   previewModelSeries.length > 0
@@ -170,7 +177,7 @@ ${
 }
 ## Evidence and execution
 
-The catalog currently includes ${catalog.models.length} exact variants and ${catalog.routes.length} documented routes. A listing does not mean a route is configured or live-verified. Original model and provider links, license notes and source-check dates are published on the series pages. Unknown prices and measurements remain unknown. Endpoint region, processing scope and data residency are different concepts.
+The catalog currently includes ${listedModels().length} exact variants and ${catalog.routes.filter((route) => route.status !== 'retired').length} documented routes. A listing does not mean a route is configured or live-verified. Original model and provider links, license notes and source-check dates are published on the series pages. Unknown prices and measurements remain unknown. Endpoint region, processing scope and data residency are different concepts.
 
 Use the operator's configured gateway for REST or MCP. Discovery is read-only. Paid generation needs authorization, a supported route, an exact model ID, a budget and a stable idempotency key. Retain the job ID and resume it; never blindly resubmit a request whose upstream acceptance is unknown. Provider keys stay on the gateway.
 `;

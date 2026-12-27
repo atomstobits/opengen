@@ -1,4 +1,9 @@
-import { audioModelInfo, modelLifecycle, routeRetirements } from '@media-router/contracts';
+import {
+  audioModelInfo,
+  modelLifecycle,
+  modelRetirement,
+  routeRetirements,
+} from '@media-router/contracts';
 import { addAudioOperations } from './audio-routes';
 import { codeVideoCatalog } from './code-video';
 import type {
@@ -7757,14 +7762,19 @@ const orderedRoutes: Route[] = [
 ];
 applyScheduledPrices(orderedRoutes);
 
-// The clock is read each time, so a server that is already running closes the route on time.
-for (const [id, retirement] of Object.entries(routeRetirements)) {
-  const route = orderedRoutes.find((entry) => entry.id === id);
+for (const id of Object.keys(routeRetirements))
+  if (!orderedRoutes.some((route) => route.id === id))
+    throw new Error(`Route retirement for ${id} names no route in the catalog.`);
+for (const route of orderedRoutes) {
+  const own = routeRetirements[route.id];
+  const whole = modelRetirement(route.modelId);
+  // A provider can remove its route before the model ends everywhere.
+  const retirement = own && whole ? (own.closesAt < whole.closesAt ? own : whole) : (own ?? whole);
+  if (!retirement) continue;
   const closesAt = Date.parse(retirement.closesAt);
-  if (!route || !Number.isFinite(closesAt))
-    throw new Error(`Route retirement for ${id} must name one route and a moment.`);
   const { status } = route;
   route.retirement = retirement;
+  // The clock is read each time, so a server that is already running closes the route on time.
   Object.defineProperty(route, 'status', {
     configurable: true,
     enumerable: true,

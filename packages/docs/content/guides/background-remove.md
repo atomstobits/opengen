@@ -399,7 +399,7 @@ opengen generate --input bg-remove-request.json --idempotency-key "$IDEMPOTENCY_
 ```
 
 > [!TIP]
-> Need an executable transparent-background image workflow today? [GPT Image 2](/openai/gpt-image-2) (`image-edit`) supports `background: "transparent"` with `outputFormat: "png"` through its active official OpenAI adapter (note that `openai-undisclosed/openai-gpt-image-2` is live-verified for `text-to-image` at `1K`, while `image-edit` and transparent cutouts remain `documented`)—see [Image Editing](/docs/guides/image-edit).
+> Need an executable transparent-background image workflow today? [GPT Image 2.5 Flare](/openai/gpt-image-2.5?variant=openai%2Fgpt-image-2.5-flare) (`image-edit`) supports `background: "transparent"` with `outputFormat: "png"` through its active official OpenAI adapter (`openai-undisclosed/openai-gpt-image-2.5-flare` is `documented`, not `live-verified`)—see [Image Editing](/docs/guides/image-edit).
 
 ## Next steps
 

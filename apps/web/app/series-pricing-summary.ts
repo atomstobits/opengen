@@ -1,5 +1,6 @@
 import {
   catalog,
+  getModel,
   getModelProvider,
   getSeriesDetail,
   usualCodeVideoMicros,
@@ -7,6 +8,7 @@ import {
 import { expectedRateUnitsForModality } from '@media-router/catalog/rate-units';
 import { webEdition } from '@opengen/web-edition';
 import {
+  isRetired,
   OWN_SCRIPT_MODEL,
   routePublishedPricingForOperation,
   routeResolutionsForOperation,
@@ -101,6 +103,9 @@ export interface SeriesPricingSummary {
   seriesName: string;
   creatorName?: string;
   modality?: Model['modality'];
+  /** Set once every model of the series is retired. */
+  retired?: { shutdownOn: string; replacementNames: string[] };
+  /** Models that can still take a job. */
   variantCount: number;
   providerCount: number;
   routeCount: number;
@@ -208,10 +213,10 @@ function formatTierText(resolution: string, quality?: PublishedQuality): string 
   return null;
 }
 
-function joinEnglishList(items: readonly string[]): string {
+function joinEnglishList(items: readonly string[], word: 'and' | 'or' = 'and'): string {
   if (items.length <= 1) return items[0] ?? '';
-  if (items.length === 2) return `${items[0]} and ${items[1]}`;
-  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+  if (items.length === 2) return `${items[0]} ${word} ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, ${word} ${items[items.length - 1]}`;
 }
 
 function collectOperationResolutions(
@@ -749,7 +754,19 @@ export function buildSeriesPricingSummary(
 
   const providerCount = rawRows.length;
   const routeCount = routes.length;
-  const variantCount = models.length;
+  const variantCount = models.filter((model) => !isRetired(model)).length;
+  const retired =
+    models.length > 0 && variantCount === 0
+      ? {
+          shutdownOn: models
+            .flatMap((model) => model.lifecycle?.shutdownOn ?? [])
+            .sort()
+            .at(-1)!,
+          replacementNames: [
+            ...new Set(models.flatMap((model) => model.lifecycle?.replacements ?? [])),
+          ].flatMap((id) => getModel(id)?.name ?? []),
+        }
+      : undefined;
   const allDisclosedRegions = sortRegions(allDisclosedRegionsSet);
   const costPer1kColumnHeader = costPer1kHeaderForUnit(commonUnit);
   const costPer1kProseUnit = costPer1kProseUnitForUnit(commonUnit);
@@ -762,21 +779,25 @@ export function buildSeriesPricingSummary(
     .map((micros) => formatUsdPrice(micros))
     .join(' to ');
 
-  const proseSentences = buildProseSentences({
-    seriesName: series.name,
-    reviewDate,
-    variantCount,
-    providerCount,
-    routeCount,
-    lowest,
-    savings: cardPricing.savings,
-    rows: rawRows,
-    costPer1kProseUnit,
-    allDisclosedRegions,
-    hasApproximateRates,
-    ...(usualVideoPrice ? { usualVideoPrice } : {}),
-    usagePrices: [...new Set(routes.flatMap((route) => route.publishedPricing?.summary ?? []))],
-  });
+  const proseSentences = retired
+    ? [
+        `${series.name} is retired, and OpenGen takes no new jobs on it. Its shutdown date is ${retired.shutdownOn}.${useInstead(retired)}`,
+      ]
+    : buildProseSentences({
+        seriesName: series.name,
+        reviewDate,
+        variantCount,
+        providerCount,
+        routeCount,
+        lowest,
+        savings: cardPricing.savings,
+        rows: rawRows,
+        costPer1kProseUnit,
+        allDisclosedRegions,
+        hasApproximateRates,
+        ...(usualVideoPrice ? { usualVideoPrice } : {}),
+        usagePrices: [...new Set(routes.flatMap((route) => route.publishedPricing?.summary ?? []))],
+      });
 
   const creatorName =
     detail?.modelProvider.name ??
@@ -789,6 +810,7 @@ export function buildSeriesPricingSummary(
     seriesName: series.name,
     ...(creatorName ? { creatorName } : {}),
     ...(modality ? { modality } : {}),
+    ...(retired ? { retired } : {}),
     variantCount,
     providerCount,
     routeCount,
@@ -805,6 +827,10 @@ export function buildSeriesPricingSummary(
     allDisclosedRegions,
     ...(usualVideoPrice ? { usualVideoPrice } : {}),
   };
+}
+
+function useInstead({ replacementNames }: { replacementNames: readonly string[] }): string {
+  return replacementNames.length ? ` Use ${joinEnglishList(replacementNames, 'or')} instead.` : '';
 }
 
 function buildProseSentences({
@@ -956,6 +982,7 @@ function meetsRealSavingsThreshold(
  * - Keeps every series title within 65 characters.
  */
 export function buildSeriesSeoTitle(series: ModelSeries, summary: SeriesPricingSummary): string {
+  if (summary.retired) return `${series.name} API & MCP: Retired | OpenGen`;
   if (!summary.lowest) {
     const candidates = [
       `${series.name} API & MCP Pricing | OpenGen`,
@@ -1067,6 +1094,8 @@ export function buildSeriesSeoDescription(
   series: ModelSeries,
   summary: SeriesPricingSummary,
 ): string {
+  if (summary.retired)
+    return `${series.name} is retired. Its shutdown date is ${summary.retired.shutdownOn}.${useInstead(summary.retired)}`;
   const subject = formatSeriesDescriptionSubject(
     series.name,
     summary.creatorName,

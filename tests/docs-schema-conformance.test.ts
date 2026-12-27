@@ -68,6 +68,9 @@ import {
 } from '../apps/server/src/owned-assets';
 import { help as cliHelp } from '../apps/cli/src/index';
 import { KNOWN_STATIC_WEB_ROUTES, renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const canonicalOrigin = 'https://opengen.dev';
@@ -706,16 +709,18 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
     const byId = new Map(parsedExplorer!.endpoints.map((ep) => [ep.id, ep]));
 
     const schemaEp = byId.get('GET /v1/models/schema')!;
-    expect(buildCurlSnippet(schemaEp, canonicalOrigin)).toContain('modelId=openai/gpt-image-2');
+    expect(buildCurlSnippet(schemaEp, canonicalOrigin)).toContain(
+      'modelId=openai/gpt-image-2.5-flare',
+    );
     expect(buildCurlSnippet(schemaEp, canonicalOrigin)).toContain('operation=text-to-image');
     expect(buildTypeScriptSnippet(schemaEp, canonicalOrigin)).toContain(
-      "modelId: 'openai/gpt-image-2'",
+      "modelId: 'openai/gpt-image-2.5-flare'",
     );
     expect(buildTypeScriptSnippet(schemaEp, canonicalOrigin)).toContain(
       "operation: 'text-to-image'",
     );
     expect(buildPythonSnippet(schemaEp, canonicalOrigin)).toContain(
-      '"modelId": "openai/gpt-image-2"',
+      '"modelId": "openai/gpt-image-2.5-flare"',
     );
     expect(buildPythonSnippet(schemaEp, canonicalOrigin)).toContain('"operation": "text-to-image"');
 
@@ -2213,7 +2218,7 @@ for op, code in samples.items():
 
   it('executes generated model-connect cURL, TypeScript, and Python examples against real pricing and registerJobStatus/JobStatusStore handlers', async () => {
     const guide = buildModelConnectGuide({
-      modelId: 'openai/gpt-image-2',
+      modelId: 'openai/gpt-image-2.5-flare',
       operation: 'text-to-image',
       origin: canonicalOrigin,
       catalog,
@@ -2230,7 +2235,7 @@ for op, code in samples.items():
       const [detailRes, estRes] = await Promise.all([
         catalogApp.inject({
           method: 'GET',
-          url: '/v1/models/openai/gpt-image-2?operation=text-to-image',
+          url: '/v1/models/openai/gpt-image-2.5-flare?operation=text-to-image',
         }),
         catalogApp.inject({
           method: 'POST',
@@ -2326,7 +2331,7 @@ for op, code in samples.items():
         delivery_status: spec.delivery_status,
         cancellation_state: 'none',
         cancellation_requested_at: null,
-        route_id: 'openai-undisclosed/openai-gpt-image-2',
+        route_id: 'openai-undisclosed/openai-gpt-image-2.5-flare',
         deployment_id: 'openai-undisclosed',
         created_at: new Date(Date.UTC(2026, 11, 2, 12, 0, 0)).toISOString(),
         updated_at: tsIso,
@@ -2432,7 +2437,7 @@ for op, code in samples.items():
       },
     });
 
-    statusApp.get('/v1/models/openai/gpt-image-2', async () => realModelDetail);
+    statusApp.get('/v1/models/openai/gpt-image-2.5-flare', async () => realModelDetail);
     statusApp.post(
       '/v1/pricing/estimate',
       async () => activeScenarioForNextSubmit.estimateResponse,

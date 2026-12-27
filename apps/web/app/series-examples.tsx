@@ -93,10 +93,12 @@ function useVisiblePreviews(suspended: boolean, examples: readonly GalleryExampl
 function ExampleCard({
   example,
   modelName,
+  closed,
   open,
 }: {
   example: GalleryExample;
   modelName: string;
+  closed: boolean;
   open: () => void;
 }) {
   const prompt = example.prompt?.trim();
@@ -174,7 +176,7 @@ function ExampleCard({
             </p>
           )}
         </div>
-        <TryExample example={example} />
+        {!closed && <TryExample example={example} />}
       </div>
     </article>
   );
@@ -182,9 +184,12 @@ function ExampleCard({
 
 export function SeriesExamples({
   examples,
+  closedIds = [],
   models,
 }: {
   examples: readonly GalleryExample[];
+  /** Examples that can no longer be run. They keep their page, without a Playground link. */
+  closedIds?: readonly string[];
   models: { id: string; name: string }[];
 }) {
   const [open, setOpen] = useState<GalleryExample>();
@@ -219,6 +224,7 @@ export function SeriesExamples({
             key={example.id}
             example={example}
             modelName={names.get(example.modelId) ?? example.modelId}
+            closed={closedIds.includes(example.id)}
             open={() => setOpen(example)}
           />
         ))}
@@ -281,7 +287,7 @@ export function SeriesExamples({
           }
           modelName={names.get(open.modelId) ?? open.modelId}
           close={() => setOpen(undefined)}
-          tryAction={<TryExample example={open} />}
+          tryAction={closedIds.includes(open.id) ? undefined : <TryExample example={open} />}
         />
       )}
     </section>

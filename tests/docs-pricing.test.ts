@@ -55,7 +55,7 @@ describe('docs estimates', () => {
     }
   });
   it('never requests credentials for free examples and pins explicitly chosen routes', () => {
-    const model = docsPriceModels().find((m) => m.id === 'openai/gpt-image-2')!;
+    const model = docsPriceModels().find((m) => m.id === 'openai/gpt-image-2.5-flare')!;
     const q = cheapest(model)!;
     for (const lang of languages) {
       const { code, prompt } = estimateExample(origin, q, true, lang);

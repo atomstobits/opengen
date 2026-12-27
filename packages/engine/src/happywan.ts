@@ -8,6 +8,7 @@ import {
   alibabaCredentials,
   adapterInputIssue,
   assertAlibabaTaskId,
+  classifyAlibabaTaskCancellation,
   classifyAlibabaTaskFailure,
   frameUrl,
   isPublicHttpsAssetUrl,
@@ -269,11 +270,7 @@ export function createHappyWanAdapter(
           error: 'The provider cannot resolve this task. Keep its ID for reconciliation.',
         };
       if (state === 'FAILED') return classifyAlibabaTaskFailure(output, body);
-      if (state === 'CANCELED')
-        return {
-          status: 'cancelled',
-          error: 'Provider cancelled the task; billing requires reconciliation.',
-        };
+      if (state === 'CANCELED') return classifyAlibabaTaskCancellation(output, body);
       if (state !== 'SUCCEEDED') {
         throw new Error('Alibaba HappyWan returned an unrecognized task status.');
       }

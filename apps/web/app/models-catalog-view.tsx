@@ -391,6 +391,7 @@ export function ModelsCatalogView({
                       {model.openness === 'open-weights' && (
                         <span className="weight-tag">Open weights</span>
                       )}
+                      {model.lifecycleLabel && <span>{model.lifecycleLabel}</span>}
                     </div>
                     <h2>
                       <a className="model-card-primary-link" href={href}>
@@ -526,6 +527,7 @@ export function ModelsCatalogView({
                         {model.openness === 'open-weights' && (
                           <span className="weight-tag">Open weights</span>
                         )}
+                        {model.lifecycleLabel && <span>{model.lifecycleLabel}</span>}
                       </div>
                       <h3>
                         <a className="model-card-primary-link" href={href}>

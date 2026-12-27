@@ -2,8 +2,10 @@ import {
   getModelProvider,
   getModelRoutes,
   getSeriesForModel,
+  listedModels,
   seriesHref,
 } from '@media-router/catalog';
+import { isRetired, lifecycleLabel } from '@media-router/contracts/route-helpers';
 import type {
   Catalog,
   Deployment,
@@ -35,11 +37,23 @@ export interface CatalogSeriesGroup {
   hiddenSiblings: Model[];
 }
 
+/** Set when every listed model of a series is ending. Without the date when they end on other days. */
+export function seriesLifecycleLabel({ modelIds }: ModelSeries): string | undefined {
+  const lifecycles = listedModels()
+    .filter(({ id }) => modelIds.includes(id))
+    .map(({ lifecycle }) => lifecycle);
+  if (!lifecycles.length || !lifecycles.every((lifecycle) => lifecycle !== undefined))
+    return undefined;
+  const labels = new Set(lifecycles.map(lifecycleLabel));
+  return labels.size === 1 ? [...labels][0] : 'Deprecated';
+}
+
 export function buildCatalogModelEntries(
   catalog: Catalog,
   regionLabels: Readonly<Record<string, string>>,
 ): CatalogModelEntry[] {
-  return catalog.models.map((model) => {
+  const listed = catalog.models.filter((model) => !isRetired(model));
+  return listed.map((model) => {
     const series = getSeriesForModel(model.id);
     const provider = series ? getModelProvider(series.providerId) : undefined;
     const routes = getModelRoutes(model.id, catalog).filter((route) => route.status !== 'retired');

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { catalog, getSeries, getSeriesDetail, modelSeries } from '@media-router/catalog';
+import { catalog, getSeries, getSeriesDetail, listedSeries } from '@media-router/catalog';
 import { buildModelConnectGuide, getDocBySlug } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
 import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
@@ -19,14 +19,17 @@ import {
 } from '../apps/web/app/series-pricing-summary';
 
 beforeEach(() => vi.stubEnv('OPENGEN_PUBLIC_URL', 'https://opengen.dev'));
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
 
 describe('single-source series pricing leads and ChatGPT citation titles', () => {
   it('derives every series title, description, starting price, and Cost per 1,000 strictly from @media-router/catalog', () => {
     const titles = new Set<string>();
     const descriptions = new Set<string>();
 
-    for (const series of modelSeries) {
+    for (const series of listedSeries()) {
       const detail = getSeriesDetail(series.id)!;
       const summary = buildSeriesPricingSummary(series);
       const cardPricing = summarizeSeriesCardPricing(detail.models, {
@@ -144,8 +147,8 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       }
     }
 
-    expect(titles.size).toBe(modelSeries.length);
-    expect(descriptions.size).toBe(modelSeries.length);
+    expect(titles.size).toBe(listedSeries().length);
+    expect(descriptions.size).toBe(listedSeries().length);
   });
 
   it('produces accurate representative titles, prose leads, Cost per 1,000 math, and regional notes', () => {
@@ -280,12 +283,16 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       'Clarity Upscaler API & MCP Pricing: From ≈$0.03/img | OpenGen',
     );
 
+    // This model closes on 2027-01-05. Until then it is the one priced per second of audio.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-28T00:00:00Z'));
     const tts = buildSeries('openai/gpt-4o-mini-tts');
     expect(tts.costPer1kColumnHeader).toBe('Cost per 1,000 sec');
     expect(tts.rows[0]!.costPer1kLabel).toBe('≈$0.25');
     expect(seriesMetadata(getSeries('openai/gpt-4o-mini-tts')!).title).toBe(
       'GPT-4o mini TTS API & MCP Pricing: From ≈$0.00025/s | OpenGen',
     );
+    vi.useRealTimers();
 
     const speech = buildSeries('minimax/speech-02-hd');
     expect(speech.costPer1kColumnHeader).toBe('Cost per 1,000 (1M chars)');
@@ -772,7 +779,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const original = edition.features;
     const offer = ' A running offer can lower it.';
     try {
-      for (const series of modelSeries) {
+      for (const series of listedSeries()) {
         edition.features = { ...original, billing: false };
         const { lowest, proseSentences } = buildSeriesPricingSummary(series);
         const [selfHosted, ...comparison] = proseSentences;

@@ -18,6 +18,9 @@ import { openApiDocument } from '../apps/server/src/openapi.js';
 import { localCatalog } from '../apps/web/app/native-gateway.js';
 import { createForwarder } from '../apps/web/app/proxy.js';
 import { registeredBackendPath } from '../apps/web/app/registered-http.js';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 const spec = openApiDocument();
 const ajv = new Ajv2020({ strict: false });

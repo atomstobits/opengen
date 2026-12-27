@@ -207,7 +207,7 @@ describe('OwnedAssetService social video resolution and probed metadata', () => 
 
 describe('batch cost estimation, MCP reverse-video prompt, and workflow skill resources', () => {
   const shot1 = {
-    modelId: 'openai/gpt-image-2',
+    modelId: 'openai/gpt-image-2.5-flare',
     operation: 'text-to-image' as const,
     input: { prompt: 'Clean studio plate', resolution: '1K', quality: 'low' },
     billing: 'managed' as const,

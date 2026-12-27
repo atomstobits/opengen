@@ -23,6 +23,7 @@ import {
   classifyHttpRejection,
   classifyProviderErrorBody,
   credentialsRejected,
+  hasExplicitZeroUsage,
   hasNonZeroUsage,
   preflightRejected,
   readBoundedErrorBody,
@@ -138,6 +139,15 @@ export interface ProviderAdapter {
   poll(context: AdapterContext & { upstreamId: string }): Promise<ProviderResult>;
   /** Request upstream provider cancellation for a running attempt using frozen attempt credentials. */
   cancel?(context: AdapterContext & { upstreamId: string }): Promise<ProviderCancelResult>;
+  /**
+   * Whether upstream cancellation of a running attempt is supported and safely settleable
+   * for the requested billing mode. Defaults to `typeof adapter.cancel === 'function'` when omitted.
+   */
+  supportsRunningCancel?(
+    route: Route,
+    deployment: Deployment,
+    billing?: 'managed' | 'byok',
+  ): boolean;
   /**
    * Best-effort cleanup of private temporary provider media assets after a terminal task outcome.
    * Returns any asset IDs that failed deletion and should be retained for bounded retry
@@ -534,6 +544,46 @@ export function classifyAlibabaTaskFailure(
     failureCategory: 'unknown',
     structuredError: unknownError,
     error: 'Provider generation failed; billing requires reconciliation.',
+    billedCostMicros: null,
+  };
+}
+
+/**
+ * Classify Alibaba DashScope async task cancellations. Only settle $0 automatically when
+ * no output media was returned AND DashScope explicitly reported zero billable usage;
+ * absent or non-zero usage stays fail-closed (`null`) for operator reconciliation.
+ */
+export function classifyAlibabaTaskCancellation(
+  output: JsonObject,
+  body: JsonObject,
+  unsettledError = 'Provider cancelled the task; billing requires reconciliation.',
+): {
+  status: 'cancelled';
+  structuredError?: JobError;
+  error: string;
+  billedCostMicros: 0 | null;
+  supplierCostMicros?: 0;
+  verifiedZeroBill?: true;
+} {
+  const hasOutputUrl = hasAlibabaOutputMedia(output);
+  const confirmedZeroBill =
+    !hasOutputUrl &&
+    !hasNonZeroUsage(body.usage, ALIBABA_BILLABLE_USAGE_FIELDS) &&
+    hasExplicitZeroUsage(body.usage, ALIBABA_BILLABLE_USAGE_FIELDS);
+  if (confirmedZeroBill) {
+    const structuredError = providerFailureError('technical', 'cancelled');
+    return {
+      status: 'cancelled',
+      structuredError,
+      error: structuredError.message,
+      billedCostMicros: 0,
+      supplierCostMicros: 0,
+      verifiedZeroBill: true,
+    };
+  }
+  return {
+    status: 'cancelled',
+    error: unsettledError,
     billedCostMicros: null,
   };
 }

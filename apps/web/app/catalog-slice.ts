@@ -1,4 +1,5 @@
 import { listCollections, seriesHref } from '@media-router/catalog';
+import { lifecycleLabel } from '@media-router/contracts/route-helpers';
 import type { Catalog, CatalogCollectionSummary, Model, Route } from '@media-router/contracts';
 import { buildCatalogModelEntries, describeEndpointRegions } from './model-groups';
 import { withExpectedCosts } from '@media-router/catalog/expected-costs';
@@ -23,6 +24,8 @@ export interface PrecomputedCatalogModelEntry {
     openness: Model['openness'];
     description: string;
     sourceUrl: string;
+    /** Set when the maker is withdrawing the model. */
+    lifecycleLabel?: string;
   };
   href?: string;
   series?: {
@@ -158,6 +161,7 @@ export function buildPrecomputedModelsCatalog(
         openness: entry.model.openness,
         description: entry.model.description,
         sourceUrl: entry.model.source.url,
+        ...(entry.model.lifecycle ? { lifecycleLabel: lifecycleLabel(entry.model.lifecycle) } : {}),
       },
       ...(href ? { href } : {}),
       ...(entry.series

@@ -8,6 +8,7 @@ import {
 } from '@media-router/contracts';
 import {
   catalog,
+  listedModels,
   CatalogError,
   estimateGenerationPricing,
   estimateGenerationPricingBatch,
@@ -108,7 +109,7 @@ export function localCatalog(request: Request): Response | undefined {
   }
   if (url.pathname === '/v1/models') {
     if ([...url.searchParams.keys()].length === 0) {
-      return publicJson({ data: catalog.models }, method);
+      return publicJson({ data: listedModels() }, method);
     }
     const parsed = readCatalogQuery(catalogSearchQuerySchema, queryOf(url));
     if ('problem' in parsed) return invalidQuery(method, parsed.problem);
@@ -120,7 +121,7 @@ export function localCatalog(request: Request): Response | undefined {
       Boolean(searchTerm || sort) || Object.values(filters).some((value) => value !== undefined);
     const found = hasFilters
       ? findCatalogModels(searchTerm, filters, { sort })
-      : { models: catalog.models, filters };
+      : { models: listedModels(), filters };
     const matching = found.models.slice(0, limit);
     return publicJson(
       {

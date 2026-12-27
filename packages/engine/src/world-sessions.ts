@@ -4,6 +4,7 @@ import {
   GENIE_MAX_STEERING_INPUT_TOKENS,
   GENIE_MAX_STEERING_MESSAGE_BYTES,
   GENIE_MAX_USER_ACTION_EVENTS,
+  closedRouteNotice,
   getPublishedRate,
   type InputMediaHints,
 } from '@media-router/catalog';
@@ -1164,7 +1165,8 @@ export class WorldSessionController {
     ) {
       throw makeError(
         'no_executable_route',
-        'No configured, compatible world session route can execute this request.',
+        closedRouteNotice(governed.modelId, this.opts.catalog, governed.routeId) ??
+          'No configured, compatible world session route can execute this request.',
         422,
       );
     }

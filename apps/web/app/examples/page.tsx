@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { getModel, getSeriesForModel } from '@media-router/catalog';
-import { operationLabel } from '@media-router/contracts';
+import { lifecycleLabel, operationLabel } from '@media-router/contracts';
 import { exampleSlug, getCuratedExamples } from '../example-library';
 import { playgroundHref } from '../links';
 import { JsonLd, examplesHubMetadata, examplesHubStructuredData } from '../seo';
@@ -37,6 +37,7 @@ export default async function ExamplesPage() {
       kind: example.kind,
       modelId: example.modelId,
       modelName: model?.name ?? example.modelId,
+      ...(model?.lifecycle ? { lifecycleLabel: lifecycleLabel(model.lifecycle) } : {}),
       seriesId: series?.id ?? null,
       seriesName: series?.name ?? null,
       operation: example.operation,

@@ -159,7 +159,7 @@ const BASELINE_QUERY_PARAMS: Partial<Record<OperationId, ExplorerEndpoint['param
       in: 'query',
       required: true,
       schemaType: 'string',
-      description: 'Exact catalog model ID (for example openai/gpt-image-2).',
+      description: 'Exact catalog model ID (for example openai/gpt-image-2.5-flare).',
     },
     {
       name: 'operation',

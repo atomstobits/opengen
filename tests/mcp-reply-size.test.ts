@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { lifecycleLabel, type ModelLifecycle } from '@media-router/contracts';
 import type { AccountStore } from '@media-router/engine';
 import {
   catalog,
@@ -32,7 +33,7 @@ type Row = {
   creator: string;
   modality: string;
   operations: string[];
-  lifecycle?: { status: string; shutdownOn?: string };
+  lifecycle?: ModelLifecycle;
   startingPrices: Array<{
     usdMicros: number;
     unit: string;
@@ -277,9 +278,9 @@ describe('MCP reply size', () => {
     const retiring = reply.body.models.filter((model) => model.lifecycle);
     expect(retiring.length).toBeGreaterThan(0);
     for (const model of retiring) {
-      expect(lineFor(reply, model.id)).toContain(model.lifecycle!.status);
-      if (model.lifecycle!.shutdownOn)
-        expect(lineFor(reply, model.id)).toContain(model.lifecycle!.shutdownOn);
+      expect(lineFor(reply, model.id)).toContain(lifecycleLabel(model.lifecycle!));
+      for (const id of model.lifecycle!.replacements!)
+        expect(lineFor(reply, model.id)).toContain(id);
     }
     const priced = reply.body.models.filter((model) => model.startingPrices[0]?.resolution);
     expect(priced.length).toBeGreaterThan(0);

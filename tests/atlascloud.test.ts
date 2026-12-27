@@ -96,6 +96,10 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 import { isAudioTask, audioTaskExample } from '@media-router/contracts';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
+
 function minimalInputFor(route: Route, operation: Operation): GenerateInput['input'] {
   if (isAudioTask(operation)) {
     const example = audioTaskExample(operation);

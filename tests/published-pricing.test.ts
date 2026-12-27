@@ -13,6 +13,9 @@ import {
 } from '@media-router/catalog';
 import { publishedPricingFor } from '../packages/catalog/src/published-pricing';
 import { initialPlaygroundRequest } from '../apps/web/app/playground-request';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 const requireFromTest = createRequire(import.meta.url);
 const nodeModulesDir = dirname(dirname(requireFromTest.resolve('react/package.json')));
