@@ -93,6 +93,97 @@ const coreLoginInvalid = () =>
     code: 'login_intent_invalid',
   });
 
+export interface VerifiedOAuthCallbackError {
+  kind: 'cancelled' | 'provider_error';
+  error: string;
+}
+
+const OAUTH_CALLBACK_ERROR_CODE_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+const OIDC_CALLBACK_CLIENT_ERROR_CODES = new Set([
+  'OAUTH_INVALID_RESPONSE',
+  'OAUTH_INVALID_REQUEST',
+  'OAUTH_UNSUPPORTED_OPERATION',
+  'OAUTH_JWT_CLAIM_COMPARISON_FAILED',
+  'OAUTH_JWT_TIMESTAMP_CHECK_FAILED',
+  'OAUTH_JSON_ATTRIBUTE_COMPARISON_FAILED',
+]);
+
+function safeEqualUtf8(left: string, right: string): boolean {
+  const a = Buffer.from(left, 'utf8');
+  const b = Buffer.from(right, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * Inspects an OAuth/OIDC authorization callback URL for a provider-reported `error`
+ * parameter (RFC 6749 §4.1.2.1). Returns `null` when no `error` parameter is present.
+ * When `error` is present, requires a single valid error token, no `code` parameter,
+ * a constant-time `state` match against the signed login transaction, and (when sent
+ * per RFC 9207) an exact `iss` match — failing closed with 401 otherwise.
+ */
+export function parseVerifiedOAuthCallbackError(
+  callbackUrl: URL,
+  expectedState: string,
+  expectedIssuer?: string,
+): VerifiedOAuthCallbackError | null {
+  const params = callbackUrl.searchParams;
+  const errors = params.getAll('error');
+  if (errors.length === 0) return null;
+  if (errors.length !== 1 || params.has('code')) throw coreLoginInvalid();
+  const error = errors[0]!;
+  if (!OAUTH_CALLBACK_ERROR_CODE_RE.test(error)) throw coreLoginInvalid();
+  const states = params.getAll('state');
+  if (
+    states.length !== 1 ||
+    !states[0] ||
+    states[0].length > 512 ||
+    !safeEqualUtf8(states[0], expectedState)
+  ) {
+    throw coreLoginInvalid();
+  }
+  const issuers = params.getAll('iss');
+  if (issuers.length > 1) throw coreLoginInvalid();
+  if (issuers.length === 1) {
+    const normalizedExpected = expectedIssuer?.trim();
+    if (!normalizedExpected || !safeEqualUtf8(issuers[0]!, normalizedExpected)) {
+      throw coreLoginInvalid();
+    }
+  }
+  return {
+    kind: error === 'access_denied' ? 'cancelled' : 'provider_error',
+    error,
+  };
+}
+
+function classifyOidcCallbackError(error: unknown): never {
+  if (error instanceof oidc.AuthorizationResponseError) {
+    if (error.error === 'server_error' || error.error === 'temporarily_unavailable') {
+      throw error;
+    }
+    throw unauthorized();
+  }
+  if (error instanceof oidc.ResponseBodyError) {
+    if (
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.error !== 'server_error' &&
+      error.error !== 'temporarily_unavailable'
+    ) {
+      throw unauthorized();
+    }
+    throw error;
+  }
+  if (
+    error instanceof oidc.ClientError &&
+    typeof error.code === 'string' &&
+    OIDC_CALLBACK_CLIENT_ERROR_CODES.has(error.code)
+  ) {
+    throw unauthorized();
+  }
+  throw error;
+}
+
 const coreOidcTransactionSchema = z
   .object({
     verifier: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/),
@@ -649,6 +740,27 @@ export async function registerAccounts(
     authenticate({ headers: {}, cookies: request.cookies }, null);
   const resolveClientIp = (request: FastifyRequest) => resolveTrustedClientIp(request, env).ip;
 
+  const exchangeOidcCode = async (
+    callbackUrl: URL,
+    checks: { pkceCodeVerifier: string; expectedState: string; expectedNonce: string },
+  ): Promise<Record<string, unknown> & { iss: string; sub: string }> => {
+    let tokens: Awaited<ReturnType<typeof oidc.authorizationCodeGrant>>;
+    try {
+      tokens = await oidc.authorizationCodeGrant(await config(), callbackUrl, {
+        pkceCodeVerifier: checks.pkceCodeVerifier,
+        expectedState: checks.expectedState,
+        expectedNonce: checks.expectedNonce,
+        idTokenExpected: true,
+      });
+    } catch (error) {
+      classifyOidcCallbackError(error);
+    }
+    const claims = tokens.claims();
+    if (typeof claims?.sub !== 'string' || !claims.sub || typeof claims.iss !== 'string')
+      throw unauthorized();
+    return claims as Record<string, unknown> & { iss: string; sub: string };
+  };
+
   const handledByExtension = options.authExtension?.registerLoginRoutes
     ? await options.authExtension.registerLoginRoutes({
         app,
@@ -675,21 +787,7 @@ export async function registerAccounts(
             state,
             nonce,
           }),
-        exchangeOidcCallback: async (
-          callbackUrl,
-          { pkceCodeVerifier, expectedState, expectedNonce },
-        ) => {
-          const tokens = await oidc.authorizationCodeGrant(await config(), callbackUrl, {
-            pkceCodeVerifier,
-            expectedState,
-            expectedNonce,
-            idTokenExpected: true,
-          });
-          const claims = tokens.claims();
-          if (typeof claims?.sub !== 'string' || !claims.sub || typeof claims.iss !== 'string')
-            throw unauthorized();
-          return claims as Record<string, unknown> & { iss: string; sub: string };
-        },
+        exchangeOidcCallback: exchangeOidcCode,
         validateSafeReturnTo,
       })
     : false;
@@ -786,18 +884,36 @@ export async function registerAccounts(
           throw coreLoginInvalid();
         }
         reply.clearCookie('og_oidc', { path: '/' });
-        reply.clearCookie('og_mcp_consent', { path: '/' });
         const callbackUrl = new URL(request.url, publicUrl);
-        const tokens = await oidc.authorizationCodeGrant(await config(), callbackUrl, {
+        const oauthError = parseVerifiedOAuthCallbackError(callbackUrl, tx.state, env.OIDC_ISSUER);
+        if (oauthError) {
+          if (oauthError.kind === 'cancelled') {
+            if (!tx.consentRequest) {
+              reply.clearCookie('og_mcp_consent', { path: '/' });
+            }
+            const safeFallback =
+              !tx.consentRequest && tx.returnTo && validateSafeReturnTo(tx.returnTo)
+                ? tx.returnTo
+                : '/';
+            return reply.redirect(new URL(safeFallback, publicUrl).href, 303);
+          }
+          if (
+            oauthError.error === 'server_error' ||
+            oauthError.error === 'temporarily_unavailable'
+          ) {
+            throw Object.assign(new Error('Sign-in provider returned an authorization error.'), {
+              statusCode: 503,
+              code: 'sign_in_unavailable',
+            });
+          }
+          throw coreLoginInvalid();
+        }
+        reply.clearCookie('og_mcp_consent', { path: '/' });
+        const typedClaims = await exchangeOidcCode(callbackUrl, {
           pkceCodeVerifier: tx.verifier,
           expectedState: tx.state,
           expectedNonce: tx.nonce,
-          idTokenExpected: true,
         });
-        const claims = tokens.claims();
-        if (typeof claims?.sub !== 'string' || !claims.sub || typeof claims.iss !== 'string')
-          throw unauthorized();
-        const typedClaims = claims as Record<string, unknown> & { iss: string; sub: string };
         const principal = await store().identity(typedClaims.iss, typedClaims.sub);
         // Persist non-secret verified display profile (email, handle, avatar) best-effort.
         {
