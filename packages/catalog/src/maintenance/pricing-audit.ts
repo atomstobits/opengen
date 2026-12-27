@@ -11,7 +11,7 @@ import {
   compareListedPrices,
   extractFalModelPrices,
   falPriceForSize,
-  type FalModelPrices,
+  type FalPricePage,
 } from './fal-price-sentence';
 
 /**
@@ -6351,7 +6351,7 @@ export async function auditCatalogPricing(
       let checkedSharedFalTokenEndpoint = false;
       let falPrimaryTokenUrl = '';
       const falEndpoints = falEndpointUrlsForRoute(route);
-      const falModelPrices: FalModelPrices[] = [];
+      const falModelPrices: FalPricePage[] = [];
 
       for (const ep of falEndpoints) {
         if (!checkedUrls.includes(ep.url)) checkedUrls.push(ep.url);
@@ -6426,7 +6426,7 @@ export async function auditCatalogPricing(
             );
             continue;
           }
-          falModelPrices.push(prices);
+          falModelPrices.push({ ...prices, operation: ep.operation });
           const liveModelRates: Record<string, number> = {};
           for (const { resolution } of allOpRates) {
             const live = resolution ? falPriceForSize(prices, resolution) : prices.defaultMicros;

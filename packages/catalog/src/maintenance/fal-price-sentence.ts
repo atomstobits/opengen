@@ -21,6 +21,11 @@ export interface FalModelPrices {
   extras: LabelledPrice[];
 }
 
+export interface FalPricePage extends FalModelPrices {
+  /** The operation the page is about, such as "text-to-3d". */
+  operation?: string;
+}
+
 export interface ListedPriceMismatch {
   kind: 'different' | 'not-named';
   catalog: string;
@@ -100,7 +105,7 @@ export const falPriceForSize = (prices: FalModelPrices, size: string): number | 
   )?.usdMicros;
 
 /** Every total that a choice and any of its extras can add up to. */
-const possibleTotals = ({ choices, extras }: FalModelPrices) =>
+const possibleTotals = ({ choices, extras }: Pick<FalModelPrices, 'choices' | 'extras'>) =>
   choices.flatMap((choice) =>
     extras.reduce(
       (totals, extra) => [...totals, ...totals.map((total) => total + extra.usdMicros)],
@@ -108,44 +113,62 @@ const possibleTotals = ({ choices, extras }: FalModelPrices) =>
     ),
   );
 
-const SMALL_WORDS = new Set(['with', 'for', 'the', 'and', 'each', 'per', 'high', 'when', 'if']);
+const SMALL_WORDS = new Set(
+  (
+    'with for the and each per high when if at to or in of by an it ' +
+    '3d model mesh default base total cost price generation request resolution'
+  ).split(' '),
+);
 const wordsOf = (text: string) =>
   text
     .toLowerCase()
+    .replace(/\b(?:without|no) textures?\b/g, 'untextured')
     .split(/[^a-z0-9]+/)
     .filter((word) => word.length > 1 && !SMALL_WORDS.has(word))
     .map((word) => word.replace(/s$/, ''));
+const sharedWords = (label: string, words: readonly string[]) =>
+  wordsOf(label).filter((word) => words.includes(word)).length;
+
+/** The choices whose words fit best, such as "with 8K textures" for "8K". Empty if none fits. */
+const namedChoices = ({ choices }: FalModelPrices, words: readonly string[]) => {
+  const best = Math.max(0, ...choices.map(({ label }) => sharedWords(label, words)));
+  return best ? choices.filter(({ label }) => sharedWords(label, words) === best) : [];
+};
+
+const sameOptions = (a: FalModelPrices, b: FalModelPrices) => {
+  const labels = ({ choices, extras }: FalModelPrices) =>
+    JSON.stringify([choices, extras].map((prices) => prices.map(({ label }) => label)));
+  return labels(a) === labels(b);
+};
+
+/** The pages of the operation that the text named last before a price, or all pages. */
+const pagesFor = (textBefore: string, pages: readonly FalPricePage[]) => {
+  const text = textBefore.toLowerCase().replace(/\s+/g, '-');
+  const lastNamed = (page: FalPricePage) =>
+    page.operation ? text.lastIndexOf(page.operation) : -1;
+  const last = Math.max(...pages.map(lastNamed));
+  return last < 0 ? pages : pages.filter((page) => lastNamed(page) === last);
+};
 
 /**
- * Compares each price in the catalog's text with the sentences on fal's pages, one per operation:
- * a plain price must be a choice, or a choice with some extras; "+$0.10" must be the extra that
- * shares a word with it on every page that names one.
+ * Compares each price in the catalog's text with the sentences on fal's pages, one per operation.
+ * A price that names an option ("$1.40 8K") must be the price of that option on every page that has
+ * it. Any other price must be a choice, or a choice with some extras, of the operation it is listed
+ * under. "+$0.10" must be the extra that shares a word with it on every page that names one.
  */
 export function compareListedPrices(
   catalogText: string,
-  pages: readonly FalModelPrices[],
+  pages: readonly FalPricePage[],
   format: (usdMicros: number) => string,
 ): { checked: number; mismatches: ListedPriceMismatch[] } {
   const mismatches: ListedPriceMismatch[] = [];
   const same = (a: number, b: number) => Math.abs(a - b) <= 2;
-  const totals = pages.flatMap(possibleTotals);
   const figures = [...catalogText.matchAll(PRICE)];
+  const isListed = (usdMicros: number) =>
+    figures.some((figure) => !figure[1] && same(Number(figure[2]) * 1_000_000, usdMicros));
 
   for (const [index, figure] of figures.entries()) {
     const usdMicros = Math.round(Number(figure[2]) * 1_000_000);
-    if (!figure[1]) {
-      if (totals.some((total) => same(total, usdMicros))) continue;
-      const choices = pages.flatMap((page) => page.choices.map((choice) => choice.usdMicros));
-      mismatches.push({
-        kind: 'different',
-        catalog: format(usdMicros),
-        live: [...new Set(choices)]
-          .sort((a, b) => a - b)
-          .map(format)
-          .join(', '),
-      });
-      continue;
-    }
     const previous = figures[index - 1];
     const before = catalogText.slice(
       previous ? previous.index + previous[0].length : 0,
@@ -157,11 +180,46 @@ export function compareListedPrices(
     const words = wordsOf(after).length
       ? wordsOf(after)
       : wordsOf(before.split(/[,;(:=]|\.\s/).at(-1)!);
-    const named = pages
-      .map((page) =>
-        page.extras.filter((extra) => wordsOf(extra.label).some((word) => words.includes(word))),
-      )
-      .filter((extras) => extras.length > 0);
+    const extrasNamedOn = (page: FalModelPrices) =>
+      page.extras.filter((extra) => sharedWords(extra.label, words) > 0);
+
+    if (!figure[1]) {
+      const operationPages = pagesFor(catalogText.slice(0, figure.index), pages);
+      const isTotalOf = (prices: Pick<FalModelPrices, 'choices' | 'extras'>) =>
+        possibleTotals(prices).some((total) => same(total, usdMicros));
+      const named = operationPages
+        .map((page) => ({ choices: namedChoices(page, words), extras: extrasNamedOn(page) }))
+        .filter(({ choices }) => choices.length > 0);
+      // fal can name an option twice, for one image and for several. Then both must be listed.
+      const hasUnlistedTwin = (choices: LabelledPrice[]) =>
+        choices.some(
+          (choice) =>
+            !isListed(choice.usdMicros) &&
+            choices.some((other) => other !== choice && other.label === choice.label),
+        );
+      // Without a name, one page is enough, but pages with the same options must agree.
+      const fitting = operationPages.filter(isTotalOf);
+      const wrong = named.length
+        ? named.filter((prices) => !isTotalOf(prices) || hasUnlistedTwin(prices.choices))
+        : operationPages.filter(
+            (page) =>
+              !fitting.includes(page) &&
+              (!fitting.length || fitting.some((other) => sameOptions(page, other))),
+          );
+      if (wrong.length > 0) {
+        const live = wrong.flatMap(({ choices }) => choices.map((choice) => choice.usdMicros));
+        mismatches.push({
+          kind: 'different',
+          catalog: format(usdMicros),
+          live: [...new Set(live)]
+            .sort((a, b) => a - b)
+            .map(format)
+            .join(', '),
+        });
+      }
+      continue;
+    }
+    const named = pages.map(extrasNamedOn).filter((extras) => extras.length > 0);
     const changed = named.find((extras) => !extras.some((e) => same(e.usdMicros, usdMicros)));
     if (changed) {
       mismatches.push({

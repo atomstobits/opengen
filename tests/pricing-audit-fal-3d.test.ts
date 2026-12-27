@@ -143,10 +143,81 @@ describe('fal 3D and world prices in the daily price check', () => {
         kind: 'rate-drift',
         severity: 'drift',
         catalogValue: '$0.45',
-        liveValue: '$0.30, $0.55',
+        liveValue: '$0.55',
       }),
     ]);
   });
+
+  // Each old price below is also the sum of another choice and an extra on the same model's pages.
+  it.each([
+    {
+      name: 'an option on every page',
+      id: 'fal-undisclosed/meshy-meshy-7.5',
+      endpoints: ['meshy/v7.5/text-to-3d', 'meshy/v7.5/image-to-3d'],
+      from: '**$1.40** with 8K textures',
+      to: '**$1.60** with 8K textures',
+      catalogValue: '$1.40',
+      liveValue: '$1.60',
+    },
+    {
+      name: 'an option on one page of two',
+      id: 'fal-undisclosed/meshy-meshy-7.5',
+      endpoints: ['meshy/v7.5/image-to-3d'],
+      from: '**$1.40** with 8K textures',
+      to: '**$1.60** with 8K textures',
+      catalogValue: '$1.40',
+      liveValue: '$1.60',
+    },
+    {
+      name: 'an option that costs something else for each operation',
+      id: 'fal-undisclosed/tencent-hunyuan-3d-3.6',
+      endpoints: ['hunyuan-3d/v3.6/text-to-3d'],
+      from: '**$0.60** for geometry only',
+      to: '**$0.70** for geometry only',
+      catalogValue: '$0.60',
+      liveValue: '$0.70',
+    },
+    {
+      name: 'the end of a range that another operation also has',
+      id: 'fal-undisclosed/tripo-tripo-h3.1',
+      endpoints: ['tripo3d/h3.1/text-to-3d'],
+      from: '**$0.30** (with HD textures)',
+      to: '**$0.40** (with HD textures)',
+      catalogValue: '$0.50',
+      liveValue: '$0.10, $0.20, $0.40',
+    },
+    {
+      name: 'an extra on one of two pages with the same options',
+      id: 'fal-undisclosed/hyper3d-rodin-2.5',
+      endpoints: ['fal-ai/hyper3d/rodin/v2.5/text-to-3d'],
+      from: 'an additional **$0.8**',
+      to: 'an additional **$1.0**',
+      catalogValue: '$1.20',
+      liveValue: '$0.40',
+    },
+    {
+      name: 'one of two prices for the same option',
+      id: 'fal-undisclosed/tencent-hunyuan-3d-3.6',
+      endpoints: ['hunyuan-3d/v3.6/image-to-3d'],
+      from: '**$1.70** with textures or **$0.50**',
+      to: '**$1.70** with textures or **$0.70**',
+      catalogValue: '$0.50',
+      liveValue: '$0.50, $0.70',
+    },
+  ])(
+    'compares like with like: $name',
+    async ({ id, endpoints, from, to, catalogValue, liveValue }) => {
+      const changed = endpoints.map((endpoint) => {
+        const url = `https://fal.ai/models/${endpoint}`;
+        expect(pages[url]).toContain(from);
+        return [url, pages[url]!.replaceAll(from, to)];
+      });
+      const report = await audit([findRoute(id)], Object.fromEntries(changed));
+      expect(report.findings).toEqual([
+        expect.objectContaining({ kind: 'rate-drift', severity: 'drift', catalogValue, liveValue }),
+      ]);
+    },
+  );
 
   it.each([
     ['a price per unit', 'Your request will cost **$0.02** per unit.'],
