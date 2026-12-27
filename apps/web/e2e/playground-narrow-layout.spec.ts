@@ -130,6 +130,7 @@ for (const viewport of narrow) {
     const dialog = page.getByRole('dialog');
     await expect(dialog.locator('video')).toBeVisible();
     await expect(dialog.locator('video')).toHaveJSProperty('muted', true);
+    await expect.poll(() => new Set(videoRequests).size).toBe(1);
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     // The wide-screen gallery is in the page but hidden. Its video must neither load nor play.
