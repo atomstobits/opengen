@@ -229,11 +229,14 @@ test('phone picker switches modalities and hides galleries for operations withou
   await examples.getByRole('button').first().click();
   await expect(page.getByRole('dialog').getByRole('img')).toBeVisible();
   await page.keyboard.press('Escape');
-  await selectPlaygroundModel(page, 'elevenlabs/flash-v2.5');
+  await selectPlaygroundModel(page, 'qwen/qwen3-tts');
   await expectPlaygroundOperation(page, 'text-to-speech');
+  // The hosted edition has speech examples. Neither edition has one for voice design.
+  await page.locator('[data-operation="voice-design"]').click();
+  await expectPlaygroundOperation(page, 'voice-design');
+  await expect(page.locator('[data-operation-help="voice-design"]')).toBeVisible();
   await expect(page.getByTestId('playground-gallery')).toHaveCount(0);
   await expect(examples).toHaveCount(0);
-  await expect(page.locator('[data-operation-help="text-to-speech"]')).toBeVisible();
   await expect(page.getByTestId('playground-signin-cta')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
