@@ -2,21 +2,19 @@
 
 import { createContext, useContext, useId } from 'react';
 import type { PublicSignup, WebPromotionBannerSummary } from './edition-contract';
+import {
+  generationSignupLabel,
+  hasGenerationOffer,
+  noCardNote,
+  signupLabel,
+} from './signup-offer-copy';
+
+export { generationSignupLabel, hasGenerationOffer, noCardNote, signupLabel };
 
 const SignupContext = createContext<PublicSignup | undefined>(undefined);
 export const PublicSignupProvider = SignupContext.Provider;
 export function usePublicSignup() {
   return useContext(SignupContext);
-}
-
-export const signupLabel = 'Sign up free';
-export const generationSignupLabel = 'Sign up for free generations';
-export const noCardNote = 'No card needed';
-
-export function hasGenerationOffer(
-  banner: WebPromotionBannerSummary | null | undefined,
-): banner is WebPromotionBannerSummary & { freeQuotaLimit: number } {
-  return !!banner?.requiresSignUp && (banner.freeQuotaLimit ?? 0) > 0;
 }
 
 // Keep the account and model restrictions available at the point of signup.

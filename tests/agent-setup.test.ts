@@ -8,6 +8,7 @@ import {
 import { estimateGenerationPricing } from '../packages/catalog/src/index';
 import { agentSkill } from '../packages/contracts/src/index';
 import {
+  buildWorkspaceDialogCta,
   setupClients,
   setupInstruction,
   supportsWorkspace,
@@ -19,6 +20,7 @@ import {
   connectActions,
   connectCommand,
 } from '../apps/web/app/docs/clients/connect-actions';
+import { generationSignupLabel, signupLabel } from '../apps/web/app/signup-offer-copy';
 import { GET } from '../apps/web/app/setup.md/route';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { webEdition } from '@opengen/web-edition';
@@ -318,4 +320,73 @@ describe('agent setup', () => {
       expect(manual('workspace')).toBe(connectCommand(client, origin));
     },
   );
+
+  it('offers sign-up and browser Playground CTAs in Connect workspace mode across auth states', () => {
+    const offer = {
+      campaignKey: 'kling-image-4-new-user-free',
+      eyebrow: 'Free starter offer',
+      headline: '2 free Kling Image 4.0 images',
+      detail: 'New verified Google or GitHub accounts receive 2 free images.',
+      ctaLabel: 'Try free',
+      ctaHref: '/auth/login?returnTo=%2Fplayground%3Fmodel%3Dkling%252Fkling-image-4.0',
+      requiresSignUp: true,
+      freeQuotaLimit: 2,
+    };
+
+    const withOffer = buildWorkspaceDialogCta({
+      signedIn: false,
+      oidcDisabled: false,
+      promotionOffer: offer,
+    });
+    expect(withOffer).toEqual({
+      primary: {
+        label: generationSignupLabel,
+        href: offer.ctaHref,
+        nofollow: true,
+      },
+      secondary: { label: 'Try in Playground', href: '/playground', nofollow: false },
+      showSignupNote: true,
+      offer,
+    });
+
+    const signedOutPlain = buildWorkspaceDialogCta({
+      signedIn: false,
+      oidcDisabled: false,
+      promotionOffer: null,
+    });
+    expect(signedOutPlain).toEqual({
+      primary: {
+        label: signupLabel,
+        href: '/auth/login?returnTo=%2Fapp%2Fkeys',
+        nofollow: true,
+      },
+      secondary: { label: 'Try in Playground', href: '/playground', nofollow: false },
+      showSignupNote: true,
+      offer: null,
+    });
+
+    const selfHosted = buildWorkspaceDialogCta({
+      signedIn: false,
+      oidcDisabled: true,
+      promotionOffer: offer,
+    });
+    expect(selfHosted).toEqual({
+      primary: { label: 'Open API keys', href: '/app/keys', nofollow: false },
+      secondary: { label: 'Try in Playground', href: '/playground', nofollow: false },
+      showSignupNote: false,
+      offer: null,
+    });
+
+    const signedIn = buildWorkspaceDialogCta({
+      signedIn: true,
+      oidcDisabled: false,
+      promotionOffer: offer,
+    });
+    expect(signedIn).toEqual({
+      primary: { label: 'Open Playground', href: '/playground', nofollow: false },
+      secondary: { label: 'Manage API keys', href: '/app/keys', nofollow: false },
+      showSignupNote: false,
+      offer: null,
+    });
+  });
 });
