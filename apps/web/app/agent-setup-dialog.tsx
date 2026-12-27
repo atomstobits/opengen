@@ -23,7 +23,8 @@ const copyError = 'Copy unavailable. Select and copy the text below.';
 
 export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: boolean }) {
   const origin = usePublicOrigin();
-  const { session, checkingAuthority } = useHeaderSession();
+  const { session, checked, checkingAuthority } = useHeaderSession();
+  const sessionUnresolved = !checked || checkingAuthority;
   const signedIn = Boolean(session?.authenticated && !checkingAuthority);
   const oidcDisabled = Boolean(session && !session.oidcEnabled);
   const initialSignup = usePublicSignup();
@@ -198,7 +199,7 @@ export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: b
       {loopback && (
         <p className={styles.hint}>Local gateway. A hosted agent needs a public HTTPS address.</p>
       )}
-      {workspace && (
+      {workspace && !sessionUnresolved && (
         <div className={styles.ctaBar} data-testid="agent-setup-workspace-cta">
           <div className={styles.ctaButtons}>
             <a
