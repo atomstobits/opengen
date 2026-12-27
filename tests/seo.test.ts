@@ -1111,9 +1111,8 @@ describe('crawler discovery', () => {
         expect(prev.updated >= entry.updated).toBe(true);
       }
     }
-    expect(parsedEntries[0]!.id).toBe(
-      'https://opengen.dev/examples/hunyuan-3d-3-1-pro-carved-granite-garden-lantern-glb-a5b39abd',
-    );
+    // The newest review: 3.1 Pro by its fal price, and 3.6 once fal's 3.1 routes have closed.
+    expect(parsedEntries[0]!.id).toMatch(/^https:\/\/opengen\.dev\/examples\/hunyuan-3d-3-/);
 
     // Escapes XML entities, strips invalid XML 1.0 control chars, and merges extra feed items cleanly.
     expect(escapeXml(`A & B <tag> "q" 'a'\u0000`)).toBe(
@@ -1237,7 +1236,8 @@ describe('crawler discovery', () => {
     );
     const latest = selectLatestModelSeries(modelSeries, { limit: 3 });
     expect(latest).toHaveLength(3);
-    expect(latest[0]!.id).toBe('tencent/hunyuan-3d-3.1');
+    // 3.1 leads by the date of its fal prices, and 3.6 takes over when fal's 3.1 routes close.
+    expect(['tencent/hunyuan-3d-3.1', 'tencent/hunyuan-3d-3.6']).toContain(latest[0]!.id);
 
     const syntheticNewSeries = {
       id: 'acme/future-image-5',

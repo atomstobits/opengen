@@ -89,6 +89,7 @@ import {
   catalog as defaultCatalog,
   planGeneration as defaultPlanGeneration,
   startedScheduledPrices,
+  closedRouteNotice,
   type InputMediaHints,
 } from '@media-router/catalog';
 import {
@@ -4232,10 +4233,11 @@ export class Engine {
     )
       throw new EngineError(
         'no_executable_route',
-        withReasons(
-          'No configured, compatible route can execute this request.',
-          initial.routeId ? [refusalReasons.get(initial.routeId)] : [...refusalReasons.values()],
-        ),
+        closedRouteNotice(initial.modelId, this.catalog, initial.routeId) ??
+          withReasons(
+            'No configured, compatible route can execute this request.',
+            initial.routeId ? [refusalReasons.get(initial.routeId)] : [...refusalReasons.values()],
+          ),
         422,
       );
     const frozenPreparation = await this.ownedAssets!.prepare({

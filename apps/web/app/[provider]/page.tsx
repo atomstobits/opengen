@@ -37,7 +37,9 @@ export default async function ProviderPage({ params }: Props) {
   const previewCards = previewSeries.map((item) => toPreviewModelCardItem(item, provider.name));
   const models = getModelProviderModels(provider.id);
   const modelIds = new Set(models.map((model) => model.id));
-  const routes = catalog.routes.filter((route) => modelIds.has(route.modelId));
+  const routes = catalog.routes.filter(
+    (route) => route.status !== 'retired' && modelIds.has(route.modelId),
+  );
   const parent = provider.parentProviderId
     ? getModelProvider(provider.parentProviderId)
     : undefined;

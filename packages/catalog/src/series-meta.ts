@@ -633,7 +633,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'tencent',
     name: 'Hunyuan 3D 3.1',
     description:
-      'Tencent’s Hunyuan 3D 3.1 Pro (fal, Runway, Replicate) and Rapid (fal) variants retain separate execution identities.',
+      'Tencent’s Hunyuan 3D 3.1 Pro and Rapid variants retain separate execution identities.',
     modelIds: ['tencent/hunyuan-3d-3.1-pro', 'tencent/hunyuan-3d-3.1-rapid'],
   },
   {

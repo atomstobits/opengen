@@ -23,6 +23,7 @@ import {
   routePricingSourceForOperation,
   routePublishedPricingForOperation,
   OWN_SCRIPT_MODEL,
+  routeClosesAt,
   routeResolutionsForOperation,
   type Catalog,
   type GenerateInput,
@@ -1772,6 +1773,7 @@ export function PlaygroundPricing({
                     'live-verified'
                       ? 'Verified'
                       : 'Documented',
+                    item.route.retirement && `Closes ${routeClosesAt(item.route.retirement)}`,
                   ]
                     .filter(Boolean)
                     .join(' · ')}

@@ -104,7 +104,7 @@ describe('actionable, compact catalog discovery', () => {
           );
           if (profile.operation === 'image-to-video')
             expect(examples.placeholders.length).toBeGreaterThan(0);
-          if (catalog.routes.some((route) => route.modelId === model.id)) {
+          if (catalog.routes.some((r) => r.modelId === model.id && r.status !== 'retired')) {
             const result = quote(examples.request);
             expect(result.selectedRouteId).toBeNull();
             expect(result.candidates.every((candidate) => candidate.executable === false)).toBe(

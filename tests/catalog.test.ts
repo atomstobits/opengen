@@ -501,7 +501,7 @@ describe('regional quote selection', () => {
     const deployments = new Map(
       catalog.deployments.map((deployment) => [deployment.id, deployment]),
     );
-    const liveRoutes = catalog.routes.filter((route) => route.status === 'live-verified');
+    const liveRoutes = catalog.routes.filter((route) => route.liveVerification);
     expect(liveRoutes).toHaveLength(76);
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
@@ -1004,6 +1004,7 @@ describe('regional quote selection', () => {
 
     for (const item of providerCoverage) {
       const route = catalog.routes.find((entry) => entry.id === item.id)!;
+      if (route.status === 'retired') continue;
       expect(route.status).toBe('live-verified');
       expect(route.liveVerification).toEqual({
         checkedAt: item.checkedAt,

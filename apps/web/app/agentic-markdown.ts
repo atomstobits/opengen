@@ -34,6 +34,7 @@ import {
   canonicalModelId,
   featureSkillSlugs,
   operationLabel,
+  routeClosesAt,
   sortOperations,
   type Model,
   type ModelLifecycle,
@@ -1595,11 +1596,14 @@ export function renderSeriesMarkdownShell(
               ? `live-verified (${verifiedOps.join(', ')}, ${route.liveVerification.checkedAt})`
               : 'live-verified'
             : route.status;
+        const removal = route.retirement
+          ? `; removed ${route.retirement.removedOn}, closes ${routeClosesAt(route.retirement)}`
+          : '';
         const tariff = pricing ? formatRoutePricingSummary(route, pricing) : 'Unknown';
         const source = pricing?.pricingSource ?? route.source;
         const sourceLink = `[Source (${source.checkedAt})](${source.url})`;
         const privacyCell = formatPrivacyCell(route);
-        return `| \`${route.id}\` | ${escapeMdCell(providerLabel)} | ${escapeMdCell(region)} | ${escapeMdCell(scope)} | ${escapeMdCell(status)} | ${escapeMdCell(route.operations.join(', '))} | ${escapeMdCell(tariff)} · ${sourceLink} | ${escapeMdCell(privacyCell)} |`;
+        return `| \`${route.id}\` | ${escapeMdCell(providerLabel)} | ${escapeMdCell(region)} | ${escapeMdCell(scope)} | ${escapeMdCell(status + removal)} | ${escapeMdCell(route.operations.join(', '))} | ${escapeMdCell(tariff)} · ${sourceLink} | ${escapeMdCell(privacyCell)} |`;
       })
       .join('\n');
 

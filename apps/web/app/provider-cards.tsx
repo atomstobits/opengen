@@ -20,7 +20,9 @@ export function SeriesCards({
           const model = getModel(id);
           return model ? [model] : [];
         });
-        const routes = catalog.routes.filter((route) => item.modelIds.includes(route.modelId));
+        const routes = catalog.routes.filter(
+          (route) => route.status !== 'retired' && item.modelIds.includes(route.modelId),
+        );
         const routeCount = routes.length;
         const owner = getModelProvider(item.providerId);
         const pricing = summarizeSeriesCardPricing(models, {

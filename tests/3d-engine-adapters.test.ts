@@ -1,7 +1,7 @@
 import { deflateRawSync } from 'node:zlib';
 import { PGlite } from '@electric-sql/pglite';
 import type { Pool } from 'pg';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { catalog, estimateGenerationPricing, planGeneration } from '@media-router/catalog';
 import type { GenerateInput, Job, Operation, Route } from '@media-router/contracts';
 import {
@@ -497,6 +497,11 @@ describe('Opaque tariff pricing for 3D (model) and World Sessions (session-secon
     "estimates, reserves and settles fal's own price for Hunyuan 3D %s %s (%s)",
     (version, operation, _case, options, micros) => {
       const route = findRoute(`tencent/hunyuan-3d-${version}`, 'fal');
+      if (route.retirement) {
+        const now = Date.parse(route.retirement.closesAt) - 1;
+        vi.useFakeTimers({ toFake: ['Date'], now });
+        onTestFinished(() => void vi.useRealTimers());
+      }
       const request = parseGenerationRequest({
         modelId: route.modelId,
         operation,
@@ -1460,6 +1465,18 @@ describe('Runway 3D adapter (trellis_2, tripo3d_h3_1, hunyuan_3d_3_1_pro)', () =
         faceCount: 700_000,
       },
     });
+
+    // Hunyuan 3D 3.1 Pro image_to_mesh: the same order of views as on fal.
+    await adapter.submit(
+      makeContext(findRoute('tencent/hunyuan-3d-3.1-pro', 'runway'), 'image-to-3d', {
+        references: Array.from({ length: 8 }, (_, index) => IMG(index + 1)),
+      }),
+    );
+    expect(
+      (requests.at(-1)!.body as { referenceImages: { type: string }[] }).referenceImages.map(
+        ({ type }) => type,
+      ),
+    ).toEqual(['front', 'back', 'left', 'right', 'top', 'bottom', 'left_front', 'right_front']);
   });
 });
 

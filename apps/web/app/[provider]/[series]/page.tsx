@@ -203,7 +203,10 @@ export default async function ModelSeriesPage({ params }: Props) {
     return model ? [model] : [];
   });
   const routesByModel = new Map(
-    models.map((model) => [model.id, getModelRoutes(model.id, catalog)]),
+    models.map((model) => [
+      model.id,
+      getModelRoutes(model.id, catalog).filter((route) => route.status !== 'retired'),
+    ]),
   );
   const routes = models.flatMap((model) => routesByModel.get(model.id) ?? []);
   const seriesCatalog = sliceCatalogForModels(catalog, models, routes);

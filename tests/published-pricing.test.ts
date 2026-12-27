@@ -197,7 +197,7 @@ describe('informational provider tariffs', () => {
         expect(tableHtml, `Unexpected tariff-only non-dollar badge on ${model.id}`).not.toContain(
           'tariff-only',
         );
-      for (const route of routes) {
+      for (const route of routes.filter(({ status }) => status !== 'retired')) {
         const draft = initialPlaygroundRequest(model, routes, route.id, route.operations[0]);
         const playgroundHtml = renderToStaticMarkup(
           createElement(PlaygroundPricing, {

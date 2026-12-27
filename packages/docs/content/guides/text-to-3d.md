@@ -40,6 +40,9 @@ Compare flagship `text-to-3d` variants and their route-specific capabilities:
 | [Rodin V2.5](/hyper3d/rodin-2.5) (`hyper3d/rodin-2.5`, `hyper3d/rodin-2.5-fast`)                                        | `fal-undisclosed/hyper3d-rodin-2.5` (`live-verified`), `...-fast` (`live-verified`)                        | `$0.40` / `$0.10`                   | `geometryQuality` (`draft`–`ultra`), `topology`, `faceCount`, `pbr`, `pose` (`a-pose`/`t-pose`) |
 | [Rodin Gen-2](/hyper3d/rodin-2) (`hyper3d/rodin-2`)                                                                     | `byteplus-modelark-ap-southeast-1/...` (`live-verified`), `fal` (`documented`), `replicate` (`documented`) | `$0.399`–`$0.40 / model`            | `geometryQuality`, `topology`, `faceCount`, `pbr`, `pose` (`HighPack` gated on Replicate)       |
 
+> [!NOTE]
+> fal removes both Hunyuan 3D 3.1 models on February 8, 2027. OpenGen takes no new jobs on those two fal routes from February 7, 2027, 00:00 UTC. Hunyuan 3D 3.1 Pro then runs on Runway or Replicate. Only fal serves 3.1 Rapid, and fal recommends [Hunyuan 3D 3.6](/tencent/hunyuan-3d-3.6) instead.
+
 ```bash tab="cURL"
 # Discover all 3D models supporting text-to-3d
 curl --fail-with-body \

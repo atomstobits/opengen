@@ -22,6 +22,7 @@ import {
   routeDurationsForOperation,
   routePricingSourceForOperation,
   routeResolutionsForOperation,
+  routeRetirementNotice,
 } from '@media-router/contracts';
 import type {
   Catalog,
@@ -1182,6 +1183,21 @@ export function minimumBlockedHold(
   return required;
 }
 
+/** Why a request finds no route: the named one is closed, or every route of the model is. */
+export function closedRouteNotice(
+  modelId: string,
+  sourceCatalog: Pick<Catalog, 'routes'> = catalog,
+  routeId?: string,
+): string | undefined {
+  const routes = sourceCatalog.routes.filter(
+    (route) => route.modelId === modelId && (!routeId || route.id === routeId),
+  );
+  const retirement = routes[0]?.retirement;
+  return retirement && routes.every((route) => route.status === 'retired')
+    ? routeRetirementNotice(retirement)
+    : undefined;
+}
+
 export function planGeneration(
   input: GenerateInput,
   options: {
@@ -1229,11 +1245,13 @@ export function planGeneration(
     if (policy.fidelity === 'native' && route.fidelity !== 'native') return false;
     return true;
   });
-  if (!eligible.length)
+  if (!eligible.length) {
+    const closed = closedRouteNotice(model.id, activeCatalog, pinnedRouteId);
     throw new CatalogError(
       'no_matching_route',
-      'No route satisfies the exact model and regional/fidelity restrictions.',
+      closed ?? 'No route satisfies the exact model and regional/fidelity restrictions.',
     );
+  }
   // When routing automatically on a deployment that splits operations into separate routes,
   // omit sibling routes for other operations once that deployment has a matching operation route.
   const deploymentsSupportingOperation = new Set(
@@ -1495,6 +1513,7 @@ export function planGeneration(
               ]
             : []),
           ...(rate?.note ? [rate.note] : []),
+          ...(route.retirement ? [routeRetirementNotice(route.retirement)] : []),
         ],
       };
     })

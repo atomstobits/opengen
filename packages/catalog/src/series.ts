@@ -57,7 +57,9 @@ export function getSeriesDetail(id: string) {
   if (!series) return undefined;
   const modelIds = new Set(series.modelIds);
   const models = catalog.models.filter((model) => modelIds.has(model.id));
-  const routes = models.flatMap((model) => selectModelRoutes(model.id, catalog));
+  const routes = models
+    .flatMap((model) => selectModelRoutes(model.id, catalog))
+    .filter((route) => route.status !== 'retired');
   const deploymentIds = [...new Set(routes.map((route) => route.deploymentId))];
   const deployments = deploymentIds.flatMap((deploymentId) => {
     const deployment = catalog.deployments.find((item) => item.id === deploymentId);
