@@ -388,7 +388,13 @@ const catalogT2IPricedCache = new WeakMap<
 
 function getCatalogPricedT2I(catalog: Catalog, probePrompt: string) {
   const cached = catalogT2IPricedCache.get(catalog);
-  if (cached && cached.prompt === probePrompt) return cached.candidates;
+  if (cached && cached.prompt === probePrompt) {
+    // A route can close while the page is open.
+    const closed = new Set(
+      catalog.routes.filter(({ status }) => status === 'retired').map(({ id }) => id),
+    );
+    return cached.candidates.filter(({ routeId }) => !closed.has(routeId));
+  }
   const catalogT2IModelIds = [
     ...new Set(
       catalog.routes

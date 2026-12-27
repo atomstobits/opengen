@@ -36,7 +36,7 @@ OpenGen `text-to-speech` uses the shared `{ modelId, operation: "text-to-speech"
 
 For Seed Audio 1.5 music, ambience, sound effects and dialogue, see [Text to audio](/docs/guides/text-to-audio). Existing speech requests remain supported.
 
-> OpenAI lists [GPT-4o mini TTS for shutdown on January 6, 2027](https://developers.openai.com/api/docs/deprecations). Its suggested replacement uses a different API. [ElevenLabs recommends Flash v2.5 over the deprecated Turbo v2.5](https://elevenlabs.io/docs/overview/models). For direct Eleven v4 and v4 Turbo requests, the [provider limit](https://elevenlabs.io/docs/changelog) is 100,000 characters. Check each aggregator’s limit separately.
+> OpenAI lists [GPT-4o mini TTS for shutdown on January 6, 2027](https://developers.openai.com/api/docs/deprecations). Its suggested replacement uses a different API. [Alibaba Cloud shuts down Qwen3-TTS Flash and CosyVoice v3 Plus on March 1, 2027](https://www.alibabacloud.com/en/notice/detail?_p_lc=1&id=2345). OpenGen takes no new jobs on them from February 28, 2027, 00:00 UTC. Use Qwen3-TTS or CosyVoice v3 Flash instead. [ElevenLabs recommends Flash v2.5 over the deprecated Turbo v2.5](https://elevenlabs.io/docs/overview/models). For direct Eleven v4 and v4 Turbo requests, the [provider limit](https://elevenlabs.io/docs/changelog) is 100,000 characters. Check each aggregator’s limit separately.
 
 Use [voice design](/docs/guides/voice-design) for a new speaker, [voice cloning](/docs/guides/voice-cloning) for an explicitly authorized sample, or [dialogue](/docs/guides/text-to-dialogue) for speaker turns.
 

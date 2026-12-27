@@ -137,6 +137,23 @@ describe('find_models', () => {
     expect(ids(body.suggestion.models)).toEqual(modelLifecycles[id]!.replacements);
   });
 
+  it.each(['free openai', 'free gpt image', 'free qwen', 'free tencent'])(
+    'still answers "%s" with models that take jobs',
+    async (query) => {
+      at(ALL_CLOSED);
+      const { suggestion } = (await call('find_models', { query })).body;
+      expect(suggestion.message).toContain('No free offer covers this search');
+      expect(suggestion.models.length).toBeGreaterThan(0);
+    },
+  );
+
+  it('does not answer a question about sound with an image model', async () => {
+    at(ALL_CLOSED);
+    const { body, text } = await call('find_models', { query: 'openai audio' });
+    expect(text).not.toContain(IMAGE);
+    expect(body.suggestion.message).toContain(`(${SPEECH})`);
+  });
+
   it('does not take a newer model or a whole family for the retired one', async () => {
     const before = async (query: string) => ids((await call('find_models', { query })).body.models);
     const queries = ['gpt-image-2.6', 'gpt image 2.5 flare', 'gpt-image', 'cosyvoice', 'qwen3-tts'];

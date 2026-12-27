@@ -265,9 +265,11 @@ function suggest(
 
   const retired =
     asked.names.length &&
+    !(asked.free && searchNames(asked.names, about).length) &&
     catalog.models.find(
       (model) =>
         isRetired(model) &&
+        (!asked.audio || model.modality === 'audio') &&
         hasNames(model, asked.names) &&
         (!asked.operation || getGenerationDefinition(model.id, asked.operation)),
     );

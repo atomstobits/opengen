@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getModelProvider, getSeriesForModel } from '@media-router/catalog';
 import {
+  isRetired,
   operationLabels,
   audioSearchTerms,
   lifecycleLabel,
@@ -115,7 +116,8 @@ function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
     if (!open) return [];
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return baseEntries.filter((entry) => {
-      if (entry.model.modality !== modality) return false;
+      // A model can close while the page is open.
+      if (isRetired(entry.model) || entry.model.modality !== modality) return false;
       return tokens.every((token) => entry.haystack.includes(token));
     });
   }, [open, baseEntries, modality, query]);

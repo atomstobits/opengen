@@ -48,7 +48,7 @@ test('the Playground shows the date in the model list and beside the chosen mode
 
 test('the price search on the home page shows the date', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('combobox', { name: 'Search all models' }).fill(model!.name);
+  await page.getByRole('searchbox', { name: 'Search all models' }).fill(model!.name);
   const option = page.getByRole('option').filter({ hasText: lifecycleLabel(model!.lifecycle!) });
   await expect(option.first()).toBeVisible();
   expect(await sidewaysScroll(page)).toBe(0);

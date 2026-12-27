@@ -15,6 +15,7 @@ import {
   listedSeries,
   modelProviders,
   modelSeries,
+  seriesHref,
   validateCollectionsCatalog,
 } from '@media-router/catalog';
 import { modelLifecycles, routeRetirements } from '@media-router/contracts';
@@ -39,6 +40,7 @@ import {
   selectLatestModelSeries,
 } from '../apps/web/app/home-discovery';
 import { comparisonDirectory } from '../apps/web/app/home-price-data';
+import { GET as llmsFull } from '../apps/web/app/llms-full.txt/route';
 import { GET as llmsTxt } from '../apps/web/app/llms.txt/route';
 import {
   modelsDatasetStructuredData,
@@ -74,6 +76,8 @@ let ui: {
   matchingModels: typeof import('../apps/web/app/dashboard/model-search').matchingModels;
   ProvidersPage: typeof import('../apps/web/app/providers/page').default;
   ProviderPage: typeof import('../apps/web/app/[provider]/page').default;
+  AboutPage: typeof import('../apps/web/app/about/page').default;
+  buildProviderGroups: typeof import('../apps/web/app/dashboard/provider-keys-panel').buildProviderGroups;
   DocPageView: typeof import('../apps/web/app/docs/doc-page-view').DocPageView;
 };
 
@@ -87,6 +91,8 @@ beforeAll(async () => {
         export { matchingModels } from './apps/web/app/dashboard/model-search';
         export { default as ProvidersPage } from './apps/web/app/providers/page';
         export { default as ProviderPage } from './apps/web/app/[provider]/page';
+        export { default as AboutPage } from './apps/web/app/about/page';
+        export { buildProviderGroups } from './apps/web/app/dashboard/provider-keys-panel';
         export { DocPageView } from './apps/web/app/docs/doc-page-view';
       `,
       resolveDir: process.cwd(),
@@ -218,7 +224,25 @@ describe('lists and counts after every known shutdown', () => {
       createElement(ui.SeriesCards, { series: [getSeriesForModel(FLASH)!] }),
     ).split('</article>');
     expect(mixed).toContain('1 variant<');
-    expect(mixed).not.toContain('Qwen3 TTS Flash</');
+    const link = `href="${seriesHref(FLASH)}"`;
+    expect(mixed).not.toContain(link);
+    at(TODAY);
+    const [open] = renderToStaticMarkup(
+      createElement(ui.SeriesCards, { series: [getSeriesForModel(FLASH)!] }),
+    ).split('</article>');
+    expect(open).toContain(link);
+  });
+
+  it('the About page and the list of provider keys', () => {
+    const about = renderToStaticMarkup(createElement(ui.AboutPage));
+    const open = catalog.routes.filter(({ status }) => status !== 'retired');
+    for (const count of [listedSeries().length, listedModels().length, open.length])
+      expect(about).toMatch(new RegExp(`stat[^>]*>${count}</span>`, 'i'));
+    const openai = new Set(
+      open.filter(({ id }) => id.startsWith('openai-undisclosed/')).map(({ modelId }) => modelId),
+    );
+    const row = ui.buildProviderGroups().find(({ providerId }) => providerId === 'openai')!;
+    expect(row.modelCount).toBe(openai.size);
   });
 
   it('llms.txt and discovery', async () => {
@@ -450,7 +474,10 @@ describe('the search result of a series that is over', () => {
       expect(description).toContain(shutdownOn);
       expect(description).toContain(getModel(replacements![0]!)!.name);
       expect(String(description).length).toBeLessThanOrEqual(165);
-      expect(JSON.stringify(seriesStructuredData(series))).toContain(description);
+      const data = JSON.stringify(seriesStructuredData(series));
+      expect(data).toContain(description);
+      expect(data).not.toContain('Pricing & Providers');
+      expect(JSON.stringify(seriesMetadata(series).openGraph)).toContain('is retired');
     }
   });
 
@@ -463,11 +490,15 @@ describe('the search result of a series that is over', () => {
 describe('the table of shutdowns in the docs', () => {
   const page = getDocBySlug('models-and-catalog')!;
 
-  it('gives the date, the last day for new jobs and what to use instead', () => {
-    const text = resolveMarkdownRoute('/docs/models-and-catalog.md')!.render() as string;
-    const section = text
-      .split('\n## ')
-      .find((part) => part.startsWith('Models that are shutting'))!;
+  it('gives the date, the last day for new jobs and what to use instead', async () => {
+    const texts = [
+      resolveMarkdownRoute('/docs/models-and-catalog.md')!.render() as string,
+      await (await llmsFull()).text(),
+    ];
+    const [section, full] = texts.map((text) =>
+      text.split('\n## ').find((part) => part.startsWith('Models that are shutting')),
+    ) as [string, string];
+    expect(full.slice(0, section.trimEnd().length)).toBe(section.trimEnd());
     const row = section.split('\n').find((line) => line.includes(`\`${IMAGE}\``))!;
     expect(row).toMatch(/^\| \[GPT Image 2\]\(https?:\/\/[^/]+\/openai\/gpt-image-2\)/);
     // Closes at 00:00 UTC on 9 February, so the 8th is the last whole day.

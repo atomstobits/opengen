@@ -345,8 +345,16 @@ describe('an example made with a retired model', () => {
 
   it('keeps its page with a note, and leaves the lists', async () => {
     const tryLink = `/playground?model=${encodeURIComponent(IMAGE)}`;
-    expect(await page()).toContain(tryLink);
-    expect(renderToStaticMarkup(await ui.ExamplesPage())).toContain(slug);
+    const label = 'Deprecated · Shuts down 2027-02-10';
+    const now = await page();
+    expect(now).toContain(tryLink);
+    expect(now).toContain(`<strong>${label}</strong>`);
+    expect(now).toMatch(/href="\/openai\/gpt-image-2\.6[^"]*">GPT Image 2\.6 Flare</);
+    const card = renderToStaticMarkup(await ui.ExamplesPage())
+      .split('<article')
+      .slice(1)
+      .find((part) => part.includes(slug))!;
+    expect(card).toContain(label);
     after();
     const html = await page();
     expect(html).toContain(example.title);

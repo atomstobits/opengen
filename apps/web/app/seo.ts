@@ -180,7 +180,9 @@ export function seriesMetadata(series: ModelSeries): Metadata {
       url: canonicalUrl(`/${series.id}/opengraph-image`),
       width: 1200,
       height: 630,
-      alt: `${series.name} API providers, variants & pricing — OpenGen`,
+      alt: summary.retired
+        ? `${series.name} is retired — OpenGen`
+        : `${series.name} API providers, variants & pricing — OpenGen`,
     },
   });
 }
@@ -935,7 +937,7 @@ export function seriesStructuredData(
       {
         '@type': 'CollectionPage',
         '@id': `${pageUrl}#page`,
-        name: `${series.name} API & MCP Pricing & Providers`,
+        name: `${series.name} API & MCP${summary.retired ? ': Retired' : ' Pricing & Providers'}`,
         url: pageUrl,
         description: buildSeriesSeoDescription(series, summary),
         isPartOf: { '@id': websiteId() },

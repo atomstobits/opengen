@@ -3,7 +3,8 @@ import { Fragment } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { catalog, getModel, getModelProvider, getSeriesForModel } from '@media-router/catalog';
-import { isRetired, operationLabel } from '@media-router/contracts';
+import { isRetired, lifecycleLabel, operationLabel } from '@media-router/contracts';
+import { LifecycleNotice } from '../../audio-capabilities';
 import { ModelIcon } from '../../brand-icons';
 import {
   exampleSlug,
@@ -67,7 +68,8 @@ export default async function ExampleDetailPage({ params }: Props) {
   const pricingSummary = series ? buildSeriesPricingSummary(series) : undefined;
   const parsed = parseExampleSettings(example.settings);
   const modelName = model?.name ?? example.modelId;
-  const replacements = model && isRetired(model) ? replacementLinks(model, 'page') : undefined;
+  const retired = Boolean(model && isRetired(model));
+  const replacements = model ? replacementLinks(model, 'page') : [];
   const seriesName = series?.name ?? modelName;
   const opLabel = operationLabel(example.operation);
   const prompt = (example.prompt ?? example.script)?.trim();
@@ -133,7 +135,8 @@ export default async function ExampleDetailPage({ params }: Props) {
 
           <aside className={styles.sidebarCard} aria-label="Example actions and settings">
             <div className={styles.ctaStack}>
-              {replacements ? (
+              {model && !retired && <LifecycleNotice model={model} replacements={replacements} />}
+              {retired ? (
                 <p className={styles.priceHint} role="note">
                   Made with {modelName}, which is now retired.
                   {replacements.length > 0 && ' Use instead: '}
@@ -278,6 +281,7 @@ export default async function ExampleDetailPage({ params }: Props) {
                           <ModelIcon modelId={item.modelId} size={15} />
                           <span>{relModel?.name ?? item.modelId}</span>
                         </span>
+                        {relModel?.lifecycle && <span>{lifecycleLabel(relModel.lifecycle)}</span>}
                         <span className={styles.cardSettings}>{item.settings}</span>
                       </div>
                       <h3 className={styles.cardTitle}>
