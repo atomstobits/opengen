@@ -232,6 +232,8 @@ function SetupRow({
   icon,
   text,
   what,
+  open,
+  onOpenChange,
   children,
 }: {
   title: string;
@@ -239,10 +241,11 @@ function SetupRow({
   icon: ReactNode;
   text: string;
   what: string;
+  open: boolean;
+  onOpenChange: (next: boolean) => void;
   children: ReactNode;
 }) {
   const id = useId();
-  const [open, setOpen] = useState(false);
   return (
     <div className={styles.setupRow}>
       <div className={styles.setupBar}>
@@ -251,7 +254,7 @@ function SetupRow({
           text={text}
           label={'Copy ' + what}
           className={styles.setupCopy}
-          onCopyStart={() => setOpen(true)}
+          onCopyStart={() => onOpenChange(true)}
           copiedLabel={'Copied ' + what}
           prefix={
             <>
@@ -269,7 +272,7 @@ function SetupRow({
           aria-label={(open ? 'Hide ' : 'Preview ') + title}
           aria-expanded={open}
           aria-controls={id}
-          onClick={() => setOpen(!open)}
+          onClick={() => onOpenChange(!open)}
         >
           <Icon name={open ? 'close' : 'plus'} size={20} />
         </button>
@@ -284,9 +287,13 @@ function SetupRow({
 function GuideLinks({
   guide,
   seriesLinks,
+  open,
+  onOpenChange,
 }: {
   guide: ModelConnectGuide;
   seriesLinks: readonly ModelConnectDocLink[];
+  open: boolean;
+  onOpenChange: (next: boolean) => void;
 }) {
   // Keep the current operation first and deduplicate series-wide guide links.
   const links = new Map([...guide.docLinks, ...seriesLinks].map((link) => [link.path, link]));
@@ -326,7 +333,6 @@ function GuideLinks({
     },
   ];
   const id = useId();
-  const [open, setOpen] = useState(false);
   return (
     <nav
       className={styles.resources}
@@ -338,7 +344,7 @@ function GuideLinks({
         className={styles.guideToggle}
         aria-expanded={open}
         aria-controls={id}
-        onClick={() => setOpen(!open)}
+        onClick={() => onOpenChange(!open)}
       >
         <Icon name="layers" size={19} />
         {open ? 'Hide guides' : 'Show guides'}
@@ -447,6 +453,9 @@ export function SeriesConnectSection({
   const draft = useSeriesDraft(activeGuide, estimate);
   const origin = usePublicOrigin();
   const [codeLabel, setCodeLabel] = useState('cURL');
+  const [agentSetupOpen, setAgentSetupOpen] = useState(false);
+  const [codeTemplatesOpen, setCodeTemplatesOpen] = useState(false);
+  const [guidesOpen, setGuidesOpen] = useState(false);
   if (!variant || !selectedOperation) return null;
   const displayedKey = activeGuide ? activeGuide.modelId + '::' + activeGuide.operation : activeKey;
   const selectedCode = activeGuide
@@ -601,6 +610,8 @@ export function SeriesConnectSection({
               icon={<McpIcon size={24} />}
               text={resolveOriginPlaceholders(activeGuide.agentPrompt, origin).trim()}
               what="instructions"
+              open={agentSetupOpen}
+              onOpenChange={setAgentSetupOpen}
             >
               <AgentPromptBox
                 key={displayedKey}
@@ -616,6 +627,8 @@ export function SeriesConnectSection({
                 icon={<Icon name="code" size={24} />}
                 text={resolveOriginPlaceholders(selectedCode.code, origin)}
                 what={selectedCode.label + ' template'}
+                open={codeTemplatesOpen}
+                onOpenChange={setCodeTemplatesOpen}
               >
                 <p className={styles.hint}>
                   These templates use default inputs for{' '}
@@ -648,7 +661,12 @@ export function SeriesConnectSection({
               </SetupRow>
             )}
           </div>
-          <GuideLinks guide={activeGuide} seriesLinks={seriesGuideLinks} />
+          <GuideLinks
+            guide={activeGuide}
+            seriesLinks={seriesGuideLinks}
+            open={guidesOpen}
+            onOpenChange={setGuidesOpen}
+          />
         </>
       )}
     </section>
