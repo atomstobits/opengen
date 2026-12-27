@@ -223,6 +223,8 @@ async function openPreparedSession(page: Page, attempts: Attempt[], options: Opt
   const sockets = () => page.evaluate(() => (window as unknown as RelayPage).__relaySockets);
   if (options.unprepared) {
     await page.goto('/playground?model=google%2Fgenie-4&operation=world-session');
+    // The saved draft is loaded with the workspace and would replace what is typed before that.
+    await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
     await page.locator('textarea[name="prompt"]').fill('A quiet forest path');
     await page.getByRole('button', { name: 'Start World Session' }).first().click();
     return { player, calls, ended, sockets };
