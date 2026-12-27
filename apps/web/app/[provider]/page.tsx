@@ -7,7 +7,9 @@ import {
   getModelProviderModels,
   getModelProviderPreviewSeries,
   getModelProviderSeries,
+  isListedSeries,
 } from '@media-router/catalog';
+import { isRetired } from '@media-router/contracts/route-helpers';
 import { ProviderIcon } from '../brand-icons';
 import { previewMediaBaseUrl } from '../preview-media-url';
 import { PreviewModelCards, toPreviewModelCardItem } from '../preview-model-cards';
@@ -32,10 +34,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function ProviderPage({ params }: Props) {
   const provider = getModelProvider((await params).provider);
   if (!provider) notFound();
-  const series = getModelProviderSeries(provider.id);
+  const series = getModelProviderSeries(provider.id).filter(isListedSeries);
   const previewSeries = getModelProviderPreviewSeries(provider.id);
   const previewCards = previewSeries.map((item) => toPreviewModelCardItem(item, provider.name));
-  const models = getModelProviderModels(provider.id);
+  const models = getModelProviderModels(provider.id).filter((model) => !isRetired(model));
   const modelIds = new Set(models.map((model) => model.id));
   const routes = catalog.routes.filter(
     (route) => route.status !== 'retired' && modelIds.has(route.modelId),

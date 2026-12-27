@@ -15,9 +15,11 @@ import {
   getSeries,
   getSeriesDetail,
   getSeriesForModel,
+  isListedSeries,
   listRoutePricing,
+  listedModels,
+  listedSeries,
   modelProviders,
-  modelSeries,
   previewModelSeries,
   resolvePreviewMediaUrl,
   seriesHref,
@@ -33,6 +35,8 @@ import {
   blenderVideoPrompt,
   canonicalModelId,
   featureSkillSlugs,
+  isRetired,
+  lifecycleLabel,
   operationLabel,
   routeClosesAt,
   sortOperations,
@@ -77,7 +81,9 @@ import {
 } from './docs/clients/connect-actions';
 import { buildClientAgentPrompt } from './docs/clients/client-markdown';
 import { clientExample, freeImageMarkdown } from './docs/clients/first-image';
+import { withModelShutdowns } from './docs/model-shutdowns';
 import { relatedArticlesMarkdown, withRelatedArticles } from './docs/related-articles';
+import { seriesLifecycleLabel } from './model-groups';
 import { webEdition } from '@opengen/web-edition';
 import type { SkillShowcaseExample } from './edition-contract';
 import { parsePublishedInstantMs, sortByPublishedAtDesc } from './skills/skill-examples-sort';
@@ -627,7 +633,8 @@ export function resolveMarkdownRoute(
         return {
           explicitMd,
           canonicalPath: page.frontmatter.path,
-          render: () => renderDocPageMarkdown(withRelatedArticles(page), siteOrigin()),
+          render: () =>
+            renderDocPageMarkdown(withRelatedArticles(withModelShutdowns(page)), siteOrigin()),
         };
       }
       return null;
@@ -1076,7 +1083,7 @@ Read the OpenGen documentation index at ${base}/docs/llms.txt (or the full singl
 Use MCP \`estimate_cost\` at ${base}/mcp/readonly or run this request without an API key. Compare only eligible routes for the same settings. The suggested cap is separate from the estimated cost.
 
 \`\`\`bash
-curl -sS ${base}/v1/pricing/estimate -H 'Content-Type: application/json' -d '{"modelId":"openai/gpt-image-2","operation":"text-to-image","input":{"prompt":"A blue ceramic mug on a wooden table.","resolution":"1K","aspectRatio":"1:1","quality":"low"},"billing":"managed"}'
+curl -sS ${base}/v1/pricing/estimate -H 'Content-Type: application/json' -d '{"modelId":"openai/gpt-image-2.5-flare","operation":"text-to-image","input":{"prompt":"A blue ceramic mug on a wooden table.","resolution":"1K","aspectRatio":"1:1","quality":"low"},"billing":"managed"}'
 \`\`\`
 
 ## Machine-Readable Indexes
@@ -1309,12 +1316,12 @@ ${tagSections.join('\n\n')}
 
 \`\`\`bash
 # 1. Inspect one exact model (schema, regional routes, privacy disclosures, pricing)
-curl -fsS "${base}/v1/models/openai/gpt-image-2"
+curl -fsS "${base}/v1/models/openai/gpt-image-2.5-flare"
 
 # 2. Stateless dry-run cost estimate (no auth required for public catalog estimation)
 curl -fsS -X POST "${base}/v1/pricing/estimate" \\
   -H "Content-Type: application/json" \\
-  -d '{"modelId":"openai/gpt-image-2","operation":"text-to-image","input":{"prompt":"A matte ceramic teapot on dark slate","resolution":"1K","quality":"low"},"billing":"managed"}'
+  -d '{"modelId":"openai/gpt-image-2.5-flare","operation":"text-to-image","input":{"prompt":"A matte ceramic teapot on dark slate","resolution":"1K","quality":"low"},"billing":"managed"}'
 \`\`\`
 
 ## Related Documentation
@@ -1329,30 +1336,44 @@ curl -fsS -X POST "${base}/v1/pricing/estimate" \\
 `;
 }
 
+const openRoutes = <T extends { status: Route['status'] }>(routes: readonly T[]): T[] =>
+  routes.filter((route) => route.status !== 'retired');
+
+const modelNameCell = ({ name, lifecycle }: Model) =>
+  escapeMdCell(lifecycle ? `${name} (${lifecycleLabel(lifecycle)})` : name);
+
+function seriesNameCell(series: ModelSeries, base: string): string {
+  const label = seriesLifecycleLabel(series);
+  return `[${escapeMdCell(series.name)}](${base}/${series.id}.md) ([HTML](${base}/${series.id}))${label ? ` (${label})` : ''}`;
+}
+
 export function renderModelsCatalogMarkdown(origin?: string): string {
   const base = normalizeOrigin(origin);
-  const seriesRows = modelSeries
+  const listed = listedModels();
+  const seriesList = listedSeries();
+  const seriesRows = seriesList
     .map((series) => {
       const detail = getSeriesDetail(series.id)!;
-      const modalities = [...new Set(detail.models.map((m) => m.modality))].join(', ');
-      return `| [${escapeMdCell(series.name)}](${base}/${series.id}.md) ([HTML](${base}/${series.id})) | [${escapeMdCell(detail.modelProvider.name)}](${base}/${detail.modelProvider.id}.md) | ${escapeMdCell(modalities)} | ${detail.models.length} | ${detail.routes.length} | ${escapeMdCell(series.description)} |`;
+      const models = detail.models.filter((model) => !isRetired(model));
+      const modalities = [...new Set(models.map((m) => m.modality))].join(', ');
+      return `| ${seriesNameCell(series, base)} | [${escapeMdCell(detail.modelProvider.name)}](${base}/${detail.modelProvider.id}.md) | ${escapeMdCell(modalities)} | ${models.length} | ${openRoutes(detail.routes).length} | ${escapeMdCell(series.description)} |`;
     })
     .join('\n');
 
-  const modelRows = catalog.models
+  const modelRows = listed
     .map((model) => {
       const series = getSeriesForModel(model.id);
-      const routes = listRoutePricing({ modelId: model.id }, catalog);
+      const routes = openRoutes(listRoutePricing({ modelId: model.id }, catalog));
       const ops = sortOperations(routes.flatMap((r) => r.operations));
       const lowest = formatLowestModelPrice(model);
       const seriesLink = series ? `[${escapeMdCell(series.name)}](${base}/${series.id}.md)` : '—';
-      return `| \`${model.id}\` | ${escapeMdCell(model.name)} | ${seriesLink} | ${model.modality} | ${escapeMdCell(ops.join(', '))} | ${routes.length} | ${escapeMdCell(lowest)} | ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted'} |`;
+      return `| \`${model.id}\` | ${modelNameCell(model)} | ${seriesLink} | ${model.modality} | ${escapeMdCell(ops.join(', '))} | ${routes.length} | ${escapeMdCell(lowest)} | ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted'} |`;
     })
     .join('\n');
 
   return `# OpenGen AI Model Catalog
 
-> Structured catalog of ${catalog.models.length} exact AI image, video, and audio model variants across ${modelSeries.length} model series, ${modelProviders.length} model providers, and ${catalog.routes.length} documented regional API routes.
+> Structured catalog of ${listed.length} exact AI image, video, and audio model variants across ${seriesList.length} model series, ${modelProviders.length} model providers, and ${openRoutes(catalog.routes).length} documented regional API routes.
 
 - **Canonical HTML:** ${base}/models
 - **Markdown Twin:** ${base}/models.md
@@ -1363,16 +1384,16 @@ export function renderModelsCatalogMarkdown(origin?: string): string {
 ## Agent Prompt
 
 \`\`\`text
-Browse OpenGen's ${modelSeries.length} canonical model series and ${catalog.models.length} exact variants via ${base}/models.md, then open any series page (${base}/<provider>/<series>.md) for regional routes, privacy disclosures, and source-linked micro-USD tariffs. For live filtering or input schemas, call GET ${base}/v1/models?q=<query> or MCP find_models on ${base}/mcp/readonly (zero auth), inspect one variant with GET ${base}/v1/models/{provider}/{model} or MCP get_model, estimate spend via POST ${base}/v1/pricing/estimate, and confirm the exact modelId, route, and maxCostMicros budget before submitting with a persisted Idempotency-Key.
+Browse OpenGen's ${seriesList.length} canonical model series and ${listed.length} exact variants via ${base}/models.md, then open any series page (${base}/<provider>/<series>.md) for regional routes, privacy disclosures, and source-linked micro-USD tariffs. For live filtering or input schemas, call GET ${base}/v1/models?q=<query> or MCP find_models on ${base}/mcp/readonly (zero auth), inspect one variant with GET ${base}/v1/models/{provider}/{model} or MCP get_model, estimate spend via POST ${base}/v1/pricing/estimate, and confirm the exact modelId, route, and maxCostMicros budget before submitting with a persisted Idempotency-Key.
 \`\`\`
 
-## Model Series (${modelSeries.length})
+## Model Series (${seriesList.length})
 
 | Series | Provider | Modalities | Exact Variants | Documented Routes | Summary |
 | --- | --- | --- | --- | --- | --- |
 ${seriesRows}
 
-## Exact Model Variants (${catalog.models.length})
+## Exact Model Variants (${listed.length})
 
 ${PRICE_NOTE}
 
@@ -1402,15 +1423,15 @@ export function renderProvidersDirectoryMarkdown(origin?: string): string {
   const base = normalizeOrigin(origin);
   const rows = modelProviders
     .map((provider) => {
-      const seriesList = getModelProviderSeries(provider.id);
-      const models = getModelProviderModels(provider.id);
+      const seriesList = getModelProviderSeries(provider.id).filter(isListedSeries);
+      const models = getModelProviderModels(provider.id).filter((model) => !isRetired(model));
       return `| [${escapeMdCell(provider.name)}](${base}/${provider.id}.md) ([HTML](${base}/${provider.id})) | ${seriesList.length} | ${models.length} | [${escapeMdCell(provider.website)}](${provider.website}) | ${escapeMdCell(provider.description)} |`;
     })
     .join('\n');
 
   return `# AI Model Providers on OpenGen
 
-> Directory of ${modelProviders.length} AI image, video, and audio model providers across ${modelSeries.length} model series, ${catalog.models.length} exact model variants, and ${catalog.routes.length} documented regional API routes.
+> Directory of ${modelProviders.length} AI image, video, and audio model providers across ${listedSeries().length} model series, ${listedModels().length} exact model variants, and ${openRoutes(catalog.routes).length} documented regional API routes.
 
 - **Canonical HTML:** ${base}/providers
 - **Markdown Twin:** ${base}/providers.md
@@ -1440,8 +1461,8 @@ export function renderPricingMarkdown(origin?: string): string {
 
 export function renderProviderMarkdown(provider: ModelProvider, origin?: string): string {
   const base = normalizeOrigin(origin);
-  const seriesList = getModelProviderSeries(provider.id);
-  const models = getModelProviderModels(provider.id);
+  const seriesList = getModelProviderSeries(provider.id).filter(isListedSeries);
+  const models = getModelProviderModels(provider.id).filter((model) => !isRetired(model));
   const parent = provider.parentProviderId
     ? getModelProvider(provider.parentProviderId)
     : undefined;
@@ -1449,19 +1470,20 @@ export function renderProviderMarkdown(provider: ModelProvider, origin?: string)
   const seriesRows = seriesList
     .map((series) => {
       const detail = getSeriesDetail(series.id)!;
-      const modalities = [...new Set(detail.models.map((m) => m.modality))].join(', ');
-      return `| [${escapeMdCell(series.name)}](${base}/${series.id}.md) ([HTML](${base}/${series.id})) | ${detail.models.length} | ${detail.routes.length} | ${escapeMdCell(modalities)} | ${escapeMdCell(series.description)} |`;
+      const variants = detail.models.filter((model) => !isRetired(model));
+      const modalities = [...new Set(variants.map((m) => m.modality))].join(', ');
+      return `| ${seriesNameCell(series, base)} | ${variants.length} | ${openRoutes(detail.routes).length} | ${escapeMdCell(modalities)} | ${escapeMdCell(series.description)} |`;
     })
     .join('\n');
 
   const modelRows = models
     .map((model) => {
       const series = getSeriesForModel(model.id);
-      const routes = listRoutePricing({ modelId: model.id }, catalog);
+      const routes = openRoutes(listRoutePricing({ modelId: model.id }, catalog));
       const ops = sortOperations(routes.flatMap((r) => r.operations));
       const lowest = formatLowestModelPrice(model);
       const seriesLink = series ? `[${escapeMdCell(series.name)}](${base}/${series.id}.md)` : '—';
-      return `| \`${model.id}\` | ${escapeMdCell(model.name)} | ${seriesLink} | ${model.modality} | ${escapeMdCell(ops.join(', '))} | ${routes.length} | ${escapeMdCell(lowest)} | ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted'} |`;
+      return `| \`${model.id}\` | ${modelNameCell(model)} | ${seriesLink} | ${model.modality} | ${escapeMdCell(ops.join(', '))} | ${routes.length} | ${escapeMdCell(lowest)} | ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted'} |`;
     })
     .join('\n');
 
@@ -1469,7 +1491,9 @@ export function renderProviderMarkdown(provider: ModelProvider, origin?: string)
     ...new Set(
       models
         .flatMap((model) =>
-          listRoutePricing({ modelId: model.id }, catalog).map((route) => route.providerId),
+          openRoutes(listRoutePricing({ modelId: model.id }, catalog)).map(
+            (route) => route.providerId,
+          ),
         )
         .filter(Boolean),
     ),
@@ -1532,9 +1556,26 @@ export interface SeriesMarkdownShell {
   reviewDate?: string;
 }
 
-function lifecycleNote({ shutdownOn, recommendation, source }: ModelLifecycle): string {
-  const day = shutdownOn ? `. Shuts down ${shutdownOn}` : '';
-  return `> **Deprecated${day}.** ${recommendation} [Provider notice (${source.checkedAt})](${source.url})`;
+function lifecycleNote(
+  { status, shutdownOn, closesAt, recommendation, replacements = [], source }: ModelLifecycle,
+  base: string,
+): string {
+  const retired = status === 'retired';
+  const links = replacements.map(
+    (id) => `[\`${id}\`](${base}${seriesHref(id)?.replace(/(?=\?|$)/, '.md')})`,
+  );
+  return [
+    `> **${retired ? 'Retired' : 'Deprecated'}${shutdownOn ? `. ${retired ? 'Shut' : 'Shuts'} down ${shutdownOn}` : ''}.** ${recommendation}`,
+    ...(links.length
+      ? [`On OpenGen, use ${new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(links)}.`]
+      : []),
+    ...(closesAt
+      ? [
+          `OpenGen ${retired ? 'has taken no new jobs on it since' : 'takes no new jobs on it from'} ${routeClosesAt({ closesAt })}.`,
+        ]
+      : []),
+    `[Provider notice (${source.checkedAt})](${source.url})`,
+  ].join(' ');
 }
 
 export function renderSeriesMarkdownShell(
@@ -1552,8 +1593,9 @@ export function renderSeriesMarkdownShell(
     })
     .join('\n');
   const [priceAnswer, ...priceComparison] = pricingSummary.proseSentences;
-  const priceAnswerSection = `## How much does ${series.name} cost?\n\n${priceAnswer}`;
-  const pricingSection = [
+  const { retired } = pricingSummary;
+  const priceAnswerSection = `## ${retired ? `${series.name} is retired` : `How much does ${series.name} cost?`}\n\n${priceAnswer}`;
+  const pricingTable = [
     '## Pricing at a Glance',
     '',
     priceComparison.join(' '),
@@ -1564,12 +1606,13 @@ export function renderSeriesMarkdownShell(
   ].join('\n');
 
   const variantBlocks: string[] = [];
+  const retiredBlocks: string[] = [];
   for (const model of detail.models) {
     const profiles = generationProfiles(model.id);
     const modelPricing = listRoutePricing({ modelId: model.id }, catalog);
     const pricingByRouteId = new Map(modelPricing.map((entry) => [entry.routeId, entry]));
     const routes = detail.routes.filter((route) => route.modelId === model.id);
-    const modelOps = sortOperations(routes.flatMap((route) => route.operations));
+    const modelOps = sortOperations(openRoutes(routes).flatMap((route) => route.operations));
 
     const opsLinks = modelOps
       .map((op) => `[${operationLabel(op)}](${base}/docs/guides/${op}.md)`)
@@ -1619,34 +1662,45 @@ export function renderSeriesMarkdownShell(
         ? `- **Legacy / discovery aliases:** ${model.aliases.map((a) => `\`${a}\``).join(', ')}\n`
         : '';
 
-    variantBlocks.push(
+    const isOver = isRetired(model);
+    (isOver ? retiredBlocks : variantBlocks).push(
       [
         `### ${model.name} (\`${model.id}\`)`,
         '',
         model.description,
         '',
-        ...(model.lifecycle ? [lifecycleNote(model.lifecycle), ''] : []),
+        ...(model.lifecycle ? [lifecycleNote(model.lifecycle, base), ''] : []),
         `- **Exact model ID:** \`${model.id}\``,
         `- **Creator:** ${model.creator}`,
         `- **Modality:** ${model.modality}`,
         `- **Access / License:** ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted model'} (${model.license})`,
-        `- **Operations:** ${opsLinks || '—'}`,
-        `- **Lowest price:** ${formatLowestModelPrice(model)}`,
+        ...(isOver
+          ? []
+          : [
+              `- **Operations:** ${opsLinks || '—'}`,
+              `- **Lowest price:** ${formatLowestModelPrice(model)}`,
+            ]),
         `- **Single-call API inspection:** [\`GET /v1/models/${model.id}\`](${base}/v1/models/${model.id})`,
         `- **Primary source:** [${model.source.url}](${model.source.url}) (checked ${model.source.checkedAt})`,
         ...(aliasLine ? [aliasLine.trimEnd()] : []),
-        ...(profileNotes ? ['', '#### Effective Operation Schemas', '', profileNotes] : []),
-        '',
-        `#### Regional Routes, Tariffs & Privacy Disclosures (${routes.length})`,
-        '',
-        '| Route ID | Serving Provider | Endpoint Region | Inference Scope | Status | Operations | Published Tariff & Source | Privacy Disclosure |',
-        '| --- | --- | --- | --- | --- | --- | --- | --- |',
-        routeRows,
+        ...(isOver
+          ? []
+          : [
+              ...(profileNotes ? ['', '#### Effective Operation Schemas', '', profileNotes] : []),
+              '',
+              `#### Regional Routes, Tariffs & Privacy Disclosures (${routes.length})`,
+              '',
+              '| Route ID | Serving Provider | Endpoint Region | Inference Scope | Status | Operations | Published Tariff & Source | Privacy Disclosure |',
+              '| --- | --- | --- | --- | --- | --- | --- | --- |',
+              routeRows,
+            ]),
       ].join('\n'),
     );
   }
 
-  const allOperations = sortOperations(detail.routes.flatMap((route) => route.operations));
+  const allOperations = sortOperations(
+    openRoutes(detail.routes).flatMap((route) => route.operations),
+  );
   const seriesGuideLinks = buildOperationGuideLinks(allOperations);
   const extraSeriesGuideLinksByKey: Record<string, string> = {};
   for (const model of detail.models) {
@@ -1667,17 +1721,24 @@ export function renderSeriesMarkdownShell(
 
   return {
     headerLines: [
-      `# ${series.name} API & MCP Pricing (${detail.modelProvider.name})`,
+      `# ${series.name} API & MCP${retired ? ': Retired' : ' Pricing'} (${detail.modelProvider.name})`,
       '',
-      `> ${series.description} Compare ${detail.models.length} exact ${detail.models.length === 1 ? 'variant' : 'variants'} across ${detail.routes.length} documented regional provider routes with source-linked micro-USD tariffs and privacy disclosures.`,
+      `> ${series.description}${retired ? '' : ` Compare ${variantBlocks.length} exact ${variantBlocks.length === 1 ? 'variant' : 'variants'} across ${openRoutes(detail.routes).length} documented regional provider routes with source-linked micro-USD tariffs and privacy disclosures.`}`,
       '',
       `- **Model Provider:** [${detail.modelProvider.name}](${base}/${detail.modelProvider.id}.md)`,
       `- **Canonical HTML:** ${base}/${series.id}`,
       `- **Markdown Twin:** ${base}/${series.id}.md`,
     ].join('\n'),
     priceAnswerSection,
-    pricingSection,
-    variantsSection: `## Exact Model Variants (${detail.models.length})\n\n${PRICE_NOTE}\n\n${variantBlocks.join('\n\n')}`,
+    pricingSection: retired ? '' : pricingTable,
+    variantsSection: [
+      ...(variantBlocks.length
+        ? [`## Exact Model Variants (${variantBlocks.length})`, PRICE_NOTE, ...variantBlocks]
+        : []),
+      ...(retiredBlocks.length
+        ? [`## Retired Variants (${retiredBlocks.length})`, ...retiredBlocks]
+        : []),
+    ].join('\n\n'),
     extraSeriesGuideLinksByKey,
     footerSection:
       '## Evidence & Safety\n\nDocumented catalog routes are not claims of configured credentials or live verification. Unknown prices and measurements stay `Unknown`, never `$0` or 100%. Endpoint region, inference scope, and data residency are distinct concepts. All user generations remain private to the owning workspace.\n',
@@ -1759,6 +1820,7 @@ export function renderSeriesMarkdown(
   const detail = getSeriesDetail(series.id)!;
   const primaryModel =
     (selectedModelId ? detail.models.find((m) => m.id === selectedModelId) : undefined) ??
+    detail.models.find((m) => !isRetired(m)) ??
     detail.models[0]!;
   const connectGuide = buildModelConnectGuide({
     modelId: primaryModel.id,
@@ -1781,7 +1843,11 @@ export function renderSeriesMarkdown(
   const editorialGuides = webEdition.getSeriesEditorialGuides?.(series.id) ?? [];
   const dynamicMeta = [
     `- **Single-call REST Inspection:** [\`GET ${connectGuide.apiDetailPath}\`](${base}${connectGuide.apiDetailPath})`,
-    `- **Primary Operation Guide:** [${connectGuide.guideTitle}](${base}${connectGuide.guidePath}) ([Markdown](${base}${connectGuide.guidePath}.md))`,
+    ...(isRetired(primaryModel)
+      ? []
+      : [
+          `- **Primary Operation Guide:** [${connectGuide.guideTitle}](${base}${connectGuide.guidePath}) ([Markdown](${base}${connectGuide.guidePath}.md))`,
+        ]),
     ...(editorialGuides.length
       ? [
           `- **Pricing Comparison Guides:** ${editorialGuides
@@ -1805,8 +1871,7 @@ export function renderSeriesMarkdown(
     connectGuide.agentPrompt,
     '```',
     '',
-    shell.pricingSection,
-    '',
+    ...(shell.pricingSection ? [shell.pricingSection, ''] : []),
     shell.variantsSection,
     ...(examplesSection ? ['', examplesSection] : []),
     '',
@@ -1938,10 +2003,13 @@ export function renderExampleDetailMarkdown(example: GalleryExample, origin?: st
     `- **Markdown Twin:** ${base}/examples/${slug}.md`,
     `- **All Curated Examples:** [${base}/examples](${base}/examples) ([Markdown](${base}/examples.md))`,
     '',
+    ...(model?.lifecycle ? [lifecycleNote(model.lifecycle, base), ''] : []),
     '## Agent Prompt',
     '',
     '```text',
-    `Inspect ${modelName} (${example.modelId}) for ${example.operation} via GET ${base}/v1/models/${example.modelId} (or MCP get_model on ${base}/mcp/readonly), run POST ${base}/v1/pricing/estimate with the settings from ${base}/examples/${slug}.md, and confirm exact route and maxCostMicros budget with the user before submitting with a persisted Idempotency-Key.`,
+    model && isRetired(model)
+      ? buildModelConnectGuide({ modelId: model.id, origin: base, catalog }).agentPrompt
+      : `Inspect ${modelName} (${example.modelId}) for ${example.operation} via GET ${base}/v1/models/${example.modelId} (or MCP get_model on ${base}/mcp/readonly), run POST ${base}/v1/pricing/estimate with the settings from ${base}/examples/${slug}.md, and confirm exact route and maxCostMicros budget with the user before submitting with a persisted Idempotency-Key.`,
     '```',
     '',
     '## Exact Settings & Model Specifications',
@@ -2402,7 +2470,7 @@ The requested path \`${safePath}\` was not found on OpenGen.
 - [Full Documentation Corpus (llms-full.txt)](${canonicalUrl('/llms-full.txt')}) — complete single-file developer documentation
 - [Documentation Hub](${canonicalUrl('/docs')}) — quickstart, REST/MCP guides, client setup, and workflows
 - [OpenAPI 3.1 Specification](${canonicalUrl('/openapi.json')}) — 39 public Developer API endpoints across 8 tags
-- [Model Catalog](${canonicalUrl('/models')}) — browse all ${catalog.models.length} exact image, video, audio, 3D, and world variants
+- [Model Catalog](${canonicalUrl('/models')}) — browse all ${listedModels().length} exact image, video, audio, 3D, and world variants
 - [Sitemap](${canonicalUrl('/sitemap.xml')}) — canonical list of all public pages
 `;
 }

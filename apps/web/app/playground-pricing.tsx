@@ -1788,7 +1788,7 @@ export function PlaygroundPricing({
                         : 'Lowest estimate'
                       : ''}
                 </small>
-                {item.route.retirement && (
+                {item.route.retirement?.scope === 'route' && (
                   <small className={studio.full}>
                     {routeRetirementNotice(item.route.retirement)}
                   </small>

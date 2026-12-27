@@ -12,7 +12,11 @@ import {
 } from '@media-router/engine';
 import { buildApp } from '../apps/server/src/app.js';
 import { localCatalog } from '../apps/web/app/native-gateway.js';
+import { keepOpen } from './helpers/keep-open.js';
 import { privateStorageFixture } from './helpers/private-storage.js';
+
+// The failover cases need its routes, which cost the same or a little more than each other.
+keepOpen('openai/gpt-image-2');
 
 function createSerializedPglitePool(pg: PGlite): Pool {
   let chain = Promise.resolve();

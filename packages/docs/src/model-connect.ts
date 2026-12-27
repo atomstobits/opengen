@@ -8,6 +8,7 @@ import {
 } from '@media-router/catalog';
 import {
   canonicalModelId,
+  isRetired,
   operationLabel,
   sortOperations,
   type Catalog,
@@ -788,6 +789,40 @@ function buildWorldSessionCliCode(params: {
   ].join('\n');
 }
 
+/** A retired model gets the way to its replacement, and nothing that submits a job. */
+function retiredGuide(
+  { id, lifecycle }: Model,
+  { originToken, doc }: { originToken: string; doc: DocPage },
+): Pick<ModelConnectGuide, 'steps'> & { prompt: string[] } {
+  const { shutdownOn, recommendation, replacements = [] } = lifecycle!;
+  const next = replacements[0];
+  const path = `/v1/models/${encodeModelPath(next ?? id)}`;
+  const state = `"${id}" is retired. Its shutdown date is ${shutdownOn}, and OpenGen takes no new jobs on it.`;
+  const advice = `${recommendation}${next ? ` On OpenGen, use ${replacements.join(' or ')}.` : ''}`;
+  return {
+    prompt: [
+      `1. Do not submit a job: ${state}`,
+      `2. ${advice}`,
+      ...(next
+        ? [
+            `3. Read the inputs, routes and prices of the new model with zero auth via GET ${originToken}${path} or MCP get_model({ id: "${next}", detail: "full" }) on ${originToken}/mcp/readonly. They can differ, so change the request to fit.`,
+          ]
+        : []),
+    ],
+    steps: [
+      {
+        number: 1,
+        title: 'Use another model',
+        summary: `${state} ${advice}`,
+        endpoint: `GET ${path}`,
+        mcpTool: 'get_model',
+        docLabel: doc.frontmatter.h1,
+        docPath: doc.frontmatter.path,
+      },
+    ],
+  };
+}
+
 export function buildModelConnectGuideFromPages(
   pages: readonly DocPage[],
   options: {
@@ -923,7 +958,10 @@ export function buildModelConnectGuideFromPages(
     );
   }
 
-  const agentPrompt = promptSteps.join('\n');
+  const retired = isRetired(model)
+    ? retiredGuide(model, { originToken, doc: modelsDoc })
+    : undefined;
+  const agentPrompt = (retired ? [promptSteps[0], ...retired.prompt] : promptSteps).join('\n');
 
   const steps: ModelConnectStep[] = [];
   let displayStep = 1;
@@ -1257,8 +1295,8 @@ export function buildModelConnectGuideFromPages(
     hasActiveRoutes,
     sampleRequest,
     agentPrompt,
-    steps,
-    codeTabs,
+    steps: retired?.steps ?? steps,
+    codeTabs: retired ? [] : codeTabs,
     docLinks,
   };
 }
@@ -1299,6 +1337,18 @@ export function renderModelConnectMarkdown(guide: ModelConnectGuide, origin?: st
   const tabBlocks = guide.codeTabs
     .map((tab) => `${tabHeading(tab)}\n\n\`\`\`${tab.language}\n${resolveCode(tab.code)}\n\`\`\``)
     .join('\n\n');
+
+  // Only the guide of a retired model has no code. Its one step says what to use instead.
+  if (!guide.codeTabs.length)
+    return [
+      `## \`${guide.modelId}\` is retired`,
+      '',
+      stepLines,
+      '',
+      '## Documentation & Related Guides',
+      '',
+      docLinkLines,
+    ].join('\n');
 
   const noticeLines: string[] = [];
   if (!guide.hasActiveRoutes) {

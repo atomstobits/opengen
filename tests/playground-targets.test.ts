@@ -3,19 +3,18 @@ import { catalog } from '@media-router/catalog/data';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
 import { playgroundDestination, playgroundTargets } from '../apps/web/app/playground/targets';
 
-it('prerenders each active public pair exactly once, independently of case-sensitive URL encoding', () => {
-  const pairs = new Set(
-    catalog.routes
-      .filter((r) => r.status !== 'retired')
-      .flatMap((r) => r.operations.map((op) => r.modelId + '/' + op)),
-  );
+it('prerenders each public pair exactly once, independently of case-sensitive URL encoding', () => {
+  const pairsOf = (routes: typeof catalog.routes) =>
+    new Set(routes.flatMap((r) => r.operations.map((op) => r.modelId + '/' + op)));
+  const pairs = pairsOf(catalog.routes);
+  const open = pairsOf(catalog.routes.filter((r) => r.status !== 'retired'));
   const targets = playgroundTargets();
   expect(targets.length).toBe(pairs.size);
   for (const { provider, model, operation } of targets) {
     const id = provider + '/' + model;
     expect(pairs.has(id + '/' + operation)).toBe(true);
     expect(playgroundDestination(new URLSearchParams({ model: id, operation }))).toBe(
-      '/playground/selection/' + id + '/' + operation,
+      '/playground/selection' + (open.has(id + '/' + operation) ? '/' + id + '/' + operation : ''),
     );
   }
 });

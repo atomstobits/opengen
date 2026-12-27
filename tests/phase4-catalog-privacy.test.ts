@@ -64,6 +64,7 @@ beforeEach(() => {
   vi.stubEnv('MEDIA_ROUTER_API_URL', '');
 });
 afterEach(async () => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
@@ -198,7 +199,7 @@ describe('WS 4.1 — Curated Collections API & UI', () => {
 
     const tts = getCollectionDetail('text-to-speech', catalog)!;
     expect(tts.models.map((m) => m.id)).toEqual(
-      expect.arrayContaining(['openai/gpt-4o-mini-tts', 'minimax/speech-02-hd']),
+      expect.arrayContaining(['elevenlabs/eleven-v4', 'minimax/speech-02-hd']),
     );
     expect(tts.models.every((model) => model.modality === 'audio')).toBe(true);
 
@@ -429,7 +430,7 @@ describe('WS 4.1 — Curated Collections API & UI', () => {
     expect(html).toContain('data-testid="collection-pills"');
     expect(html).toContain('data-collection-slug="text-to-speech"');
     expect(html).toContain('data-testid="collection-criteria"');
-    expect(html).toContain('openai/gpt-4o-mini-tts');
+    expect(html).toContain('elevenlabs/eleven-v4');
     expect(html).toContain('minimax/speech-02-hd');
     expect(html).not.toContain('data-model-id="bytedance/seedance-2.5"');
   });
@@ -756,6 +757,8 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
   });
 
   it('keeps all 6 newly onboarded routes documented and estimates single-source pricing honestly', async () => {
+    // The first of these routes closes on 2027-01-05.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-28T00:00:00Z') });
     const expectedAdapters: Record<string, string | null> = {
       'fal-undisclosed/clarity-clarity-upscaler': 'fal',
       'fal-undisclosed/bria-remove-background': 'fal',

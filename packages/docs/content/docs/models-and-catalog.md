@@ -44,6 +44,10 @@ OpenGen separates four concepts so execution choices stay explicit and auditable
 > [!NOTE]
 > **Preview models** (tracked separately in `previewModelSeries` before official API launch) publish curated pre-launch showcases, observed traits, `.md` twins, and `API Coming Soon` / `Pricing TBA` notices while staying excluded from `GET /v1/models`, MCP `find_models` / `get_model`, and Playground generation until official API routes and tariffs launch — once live, they graduate into `modelSeries` and `catalog.models` (as [Kling 4.5 Preview](/kling/kling-4.5) did on `2026-12-15`).
 
+## Models that are shutting down
+
+A maker can shut down a model. OpenGen then shows the date beside the model and takes no new jobs on it from the day before. After that, the model leaves the lists. Its page and your past jobs stay. Each date comes from the maker, and the page of the model links to the notice.
+
 ## Public catalog endpoints (6 routes)
 
 All six endpoints under the `models` OpenAPI tag are unauthenticated, CORS-enabled (`Access-Control-Allow-Origin: *`), and served with `Cache-Control: public, max-age=60, s-maxage=300` (`Vary: Authorization, Cookie`) on unauthenticated `200 OK` responses:

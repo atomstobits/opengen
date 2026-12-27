@@ -44,10 +44,17 @@ export const starterMedia: GalleryExample[] = Object.entries(playgroundExamples)
   },
 );
 
-export function collectExamples(catalog: Catalog, extra: readonly GalleryExample[] = []) {
+/** An example of a retired model leaves every list. Only its own page asks for it. */
+export function collectExamples(
+  catalog: Catalog,
+  extra: readonly GalleryExample[] = [],
+  { includeRetired = false } = {},
+) {
   const supported = new Set(
     catalog.routes.flatMap((r) =>
-      r.status === 'retired' ? [] : r.operations.map((op) => r.modelId + ':' + op),
+      r.status === 'retired' && !includeRetired
+        ? []
+        : r.operations.map((op) => r.modelId + ':' + op),
     ),
   );
   // IDs identify both React cards and deep links. Check the whole collection

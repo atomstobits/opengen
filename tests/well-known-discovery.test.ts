@@ -4,7 +4,14 @@ import addFormats from 'ajv-formats';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/server';
 import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
-import { catalog, listCollections, modelProviders, modelSeries } from '@media-router/catalog';
+import {
+  catalog,
+  listCollections,
+  listedModels,
+  listedSeries,
+  modelProviders,
+  modelSeries,
+} from '@media-router/catalog';
 import { generationOperations } from '@media-router/contracts/generation';
 import { buildApp } from '../apps/server/src/app.js';
 import nextConfig from '../apps/web/next.config';
@@ -441,18 +448,18 @@ describe('/.well-known/* discovery manifests', () => {
 
       // Live catalog counts (no stale hardcoded numbers).
       expect(card.catalog).toEqual({
-        models: catalog.models.length,
-        series: modelSeries.length,
+        models: listedModels().length,
+        series: listedSeries().length,
         routes: catalog.routes.length,
         activeRoutes: catalog.routes.filter((route) => route.status !== 'retired').length,
         servingProviders: catalog.providers.length,
         modelProviders: modelProviders.length,
         collections: listCollections().length,
         operations: [...generationOperations],
-        modalities: [...new Set(catalog.models.map((m) => m.modality))].sort(),
+        modalities: [...new Set(listedModels().map((m) => m.modality))].sort(),
       });
-      expect(card.description).toContain(`${catalog.models.length} models`);
-      expect(card.description).toContain(`${catalog.routes.length} routes`);
+      expect(card.description).toContain(`${card.catalog.models} models`);
+      expect(card.description).toContain(`${card.catalog.activeRoutes} routes`);
       expect(card.description.length).toBeLessThanOrEqual(100);
 
       // Live MCP tools, resources, resource templates, and prompts parity.

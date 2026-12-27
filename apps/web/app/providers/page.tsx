@@ -3,10 +3,15 @@ import {
   modelProviders,
   getModelProviderModels,
   getModelProviderSeries,
+  isListedSeries,
 } from '@media-router/catalog';
+import { isRetired } from '@media-router/contracts/route-helpers';
 import { ProviderIcon } from '../brand-icons';
 import { Footer, Icon, SiteHeader } from '../ui';
 import { JsonLd, providerDirectoryStructuredData, pageMetadata } from '../seo';
+
+// The counts change when a model shuts down.
+export const revalidate = 3600;
 
 export const metadata: Metadata = pageMetadata({
   title: 'AI Model Providers & Generation API Directory | OpenGen',
@@ -49,8 +54,16 @@ export default function ProvidersPage() {
                 <h2>{provider.name}</h2>
                 <p>{provider.description}</p>
                 <div>
-                  <span>{getModelProviderSeries(provider.id).length} series</span>
-                  <span>{getModelProviderModels(provider.id).length} variants</span>
+                  <span>
+                    {getModelProviderSeries(provider.id).filter(isListedSeries).length} series
+                  </span>
+                  <span>
+                    {
+                      getModelProviderModels(provider.id).filter((model) => !isRetired(model))
+                        .length
+                    }{' '}
+                    variants
+                  </span>
                   <Icon name="arrow" size={17} />
                 </div>
               </a>

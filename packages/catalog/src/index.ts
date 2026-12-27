@@ -23,7 +23,9 @@ import {
   routePricingSourceForOperation,
   routeResolutionsForOperation,
   routeRetirementNotice,
+  routeClosesAt,
   isRetired,
+  lifecycleLabel,
 } from '@media-router/contracts';
 import type {
   Catalog,
@@ -33,6 +35,7 @@ import type {
   GenerationProfile,
   GenerateInput,
   Model,
+  ModelLifecycle,
   ModelSeries,
   Operation,
   PricingEstimateBatchResponse,
@@ -47,7 +50,13 @@ import type {
 } from '@media-router/contracts';
 import { catalog } from './data';
 import { groupRoutesByProvider, selectModelRoutes } from './route-order';
-import { getSeriesForModel, modelProviders, modelSeries, validateSeriesCatalog } from './series';
+import {
+  getSeriesForModel,
+  listedModels,
+  modelProviders,
+  modelSeries,
+  validateSeriesCatalog,
+} from './series';
 import {
   DEFAULT_PREVIEW_MEDIA_BASE_URL,
   getModelProviderPreviewSeries,
@@ -238,10 +247,54 @@ export function getModel(id: string): Model | undefined {
   const canonicalId = canonicalModelId(id);
   return catalog.models.find((item) => item.id === canonicalId || item.aliases.includes(id));
 }
+
+/** All that a customer needs to know about a model that is ending or has ended, in one line. */
+export function lifecycleNotice(lifecycle: ModelLifecycle): string {
+  const { status, closesAt, recommendation, replacements } = lifecycle;
+  return [
+    `${lifecycleLabel(lifecycle)}.`,
+    ...(closesAt
+      ? [
+          `OpenGen ${status === 'retired' ? 'has taken no new jobs on it since' : 'takes no new jobs on it from'} ${routeClosesAt({ closesAt })}.`,
+        ]
+      : []),
+    recommendation,
+    ...(replacements?.length ? [`On OpenGen, use ${replacements.join(' or ')}.`] : []),
+  ].join(' ');
+}
+/** The same line for a model with a lifecycle entry, where the reader has not given its exact ID. */
+export const modelLifecycleNotice = ({ id, name, lifecycle }: Model): string =>
+  `${name} (${id}): ${lifecycleNotice(lifecycle!)}`;
+
+const nameText = (value: string) => {
+  const spaced = value.toLowerCase().replace(/([a-z])(?=\d)/g, '$1 ');
+  return ` ${(spaced.match(/[a-z0-9]+(?:\.\d+)*/g) ?? []).join(' ')} `;
+};
+/**
+ * The retired model that a search or a model ID names in full. The longest name wins, so that a
+ * model is not taken for another one whose name only starts the same.
+ */
+export function findRetiredModel(query: string): Model | undefined {
+  const text = nameText(query);
+  let found: { model: Model; length: number } | undefined;
+  for (const model of catalog.models)
+    for (const value of [model.id.split('/').at(-1)!, model.name, ...model.aliases]) {
+      const name = nameText(value);
+      const start = text.indexOf(name);
+      if (start < 0 || name.length <= (found?.length ?? 2)) continue;
+      // "gpt-image-2-5" is 2.5, not 2.
+      if (/^\d+ /.test(text.slice(start + name.length))) continue;
+      found = { model, length: name.length };
+    }
+  return found && isRetired(found.model) ? found.model : undefined;
+}
+
 /** Exact IDs for an ID that does not exist: a model series, or the start of a model's name. */
 export function closestModelIds(id: string): string[] {
+  const open = listedModels();
   const series = modelSeries.find((entry) => entry.id === id.toLowerCase());
-  if (series) return series.modelIds.slice(0, 5);
+  if (series)
+    return series.modelIds.filter((entry) => open.some((model) => model.id === entry)).slice(0, 5);
   const words = (value: string) =>
     ` ${value
       .toLowerCase()
@@ -252,7 +305,7 @@ export function closestModelIds(id: string): string[] {
   // Longer addresses belong to a provider and often end in the name of a job.
   if (parts.length > 2 || !name.trim()) return [];
   const maker = parts.length === 2 ? words(parts[0]!) : undefined;
-  const named = catalog.models
+  const named = open
     .filter((model) => !maker || words(model.id.split('/')[0]!) === maker)
     .map((model) => ({
       id: model.id,
@@ -266,6 +319,8 @@ export function closestModelIds(id: string): string[] {
   return close.slice(0, 5).map((model) => model.id);
 }
 export function modelNotFound(id: string): string {
+  const retired = findRetiredModel(id);
+  if (retired) return `Model "${id}" was not found. ${modelLifecycleNotice(retired)}`;
   const closest = closestModelIds(id);
   const unsold = closest.length ? undefined : findUnsoldModel(id);
   return `Model "${id}" was not found.${closest.length ? ` Closest: ${closest.join(', ')}.` : ''}${unsold ? ` ${describeUnsoldModel(unsold)}` : ''}`;
@@ -514,6 +569,12 @@ export function validateSeriesDescriptions(
   return errors;
 }
 
+/** Such as "2027-02-10", but not "2027-02-30". */
+function isCalendarDay(value: string): boolean {
+  const day = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
+}
+
 export function validateCatalog(): string[] {
   const errors: string[] = [...validateSeriesCatalog(), ...validateSeriesDescriptions(modelSeries)];
   const providerIds = new Set(catalog.providers.map((provider) => provider.id));
@@ -541,6 +602,15 @@ export function validateCatalog(): string[] {
     );
     if (modelRoutes.some((route, index) => route.id !== orderedRoutes[index]?.id))
       errors.push(`Official routes must precede third-party routes for ${model.id}`);
+    const { shutdownOn, replacements = [] } = model.lifecycle ?? {};
+    if (shutdownOn !== undefined && !isCalendarDay(shutdownOn))
+      errors.push(`Invalid shutdown day ${shutdownOn} for ${model.id}`);
+    for (const id of replacements) {
+      const next = catalog.models.find((entry) => entry.id === id);
+      if (!next) errors.push(`Unknown replacement ${id} for ${model.id}`);
+      else if (next.lifecycle)
+        errors.push(`Replacement ${id} for ${model.id} is being withdrawn itself`);
+    }
   }
   for (const deployment of catalog.deployments) {
     if (!providerIds.has(deployment.providerId))
@@ -1188,7 +1258,10 @@ export function minimumBlockedHold(
   return required;
 }
 
-/** Why a request finds no route: the named one is closed, or every route of the model is. */
+/**
+ * Why a request finds no route: the named one is closed, or every route of the model is. It starts
+ * with the ID, because a batch or a comparison names more than one.
+ */
 export function closedRouteNotice(
   modelId: string,
   sourceCatalog: Pick<Catalog, 'routes'> = catalog,
@@ -1199,7 +1272,7 @@ export function closedRouteNotice(
   );
   const retirement = routes[0]?.retirement;
   return retirement && routes.every((route) => route.status === 'retired')
-    ? routeRetirementNotice(retirement)
+    ? `${routeId ?? modelId}: ${routeRetirementNotice(retirement)}`
     : undefined;
 }
 

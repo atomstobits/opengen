@@ -1,5 +1,10 @@
 import { canonicalModelId } from '@media-router/contracts';
-import { closestModelIds, generationProfiles } from '@media-router/catalog';
+import {
+  closestModelIds,
+  findRetiredModel,
+  generationProfiles,
+  modelLifecycleNotice,
+} from '@media-router/catalog';
 
 export interface GenerationValidationHint {
   hint: string;
@@ -30,6 +35,17 @@ export function buildGenerationValidationHint(
   const rawModelId = typeof candidate?.modelId === 'string' ? candidate.modelId.trim() : '';
   const rawOperation = typeof candidate?.operation === 'string' ? candidate.operation.trim() : '';
   const canonicalId = rawModelId ? canonicalModelId(rawModelId) : '';
+  const exampleOf = (modelId: string) => {
+    const offered = generationProfiles(modelId);
+    return (offered.find(({ operation }) => operation === rawOperation) ?? offered[0])?.examples
+      .request;
+  };
+  const retired = findRetiredModel(rawModelId.slice(0, 160));
+  if (retired)
+    return {
+      hint: modelLifecycleNotice(retired),
+      example: exampleOf(retired.lifecycle?.replacements?.[0] ?? ''),
+    };
   const profiles = canonicalId ? generationProfiles(canonicalId) : [];
   if (profiles.length > 0) {
     const matchedProfile = profiles.find((profile) => profile.operation === rawOperation);
@@ -52,14 +68,11 @@ export function buildGenerationValidationHint(
     };
   }
   const closest = closestModelIds(rawModelId.slice(0, 160));
-  if (closest.length) {
-    const offered = generationProfiles(closest[0]!);
+  if (closest.length)
     return {
       hint: `No model has this exact ID. Closest: ${closest.join(', ')}. Inspect one with get_model({ id }).`,
-      example: (offered.find(({ operation }) => operation === rawOperation) ?? offered[0])?.examples
-        .request,
+      example: exampleOf(closest[0]!),
     };
-  }
   return {
     hint:
       operationId === 'pricing.estimateBatch'

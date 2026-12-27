@@ -1,14 +1,21 @@
-import type { CatalogSearchFilters, Model, Operation, Source } from '@media-router/contracts';
+import {
+  isRetired,
+  type CatalogSearchFilters,
+  type Model,
+  type Operation,
+  type Source,
+} from '@media-router/contracts';
 import { generationOperations, getGenerationDefinition } from '@media-router/contracts/generation';
 import { catalog } from './data';
-import { listRoutePricing, searchCatalog } from './index';
+import { findRetiredModel, listRoutePricing, modelLifecycleNotice, searchCatalog } from './index';
 import { sortByStartingPrice, type RouteDiscount } from './starting-prices';
 import { describeUnsoldModel, findUnsoldModel } from './unsold-models';
 
 export interface ModelSuggestion {
   /**
-   * `replacement`: the maker of the model you asked for names these. `alternatives`: other models
-   * for the same work or with a similar name. `outside-filters`: matches that the filters leave out.
+   * `replacement`: use these for the model you asked for, which is retired or not sold here.
+   * `alternatives`: other models for the same work or with a similar name. `outside-filters`:
+   * matches that the filters leave out.
    */
   kind: 'replacement' | 'alternatives' | 'outside-filters';
   message: string;
@@ -114,20 +121,21 @@ const nameWords = (model: Model) => [
   wordsOf(model.name).join(''),
 ];
 
-/** The models that have each of these words in a name. A 2 finds 2 and 2.5, but not 1.2. */
-function searchNames(names: readonly string[], filters: CatalogSearchFilters): Model[] {
-  return searchCatalog('', filters).filter((model) => {
-    const own = nameWords(model);
-    return names.every((name) =>
-      own.some(
-        (word) =>
-          word === name ||
-          word.startsWith(`${name}.`) ||
-          (/^[a-z]{3,}$/.test(name) && word.startsWith(name)),
-      ),
-    );
-  });
+/** Whether a model has each of these words in a name. A 2 finds 2 and 2.5, but not 1.2. */
+function hasNames(model: Model, names: readonly string[]): boolean {
+  const own = nameWords(model);
+  return names.every((name) =>
+    own.some(
+      (word) =>
+        word === name ||
+        word.startsWith(`${name}.`) ||
+        (/^[a-z]{3,}$/.test(name) && word.startsWith(name)),
+    ),
+  );
 }
+
+const searchNames = (names: readonly string[], filters: CatalogSearchFilters): Model[] =>
+  searchCatalog('', filters).filter((model) => hasNames(model, names));
 
 /** The models that share most of a name once its version is left out, so "Kling 2.6" finds Kling. */
 function searchFamily(names: readonly string[], filters: CatalogSearchFilters): Model[] {
@@ -154,7 +162,9 @@ function alternatives(
 ) {
   const about = { ...filters, operation: filters.operation ?? operation };
   const offered = new Set(
-    listRoutePricing({ operation: about.operation }, catalog).map((route) => route.modelId),
+    listRoutePricing({ operation: about.operation }, catalog)
+      .filter((route) => route.status !== 'retired')
+      .map((route) => route.modelId),
   );
   const models = searchCatalog('', about).filter(
     (model) => !model.lifecycle && offered.has(model.id),
@@ -171,6 +181,43 @@ function alternatives(
 }
 
 const nothingFits = 'No model for this work fits these filters.';
+
+/** What to use in place of a model, within the filters when something there fits them. */
+function replacement(
+  facts: string,
+  replacedBy: readonly string[],
+  source: Source,
+  filters: CatalogSearchFilters,
+  operation: Operation | undefined,
+): ModelSuggestion {
+  const among = (models: readonly Model[]) =>
+    replacedBy.flatMap((id) => models.filter((model) => model.id === id));
+  const fitting = among(searchCatalog('', filters));
+  const within = fitting.length ? filters : {};
+  const about = within.operation ?? operation;
+  return {
+    kind: 'replacement',
+    message: fitting.length
+      ? facts
+      : `${facts} ${replacedBy.length > 1 ? 'They do' : 'It does'} not fit these filters.`,
+    source,
+    models: fitting.length ? fitting : among(catalog.models),
+    filters: { ...within, ...(about ? { operation: about } : {}) },
+  };
+}
+
+function retiredReplacement(
+  model: Model,
+  filters: CatalogSearchFilters,
+  asked: ReturnType<typeof readWords>,
+): ModelSuggestion {
+  const { replacements = [], source } = model.lifecycle!;
+  const operation =
+    asked.operation && getGenerationDefinition(model.id, asked.operation)
+      ? asked.operation
+      : undefined;
+  return replacement(modelLifecycleNotice(model), replacements, source, filters, operation);
+}
 
 function suggest(
   query: string,
@@ -205,17 +252,7 @@ function suggest(
         ...other,
       };
     }
-    const replacedBy = unsold.replacedBy;
-    const fitting = searchCatalog('', filters).filter(({ id }) => replacedBy.includes(id));
-    return {
-      kind: 'replacement',
-      message: fitting.length ? facts : `${facts} It does not fit these filters.`,
-      source: unsold.source,
-      models: fitting.length ? fitting : catalog.models.filter(({ id }) => replacedBy.includes(id)),
-      filters: fitting.length
-        ? { ...filters, operation: filters.operation ?? unsold.operation }
-        : { operation: unsold.operation },
-    };
+    return replacement(facts, unsold.replacedBy, unsold.source, filters, unsold.operation);
   }
 
   if (asked.toText)
@@ -225,6 +262,16 @@ function suggest(
       models: [],
       filters,
     };
+
+  const retired =
+    asked.names.length &&
+    catalog.models.find(
+      (model) =>
+        isRetired(model) &&
+        hasNames(model, asked.names) &&
+        (!asked.operation || getGenerationDefinition(model.id, asked.operation)),
+    );
+  if (retired) return retiredReplacement(retired, filters, asked);
 
   if (asked.free) {
     const priced = asked.names.length ? searchNames(asked.names, about) : searchCatalog('', about);
@@ -280,6 +327,14 @@ export function findCatalogModels(
   filters: CatalogSearchFilters = {},
   { sort, discounts = [] }: { sort?: 'price'; discounts?: readonly RouteDiscount[] } = {},
 ): ModelSearchResult {
+  // Asked for by its full name, a retired model is the answer, not the newer ones that share it.
+  const retired = findRetiredModel(query);
+  if (retired)
+    return {
+      models: [],
+      filters,
+      suggestion: retiredReplacement(retired, filters, readWords(query)),
+    };
   const direct = searchCatalog(query, filters);
   if (direct.length || !query.trim())
     return {

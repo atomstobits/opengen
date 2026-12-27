@@ -518,7 +518,7 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
       'bria/remove-background',
     );
     expect(getSupportedModelsForOperation('text-to-speech').map((m) => m.modelId)).toEqual(
-      expect.arrayContaining(['openai/gpt-4o-mini-tts', 'minimax/speech-02-hd']),
+      expect.arrayContaining(['elevenlabs/eleven-v4', 'minimax/speech-02-hd']),
     );
     expect(getSupportedModelsForOperation('text-to-3d').map((m) => m.modelId)).toEqual(
       expect.arrayContaining(['tripo/tripo-h3.5', 'meshy/meshy-7.5']),
@@ -538,7 +538,7 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
   });
 
   it('reports Unknown (never $0 or free) when a catalog route has no positive published rate', () => {
-    const baseModel = catalog.models.find((model) => model.id === 'openai/gpt-image-2')!;
+    const baseModel = catalog.models.find((model) => model.id === 'openai/gpt-image-2.6-flare')!;
     const baseRoute = catalog.routes.find((route) => route.modelId === baseModel.id)!;
     const baseDeployment = catalog.deployments.find((dep) => dep.id === baseRoute.deploymentId)!;
     const baseProvider = catalog.providers.find((prov) => prov.id === baseDeployment.providerId)!;

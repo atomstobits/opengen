@@ -1,19 +1,23 @@
 import { ExampleText } from '../../example-viewer';
+import { Fragment } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { getModel, getModelProvider, getSeriesForModel } from '@media-router/catalog';
-import { operationLabel } from '@media-router/contracts';
+import { catalog, getModel, getModelProvider, getSeriesForModel } from '@media-router/catalog';
+import { isRetired, operationLabel } from '@media-router/contracts';
 import { ModelIcon } from '../../brand-icons';
 import {
+  collectExamples,
   exampleSlug,
   findCuratedExampleBySlug,
-  findCuratedExampleBySlugAsync,
+  findExampleBySlug,
   getCuratedExamples,
+  getEditionGalleryExamples,
   parseExampleSettings,
   type GalleryExample,
 } from '../../example-library';
 import { ExampleMedia, ExampleThumbnail } from '../../gallery-media';
 import { playgroundHref } from '../../links';
+import { replacementLinks } from '../../model-replacements';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 import { JsonLd, exampleDetailStructuredData, exampleMetadata } from '../../seo';
 import { Footer, Icon, SiteHeader } from '../../ui';
@@ -25,9 +29,14 @@ type Props = {
   params: Promise<{ slug: string }>;
 };
 
+async function findExample(slug: string) {
+  const extra = await getEditionGalleryExamples();
+  return findExampleBySlug(collectExamples(catalog, extra, { includeRetired: true }), slug);
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const example = await findCuratedExampleBySlugAsync(slug);
+  const example = await findExample(slug);
   if (!example) {
     return {
       title: 'Example Not Found | OpenGen',
@@ -54,7 +63,7 @@ function selectRelatedExamples(
 
 export default async function ExampleDetailPage({ params }: Props) {
   const { slug } = await params;
-  const example = await findCuratedExampleBySlugAsync(slug);
+  const example = await findExample(slug);
   if (!example) notFound();
 
   const canonicalSlug = exampleSlug(example);
@@ -65,6 +74,7 @@ export default async function ExampleDetailPage({ params }: Props) {
   const pricingSummary = series ? buildSeriesPricingSummary(series) : undefined;
   const parsed = parseExampleSettings(example.settings);
   const modelName = model?.name ?? example.modelId;
+  const replacements = model && isRetired(model) ? replacementLinks(model, 'page') : undefined;
   const seriesName = series?.name ?? modelName;
   const opLabel = operationLabel(example.operation);
   const prompt = (example.prompt ?? example.script)?.trim();
@@ -130,11 +140,24 @@ export default async function ExampleDetailPage({ params }: Props) {
 
           <aside className={styles.sidebarCard} aria-label="Example actions and settings">
             <div className={styles.ctaStack}>
-              <a href={tryHref} className={styles.primaryCta} rel="nofollow">
-                {example.script ? 'Try this script' : 'Try this prompt'} in Playground{' '}
-                <Icon name="arrow" size={15} />
-              </a>
-              {series && (
+              {replacements ? (
+                <p className={styles.priceHint} role="note">
+                  Made with {modelName}, which is now retired.
+                  {replacements.length > 0 && ' Use instead: '}
+                  {replacements.map(({ id, name, href }, i) => (
+                    <Fragment key={id}>
+                      {i > 0 && ', '}
+                      <a href={href}>{name}</a>
+                    </Fragment>
+                  ))}
+                </p>
+              ) : (
+                <a href={tryHref} className={styles.primaryCta} rel="nofollow">
+                  {example.script ? 'Try this script' : 'Try this prompt'} in Playground{' '}
+                  <Icon name="arrow" size={15} />
+                </a>
+              )}
+              {series && !pricingSummary?.retired && (
                 <a href={`/${series.id}`} className={styles.secondaryCta}>
                   Compare {seriesName} API &amp; MCP pricing <Icon name="arrow" size={15} />
                 </a>
@@ -283,7 +306,7 @@ export default async function ExampleDetailPage({ params }: Props) {
         <p className={styles.privacyNote}>
           Curated first-party showcase output only. All user generations on OpenGen remain private
           to their owning workspace.{' '}
-          {series ? (
+          {series && !pricingSummary?.retired ? (
             <>
               Compare providers and regional pricing on the{' '}
               <a href={`/${series.id}`}>{series.name} series page</a>.

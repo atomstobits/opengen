@@ -1,30 +1,21 @@
 import { catalog } from '@media-router/catalog/data';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
 
-// Only canonical public pairs (and single-param canonical models resolved to
-// their default active operation) have a prerendered target. Keep aliases,
-// pinned routes, duplicate keys and all other validation on the request renderer.
-const targets = new Map<string, { provider: string; model: string; operation: string }>();
-const defaultTargets = new Map<string, { provider: string; model: string; operation: string }>();
-for (const route of catalog.routes) {
-  if (route.status === 'retired') continue;
-  const [provider, model, extra] = route.modelId.split('/');
-  if (!provider || !model || extra !== undefined) continue;
-  for (const operation of route.operations) {
-    targets.set(route.modelId + ':' + operation, { provider, model, operation });
-  }
-  if (!defaultTargets.has(route.modelId)) {
-    const defaultOperation = selectModelRoutes(route.modelId, catalog).find(
-      (item) => item.status !== 'retired',
-    )?.operations[0];
-    if (defaultOperation) {
-      defaultTargets.set(route.modelId, { provider, model, operation: defaultOperation });
-    }
-  }
-}
-
+/**
+ * Only canonical public pairs have a prerendered target. Keep aliases, pinned routes, duplicate
+ * keys and all other validation on the request renderer. A pair whose routes are all retired keeps
+ * its page, which then says what to use instead.
+ */
 export function playgroundTargets() {
-  return [...targets.values()];
+  const pairs = new Set(
+    catalog.routes.flatMap((route) => route.operations.map((op) => route.modelId + '/' + op)),
+  );
+  return [...pairs].flatMap((pair) => {
+    const [provider, model, operation, extra] = pair.split('/');
+    return provider && model && operation && extra === undefined
+      ? [{ provider, model, operation }]
+      : [];
+  });
 }
 
 export function playgroundDestination(query: URLSearchParams): string | undefined {
@@ -39,21 +30,21 @@ export function playgroundDestination(query: URLSearchParams): string | undefine
     'worldSessionId',
   ];
   if (!keys.some((key) => query.has(key))) return;
-  if (query.getAll('model').length === 1 && !keys.slice(2).some((key) => query.has(key))) {
-    const model = query.get('model');
-    if (query.getAll('operation').length === 1) {
-      const target = targets.get(model + ':' + query.get('operation'));
-      if (target)
-        return (
-          '/playground/selection/' + target.provider + '/' + target.model + '/' + target.operation
-        );
-    } else if (!query.has('operation') && model) {
-      const target = defaultTargets.get(model);
-      if (target)
-        return (
-          '/playground/selection/' + target.provider + '/' + target.model + '/' + target.operation
-        );
-    }
+  const [model, ...models] = query.getAll('model');
+  const [operation, ...operations] = query.getAll('operation');
+  if (
+    model?.split('/').length === 2 &&
+    !models.length &&
+    !operations.length &&
+    !keys.slice(2).some((key) => query.has(key))
+  ) {
+    // Read the routes on each request, so a long-running server stops offering a closed model.
+    const open = selectModelRoutes(model, catalog).filter(
+      (route) => route.modelId === model && route.status !== 'retired',
+    );
+    const target = operation ?? open[0]?.operations[0];
+    if (target && open.some((route) => route.operations.some((op) => op === target)))
+      return '/playground/selection/' + model + '/' + target;
   }
   return '/playground/selection';
 }

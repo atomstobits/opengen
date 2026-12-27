@@ -2,6 +2,7 @@ import {
   catalog,
   buildPricingEstimate,
   estimateGenerationPricing,
+  listedModels,
   planGeneration,
   seriesHref,
 } from '@media-router/catalog';
@@ -10,6 +11,7 @@ import {
   getGenerationDefinition,
 } from '@media-router/contracts/generation';
 import { homePriceInput, priceSampleId, type SampleSettings } from './home-price-input';
+import { lifecycleLabel } from '@media-router/contracts/route-helpers';
 import type { GenerateInput, Model, Operation } from '@media-router/contracts';
 import type { PlaygroundPromptPrefill } from './playground-prefill';
 import { formatDeploymentLabel, formatDisclosedRegion } from './route-identity';
@@ -73,6 +75,8 @@ export interface SearchModel {
   aliases: readonly string[];
   modality: Model['modality'];
   href: string;
+  /** Set when the maker is withdrawing the model. */
+  lifecycleLabel?: string;
 }
 
 export interface HomeRate {
@@ -125,9 +129,9 @@ export type SearchResult = SearchModel | ComparisonModel;
 // across resolutions so React can serialize it once in the homepage payload.
 export function comparisonDirectory(): SearchResult[] {
   const entries: SearchResult[] = [];
-  const remaining = new Map(catalog.models.map((model) => [model.id, model]));
+  const remaining = new Map(listedModels().map((model) => [model.id, model]));
   for (const { rates, ...model } of homePriceModels()) {
-    const { aliases, creator, modality } = remaining.get(model.id)!;
+    const { aliases, creator, modality, lifecycle } = remaining.get(model.id)!;
     remaining.delete(model.id);
     const routes = new Map<string, RouteDetails>();
     entries.push({
@@ -135,6 +139,7 @@ export function comparisonDirectory(): SearchResult[] {
       aliases,
       creator,
       modality,
+      ...(lifecycle ? { lifecycleLabel: lifecycleLabel(lifecycle) } : {}),
       rates: rates.map(({ list, approximate, ...details }) => {
         const key = JSON.stringify(details);
         const route = routes.get(key) ?? details;
@@ -144,9 +149,18 @@ export function comparisonDirectory(): SearchResult[] {
     });
   }
   // Edit-only or otherwise unquotable models still have an exact model page.
-  for (const { id, name, aliases, creator, modality } of remaining.values()) {
+  for (const { id, name, aliases, creator, modality, lifecycle } of remaining.values()) {
     const href = seriesHref(id);
-    if (href) entries.push({ id, name, aliases, creator, modality, href });
+    if (href)
+      entries.push({
+        id,
+        name,
+        aliases,
+        creator,
+        modality,
+        href,
+        ...(lifecycle ? { lifecycleLabel: lifecycleLabel(lifecycle) } : {}),
+      });
   }
   return entries;
 }
@@ -332,16 +346,12 @@ function buildSampleModels(
           }
       }
     }
-    const executableRouteIds = catalog.routes
-      .filter(
-        (r) =>
-          r.modelId === id &&
-          r.status !== 'retired' &&
-          r.adapter !== null &&
-          r.operations.includes(operation),
-      )
-      .map((r) => r.id);
-    if ((series || !audio) && executableRouteIds.length === 0) continue;
+    const openRoutes = catalog.routes.filter(
+      (r) => r.modelId === id && r.status !== 'retired' && r.operations.includes(operation),
+    );
+    const executableRouteIds = openRoutes.filter((r) => r.adapter !== null).map((r) => r.id);
+    // The planner refuses a model without an open route. Audio can also be list-only.
+    if (!openRoutes.length || ((series || !audio) && !executableRouteIds.length)) continue;
     const pricedRoutes = new Map(
       withExpectedCosts(catalog.routes.filter((r) => r.modelId === id)).map((r) => [r.id, r]),
     );

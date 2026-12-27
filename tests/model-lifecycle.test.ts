@@ -2,12 +2,12 @@ import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalog, getModelDetail, getSeriesForModel } from '@media-router/catalog';
 import { modelLifecycles } from '@media-router/contracts';
 import { renderSeriesMarkdownShell } from '../apps/web/app/agentic-markdown';
 
-let AudioCapabilities: typeof import('../apps/web/app/audio-capabilities').AudioCapabilities;
+let ui: typeof import('../apps/web/app/audio-capabilities');
 beforeAll(async () => {
   const result = await build({
     entryPoints: ['apps/web/app/audio-capabilities.tsx'],
@@ -20,18 +20,36 @@ beforeAll(async () => {
     external: ['react', 'react/jsx-runtime'],
     loader: { '.css': 'empty' },
   });
-  const mod = { exports: {} as { AudioCapabilities: typeof AudioCapabilities } };
+  const mod = { exports: {} as typeof ui };
   new Function('require', 'module', 'exports', result.outputFiles[0]!.text)(
     createRequire(import.meta.url),
     mod,
     mod.exports,
   );
-  ({ AudioCapabilities } = mod.exports);
+  ui = mod.exports;
+});
+
+// The words change on the closing day. These cases are about the time before it.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-28T00:00:00Z'));
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 const lifecycle = (id: string) => getModelDetail(id)!.model.lifecycle;
 const notice = (id: string) =>
-  renderToStaticMarkup(createElement(AudioCapabilities, { model: getModelDetail(id)!.model }));
+  renderToStaticMarkup(
+    createElement(ui.LifecycleNotice, {
+      model: getModelDetail(id)!.model,
+      replacements: [
+        { id: 'a/one', name: 'One', href: '/a/one' },
+        { id: 'a/two', name: 'Two', href: '/a/two' },
+        { id: 'a/three', name: 'Three', href: '/a/three' },
+      ],
+    }),
+  );
 
 describe('models that their maker is withdrawing', () => {
   it.each([
@@ -64,6 +82,27 @@ describe('models that their maker is withdrawing', () => {
       expect(own).toContain(source.url);
     },
   );
+
+  it('says from when it takes no new jobs, then since when, and links what to use', () => {
+    const html = () => notice('openai/gpt-image-2');
+    const links =
+      'On OpenGen, use <a href="/a/one">One</a>, <a href="/a/two">Two</a> or <a href="/a/three">Three</a>.';
+    expect(html()).toContain('OpenGen takes no new jobs on it from 2027-02-09 00:00 UTC.');
+    expect(html()).toContain(links);
+    vi.setSystemTime(new Date('2027-02-09T00:00:00Z'));
+    expect(html()).toContain('<strong>Retired · Shut down 2027-02-10</strong>');
+    expect(html()).toContain('OpenGen has taken no new jobs on it since 2027-02-09 00:00 UTC.');
+    expect(html()).toContain(links);
+  });
+
+  it('shows no empty Playground list for an audio model without routes', () => {
+    const { model } = getModelDetail('openai/gpt-4o-mini-tts')!;
+    const html = (operations: ['text-to-speech'] | []) =>
+      renderToStaticMarkup(createElement(ui.AudioCapabilities, { model, operations }));
+    expect(html(['text-to-speech'])).toContain('in Playground');
+    expect(html([])).toContain('GPT-4o mini TTS capabilities');
+    expect(html([])).not.toContain('<nav');
+  });
 
   it('shows no notice for a model that stays', () => {
     expect(lifecycle('google/nano-banana-3')).toBeUndefined();

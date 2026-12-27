@@ -1,4 +1,4 @@
-import { canonicalModelId, sortOperations, type Model } from '@media-router/contracts';
+import { canonicalModelId, isRetired, sortOperations, type Model } from '@media-router/contracts';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
 import {
   buildModelConnectGuide,
@@ -16,13 +16,18 @@ import {
   getModelRoutes,
   getPreviewModelSeries,
   getSeries,
+  isListedSeries,
+  listedSeries,
   modelSeries,
   previewModelSeries,
   seriesHref,
 } from '@media-router/catalog';
+import { LifecycleNotice, LifecycleSummary } from '../../audio-capabilities';
+import styles from '../../audio-capabilities.module.css';
 import { ModelIcon, ProviderIcon } from '../../brand-icons';
 import { sliceCatalogForModels } from '../../catalog-slice';
 import { Footer, Icon, SiteHeader, CopyButton } from '../../ui';
+import { replacementLinks } from '../../model-replacements';
 import { SeriesConnectSection, type SeriesConnectVariantOption } from '../../series-connect';
 import { SeriesProviders, type VariantCapabilitySummary } from '../../series-content';
 import { SeriesSignup, SeriesWalkthroughCallout } from '../../series-query-sync';
@@ -198,10 +203,13 @@ export default async function ModelSeriesPage({ params }: Props) {
   }
   const modelProvider = getModelProvider(series.providerId);
   if (!modelProvider) notFound();
-  const models = series.modelIds.flatMap((modelId) => {
+  const allModels = series.modelIds.flatMap((modelId) => {
     const model = getModel(modelId);
     return model ? [model] : [];
   });
+  const liveModels = allModels.filter((model) => !isRetired(model));
+  const models = [...liveModels, ...allModels.filter(isRetired)];
+  const retired = liveModels.length === 0;
   const routesByModel = new Map(
     models.map((model) => [
       model.id,
@@ -235,6 +243,9 @@ export default async function ModelSeriesPage({ params }: Props) {
   const initialEstimate = seriesEstimates(priceModels).lowest;
   const defaultConnectModelId = initialEstimate?.model.id ?? first.id;
   const defaultConnectOperation = initialEstimate?.model.operation;
+  const replacementsByModel = Object.fromEntries(
+    models.map((model) => [model.id, replacementLinks(model, 'page')]),
+  );
   const compareResolution = priceModels[0]?.sample.resolution;
   const fiveSecondQuotes = priceModels.flatMap((model) => {
     const estimate = cheapest(
@@ -245,7 +256,7 @@ export default async function ModelSeriesPage({ params }: Props) {
   });
   const connectVariants: SeriesConnectVariantOption[] = [];
 
-  for (const model of models) {
+  for (const model of liveModels) {
     const defaultGuide = buildModelConnectGuide({
       modelId: model.id,
       origin: '{{ORIGIN}}',
@@ -291,7 +302,7 @@ export default async function ModelSeriesPage({ params }: Props) {
         .map((route) => route.modelId),
     ),
   ];
-  const providerSiblings = [...modelSeries, ...previewModelSeries].filter(
+  const providerSiblings = [...listedSeries(), ...previewModelSeries].filter(
     (item) => item.providerId === series.providerId && item.id !== series.id,
   );
   const providerSiblingIds = new Set(providerSiblings.map((item) => item.id));
@@ -307,7 +318,9 @@ export default async function ModelSeriesPage({ params }: Props) {
         ]
       : modalitySeries;
   const sameModalityPeers = rotatedModalitySeries
-    .filter((item) => item.id !== series.id && !providerSiblingIds.has(item.id))
+    .filter(
+      (item) => item.id !== series.id && !providerSiblingIds.has(item.id) && isListedSeries(item),
+    )
     .slice(0, 8);
 
   return (
@@ -325,7 +338,11 @@ export default async function ModelSeriesPage({ params }: Props) {
             {series.name}
           </span>
         </div>
-        <SeriesPricing key={series.id} ids={series.modelIds} models={priceModels}>
+        <SeriesPricing
+          key={series.id}
+          ids={(retired ? models : liveModels).map((model) => model.id)}
+          models={priceModels}
+        >
           <header className="series-hero">
             <div className="series-hero-copy">
               <div className="provider-hero-heading">
@@ -338,23 +355,33 @@ export default async function ModelSeriesPage({ params }: Props) {
                   />
                 </span>
                 <h1>
-                  {series.name} <span className="sr-only">API &amp; MCP </span>Pricing
+                  {series.name} <span className="sr-only">API &amp; MCP </span>
+                  {!retired && 'Pricing'}
                 </h1>
               </div>
-              <SeriesHighlights
-                fallback={pricingSummary.lowest?.compactUnitPrice}
-                usualVideoPrice={pricingSummary.usualVideoPrice}
-              />
-              <SeriesSignup />
-              <div className="series-meta">
-                <span>
-                  {models.length} {models.length === 1 ? 'variant' : 'variants'}
-                </span>
-                <span>
-                  {servingProviderIds.length}{' '}
-                  {servingProviderIds.length === 1 ? 'provider' : 'providers'}
-                </span>
-                <span>No subscription</span>
+              {!retired && (
+                <>
+                  <LifecycleSummary models={models} />
+                  <SeriesHighlights
+                    fallback={pricingSummary.lowest?.compactUnitPrice}
+                    usualVideoPrice={pricingSummary.usualVideoPrice}
+                  />
+                  <SeriesSignup />
+                </>
+              )}
+              <div className={retired ? 'series-meta ' + styles.retiredMeta : 'series-meta'}>
+                {!retired && (
+                  <>
+                    <span>
+                      {liveModels.length} {liveModels.length === 1 ? 'variant' : 'variants'}
+                    </span>
+                    <span>
+                      {servingProviderIds.length}{' '}
+                      {servingProviderIds.length === 1 ? 'provider' : 'providers'}
+                    </span>
+                    <span>No subscription</span>
+                  </>
+                )}
                 {examples.length > 0 && (
                   <a href="#examples">
                     {examples.length} {examples.length === 1 ? 'example' : 'examples'}
@@ -365,19 +392,38 @@ export default async function ModelSeriesPage({ params }: Props) {
                 </a>
               </div>
             </div>
-            <QuickEstimate usualVideoPrice={pricingSummary.usualVideoPrice} />
+            {retired ? (
+              <div>
+                {models.map((model) => (
+                  <LifecycleNotice
+                    key={model.id}
+                    model={model}
+                    replacements={replacementsByModel[model.id]!}
+                    named={models.length > 1}
+                  />
+                ))}
+              </div>
+            ) : (
+              <QuickEstimate usualVideoPrice={pricingSummary.usualVideoPrice} />
+            )}
           </header>
-          <div className="series-layout">
-            <SeriesSidebar
-              exampleCount={examples.length}
-              variants={models.map((model) => ({ id: model.id, name: model.name }))}
-            />
+          <div className={retired ? styles.retired : 'series-layout'}>
+            {!retired && (
+              <SeriesSidebar
+                exampleCount={examples.length}
+                variants={models.map((model) => ({
+                  id: model.id,
+                  name: isRetired(model) ? `${model.name} (retired)` : model.name,
+                }))}
+              />
+            )}
             <div className="series-main">
               <SeriesProviders
                 catalog={seriesCatalog}
                 models={models}
                 capabilitiesByModel={capabilitiesByModel}
                 agentPromptByModel={agentPromptByModel}
+                replacementsByModel={replacementsByModel}
               />
               {examples.length > 0 && (
                 <SeriesExamples
@@ -385,12 +431,14 @@ export default async function ModelSeriesPage({ params }: Props) {
                   models={models.map(({ id, name }) => ({ id, name }))}
                 />
               )}
-              <SeriesConnectSection
-                key={series.id}
-                variants={connectVariants}
-                guidesByKey={connectGuidesByKey}
-                seriesGuideLinks={seriesGuideLinks}
-              />
+              {!retired && (
+                <SeriesConnectSection
+                  key={series.id}
+                  variants={connectVariants}
+                  guidesByKey={connectGuidesByKey}
+                  seriesGuideLinks={seriesGuideLinks}
+                />
+              )}
               <section className="series-about" id="about">
                 <span className="eyebrow">MODEL IDENTITY & EVIDENCE</span>
                 <h2>About {series.name} MCP &amp; API access</h2>
@@ -417,19 +465,23 @@ export default async function ModelSeriesPage({ params }: Props) {
                   ))}
                   . Their exact model IDs, authors and licenses are listed separately above.
                 </p>
-                <h3>Which providers are listed?</h3>
-                <p>
-                  {servingProviderIds
-                    .flatMap((providerId) => {
-                      const provider = seriesCatalog.providers.find(
-                        (item) => item.id === providerId,
-                      );
-                      return provider ? [provider.name] : [];
-                    })
-                    .join(', ')}
-                  . Each regional deployment has its own provider row. Check the verification status
-                  and configured credentials before generating.
-                </p>
+                {servingProviderIds.length > 0 && (
+                  <>
+                    <h3>Which providers are listed?</h3>
+                    <p>
+                      {servingProviderIds
+                        .flatMap((providerId) => {
+                          const provider = seriesCatalog.providers.find(
+                            (item) => item.id === providerId,
+                          );
+                          return provider ? [provider.name] : [];
+                        })
+                        .join(', ')}
+                      . Each regional deployment has its own provider row. Check the verification
+                      status and configured credentials before generating.
+                    </p>
+                  </>
+                )}
                 <h3>How much does {series.name} cost?</h3>
                 <p data-testid="series-about-price">{priceAnswer}</p>
                 {priceModels.length > 0 && (
@@ -454,8 +506,12 @@ export default async function ModelSeriesPage({ params }: Props) {
                     </p>
                   </>
                 )}
-                <h3>How do published rates compare?</h3>
-                <p data-testid="series-about-pricing-summary">{priceComparison.join(' ')}</p>
+                {priceComparison.length > 0 && (
+                  <>
+                    <h3>How do published rates compare?</h3>
+                    <p data-testid="series-about-pricing-summary">{priceComparison.join(' ')}</p>
+                  </>
+                )}
                 {editorialGuides.length > 0 && (
                   <p className="detail-note" data-testid="series-editorial-guides">
                     Price guides and comparisons:{' '}
@@ -468,12 +524,15 @@ export default async function ModelSeriesPage({ params }: Props) {
                     .
                   </p>
                 )}
-                <p>
-                  The table shows the supported settings and published billing units. The price
-                  details include the provider&apos;s billing terms and source. Latency percentiles
-                  and technical success rates use this installation&apos;s observations. Missing
-                  measurements remain unknown, and generation success is not provider uptime.
-                </p>
+                {!retired && (
+                  <p>
+                    The table shows the supported settings and published billing units. The price
+                    details include the provider&apos;s billing terms and source. Latency
+                    percentiles and technical success rates use this installation&apos;s
+                    observations. Missing measurements remain unknown, and generation success is not
+                    provider uptime.
+                  </p>
+                )}
                 <SeriesWalkthroughCallout firstFrameModelIds={firstFrameModelIds} />
                 <div className="series-license-list">
                   {models.map((model) => (
