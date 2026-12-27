@@ -35,6 +35,9 @@ import {
 import s from './skills-home.module.css';
 
 const loadSkillTools = () => import('./skill-tools').then((m) => ({ default: m.SkillTools }));
+const preloadSkillTools = () => {
+  void loadSkillTools().catch(() => {});
+};
 const Tools = lazy(loadSkillTools);
 const options = [
   ['url', 'Social or video link'],
@@ -1132,10 +1135,7 @@ export function SkillsHome({
               }
             }}
           >
-            <summary
-              onPointerEnter={() => void loadSkillTools()}
-              onFocus={() => void loadSkillTools()}
-            >
+            <summary onPointerEnter={preloadSkillTools} onFocus={preloadSkillTools}>
               <Icon name="code" size={18} /> Explore MCP tools and sample pricing
             </summary>
             {tools && (

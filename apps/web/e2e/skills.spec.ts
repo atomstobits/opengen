@@ -995,55 +995,62 @@ test.describe('Reverse Video', () => {
     expect(raw).toContain('kling/kling-image-4.0');
   });
 
-  test('keeps header balance width stable during delayed balance checks and preloads MCP tools', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1470, height: 993 });
-    await page.route('https://media.opengen.dev/**', (r) => r.abort());
-    let releaseBalance!: () => void;
-    const balanceGate = new Promise<void>((resolve) => {
-      releaseBalance = resolve;
-    });
-    await page.route('**/api/session', (r) =>
-      r.fulfill({
-        json: {
-          authenticated: true,
-          oidcEnabled: true,
-          workspaceId: 'ws-balance-cls',
-          recoveryScope: 'scope-balance-cls',
-          scopes: ['read', 'generate'],
-          role: 'member',
-        },
-      }),
+  for (const [label, viewport] of [
+    ['desktop', { width: 1470, height: 993 }],
+    ['mobile', { width: 390, height: 844 }],
+  ] as const) {
+    test(
+      'keeps header balance width stable during delayed balance checks and preloads MCP tools on ' +
+        label,
+      async ({ page }) => {
+        await page.setViewportSize(viewport);
+        await page.route('https://media.opengen.dev/**', (r) => r.abort());
+        let releaseBalance!: () => void;
+        const balanceGate = new Promise<void>((resolve) => {
+          releaseBalance = resolve;
+        });
+        await page.route('**/api/session', (r) =>
+          r.fulfill({
+            json: {
+              authenticated: true,
+              oidcEnabled: true,
+              workspaceId: 'ws-balance-cls',
+              recoveryScope: 'scope-balance-cls',
+              scopes: ['read', 'generate'],
+              role: 'member',
+            },
+          }),
+        );
+        await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+        await page.route('**/api/balance', async (r) => {
+          await balanceGate;
+          await r.fulfill({ json: { availableMicros: 5_000_000, reservedMicros: 0 } });
+        });
+
+        await page.goto('/skills/reverse-video');
+        if (process.env.OPENGEN_EDITION === 'ee') {
+          const balanceLink = page.getByTestId('header-balance');
+          await expect(balanceLink).toContainText('…');
+          await page.evaluate(() => document.fonts.ready);
+          const beforeBox = await balanceLink.boundingBox();
+          const beforeActionsBox = await page.locator('.header-actions').boundingBox();
+          releaseBalance();
+          await expect(balanceLink).toContainText('$5.00');
+          const afterBox = await balanceLink.boundingBox();
+          const afterActionsBox = await page.locator('.header-actions').boundingBox();
+          expect(Math.abs(afterBox!.width - beforeBox!.width)).toBeLessThan(1);
+          expect(Math.abs(afterActionsBox!.x - beforeActionsBox!.x)).toBeLessThan(1);
+        } else {
+          releaseBalance();
+        }
+
+        const summary = page.locator('#workflow details > summary');
+        await summary.hover();
+        await summary.click();
+        await expect(page.getByText('How your assistant executes it')).toBeVisible();
+      },
     );
-    await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
-    await page.route('**/api/balance', async (r) => {
-      await balanceGate;
-      await r.fulfill({ json: { availableMicros: 5_000_000, reservedMicros: 0 } });
-    });
-
-    await page.goto('/skills/reverse-video');
-    if (process.env.OPENGEN_EDITION === 'ee') {
-      const balanceLink = page.getByTestId('header-balance');
-      await expect(balanceLink).toContainText('…');
-      await page.evaluate(() => document.fonts.ready);
-      const beforeBox = await balanceLink.boundingBox();
-      const beforeActionsBox = await page.locator('.header-actions').boundingBox();
-      releaseBalance();
-      await expect(balanceLink).toContainText('$5.00');
-      const afterBox = await balanceLink.boundingBox();
-      const afterActionsBox = await page.locator('.header-actions').boundingBox();
-      expect(Math.abs(afterBox!.width - beforeBox!.width)).toBeLessThan(1);
-      expect(Math.abs(afterActionsBox!.x - beforeActionsBox!.x)).toBeLessThan(1);
-    } else {
-      releaseBalance();
-    }
-
-    const summary = page.locator('#workflow details > summary');
-    await summary.hover();
-    await summary.click();
-    await expect(page.getByText('How your assistant executes it')).toBeVisible();
-  });
+  }
 
   test('toggles comparison playback when clicking directly on either video', async ({ page }) => {
     test.skip(process.env.OPENGEN_EDITION !== 'ee', 'Requires hosted comparison examples');
