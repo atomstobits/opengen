@@ -79,7 +79,7 @@ export function buildGenerationValidationHint(
         ? 'Pass { requests: [{ modelId, operation, input }] } with 1–20 valid generation requests. Call find_models then get_model({ id }) first to confirm exact modelId, operation, and input fields.'
         : 'Pass { modelId, operation, input } (plus idempotencyKey for generate). Call find_models then get_model({ id }) first to confirm exact modelId, operation, and input fields.',
     example: {
-      modelId: 'openai/gpt-image-2',
+      modelId: 'openai/gpt-image-2.5-flare',
       operation: 'text-to-image',
       input: { prompt: 'Studio photo of a ceramic mug on warm linen', resolution: '1K' },
     },

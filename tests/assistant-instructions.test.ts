@@ -264,7 +264,7 @@ describe('what OpenGen tells assistants', () => {
     expect(first).toMatch(/On hosted \[opengen\.dev\][^.]*\.dev\), 2 free Kling Image 4\.0/);
     expect(first).toMatch(/self-hosted[^.]*no free/i);
     expect(first).not.toContain('gpt-image-2');
-    expect(second).toContain('openai/gpt-image-2');
+    expect(second).toContain('openai/gpt-image-2.5-flare');
   });
 
   it('sends a first image straight to generate with a cap that cannot spend', () => {

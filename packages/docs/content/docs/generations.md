@@ -52,7 +52,7 @@ Every generation request uses one consistent envelope across all supported model
 
 ```json
 {
-  "modelId": "openai/gpt-image-2",
+  "modelId": "openai/gpt-image-2.5-flare",
   "operation": "text-to-image",
   "input": {
     "prompt": "Minimalist studio photo of a frosted glass carafe on travertine stone",

@@ -8,7 +8,7 @@ Pass `webhookUrl` (and optional `webhookEvents`) directly on `POST /v1/generatio
 
 ```json
 {
-  "modelId": "openai/gpt-image-2",
+  "modelId": "openai/gpt-image-2.5-flare",
   "operation": "text-to-image",
   "input": { "prompt": "A brass compass on linen", "resolution": "1K", "quality": "low" },
   "webhookUrl": "https://hooks.example.com/opengen",

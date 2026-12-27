@@ -648,7 +648,7 @@ test.describe('Reverse Video', () => {
           unknownEstimateCount: 0,
           estimates: [
             {
-              modelId: 'openai/gpt-image-2',
+              modelId: 'openai/gpt-image-2.5-flare',
               operation: 'text-to-image',
               selected: { estimatedCostMicros: 20_000 },
             },

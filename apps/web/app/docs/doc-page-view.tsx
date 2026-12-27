@@ -43,7 +43,7 @@ export function DocPageView({
     'image-to-video': 'bytedance/seedance-2.5',
     'text-to-video': 'bytedance/seedance-2.5',
     'image-edit': 'google/nano-banana-3',
-    'text-to-image': 'openai/gpt-image-2.6-flare',
+    'text-to-image': 'openai/gpt-image-2.5-flare',
     'text-to-speech': 'elevenlabs/eleven-v4',
     'text-to-3d': 'tencent/hunyuan-3d-3.1-pro',
     'image-to-3d': 'tripo/tripo-h3.5',

@@ -44,7 +44,7 @@ RAW_UUID="$(uuidgen)"
 IDEMPOTENCY_KEY="wh-job-$(printf '%s' "$RAW_UUID" | tr '[:upper:]' '[:lower:]')"
 SUBMISSION_JSON="$(cat <<'JSON' | jq --arg key "$IDEMPOTENCY_KEY" '{ idempotencyKey: $key, payload: . }'
 {
-  "modelId": "openai/gpt-image-2",
+  "modelId": "openai/gpt-image-2.5-flare",
   "operation": "text-to-image",
   "input": {
     "prompt": "A brass compass on linen, soft studio light",
@@ -52,7 +52,7 @@ SUBMISSION_JSON="$(cat <<'JSON' | jq --arg key "$IDEMPOTENCY_KEY" '{ idempotency
     "quality": "low",
     "outputFormat": "png"
   },
-  "routeId": "openai-undisclosed/openai-gpt-image-2",
+  "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
   "billing": "managed",
   "maxCostMicros": 50000,
   "webhookUrl": "https://app.example.com/api/webhooks/opengen",
@@ -82,7 +82,7 @@ import { writeFile } from 'node:fs/promises';
 
 const origin = process.env.OPENGEN_API_URL ?? '{{ORIGIN}}';
 const payload = {
-  modelId: 'openai/gpt-image-2',
+  modelId: 'openai/gpt-image-2.5-flare',
   operation: 'text-to-image',
   input: {
     prompt: 'A brass compass on linen, soft studio light',
@@ -90,7 +90,7 @@ const payload = {
     quality: 'low',
     outputFormat: 'png',
   },
-  routeId: 'openai-undisclosed/openai-gpt-image-2',
+  routeId: 'openai-undisclosed/openai-gpt-image-2.5-flare',
   billing: 'managed',
   maxCostMicros: 50000,
   webhookUrl: 'https://app.example.com/api/webhooks/opengen',
@@ -127,7 +127,7 @@ import httpx
 
 origin = os.environ.get("OPENGEN_API_URL", "{{ORIGIN}}")
 payload = {
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
         "prompt": "A brass compass on linen, soft studio light",
@@ -135,7 +135,7 @@ payload = {
         "quality": "low",
         "outputFormat": "png",
     },
-    "routeId": "openai-undisclosed/openai-gpt-image-2",
+    "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
     "billing": "managed",
     "maxCostMicros": 50000,
     "webhookUrl": "https://app.example.com/api/webhooks/opengen",
@@ -169,7 +169,7 @@ with httpx.Client(timeout=30.0) as client:
   "tool": "generate",
   "arguments": {
     "idempotencyKey": "wh-job-example-001",
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
       "prompt": "A brass compass on linen, soft studio light",
@@ -177,7 +177,7 @@ with httpx.Client(timeout=30.0) as client:
       "quality": "low",
       "outputFormat": "png"
     },
-    "routeId": "openai-undisclosed/openai-gpt-image-2",
+    "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
     "billing": "managed",
     "maxCostMicros": 50000,
     "webhookUrl": "https://app.example.com/api/webhooks/opengen",
@@ -195,7 +195,7 @@ RAW_UUID="$(uuidgen)"
 IDEMPOTENCY_KEY="wh-job-$(printf '%s' "$RAW_UUID" | tr '[:upper:]' '[:lower:]')"
 SUBMISSION_JSON="$(cat <<'JSON' | jq --arg key "$IDEMPOTENCY_KEY" '{ idempotencyKey: $key, payload: . }'
 {
-  "modelId": "openai/gpt-image-2",
+  "modelId": "openai/gpt-image-2.5-flare",
   "operation": "text-to-image",
   "input": {
     "prompt": "A brass compass on linen, soft studio light",
@@ -203,7 +203,7 @@ SUBMISSION_JSON="$(cat <<'JSON' | jq --arg key "$IDEMPOTENCY_KEY" '{ idempotency
     "quality": "low",
     "outputFormat": "png"
   },
-  "routeId": "openai-undisclosed/openai-gpt-image-2",
+  "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
   "billing": "managed",
   "maxCostMicros": 50000,
   "webhookUrl": "https://app.example.com/api/webhooks/opengen",

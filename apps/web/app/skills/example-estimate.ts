@@ -35,8 +35,10 @@ export interface WorkflowEstimatePlan {
   totalDurationSeconds: number;
 }
 
+const DEFAULT_IMAGE_MODEL_ID = 'openai/gpt-image-2.5-flare';
+
 const IMAGE_MODEL_IDS = new Set([
-  'openai/gpt-image-2',
+  DEFAULT_IMAGE_MODEL_ID,
   'openai/gpt-image-2.6-sunburst',
   'google/nano-banana-3',
   'kling/kling-image-4.0',
@@ -47,7 +49,6 @@ const AUDIO_MODEL_IDS = new Set([
   'bytedance/seed-audio-1.5',
   'elevenlabs/eleven-v4-turbo',
   'alibaba/cosyvoice-v3-flash',
-  'alibaba/cosyvoice-v3-plus',
 ]);
 
 const MIN_VIDEO_SEGMENT_SECONDS = 4;
@@ -99,7 +100,7 @@ export function buildWorkflowEstimatePlan(params: {
       ? params.shotDurationsSeconds
       : [params.totalDurationSeconds > 0 ? params.totalDurationSeconds : 5];
   const models = params.preferredModels ?? [];
-  const imageModel = models.find((id) => IMAGE_MODEL_IDS.has(id)) ?? 'openai/gpt-image-2';
+  const imageModel = models.find((id) => IMAGE_MODEL_IDS.has(id)) ?? DEFAULT_IMAGE_MODEL_ID;
   const audioModel = models.find((id) => AUDIO_MODEL_IDS.has(id));
   const includeAudio = params.hasAudio !== false || Boolean(audioModel);
 
@@ -109,7 +110,7 @@ export function buildWorkflowEstimatePlan(params: {
       operation: 'text-to-image',
       billing: 'managed',
       input:
-        imageModel === 'openai/gpt-image-2'
+        imageModel === DEFAULT_IMAGE_MODEL_ID
           ? { prompt: 'Clean anchor frame plate', quality: 'low', resolution: '1K' }
           : { prompt: 'Clean anchor frame plate' },
     },

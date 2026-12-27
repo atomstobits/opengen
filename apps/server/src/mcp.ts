@@ -2259,7 +2259,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             modelId: z
               .string()
               .optional()
-              .describe('Optional exact model ID (for example "openai/gpt-image-2").'),
+              .describe('Optional exact model ID (for example "openai/gpt-image-2.5-flare").'),
           },
         },
         async ({ prompt, modelId }) => ({
@@ -2881,7 +2881,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .max(200)
               .optional()
               .describe(
-                'Exact model ID (e.g. "openai/gpt-image-2", "bytedance/seedance-2.5"), alias, series ID, or route ID. Alias: modelId.',
+                'Exact model ID (e.g. "openai/gpt-image-2.5-flare", "bytedance/seedance-2.5"), alias, series ID, or route ID. Alias: modelId.',
               ),
             modelId: z
               .string()
@@ -2919,8 +2919,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 error: {
                   code: 'invalid_request',
                   message:
-                    'get_model requires id (or modelId) — for example { "id": "openai/gpt-image-2" }. Call find_models first to discover model IDs.',
-                  example: { id: 'openai/gpt-image-2', operation: 'text-to-image' },
+                    'get_model requires id (or modelId) — for example { "id": "openai/gpt-image-2.5-flare" }. Call find_models first to discover model IDs.',
+                  example: { id: 'openai/gpt-image-2.5-flare', operation: 'text-to-image' },
                 },
               }),
               isError: true,

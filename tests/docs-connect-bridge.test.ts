@@ -247,7 +247,7 @@ describe('zero-auth MCP & docs -> account bridge', () => {
       guideHtml.indexOf('id="guide-example"'),
     );
     expect(guideHtml).toContain(
-      'href="/playground?model=openai%2Fgpt-image-2.6-flare&amp;operation=text-to-image" rel="nofollow"',
+      'href="/playground?model=openai%2Fgpt-image-2.5-flare&amp;operation=text-to-image" rel="nofollow"',
     );
 
     const apiHtml = renderToStaticMarkup(createElement(OpenApiDocsPage));
