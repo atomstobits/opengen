@@ -3,6 +3,7 @@ import {
   alibabaCredentials,
   adapterInputIssue,
   assertAlibabaTaskId,
+  classifyAlibabaTaskCancellation,
   classifyAlibabaTaskFailure,
   referenceUrls,
   referenceTypeIssue,
@@ -270,12 +271,11 @@ export function createQwenImageAdapter(
           error: 'Qwen task cannot be resolved; billing requires reconciliation.',
         };
       if (output.task_status === 'CANCELED')
-        return {
-          status: 'cancelled',
-          error:
-            'Qwen cancelled this task without a delivered image. Billing requires reconciliation.',
-          billedCostMicros: null,
-        };
+        return classifyAlibabaTaskCancellation(
+          output,
+          body,
+          'Qwen cancelled this task without a delivered image. Billing requires reconciliation.',
+        );
       if (output.task_status === 'FAILED') return classifyAlibabaTaskFailure(output, body);
       if (output.task_status !== 'SUCCEEDED')
         throw new Error('Qwen returned an unrecognized task status.');

@@ -5,12 +5,12 @@ section: guides
 order: 1
 title: Text-to-Image API — Model Schemas & Pricing | OpenGen
 h1: Generate images from text prompts
-description: Compare model-specific text-to-image schemas across GPT Image 2, Nano Banana 3, FLUX 3, and Seedream with dry-run cost estimates and safe retries.
+description: Compare model-specific text-to-image schemas across GPT Image 2.5, Nano Banana 3, FLUX 3, and Seedream with dry-run cost estimates and safe retries.
 summary: OpenGen exposes per-model text-to-image generationProfiles across supported variants inside a shared request envelope—resolution tiers, quality controls, transparency, and model-specific fields vary by model. Discover models with GET /v1/models?operation=text-to-image, inspect exact schemas and published pricing via GET /v1/models/{provider}/{model} (or MCP get_model), verify spend with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key. All generated outputs stay private to your workspace and download through short-lived first-party capability URLs.
 agentPrompt: |
   Walk me through a text-to-image generation on OpenGen ({{ORIGIN}}):
   1. Discover image models with GET {{ORIGIN}}/v1/models?operation=text-to-image (or MCP find_models with operation="text-to-image").
-  2. Inspect the selected exact model's schema, regional routes, privacy disclosures, and published pricing in one call via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-image (or MCP get_model with detail="full", e.g. id="openai/gpt-image-2", operation="text-to-image", detail="full").
+  2. Inspect the selected exact model's schema, regional routes, privacy disclosures, and published pricing in one call via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-image (or MCP get_model with detail="full", e.g. id="openai/gpt-image-2.5-flare", operation="text-to-image", detail="full").
   3. Run a stateless dry-run estimate with POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) using the exact canonical payload.
   4. Show me the selected route, published unit pricing, workspaceEligibility, and recommendedMaxCostMicros, and wait for my confirmation of the route and maxCostMicros cap before spending.
   5. After I confirm, persist a unique Idempotency-Key and submit once via POST {{ORIGIN}}/v1/generations (with Prefer: wait=20) or MCP generate (with waitMs=20000).
@@ -18,7 +18,7 @@ agentPrompt: |
 keywords:
   - text-to-image API
   - AI image generation
-  - GPT Image 2 API
+  - GPT Image 2.5 API
   - FLUX 3 Klein
   - Seedream
   - OpenGen
@@ -39,9 +39,9 @@ OpenGen lets you generate private images across official and partner routes usin
 
 ## 1. Choose an exact image model and inspect its schema
 
-Start by listing models registered for `text-to-image`, then inspect the exact variant's `generationProfiles` schema before building `input`. Never merge derivatives or assume identical fields across families—each variant exposes its own resolutions, quality tiers, and model-specific options (for example, `openai/gpt-image-2` exposes `quality` and `background`, `google/nano-banana-3` exposes `thinkingLevel`, `systemPrompt`, and `grounding`, `bytedance/seedream-5.0-pro` exposes `watermark`, and `bfl/flux-3-klein` exposes `768sq`–`4K` tiers and `promptExpansion`).
+Start by listing models registered for `text-to-image`, then inspect the exact variant's `generationProfiles` schema before building `input`. Never merge derivatives or assume identical fields across families—each variant exposes its own resolutions, quality tiers, and model-specific options (for example, `openai/gpt-image-2.5-flare` exposes `quality` and `background`, `google/nano-banana-3` exposes `thinkingLevel`, `systemPrompt`, and `grounding`, `bytedance/seedream-5.0-pro` exposes `watermark`, and `bfl/flux-3-klein` exposes `768sq`–`4K` tiers and `promptExpansion`).
 
-For a fast, live-verified baseline, this walkthrough uses [GPT Image 2](/openai/gpt-image-2) (`openai/gpt-image-2`, official route `openai-undisclosed/openai-gpt-image-2`, live-verified for `text-to-image` at `1K`). If you want low flat per-image pricing, compare [FLUX 3 Klein](/bfl/flux-3-image?variant=bfl%2Fflux-3-klein) (`bfl/flux-3-klein`, published `$0.008` at `768sq` and `$0.009` at `1K`; live-verified for `text-to-image` at `768sq`, with `1K` also exercised in hosted comparison smoke) or [Seedream 5.0 Flash](/bytedance/seedream-5.0-flash) (`bytedance/seedream-5.0-flash`, flat `$0.018` across `1K`–`2K` on BytePlus ModelArk Singapore; live-verified for `text-to-image` at `1K`).
+This walkthrough uses [GPT Image 2.5 Flare](/openai/gpt-image-2.5?variant=openai%2Fgpt-image-2.5-flare) (`openai/gpt-image-2.5-flare`) on its official route `openai-undisclosed/openai-gpt-image-2.5-flare`. The catalog lists that route as `documented`, not `live-verified`. If you want low flat per-image pricing, compare [FLUX 3 Klein](/bfl/flux-3-image?variant=bfl%2Fflux-3-klein) (`bfl/flux-3-klein`, published `$0.008` at `768sq` and `$0.009` at `1K`; live-verified for `text-to-image` at `768sq`, with `1K` also exercised in hosted comparison smoke) or [Seedream 5.0 Flash](/bytedance/seedream-5.0-flash) (`bytedance/seedream-5.0-flash`, flat `$0.018` across `1K`–`2K` on BytePlus ModelArk Singapore; live-verified for `text-to-image` at `1K`).
 
 ```bash tab="cURL"
 # Compact model list filtered by operation (unauthenticated)
@@ -50,7 +50,7 @@ curl --fail-with-body \
 
 # Single-call schema, regional routes, privacy disclosures, and published pricing
 curl --fail-with-body \
-  "{{ORIGIN}}/v1/models/openai/gpt-image-2?operation=text-to-image"
+  "{{ORIGIN}}/v1/models/openai/gpt-image-2.5-flare?operation=text-to-image"
 ```
 
 ```ts tab="TypeScript"
@@ -60,7 +60,9 @@ const listRes = await fetch(`${origin}/v1/models?operation=text-to-image`);
 if (!listRes.ok) throw new Error(`Model list failed: ${listRes.status}`);
 const { data: models } = await listRes.json();
 
-const detailRes = await fetch(`${origin}/v1/models/openai/gpt-image-2?operation=text-to-image`);
+const detailRes = await fetch(
+  `${origin}/v1/models/openai/gpt-image-2.5-flare?operation=text-to-image`,
+);
 if (!detailRes.ok) throw new Error(`Model inspect failed: ${detailRes.status}`);
 const detail = await detailRes.json();
 console.log(
@@ -78,7 +80,7 @@ origin = os.environ.get("OPENGEN_API_URL", "{{ORIGIN}}")
 with httpx.Client(timeout=30.0) as client:
     models = client.get(f"{origin}/v1/models", params={"operation": "text-to-image"}).raise_for_status().json()
     detail = client.get(
-        f"{origin}/v1/models/openai/gpt-image-2",
+        f"{origin}/v1/models/openai/gpt-image-2.5-flare",
         params={"operation": "text-to-image"},
     ).raise_for_status().json()
     print(len(models["data"]), [route["id"] for route in detail["routes"]])
@@ -88,7 +90,7 @@ with httpx.Client(timeout=30.0) as client:
 {
   "tool": "get_model",
   "arguments": {
-    "id": "openai/gpt-image-2",
+    "id": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "detail": "full"
   }
@@ -97,22 +99,22 @@ with httpx.Client(timeout=30.0) as client:
 
 ```bash tab="CLI"
 opengen catalog search --operation text-to-image
-opengen catalog get openai/gpt-image-2
-opengen pricing --model openai/gpt-image-2 --operation text-to-image
+opengen catalog get openai/gpt-image-2.5-flare
+opengen pricing --model openai/gpt-image-2.5-flare --operation text-to-image
 ```
 
 ### Canonical `text-to-image` input fields
 
-| Field          | Required | Notes                                                                                                         |
-| -------------- | -------- | ------------------------------------------------------------------------------------------------------------- |
-| `prompt`       | Yes      | Non-empty description (up to 32,000 chars on `openai/gpt-image-2`).                                           |
-| `resolution`   | Optional | Model-specific tier (`1K`, `2K`, `4K` on `openai/gpt-image-2`; default `1K`). Mutually exclusive with `size`. |
-| `aspectRatio`  | Optional | Common ratios such as `1:1`, `16:9`, `9:16`, `3:2`, `4:5` (default `1:1`). Mutually exclusive with `size`.    |
-| `size`         | Optional | Explicit `{ width, height }` object on models that support custom dimensions (multiples of 16 on GPT Image).  |
-| `quality`      | Optional | `auto`, `low`, `medium`, or `high` on `openai/gpt-image-2` (default `medium`).                                |
-| `outputFormat` | Optional | `png`, `jpeg`, or `webp` (`bfl/flux-3-image` supports `png` and `jpeg` only).                                 |
-| `background`   | Optional | `auto`, `opaque`, or `transparent` (requires `png` or `webp` when `transparent`).                             |
-| `count`        | Optional | Number of images (`1`–`10` on `openai/gpt-image-2`; varies by variant).                                       |
+| Field          | Required | Notes                                                                                                                          |
+| -------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `prompt`       | Yes      | Non-empty description (up to 32,000 chars on `openai/gpt-image-2.5-flare`).                                                    |
+| `resolution`   | Optional | Model-specific tier (`1K`, `2K`, `4K` on `openai/gpt-image-2.5-flare`; default `1K`). Mutually exclusive with `size`.          |
+| `aspectRatio`  | Optional | Common ratios such as `1:1`, `16:9`, `9:16`, `3:2`, `4:5` (default `1:1`). Mutually exclusive with `size`.                     |
+| `size`         | Optional | Explicit `{ width, height }` object on models that support custom dimensions (multiples of 16 on GPT Image).                   |
+| `quality`      | Optional | `auto`, `low`, `medium`, `high`, `xhigh`, or `max` on `openai/gpt-image-2.5-flare` (default `medium`). Some routes take fewer. |
+| `outputFormat` | Optional | `png`, `jpeg`, or `webp` (`bfl/flux-3-image` supports `png` and `jpeg` only).                                                  |
+| `background`   | Optional | `auto`, `opaque`, or `transparent` (requires `png` or `webp` when `transparent`).                                              |
+| `count`        | Optional | Number of images (`1`–`10` on `openai/gpt-image-2.5-flare`; varies by variant).                                                |
 
 > [!NOTE]
 > `text-to-image` rejects any source media fields (`references`, `firstFrame`, `lastFrame`, `sourceVideo`, `mask`). To condition on existing images, switch to the [Image Edit guide](/docs/guides/image-edit).
@@ -131,7 +133,7 @@ fi
 rm -f request.json
 cat <<'JSON' > request.json
 {
-  "modelId": "openai/gpt-image-2",
+  "modelId": "openai/gpt-image-2.5-flare",
   "operation": "text-to-image",
   "input": {
     "prompt": "A brushed brass maritime compass resting on natural oatmeal linen, soft morning window light, shallow depth of field.",
@@ -140,7 +142,7 @@ cat <<'JSON' > request.json
     "quality": "low",
     "outputFormat": "png"
   },
-  "routeId": "openai-undisclosed/openai-gpt-image-2",
+  "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
   "billing": "managed",
   "maxCostMicros": 50000
 }
@@ -157,7 +159,7 @@ curl --fail-with-body \
 ```ts tab="TypeScript"
 const origin = process.env.OPENGEN_API_URL ?? '{{ORIGIN}}';
 const payload = {
-  modelId: 'openai/gpt-image-2',
+  modelId: 'openai/gpt-image-2.5-flare',
   operation: 'text-to-image',
   input: {
     prompt:
@@ -167,7 +169,7 @@ const payload = {
     quality: 'low',
     outputFormat: 'png',
   },
-  routeId: 'openai-undisclosed/openai-gpt-image-2',
+  routeId: 'openai-undisclosed/openai-gpt-image-2.5-flare',
   billing: 'managed',
   maxCostMicros: 50000,
 } as const;
@@ -190,7 +192,7 @@ import httpx
 
 origin = os.environ.get("OPENGEN_API_URL", "{{ORIGIN}}")
 payload = {
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
         "prompt": "A brushed brass maritime compass resting on natural oatmeal linen, soft morning window light, shallow depth of field.",
@@ -199,7 +201,7 @@ payload = {
         "quality": "low",
         "outputFormat": "png",
     },
-    "routeId": "openai-undisclosed/openai-gpt-image-2",
+    "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
     "billing": "managed",
     "maxCostMicros": 50000,
 }
@@ -217,7 +219,7 @@ with httpx.Client(timeout=30.0) as client:
 {
   "tool": "estimate_cost",
   "arguments": {
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
       "prompt": "A brushed brass maritime compass resting on natural oatmeal linen, soft morning window light, shallow depth of field.",
@@ -226,7 +228,7 @@ with httpx.Client(timeout=30.0) as client:
       "quality": "low",
       "outputFormat": "png"
     },
-    "routeId": "openai-undisclosed/openai-gpt-image-2",
+    "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
     "billing": "managed",
     "maxCostMicros": 50000
   }
@@ -237,7 +239,7 @@ with httpx.Client(timeout=30.0) as client:
 opengen pricing estimate --input request.json
 ```
 
-`maxCostMicros` is an integer micro-USD spend ceiling (`50000` micro-USD = `$0.05`). For token-billed models such as `openai/gpt-image-2`, OpenGen reserves a conservative upper bound at admission and settles the exact reported upstream usage once the provider finishes, releasing any unused hold back to your workspace balance.
+`maxCostMicros` is an integer micro-USD spend ceiling (`50000` micro-USD = `$0.05`). For token-billed models such as `openai/gpt-image-2.5-flare`, OpenGen reserves a conservative upper bound at admission and settles the exact reported upstream usage once the provider finishes, releasing any unused hold back to your workspace balance.
 
 ## 3. Submit once with an `Idempotency-Key`
 
@@ -321,7 +323,7 @@ with httpx.Client(timeout=45.0) as client:
   "tool": "generate",
   "arguments": {
     "idempotencyKey": "t2i-example-001",
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
       "prompt": "A brushed brass maritime compass resting on natural oatmeal linen, soft morning window light, shallow depth of field.",
@@ -330,7 +332,7 @@ with httpx.Client(timeout=45.0) as client:
       "quality": "low",
       "outputFormat": "png"
     },
-    "routeId": "openai-undisclosed/openai-gpt-image-2",
+    "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
     "billing": "managed",
     "maxCostMicros": 50000,
     "waitMs": 20000

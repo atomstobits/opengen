@@ -33,6 +33,9 @@ import {
 } from '@media-router/engine';
 import { isolatedEngineDatabase, workUntilJob } from './helpers/isolated-engine.js';
 import { privateStorageFixture, wavFixture } from './helpers/private-storage.js';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 // Minimal valid MP3 (ID3v2 header + frame sync) and WAV (RIFF/WAVE header) payloads for byte-sniff checks.
 const VALID_MP3_BYTES = Buffer.concat([

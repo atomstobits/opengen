@@ -2,17 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
   catalog,
   companies,
-  modelProviders,
-  modelSeries,
   getCompany,
   getCompanyDetail,
   getCompanySeries,
   getModelProvider,
+  getModelProviderModels,
+  getModelProviderSeries,
   getSeries,
   getSeriesDetail,
   getSeriesForModel,
-  getModelProviderSeries,
-  getModelProviderModels,
+  listedModels,
+  listedSeries,
+  modelProviders,
+  modelSeries,
   seriesHref,
   validateSeriesCatalog,
 } from '@media-router/catalog';
@@ -200,12 +202,12 @@ describe('models page variant grouping', () => {
   it('groups every exact variant under its canonical model series without merging distinct versions', () => {
     const entries = buildCatalogModelEntries(catalog, regionLabels);
     const groups = groupCatalogModels(entries, entries);
-    expect(groups).toHaveLength(modelSeries.length);
+    expect(groups).toHaveLength(listedSeries().length);
     expect(new Set(groups.map((group) => group.id))).toEqual(
-      new Set(modelSeries.map((series) => series.id)),
+      new Set(listedSeries().map((series) => series.id)),
     );
     expect(groups.flatMap((group) => group.entries.map((entry) => entry.model.id))).toHaveLength(
-      catalog.models.length,
+      listedModels().length,
     );
 
     const seedance25 = groups.find((group) => group.id === 'bytedance/seedance-2.5')!;
@@ -306,7 +308,7 @@ describe('models page variant grouping', () => {
     expect(describeEndpointRegions(seedance.routes.length, seedance.deployments)).toBe(
       'Endpoint: SG',
     );
-    const gptImage = entries.find((entry) => entry.model.id === 'openai/gpt-image-2')!;
+    const gptImage = entries.find((entry) => entry.model.id === 'openai/gpt-image-2.6-flare')!;
     expect(describeEndpointRegions(gptImage.routes.length, gptImage.deployments)).toBeNull();
     expect(describeEndpointRegions(0, [])).toBe('No hosted routes listed');
     expect(variantGridColumns(1)).toBe(1);

@@ -1,8 +1,10 @@
 import { ExampleText } from '../../example-viewer';
+import { Fragment } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { getModel, getModelProvider, getSeriesForModel } from '@media-router/catalog';
-import { operationLabel } from '@media-router/contracts';
+import { catalog, getModel, getModelProvider, getSeriesForModel } from '@media-router/catalog';
+import { isRetired, lifecycleLabel, operationLabel } from '@media-router/contracts';
+import { LifecycleNotice } from '../../audio-capabilities';
 import { ModelIcon } from '../../brand-icons';
 import {
   exampleSlug,
@@ -14,6 +16,7 @@ import {
 } from '../../example-library';
 import { ExampleMedia, ExampleThumbnail } from '../../gallery-media';
 import { playgroundHref } from '../../links';
+import { replacementLinks } from '../../model-replacements';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 import { JsonLd, exampleDetailStructuredData, exampleMetadata } from '../../seo';
 import { Footer, Icon, SiteHeader } from '../../ui';
@@ -65,6 +68,8 @@ export default async function ExampleDetailPage({ params }: Props) {
   const pricingSummary = series ? buildSeriesPricingSummary(series) : undefined;
   const parsed = parseExampleSettings(example.settings);
   const modelName = model?.name ?? example.modelId;
+  const retired = Boolean(model && isRetired(model));
+  const replacements = model ? replacementLinks(model, 'page') : [];
   const seriesName = series?.name ?? modelName;
   const opLabel = operationLabel(example.operation);
   const prompt = (example.prompt ?? example.script)?.trim();
@@ -130,11 +135,25 @@ export default async function ExampleDetailPage({ params }: Props) {
 
           <aside className={styles.sidebarCard} aria-label="Example actions and settings">
             <div className={styles.ctaStack}>
-              <a href={tryHref} className={styles.primaryCta} rel="nofollow">
-                {example.script ? 'Try this script' : 'Try this prompt'} in Playground{' '}
-                <Icon name="arrow" size={15} />
-              </a>
-              {series && (
+              {model && !retired && <LifecycleNotice model={model} replacements={replacements} />}
+              {retired ? (
+                <p className={styles.priceHint} role="note">
+                  Made with {modelName}, which is now retired.
+                  {replacements.length > 0 && ' Use instead: '}
+                  {replacements.map(({ id, name, href }, i) => (
+                    <Fragment key={id}>
+                      {i > 0 && ', '}
+                      <a href={href}>{name}</a>
+                    </Fragment>
+                  ))}
+                </p>
+              ) : (
+                <a href={tryHref} className={styles.primaryCta} rel="nofollow">
+                  {example.script ? 'Try this script' : 'Try this prompt'} in Playground{' '}
+                  <Icon name="arrow" size={15} />
+                </a>
+              )}
+              {series && !pricingSummary?.retired && (
                 <a href={`/${series.id}`} className={styles.secondaryCta}>
                   Compare {seriesName} API &amp; MCP pricing <Icon name="arrow" size={15} />
                 </a>
@@ -262,6 +281,7 @@ export default async function ExampleDetailPage({ params }: Props) {
                           <ModelIcon modelId={item.modelId} size={15} />
                           <span>{relModel?.name ?? item.modelId}</span>
                         </span>
+                        {relModel?.lifecycle && <span>{lifecycleLabel(relModel.lifecycle)}</span>}
                         <span className={styles.cardSettings}>{item.settings}</span>
                       </div>
                       <h3 className={styles.cardTitle}>
@@ -283,7 +303,7 @@ export default async function ExampleDetailPage({ params }: Props) {
         <p className={styles.privacyNote}>
           Curated first-party showcase output only. All user generations on OpenGen remain private
           to their owning workspace.{' '}
-          {series ? (
+          {series && !pricingSummary?.retired ? (
             <>
               Compare providers and regional pricing on the{' '}
               <a href={`/${series.id}`}>{series.name} series page</a>.

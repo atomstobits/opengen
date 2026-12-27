@@ -208,6 +208,9 @@
   position: absolute;
   inset: 0;
 }
+.frame video[data-interactive='true'] {
+  cursor: pointer;
+}
 .transport {
   padding: 14px;
   gap: 13px;

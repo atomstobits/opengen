@@ -119,7 +119,7 @@ export function resolveCatalogSearchTerm(parsed: { q?: string; query?: string })
 
 const MODEL_SCHEMA_ID_ALIASES = new Set(['modelid', 'model_id', 'id']);
 export const MODEL_SCHEMA_QUERY_REQUIRED_MESSAGE =
-  'Query parameters "modelId" and "operation" are required (example: /v1/models/schema?modelId=openai/gpt-image-2&operation=text-to-image).';
+  'Query parameters "modelId" and "operation" are required (example: /v1/models/schema?modelId=openai/gpt-image-2.5-flare&operation=text-to-image).';
 export const MODEL_SCHEMA_QUERY_CONFLICT_MESSAGE =
   'Provide a single modelId (modelId, modelid, model_id, or id) and operation, not conflicting values.';
 

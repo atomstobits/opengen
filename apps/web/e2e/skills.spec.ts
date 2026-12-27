@@ -648,7 +648,7 @@ test.describe('Reverse Video', () => {
           unknownEstimateCount: 0,
           estimates: [
             {
-              modelId: 'openai/gpt-image-2',
+              modelId: 'openai/gpt-image-2.5-flare',
               operation: 'text-to-image',
               selected: { estimatedCostMicros: 20_000 },
             },
@@ -993,6 +993,147 @@ test.describe('Reverse Video', () => {
     );
     expect(raw).toContain('Midnight neon coffee launch');
     expect(raw).toContain('kling/kling-image-4.0');
+  });
+
+  for (const [label, viewport] of [
+    ['desktop', { width: 1470, height: 993 }],
+    ['mobile', { width: 390, height: 844 }],
+  ] as const) {
+    test(
+      'keeps header balance width stable during delayed balance checks and preloads MCP tools on ' +
+        label,
+      async ({ page }) => {
+        await page.setViewportSize(viewport);
+        await page.route('https://media.opengen.dev/**', (r) => r.abort());
+        let releaseBalance!: () => void;
+        const balanceGate = new Promise<void>((resolve) => {
+          releaseBalance = resolve;
+        });
+        await page.route('**/api/session', (r) =>
+          r.fulfill({
+            json: {
+              authenticated: true,
+              oidcEnabled: true,
+              workspaceId: 'ws-balance-cls',
+              recoveryScope: 'scope-balance-cls',
+              scopes: ['read', 'generate'],
+              role: 'member',
+            },
+          }),
+        );
+        await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+        await page.route('**/api/balance', async (r) => {
+          await balanceGate;
+          await r.fulfill({ json: { availableMicros: 5_000_000, reservedMicros: 0 } });
+        });
+
+        await page.goto('/skills/reverse-video');
+        if (process.env.OPENGEN_EDITION === 'ee') {
+          const balanceLink = page.getByTestId('header-balance');
+          await expect(balanceLink).toContainText('…');
+          await page.evaluate(() => document.fonts.ready);
+          const beforeBox = await balanceLink.boundingBox();
+          const beforeActionsBox = await page.locator('.header-actions').boundingBox();
+          releaseBalance();
+          await expect(balanceLink).toContainText('$5.00');
+          const afterBox = await balanceLink.boundingBox();
+          const afterActionsBox = await page.locator('.header-actions').boundingBox();
+          expect(Math.abs(afterBox!.width - beforeBox!.width)).toBeLessThan(1);
+          expect(Math.abs(afterActionsBox!.x - beforeActionsBox!.x)).toBeLessThan(1);
+        } else {
+          releaseBalance();
+        }
+
+        const summary = page.locator('#workflow details > summary');
+        await summary.hover();
+        await summary.click();
+        await expect(page.getByText('How your assistant executes it')).toBeVisible();
+      },
+    );
+  }
+
+  test('toggles comparison playback when clicking directly on either video', async ({ page }) => {
+    test.skip(process.env.OPENGEN_EDITION !== 'ee', 'Requires hosted comparison examples');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+    );
+    await page.addInitScript(() => {
+      const log: string[] = [];
+      const pausedState = new WeakMap<HTMLMediaElement, boolean>();
+      (window as Window & { __videoCalls?: string[] }).__videoCalls = log;
+      Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+        configurable: true,
+        get() {
+          return 4;
+        },
+      });
+      Object.defineProperty(HTMLMediaElement.prototype, 'duration', {
+        configurable: true,
+        get() {
+          return 6;
+        },
+      });
+      Object.defineProperty(HTMLMediaElement.prototype, 'paused', {
+        configurable: true,
+        get() {
+          return pausedState.get(this) ?? true;
+        },
+      });
+      Object.defineProperty(HTMLMediaElement.prototype, 'play', {
+        configurable: true,
+        value() {
+          pausedState.set(this, false);
+          log.push('play');
+          return Promise.resolve();
+        },
+      });
+      Object.defineProperty(HTMLMediaElement.prototype, 'pause', {
+        configurable: true,
+        value() {
+          pausedState.set(this, true);
+          log.push('pause');
+        },
+      });
+    });
+    await page.goto('/skills/reverse-video');
+    await page.locator('#examples article:not([aria-hidden]) button').first().click();
+    const dialog = page.getByRole('dialog');
+    const videos = dialog.locator('video');
+    await expect(videos).toHaveCount(2);
+    await expect(videos.first()).toHaveAttribute('data-interactive', 'true');
+    const playButton = dialog.getByRole('button', { name: 'Play both', exact: true });
+    await expect(playButton).toBeEnabled();
+    const beforePlayCalls = await page.evaluate(
+      () => (window as Window & { __videoCalls?: string[] }).__videoCalls?.length ?? 0,
+    );
+    await videos.nth(1).click();
+    await expect(dialog.getByRole('button', { name: 'Pause both', exact: true })).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (offset) =>
+            ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(offset),
+          beforePlayCalls,
+        ),
+      )
+      .toEqual(['play', 'play']);
+
+    const beforePauseCalls = await page.evaluate(
+      () => (window as Window & { __videoCalls?: string[] }).__videoCalls?.length ?? 0,
+    );
+    await videos.nth(0).click();
+    await expect(playButton).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (offset) =>
+            ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(offset),
+          beforePauseCalls,
+        ),
+      )
+      .toEqual(['pause', 'pause']);
   });
 });
 

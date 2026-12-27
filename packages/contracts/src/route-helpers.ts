@@ -6,4 +6,10 @@
 export { canonicalModelId } from './model-identity';
 export * from './route-features';
 export { audioCapabilityLabel } from './audio';
-export { routeClosesAt, routeRetirementNotice } from './lifecycle';
+export {
+  closingNotice,
+  isRetired,
+  lifecycleLabel,
+  routeClosesAt,
+  routeRetirementNotice,
+} from './lifecycle';

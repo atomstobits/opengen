@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { catalog, getModelRoutes, listCollections } from '@media-router/catalog';
+import { catalog, getModelRoutes, listCollections, listedModels } from '@media-router/catalog';
 import type { GenerateInput, Job, Operation, WorldSessionView } from '@media-router/contracts';
 import { generationOperations } from '@media-router/contracts/generation';
 import {
@@ -1134,7 +1134,9 @@ describe('Catalog modality filtering, 3D Playground controls & reuse chaining', 
     );
     expect(html3d).toContain('>3D<');
     expect(html3d).toContain('>World<');
-    expect(html3d).toContain('16 exact variants');
+    expect(html3d).toContain(
+      `${listedModels().filter(({ modality }) => modality === '3d').length} exact variants`,
+    );
     expect(html3d).toContain('tripo/tripo-h3.5');
     expect(html3d).not.toContain('google/genie-4');
 

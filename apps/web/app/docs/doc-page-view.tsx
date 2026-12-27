@@ -1,4 +1,5 @@
-import { catalog, generationProfiles, seriesHref } from '@media-router/catalog';
+import { catalog, generationProfiles, listedModels, seriesHref } from '@media-router/catalog';
+import { lifecycleLabel } from '@media-router/contracts/route-helpers';
 import { docsPriceModels } from '../home-price-data';
 import { PriceLab } from './price-lab';
 import { GuidePicker, ModelDirectory } from './guide-picker';
@@ -22,6 +23,7 @@ import {
 import { DocsShell } from './docs-shell';
 import type { SectionLink } from './page-outline';
 import { MarkdownArticle } from './markdown-article';
+import { withModelShutdowns } from './model-shutdowns';
 import { withRelatedArticles } from './related-articles';
 import styles from './markdown-article.module.css';
 
@@ -32,7 +34,7 @@ export function DocPageView({
   page: DocPage;
   breadcrumbs: readonly BreadcrumbItem[];
 }) {
-  const page = withRelatedArticles(source);
+  const page = withRelatedArticles(withModelShutdowns(source));
   const origin = siteOrigin();
   const { slug, supportedOperation } = page.frontmatter;
   const prices = slug === 'quickstart' || slug === 'pricing-and-analytics';
@@ -41,7 +43,7 @@ export function DocPageView({
     'image-to-video': 'bytedance/seedance-2.5',
     'text-to-video': 'bytedance/seedance-2.5',
     'image-edit': 'google/nano-banana-3',
-    'text-to-image': 'openai/gpt-image-2',
+    'text-to-image': 'openai/gpt-image-2.5-flare',
     'text-to-speech': 'elevenlabs/eleven-v4',
     'text-to-3d': 'tencent/hunyuan-3d-3.1-pro',
     'image-to-3d': 'tripo/tripo-h3.5',
@@ -160,9 +162,9 @@ export function DocPageView({
           {prices && <PriceLab models={docsPriceModels()} quickstart={slug === 'quickstart'} />}
           {slug === 'models-and-catalog' && (
             <ModelDirectory
-              options={catalog.models.map((m) => ({
+              options={listedModels().map((m) => ({
                 id: m.id,
-                name: m.name,
+                name: m.lifecycle ? `${m.name} · ${lifecycleLabel(m.lifecycle)}` : m.name,
                 href: seriesHref(m.id) ?? '/models',
               }))}
             />

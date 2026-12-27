@@ -290,7 +290,7 @@ test('a model page example transfers only its matching prompt and rejects unrela
   await expectPlaygroundModel(page, 'google/nano-banana-3');
   await expectPlaygroundOperation(page, 'text-to-image');
   await expect(page.locator('textarea[name="prompt"]')).toHaveValue(text);
-  target.searchParams.set('model', 'openai/gpt-image-2');
+  target.searchParams.set('model', 'openai/gpt-image-2.5-flare');
   expect((await page.request.get(target.href)).status()).toBe(404);
   await page.goto('/elevenlabs/flash-v2.5');
   await expect(page.locator('#estimate')).toBeVisible();
@@ -312,26 +312,26 @@ test('signed-in gallery links preserve the scoped draft and respect explicit rou
   await page.route('**/api/balance', (route) =>
     route.fulfill({ json: { availableMicros: 5000000, reservedMicros: 0 } }),
   );
-  const modelId = 'openai/gpt-image-2';
-  const operation = 'image-edit';
+  const modelId = 'google/nano-banana-3';
+  const operation = 'text-to-image';
   const key = recoveryKey(recoveryContext(session, modelId, operation)!, 'draft');
   const saved = {
     modelId,
     operation,
-    routeId: 'replicate-undisclosed/openai-gpt-image-2',
+    routeId: 'replicate-undisclosed/google-nano-banana-3',
     billing: 'managed',
     maxCostMicros: 125000,
     input: {
       prompt: 'Original',
-      quality: 'high',
+      resolution: '2K',
+      aspectRatio: '16:9',
       count: 1,
-      references: [{ type: 'image', asset: { assetKey: 'inputs/test/portrait.png' } }],
     },
   };
-  await page.goto('/openai/gpt-image-2#examples');
+  await page.goto('/google/nano-banana-3#examples');
   const card = page
     .locator('#examples article')
-    .filter({ has: page.getByRole('button', { name: /Change the season in a billboard scene/ }) });
+    .filter({ has: page.getByRole('button', { name: /astrolabe/i }) });
   const href = await card.getByRole('link', { name: 'Try in Playground' }).getAttribute('href');
   await page.evaluate(
     ({ key, saved }) =>
@@ -341,10 +341,11 @@ test('signed-in gallery links preserve the scoped draft and respect explicit rou
   await page.goto(href!);
   const readDraft = () =>
     page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? 'null')?.value, key);
-  const prompt = 'Make it look like a winter evening with snowfall.';
-  await expect(page.locator('textarea[name="prompt"]')).toHaveValue(prompt);
+  const promptField = page.locator('textarea[name="prompt"]');
+  await expect(promptField).toHaveValue(/engraved solid brass pocket astrolabe/);
+  const prompt = await promptField.inputValue();
   await expect.poll(readDraft).toEqual({ ...saved, input: { ...saved.input, prompt } });
-  const routeId = 'openai-undisclosed/openai-gpt-image-2';
+  const routeId = 'fal-undisclosed/google-nano-banana-3';
   await page.goto(href + '&route=' + encodeURIComponent(routeId));
   await expect.poll(readDraft).toMatchObject({
     routeId,

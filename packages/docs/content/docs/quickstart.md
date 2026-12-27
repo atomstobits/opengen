@@ -10,7 +10,7 @@ summary: OpenGen is a purely pay-as-you-go (no subscription, 0% direct markup) i
 agentPrompt: |
   Follow {{ORIGIN}}/docs/quickstart to run a safe, budget-checked OpenGen generation:
   1. Check gateway health at GET {{ORIGIN}}/health and discover models via GET {{ORIGIN}}/v1/models (or MCP find_models on {{ORIGIN}}/mcp/readonly with zero auth).
-  2. Inspect an exact variant such as openai/gpt-image-2 via GET {{ORIGIN}}/v1/models/openai/gpt-image-2?operation=text-to-image (or MCP get_model with detail="full" for the full JSON Schema, or omit detail for a compact summary).
+  2. Inspect an exact variant such as openai/gpt-image-2.5-flare via GET {{ORIGIN}}/v1/models/openai/gpt-image-2.5-flare?operation=text-to-image (or MCP get_model with detail="full" for the full JSON Schema, or omit detail for a compact summary).
   3. Estimate cost without spending via POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost). Only if the price is above $0, check balance via GET {{ORIGIN}}/v1/balance (or MCP balance). With no credit on opengen.dev, estimate kling/kling-image-4.0 while signed in first. It is $0 for some new accounts. Say it is free only when that estimate is $0.
   4. If the price is above $0 or billing is byok, ask the user to confirm the exact model, route, price, and maxCostMicros spend cap before submitting.
   5. Persist a unique Idempotency-Key before calling POST {{ORIGIN}}/v1/generations with Prefer: wait=20 (or MCP generate with waitMs=20000). After a timeout, look the job up with GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or job_get({ idempotencyKey }). If it finds none, send the same request again with the same key, never a new one.
@@ -124,20 +124,20 @@ export OPENGEN_API_URL="{{ORIGIN}}"
 curl --fail-with-body "$OPENGEN_API_URL/health"
 
 # Search compact image model summaries
-curl --fail-with-body "$OPENGEN_API_URL/v1/models?modality=image&q=gpt-image-2"
+curl --fail-with-body "$OPENGEN_API_URL/v1/models?modality=image&q=gpt-image-2.5"
 
 # Inspect one exact variant, its schemas, routes, privacy disclosures, and pricing
 curl --fail-with-body \
-  "$OPENGEN_API_URL/v1/models/openai/gpt-image-2?operation=text-to-image"
+  "$OPENGEN_API_URL/v1/models/openai/gpt-image-2.5-flare?operation=text-to-image"
 ```
 
 ```ts tab="TypeScript"
 const baseUrl = process.env.OPENGEN_API_URL ?? '{{ORIGIN}}';
 
 const health = await fetch(`${baseUrl}/health`).then((r) => r.json());
-const detail = await fetch(`${baseUrl}/v1/models/openai/gpt-image-2?operation=text-to-image`).then(
-  (r) => r.json(),
-);
+const detail = await fetch(
+  `${baseUrl}/v1/models/openai/gpt-image-2.5-flare?operation=text-to-image`,
+).then((r) => r.json());
 
 console.log(health.status, detail.model.id, detail.routes.length);
 ```
@@ -151,7 +151,7 @@ base_url = os.environ.get("OPENGEN_API_URL", "{{ORIGIN}}")
 with httpx.Client(base_url=base_url, timeout=30.0) as client:
     health = client.get("/health").raise_for_status().json()
     detail = client.get(
-        "/v1/models/openai/gpt-image-2",
+        "/v1/models/openai/gpt-image-2.5-flare",
         params={"operation": "text-to-image"},
     ).raise_for_status().json()
 
@@ -162,7 +162,7 @@ print(health["status"], detail["model"]["id"], len(detail["routes"]))
 {
   "tool": "get_model",
   "arguments": {
-    "id": "openai/gpt-image-2",
+    "id": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "detail": "full"
   }
@@ -174,8 +174,8 @@ npm install --prefix "$HOME/.opengen/cli" @opengen-dev/cli --ignore-scripts --no
 export PATH="$HOME/.opengen/cli/node_modules/.bin:$PATH"
 export OPENGEN_API_URL="{{ORIGIN}}"
 
-opengen catalog search "gpt-image-2" --modality image
-opengen catalog get openai/gpt-image-2
+opengen catalog search "gpt-image-2.5" --modality image
+opengen catalog get openai/gpt-image-2.5-flare
 ```
 
 For full details on collections, filters, and exact variant identity, see [Models & Catalog](/docs/models-and-catalog).
@@ -188,7 +188,7 @@ No account or key is needed for an estimate. Omit the Authorization header entir
 curl --fail-with-body -X POST "${OPENGEN_API_URL:-{{ORIGIN}}}/v1/pricing/estimate" \
   -H "Content-Type: application/json" \
   -d '{
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
       "prompt": "A brass compass resting on woven linen, soft north-window studio light",
@@ -208,7 +208,7 @@ const headers = {
 };
 
 const requestBody = {
-  modelId: 'openai/gpt-image-2',
+  modelId: 'openai/gpt-image-2.5-flare',
   operation: 'text-to-image',
   input: {
     prompt: 'A brass compass resting on woven linen, soft north-window studio light',
@@ -236,7 +236,7 @@ import httpx
 base_url = os.environ.get("OPENGEN_API_URL", "{{ORIGIN}}")
 
 payload = {
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
         "prompt": "A brass compass resting on woven linen, soft north-window studio light",
@@ -258,7 +258,7 @@ print(estimate["selectedRouteId"], estimate["recommendedMaxCostMicros"])
 {
   "tool": "estimate_cost",
   "arguments": {
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
       "prompt": "A brass compass resting on woven linen, soft north-window studio light",
@@ -277,7 +277,7 @@ umask 077
 rm -f request.json
 cat <<'EOF' > request.json
 {
-  "modelId": "openai/gpt-image-2",
+  "modelId": "openai/gpt-image-2.5-flare",
   "operation": "text-to-image",
   "input": {
     "prompt": "A brass compass resting on woven linen, soft north-window studio light",
@@ -295,7 +295,7 @@ opengen pricing estimate --input request.json
 ```
 
 > [!TIP]
-> Inspect published list rates across all serving providers for [GPT Image 2](/openai/gpt-image-2) via `GET /v1/pricing?modelId=openai/gpt-image-2` or [Pricing & Analytics](/docs/pricing-and-analytics). Unknown prices always remain `null` or omitted, never `$0`.
+> Inspect published list rates across all serving providers for [GPT Image 2.5 Flare](/openai/gpt-image-2.5?variant=openai%2Fgpt-image-2.5-flare) via `GET /v1/pricing?modelId=openai/gpt-image-2.5-flare` or [Pricing & Analytics](/docs/pricing-and-analytics). Unknown prices always remain `null` or omitted, never `$0`.
 
 > [!IMPORTANT]
 > Check that the selected route is executable and review its estimate and recommended limit. A missing recommendation is not a zero price. Before generating, sign in, check your available credit and ask for approval of the exact input, provider and maximum charge.
@@ -325,7 +325,7 @@ RAW_UUID="$(uuidgen)"
 OPENGEN_IDEMPOTENCY_KEY="quickstart-$(printf '%s' "$RAW_UUID" | tr '[:upper:]' '[:lower:]')"
 SUBMISSION_JSON="$(cat <<'JSON' | jq --arg key "$OPENGEN_IDEMPOTENCY_KEY" '{ idempotencyKey: $key, payload: . }'
 {
-  "modelId": "openai/gpt-image-2",
+  "modelId": "openai/gpt-image-2.5-flare",
   "operation": "text-to-image",
   "input": {
     "prompt": "A brass compass resting on woven linen, soft north-window studio light",
@@ -356,7 +356,7 @@ import { writeFile } from 'node:fs/promises';
 
 const baseUrl = process.env.OPENGEN_API_URL ?? '{{ORIGIN}}';
 const payload = {
-  modelId: 'openai/gpt-image-2',
+  modelId: 'openai/gpt-image-2.5-flare',
   operation: 'text-to-image',
   input: {
     prompt: 'A brass compass resting on woven linen, soft north-window studio light',
@@ -402,7 +402,7 @@ import httpx
 
 base_url = os.environ.get("OPENGEN_API_URL", "{{ORIGIN}}")
 payload = {
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
         "prompt": "A brass compass resting on woven linen, soft north-window studio light",
@@ -440,7 +440,7 @@ print(response.status_code, job["id"], job["status"], job["deliveryStatus"])
 {
   "tool": "generate",
   "arguments": {
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "text-to-image",
     "input": {
       "prompt": "A brass compass resting on woven linen, soft north-window studio light",

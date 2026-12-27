@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { operationTargets, agentSkill } from '@media-router/contracts';
-import { catalog } from '@media-router/catalog';
+import { catalog, listedModels } from '@media-router/catalog';
 import { createForwarder } from '../apps/web/app/proxy';
 import { GET as authStartRouteGet } from '../apps/web/app/auth/start/[provider]/route';
 import { GET as mediaRouteGet, HEAD as mediaRouteHead } from '../apps/web/app/media/[token]/route';
@@ -23,7 +23,7 @@ describe('hosted native API routing', () => {
       id: string;
       generationProfiles?: unknown[];
     }>;
-    expect(defaultModels).toHaveLength(catalog.models.length);
+    expect(defaultModels).toHaveLength(listedModels().length);
     expect(defaultModels.every((model) => model.generationProfiles === undefined)).toBe(true);
     const expandedModels = await nativeGateway(
       new Request('https://opengen.example/v1/models?expand=schemas'),
@@ -33,7 +33,7 @@ describe('hosted native API routing', () => {
       id: string;
       generationProfiles?: unknown[];
     }>;
-    expect(expandedData).toHaveLength(catalog.models.length);
+    expect(expandedData).toHaveLength(listedModels().length);
     expect(
       expandedData.every(
         (model) => Array.isArray(model.generationProfiles) && model.generationProfiles.length > 0,

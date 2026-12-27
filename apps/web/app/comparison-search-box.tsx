@@ -209,7 +209,10 @@ export const ComparisonSearchBox = memo(function ComparisonSearchBox({
                   <ModelIcon modelId={item.id} size={21} />
                   <span>
                     <strong>{item.name}</strong>
-                    <small>{item.creator}</small>
+                    <small>
+                      {item.creator}
+                      {item.lifecycleLabel && ` · ${item.lifecycleLabel}`}
+                    </small>
                   </span>
                   <span className={styles.kind}>{modalityLabel(item.modality)}</span>
                   {comparable ? (

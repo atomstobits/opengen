@@ -103,6 +103,8 @@ export function SeriesPricing({
   }, [diff]);
   const quote = selection.quote ?? prices.starts.get(selection.modelId);
   function choose(modelId: string, operation?: Operation, next?: Estimate) {
+    // The page also links to variants that are retired. They have no price to choose.
+    if (!ids.includes(modelId)) return;
     setSelection({
       explicit: true,
       modelId,

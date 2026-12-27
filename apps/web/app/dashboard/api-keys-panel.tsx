@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { catalog } from '@media-router/catalog';
-import { keyScopes as permissionScopes, type RoutingPolicy } from '@media-router/contracts';
+import {
+  keyScopes as permissionScopes,
+  lifecycleLabel,
+  type RoutingPolicy,
+} from '@media-router/contracts';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { AppLink, Icon } from '../ui';
 import { notifyBrowserSessionChanged } from '../gateway-access';
@@ -319,7 +323,10 @@ function ApiKeysInner({
     (formatDisclosedRegion(left) ?? left).localeCompare(formatDisclosedRegion(right) ?? right),
   );
 
-  const catalogModels = catalog.models.map(({ id, name }) => ({ id, name }));
+  const catalogModels = catalog.models.map(({ id, name, lifecycle }) => ({
+    id,
+    name: lifecycle ? `${name} (${lifecycleLabel(lifecycle)})` : name,
+  }));
   const catalogProviders = catalog.providers.map(({ id, name }) => ({ id, name }));
 
   // Load keys, governance metadata, policies, and OAuth grants

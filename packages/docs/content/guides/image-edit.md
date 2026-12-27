@@ -6,11 +6,11 @@ order: 2
 title: Image Editing API — Masks, Refs & Schemas | OpenGen
 h1: Edit images with private references and masks
 description: Upload private source images and optional masks to OpenGen, inspect per-model edit schemas and cost estimates, and edit images across supported variants safely.
-summary: OpenGen image editing pairs workspace-private uploaded assets with per-model generationProfiles schemas across 25 image models. Upload your source image via POST /v1/assets to receive a ready assetKey, inspect each model's reference caps, mask support, and model-specific fields via GET /v1/models/{provider}/{model}?operation=image-edit (or MCP get_model), check pricing with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key so retries never double-bill.
+summary: OpenGen image editing pairs workspace-private uploaded assets with per-model generationProfiles schemas. Upload your source image via POST /v1/assets to receive a ready assetKey, inspect each model's reference caps, mask support, and model-specific fields via GET /v1/models/{provider}/{model}?operation=image-edit (or MCP get_model), check pricing with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key so retries never double-bill.
 agentPrompt: |
   Walk me through an image-edit generation on OpenGen ({{ORIGIN}}):
   1. Discover models supporting image-edit via GET {{ORIGIN}}/v1/models?operation=image-edit (or MCP find_models with operation="image-edit"; add inputRole="mask" if inpainting is needed).
-  2. Inspect the exact model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=image-edit (or MCP get_model with detail="full", e.g. id="openai/gpt-image-2", operation="image-edit", detail="full") to check maximum reference counts, mask support, and published pricing.
+  2. Inspect the exact model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=image-edit (or MCP get_model with detail="full", e.g. id="openai/gpt-image-2.5-flare", operation="image-edit", detail="full") to check maximum reference counts, mask support, and published pricing.
   3. Upload each private source image (and optional mask) using POST {{ORIGIN}}/v1/assets (or MCP upload_asset) and confirm state="ready" before referencing its assetKey.
   4. Estimate spend via POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and confirm the route and maxCostMicros cap with me.
   5. Submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations (Prefer: wait=20) or MCP generate (waitMs=20000), then follow or refresh private output links via job_get without blind resubmission.
@@ -18,7 +18,7 @@ keywords:
   - image-edit API
   - AI image editing
   - inpainting mask
-  - GPT Image 2
+  - GPT Image 2.5
   - Seedream
   - OpenGen
   - sketch
@@ -40,25 +40,25 @@ OpenGen `image-edit` transforms one or more workspace-private reference images u
 
 Reference limits, mask support, transparent-background rules, and model-specific fields vary by exact variant. Inspect `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=image-edit` (or MCP `get_model` with `detail: "full"`) before uploading or building a payload:
 
-- [GPT Image 2](/openai/gpt-image-2) (`openai/gpt-image-2`, official route `openai-undisclosed/openai-gpt-image-2` is live-verified for `text-to-image` at `1K`, while `image-edit` remains `documented` with an active OpenAI adapter): up to `16` image references, supports optional `mask`, `background: "transparent"` with `png`/`webp`, and `1K`–`4K` output.
+- [GPT Image 2.5 Flare](/openai/gpt-image-2.5?variant=openai%2Fgpt-image-2.5-flare) (`openai/gpt-image-2.5-flare`, official route `openai-undisclosed/openai-gpt-image-2.5-flare`, `documented` with an active OpenAI adapter): up to `16` image references, supports optional `mask`, `background: "transparent"` with `png`/`webp`, and `1K`–`4K` output.
 - [Seedream 5.0 Pro](/bytedance/seedream-5.0-pro) (`bytedance/seedream-5.0-pro`): up to `10` image references, supports constrained transparent PNG editing (`references.length === 1`, `background: "transparent"`, `outputFormat: "png"`).
-- [Nano Banana 2](/google/nano-banana-2) (`google/nano-banana-2`): `0.5K`–`4K` editing, up to `14` references, with `thinkingLevel: "minimal" | "high"`.
+- [Nano Banana 3](/google/nano-banana-3) (`google/nano-banana-3`): `1K`–`8K` editing, up to `14` image references, with `thinkingLevel: "minimal" | "high"` and an optional `mask` on some routes.
 
 ```bash tab="cURL"
 # Filter models supporting image-edit (add &inputRole=mask for mask inpainting)
 curl --fail-with-body \
   "{{ORIGIN}}/v1/models?operation=image-edit&inputRole=mask"
 
-# Inspect exact schema, routes, and published pricing for GPT Image 2
+# Inspect exact schema, routes, and published pricing for GPT Image 2.5 Flare
 curl --fail-with-body \
-  "{{ORIGIN}}/v1/models/openai/gpt-image-2?operation=image-edit"
+  "{{ORIGIN}}/v1/models/openai/gpt-image-2.5-flare?operation=image-edit"
 ```
 
 ```ts tab="TypeScript"
 const origin = process.env.OPENGEN_API_URL ?? '{{ORIGIN}}';
-const detail = await fetch(`${origin}/v1/models/openai/gpt-image-2?operation=image-edit`).then(
-  (r) => r.json(),
-);
+const detail = await fetch(
+  `${origin}/v1/models/openai/gpt-image-2.5-flare?operation=image-edit`,
+).then((r) => r.json());
 console.log(detail.model.generationProfiles[0].capabilities.references);
 ```
 
@@ -69,7 +69,7 @@ import httpx
 origin = os.environ.get("OPENGEN_API_URL", "{{ORIGIN}}")
 with httpx.Client(timeout=30.0) as client:
     detail = client.get(
-        f"{origin}/v1/models/openai/gpt-image-2",
+        f"{origin}/v1/models/openai/gpt-image-2.5-flare",
         params={"operation": "image-edit"},
     ).raise_for_status().json()
     print(detail["model"]["generationProfiles"][0]["capabilities"]["references"])
@@ -79,7 +79,7 @@ with httpx.Client(timeout=30.0) as client:
 {
   "tool": "get_model",
   "arguments": {
-    "id": "openai/gpt-image-2",
+    "id": "openai/gpt-image-2.5-flare",
     "operation": "image-edit",
     "detail": "full"
   }
@@ -88,7 +88,7 @@ with httpx.Client(timeout=30.0) as client:
 
 ```bash tab="CLI"
 opengen catalog search --operation image-edit --input-role mask
-opengen catalog get openai/gpt-image-2
+opengen catalog get openai/gpt-image-2.5-flare
 ```
 
 ## 2. Upload your private source image (and optional mask)
@@ -179,7 +179,7 @@ fi
 rm -f edit-request.json
 cat <<'JSON' > edit-request.json
 {
-  "modelId": "openai/gpt-image-2",
+  "modelId": "openai/gpt-image-2.5-flare",
   "operation": "image-edit",
   "input": {
     "prompt": "Replace the tabletop background with warm honed travertine stone while keeping the ceramic mug and shadows identical.",
@@ -195,7 +195,7 @@ cat <<'JSON' > edit-request.json
     "quality": "medium",
     "outputFormat": "png"
   },
-  "routeId": "openai-undisclosed/openai-gpt-image-2",
+  "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
   "billing": "managed"
 }
 JSON
@@ -213,7 +213,7 @@ curl --fail-with-body \
 {
   "tool": "estimate_cost",
   "arguments": {
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "image-edit",
     "input": {
       "prompt": "Replace the tabletop background with warm honed travertine stone while keeping the ceramic mug and shadows identical.",
@@ -229,7 +229,7 @@ curl --fail-with-body \
       "quality": "medium",
       "outputFormat": "png"
     },
-    "routeId": "openai-undisclosed/openai-gpt-image-2",
+    "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
     "billing": "managed"
   }
 }
@@ -269,7 +269,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 
 const editPayload = {
-  modelId: 'openai/gpt-image-2',
+  modelId: 'openai/gpt-image-2.5-flare',
   operation: 'image-edit',
   input: {
     prompt:
@@ -284,7 +284,7 @@ const editPayload = {
     quality: 'medium',
     outputFormat: 'png',
   },
-  routeId: 'openai-undisclosed/openai-gpt-image-2',
+  routeId: 'openai-undisclosed/openai-gpt-image-2.5-flare',
   billing: 'managed',
 } as const;
 
@@ -340,7 +340,7 @@ import httpx
 
 origin = os.environ.get("OPENGEN_API_URL", "{{ORIGIN}}")
 edit_payload = {
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "image-edit",
     "input": {
         "prompt": "Replace the tabletop background with warm honed travertine stone while keeping the ceramic mug and shadows identical.",
@@ -351,7 +351,7 @@ edit_payload = {
         "quality": "medium",
         "outputFormat": "png",
     },
-    "routeId": "openai-undisclosed/openai-gpt-image-2",
+    "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
     "billing": "managed",
 }
 
@@ -388,7 +388,7 @@ with httpx.Client(timeout=45.0) as client:
   "tool": "generate",
   "arguments": {
     "idempotencyKey": "edit-example-001",
-    "modelId": "openai/gpt-image-2",
+    "modelId": "openai/gpt-image-2.5-flare",
     "operation": "image-edit",
     "input": {
       "prompt": "Replace the tabletop background with warm honed travertine stone while keeping the ceramic mug and shadows identical.",
@@ -404,7 +404,7 @@ with httpx.Client(timeout=45.0) as client:
       "quality": "medium",
       "outputFormat": "png"
     },
-    "routeId": "openai-undisclosed/openai-gpt-image-2",
+    "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
     "billing": "managed",
     "waitMs": 20000
   }
@@ -427,11 +427,11 @@ opengen generate --input edit-request.json --idempotency-key "$IDEMPOTENCY_KEY" 
 
 ### Adding an optional inpainting mask
 
-On mask-capable variants (`openai/gpt-image-2`, `openai/gpt-image-2.5-*`, `openai/gpt-image-2.6-*`), upload a second workspace-private PNG mask and attach it under `input.mask` alongside at least one `image` entry in `input.references`:
+On mask-capable variants (such as `openai/gpt-image-2.5-*` and `openai/gpt-image-2.6-*`), upload a second workspace-private PNG mask and attach it under `input.mask` alongside at least one `image` entry in `input.references`:
 
 ```json
 {
-  "modelId": "openai/gpt-image-2",
+  "modelId": "openai/gpt-image-2.5-flare",
   "operation": "image-edit",
   "input": {
     "prompt": "Replace only the masked mug handle with fluted matte brass.",
@@ -450,7 +450,7 @@ On mask-capable variants (`openai/gpt-image-2`, `openai/gpt-image-2.5-*`, `opena
     "quality": "medium",
     "outputFormat": "png"
   },
-  "routeId": "openai-undisclosed/openai-gpt-image-2",
+  "routeId": "openai-undisclosed/openai-gpt-image-2.5-flare",
   "billing": "managed"
 }
 ```

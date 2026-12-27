@@ -3,14 +3,18 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getModelProvider, getSeriesForModel } from '@media-router/catalog';
 import {
+  isRetired,
   operationLabels,
   audioSearchTerms,
+  lifecycleLabel,
   sortOperations,
   type Catalog,
   type Model,
   type Operation,
 } from '@media-router/contracts';
+import { LifecycleNotice } from './audio-capabilities';
 import { ProviderIcon } from './brand-icons';
+import { replacementLinks } from './model-replacements';
 
 import { Icon } from './ui';
 import styles from './playground-selectors.module.css';
@@ -32,15 +36,25 @@ const MODALITY_FILTERS: { id: ModalityFilter; label: string }[] = [
   { id: 'world', label: 'World' },
 ];
 
-export function PlaygroundModelSelector({
-  catalog,
-  selectedModel,
-  onSelectModel,
-}: {
+type SelectorProps = {
   catalog: Catalog;
   selectedModel: Model;
   onSelectModel: (modelId: string) => void;
-}) {
+};
+
+export function PlaygroundModelSelector(props: SelectorProps) {
+  return (
+    <>
+      <ModelPicker {...props} />
+      <LifecycleNotice
+        model={props.selectedModel}
+        replacements={replacementLinks(props.selectedModel, 'playground')}
+      />
+    </>
+  );
+}
+
+function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [modality, setModality] = useState<ModalityFilter>(selectedModel.modality);
@@ -102,7 +116,8 @@ export function PlaygroundModelSelector({
     if (!open) return [];
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return baseEntries.filter((entry) => {
-      if (entry.model.modality !== modality) return false;
+      // A model can close while the page is open.
+      if (isRetired(entry.model) || entry.model.modality !== modality) return false;
       return tokens.every((token) => entry.haystack.includes(token));
     });
   }, [open, baseEntries, modality, query]);
@@ -330,10 +345,12 @@ export function PlaygroundModelSelector({
                   >
                     <ProviderIcon providerId={entry.providerId} size={21} />
                     <span className={styles.modelRowText}>
-                      <strong>
-                        {entry.model.name}
-                        {entry.model.lifecycle ? ' · Deprecated' : ''}
-                      </strong>
+                      <strong>{entry.model.name}</strong>
+                      {entry.model.lifecycle && (
+                        <small className={styles.lifecycle}>
+                          {lifecycleLabel(entry.model.lifecycle)}
+                        </small>
+                      )}
                       <small>{entry.operations.map((op) => operationLabels[op]).join(' · ')}</small>
                     </span>
                     <span className={styles.checkSlot} aria-hidden="true">

@@ -99,7 +99,7 @@ describe('private checkout-free onboarding release', () => {
       expect(renderDocPageMarkdown(guidePage!, origin)).toContain(origin);
       const renderedEntry = agentEntry(origin);
       expect(renderedEntry).toContain('## First 60 seconds');
-      expect(renderedEntry).toContain('openai/gpt-image-2');
+      expect(renderedEntry).toContain('openai/gpt-image-2.5-flare');
       expect(renderedEntry).toContain('bytedance/seedance-2.5');
       expect(renderedEntry).toContain(`${origin}/billing`);
       expect(renderedEntry).toContain('OPENGEN_API_URL');

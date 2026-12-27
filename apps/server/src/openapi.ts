@@ -588,6 +588,10 @@ const generationProfile = object({
       'JSON Schema for the native generation request input object. It narrows common and model-specific fields for this exact variant and operation. Route/provider restrictions may narrow it further; documented support is not live execution availability.',
   },
 });
+const replacements = {
+  ...array(string),
+  description: 'IDs of models in this catalog that do the same work, the closest first.',
+};
 const modelSummary = object(
   {
     id: string,
@@ -601,6 +605,37 @@ const modelSummary = object(
     license: string,
     source: ref('Source'),
     description: string,
+    lifecycle: {
+      ...object(
+        {
+          status: {
+            enum: ['deprecated', 'retired'],
+            description:
+              'deprecated: the model still works. retired: no new job can start on it. The change happens at closesAt.',
+          },
+          shutdownOn: {
+            type: 'string',
+            format: 'date',
+            description: 'The day the maker stops the model. Absent while there is no date.',
+          },
+          closesAt: {
+            type: 'string',
+            format: 'date-time',
+            description:
+              'From this moment no new job can start on any route of the model. Jobs from before it finish as usual.',
+          },
+          recommendation: {
+            ...string,
+            description: 'What the maker, or the only provider, says to use instead.',
+          },
+          replacements,
+          source: ref('Source'),
+        },
+        ['status', 'recommendation', 'source'],
+      ),
+      description:
+        'Present when the model is being withdrawn. A retired model is not in lists or searches, but can still be read by its ID.',
+    },
     generationProfiles: array(ref('GenerationProfile')),
   },
   [
@@ -709,7 +744,7 @@ function responseSchema(id: string): Schema {
             ['kind', 'message', 'models'],
           ),
           description:
-            'What to use instead when nothing matches. replacement: the maker of the model you asked for names these. alternatives: other models. outside-filters: matches without your filters.',
+            'What to use instead when nothing matches. replacement: use these for the model you asked for, which is retired or not sold here. alternatives: other models. outside-filters: matches without your filters.',
         },
         offers: {
           ...array(
@@ -1759,14 +1794,23 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             durations: array({ type: 'number', exclusiveMinimum: 0 }),
             status: { enum: ['documented', 'live-verified', 'retired'] },
             retirement: {
-              ...object({
-                removedOn: { type: 'string', format: 'date' },
-                closesAt: { type: 'string', format: 'date-time' },
-                recommendation: string,
-                source: ref('Source'),
-              }),
+              ...object(
+                {
+                  scope: {
+                    enum: ['route', 'model'],
+                    description:
+                      'route: only this provider stops, so the model can stay on other routes. model: the whole model shuts down.',
+                  },
+                  removedOn: { type: 'string', format: 'date' },
+                  closesAt: { type: 'string', format: 'date-time' },
+                  recommendation: string,
+                  replacements,
+                  source: ref('Source'),
+                },
+                ['scope', 'removedOn', 'closesAt', 'recommendation', 'source'],
+              ),
               description:
-                'Present when the provider has announced that it removes this route. From closesAt the status is retired and no new job can start on it.',
+                'Present when this route ends on a known day. From closesAt the status is retired and no new job can start on it.',
             },
             rates: array(ref('Rate')),
             publishedPricing: ref('RoutePublishedPricing'),

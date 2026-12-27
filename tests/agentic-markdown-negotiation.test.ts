@@ -3,7 +3,14 @@ import { join, relative, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
-import { catalog, modelProviders, modelSeries, previewModelSeries } from '@media-router/catalog';
+import {
+  catalog,
+  listedModels,
+  listedSeries,
+  modelProviders,
+  modelSeries,
+  previewModelSeries,
+} from '@media-router/catalog';
 import { webEdition } from '@opengen/web-edition';
 import nextConfig from '../apps/web/next.config';
 import {
@@ -413,9 +420,9 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
     const twinBody = await mdTwin.text();
     expect(twinBody).toContain('# OpenGen AI Model Catalog');
     expect(twinBody).toContain('## Agent Prompt');
-    expect(twinBody).toContain(`## Model Series (${modelSeries.length})`);
-    expect(twinBody).toContain(`## Exact Model Variants (${catalog.models.length})`);
-    for (const series of modelSeries) {
+    expect(twinBody).toContain(`## Model Series (${listedSeries().length})`);
+    expect(twinBody).toContain(`## Exact Model Variants (${listedModels().length})`);
+    for (const series of listedSeries()) {
       expect(twinBody, `missing series link ${series.id}`).toContain(
         `https://opengen.dev/${series.id}.md`,
       );
@@ -423,7 +430,7 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
         `https://opengen.dev/${series.id})`,
       );
     }
-    for (const model of catalog.models) {
+    for (const model of listedModels()) {
       expect(twinBody, `missing exact variant ${model.id}`).toContain(`\`${model.id}\``);
     }
     expect(twinBody).not.toMatch(/\$0(?:\.0+)?\s*\//);
@@ -1027,10 +1034,10 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
     expect(invalidVariantRes.status).toBe(404);
 
     // Series Markdown also supports optional ?operation= selection matching HTML connect docs.
-    const editRes = proxy(makeRequest('/openai/gpt-image-2.md?operation=image-edit'));
+    const editRes = proxy(makeRequest('/openai/gpt-image-2.6.md?operation=image-edit'));
     expect(editRes.status).toBe(200);
     const editMd = await editRes.text();
-    expect(editMd).toContain('## Connect & Call `openai/gpt-image-2` (`image-edit`)');
+    expect(editMd).toContain('## Connect & Call `openai/gpt-image-2.6-sunburst` (`image-edit`)');
     expect(editMd).toContain('/v1/assets');
     expect(editMd).toContain('### CLI (`@opengen-dev/cli`)');
 

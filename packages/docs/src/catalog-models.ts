@@ -10,6 +10,7 @@ import {
   lowestPriceTier,
 } from '@media-router/catalog/displayed-price';
 import { withExpectedCosts } from '@media-router/catalog/expected-costs';
+import { lifecycleLabel } from '@media-router/contracts';
 import type { Catalog, Model, Operation, Rate, Route, RoutePricing } from '@media-router/contracts';
 import { stripTrailingSlashes } from './parser';
 import type { DocPage, SupportedOperationModel } from './schema';
@@ -74,10 +75,13 @@ function buildApiDetailPath(modelId: string, operation: Operation): string {
   return `/v1/models/${encodedModel}?operation=${encodeURIComponent(operation)}`;
 }
 
+/** `lifecycleLabel` is set when the maker is withdrawing the model. */
+type SupportedModel = SupportedOperationModel & { lifecycleLabel?: string };
+
 export function getSupportedModelsForOperation(
   operation: Operation,
   sourceCatalog: Catalog = defaultCatalog,
-): SupportedOperationModel[] {
+): SupportedModel[] {
   const routeEntries = listRoutePricing({ operation }, sourceCatalog).filter(
     (entry) => entry.status !== 'retired',
   );
@@ -90,7 +94,7 @@ export function getSupportedModelsForOperation(
 
   const modelsById = new Map(sourceCatalog.models.map((model) => [model.id, model]));
   const routesById = new Map(sourceCatalog.routes.map((route) => [route.id, route]));
-  const rows: Array<{ item: SupportedOperationModel; hasLiveVerified: boolean }> = [];
+  const rows: Array<{ item: SupportedModel; hasLiveVerified: boolean }> = [];
 
   for (const [modelId, entries] of byModel) {
     const model = modelsById.get(modelId);
@@ -111,6 +115,7 @@ export function getSupportedModelsForOperation(
           operation,
         ),
         openWeights: model.openness === 'open-weights',
+        ...(model.lifecycle ? { lifecycleLabel: lifecycleLabel(model.lifecycle) } : {}),
       },
     });
   }
@@ -156,8 +161,9 @@ export function renderSupportedModelsMarkdown(
   for (const model of models) {
     const seriesUrl = `${base}${model.seriesPath}`;
     const weightsLabel = model.openWeights ? 'Open weights' : 'Closed';
+    const ending = model.lifecycleLabel ? ` (${model.lifecycleLabel})` : '';
     lines.push(
-      `| [${escapeTableCell(model.name)}](${seriesUrl}) | \`${escapeTableCell(model.modelId)}\` | ${escapeTableCell(model.creator)} | ${model.routeCount} | ${escapeTableCell(model.lowestPriceLabel)} | ${weightsLabel} | \`GET ${escapeTableCell(model.apiDetailPath)}\` |`,
+      `| [${escapeTableCell(model.name)}](${seriesUrl})${ending} | \`${escapeTableCell(model.modelId)}\` | ${escapeTableCell(model.creator)} | ${model.routeCount} | ${escapeTableCell(model.lowestPriceLabel)} | ${weightsLabel} | \`GET ${escapeTableCell(model.apiDetailPath)}\` |`,
     );
   }
 

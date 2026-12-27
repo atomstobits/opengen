@@ -35,6 +35,9 @@ import {
   privateOutputFixture,
   privateStorageFixture,
 } from './helpers/private-storage';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 const spec = openApiDocument(true);
 function compile(schema: Record<string, unknown>) {

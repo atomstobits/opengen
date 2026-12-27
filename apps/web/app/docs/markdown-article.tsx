@@ -354,6 +354,7 @@ export function MarkdownArticle({ page, origin }: { page: DocPage; origin: strin
                           {model.openWeights && (
                             <span className={styles.openTag}>Open weights</span>
                           )}
+                          {model.lifecycleLabel && <small>{model.lifecycleLabel}</small>}
                         </div>
                         <code>{model.modelId}</code>
                       </div>

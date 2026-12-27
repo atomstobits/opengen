@@ -639,15 +639,15 @@ test('overview console provides model search, integrated credit & recent generat
   // Model search finds catalog models, links to Playground, and exposes per-model Agent prompt action.
   const modelSearch = page.getByRole('combobox', { name: 'Search models', exact: true });
   await modelSearch.click();
-  await modelSearch.fill('GPT Image');
+  await modelSearch.fill('GPT Image 2.5');
   const resultsList = page.getByRole('listbox', { name: 'Matching models', exact: true });
   await expect(resultsList).toContainText('openai/gpt-image');
   const gptCopy = resultsList.getByRole('button', {
-    name: 'Agent prompt (GPT Image 2)',
+    name: 'Agent prompt (GPT Image 2.5 Flare)',
     exact: true,
   });
   const gptCompare = resultsList.getByRole('link', {
-    name: 'Compare providers for GPT Image 2',
+    name: 'Compare providers for GPT Image 2.5 Flare',
     exact: true,
   });
   await expect(gptCopy).toBeVisible();
@@ -664,13 +664,13 @@ test('overview console provides model search, integrated credit & recent generat
   await expect(resultsList).toBeVisible();
   await expect(
     resultsList.getByRole('button', {
-      name: 'Copied: Agent prompt (GPT Image 2)',
+      name: 'Copied: Agent prompt (GPT Image 2.5 Flare)',
       exact: true,
     }),
   ).toHaveAttribute('data-copied', 'true');
   const searchCopied = await page.evaluate(() => navigator.clipboard.readText());
   expect(searchCopied).toContain('/llms.txt');
-  expect(searchCopied).toContain('"openai/gpt-image-2"');
+  expect(searchCopied).toContain('"openai/gpt-image-2.5-flare"');
   await page.keyboard.press('Escape');
 
   // Available credit integrates + Add credit and Manage billing cleanly (EE) or Provider keys & API keys (OSS).
@@ -2370,9 +2370,9 @@ test('dashboard search scrolls all models, shows user profile/avatar, consistent
   await expect(providerImgs).toHaveCount(15);
 
   // 5. Playground custom searchable model selector & feature selector work cleanly.
-  await page.goto('/playground?model=openai%2Fgpt-image-2');
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-flare');
   const modelTrigger = page.getByRole('combobox', { name: 'Choose generation model', exact: true });
-  await expect(modelTrigger).toHaveAttribute('data-value', 'openai/gpt-image-2');
+  await expect(modelTrigger).toHaveAttribute('data-value', 'openai/gpt-image-2.5-flare');
   await modelTrigger.click();
   await page
     .getByRole('group', { name: 'Filter models by modality' })
