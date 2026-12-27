@@ -75,7 +75,7 @@ import {
   useOperationExamples,
 } from './playground-gallery';
 import { ExampleRow } from './example-row';
-import { mobilePane } from './mobile-pane';
+import { isNarrowScreen, mobilePane } from './mobile-pane';
 import {
   collectExamples,
   matchingExamples,
@@ -1504,7 +1504,7 @@ export function Playground({
   const [resultFocusNonce, setResultFocusNonce] = useState(0);
   useEffect(() => {
     // Wide screens show the result beside the form, so nothing has to move there.
-    if (resultFocusNonce === 0 || !window.matchMedia('(max-width: 960px)').matches) return;
+    if (resultFocusNonce === 0 || !isNarrowScreen()) return;
     const result = document.getElementById('playground-result');
     result?.focus({ preventScroll: true });
     result?.scrollIntoView({ block: 'start' });
@@ -2559,6 +2559,11 @@ export function Playground({
               if (value === 'json' && !jsonDirty)
                 setJson(JSON.stringify(validRequest ?? draft, null, 2));
               setMode(value);
+              // On narrow screens these buttons stand below an editor that changes its height.
+              if (value !== mode && isNarrowScreen())
+                requestAnimationFrame(() =>
+                  document.getElementById('playground-input-form')?.scrollIntoView(),
+                );
             }}
           >
             {value === 'form' ? 'Form' : 'JSON'}

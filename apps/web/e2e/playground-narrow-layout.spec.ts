@@ -238,6 +238,29 @@ for (const [width, session] of [
   });
 }
 
+test('switching to JSON and back keeps a phone at the editor', async ({ page }) => {
+  await signedOut(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(video);
+  await expect(row(page)).toBeVisible();
+  await page.getByRole('button', { name: 'JSON', exact: true }).click();
+  const editor = page.getByRole('textbox', { name: 'Canonical request JSON', exact: true });
+  await expect(editor).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: 'Form', exact: true }).click();
+  await expect(prompt(page)).toBeInViewport({ ratio: 1 });
+});
+
+test('the MCP & API tab keeps the modes and their help on one line', async ({ page }) => {
+  await signedOut(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(video);
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
+  const mode = await box(page.locator('[data-operation="text-to-video"]'));
+  const help = await box(page.locator('[data-operation-help="text-to-video"]'));
+  expect(help.y).toBe(mode.y);
+  await expectNoSidewaysScroll(page, 375);
+});
+
 test('no example row and no gap for a model without examples', async ({ page }) => {
   await signedOut(page);
   await page.setViewportSize({ width: 375, height: 812 });

@@ -1239,6 +1239,13 @@
   gap: 12px;
 }
 @media (max-width: 960px) {
+  /* The panel has the form's side padding, so the model and mode pickers need none. */
+  .apiPanel {
+    padding-inline: 12px;
+  }
+  .apiPanel > :first-child {
+    padding-inline: 0;
+  }
   .workspaceTabs {
     gap: 0;
   }
