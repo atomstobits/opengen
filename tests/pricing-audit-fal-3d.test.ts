@@ -239,6 +239,19 @@ describe('fal 3D and world prices in the daily price check', () => {
     ]);
   });
 
+  it('reads the unit price when fal marks the missing sentence as undefined', async () => {
+    const url = 'https://fal.ai/models/speridlabs/idol';
+    const page = pages[url]!;
+    expect(page).not.toContain('pricingInfoOverride');
+    const marked = page.replace(
+      '\\"billing_unit\\"',
+      '\\"pricingInfoOverride\\":\\"$undefined\\",\\"billing_unit\\"',
+    );
+    expect(marked).not.toBe(page);
+    const report = await audit([findRoute('fal-undisclosed/speridlabs-idol')], { [url]: marked });
+    expect(report.findings).toEqual([]);
+  });
+
   it('does not take the price of a billing unit for the price of a model', async () => {
     const report = await priced(
       'fal-undisclosed/hyper3d-rigging',

@@ -868,7 +868,8 @@ export function extractFalModelPricing(html: string): FalExtractedPricing {
       const refMatch = parsed.match(/^\$([0-9a-f]+)$/);
       if (refMatch && refMatch[1] && rscTextMap.has(refMatch[1])) {
         pricingInfoOverride = rscTextMap.get(refMatch[1]) ?? parsed;
-      } else {
+      } else if (parsed !== '$undefined') {
+        // React writes a value that is not there as "$undefined".
         pricingInfoOverride = parsed;
       }
     } catch {
