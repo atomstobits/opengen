@@ -387,14 +387,73 @@ export function SeriesConnectSection({
       ? operation
       : (quote?.model.operation ?? variant?.operations[0]);
   const activeKey = modelId + '::' + selectedOperation;
-  const activeGuide = guidesByKey[activeKey];
+  const [loadedGuides, setLoadedGuides] = useState<Record<string, ModelConnectGuide>>(
+    () => guidesByKey,
+  );
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
+  const lastGuideRef = useRef<ModelConnectGuide | undefined>(Object.values(guidesByKey)[0]);
+
+  useEffect(() => {
+    setLoadedGuides((prev) => ({ ...prev, ...guidesByKey }));
+  }, [guidesByKey]);
+
+  const cachedGuide = loadedGuides[activeKey] ?? guidesByKey[activeKey];
+  if (cachedGuide) {
+    lastGuideRef.current = cachedGuide;
+  }
+
+  useEffect(() => {
+    if (!variant || !selectedOperation || cachedGuide) return;
+    const controller = new AbortController();
+    setFailedKey(null);
+    const params = new URLSearchParams({
+      modelId: variant.id,
+      operation: selectedOperation,
+    });
+    void fetch(`/api/model-connect?${params.toString()}`, {
+      signal: controller.signal,
+      credentials: 'same-origin',
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Unable to load connect guide');
+        const body = (await response.json()) as { data?: ModelConnectGuide };
+        if (
+          controller.signal.aborted ||
+          !body.data ||
+          body.data.modelId !== variant.id ||
+          body.data.operation !== selectedOperation
+        ) {
+          if (!controller.signal.aborted) setFailedKey(activeKey);
+          return;
+        }
+        setLoadedGuides((prev) => ({ ...prev, [activeKey]: body.data! }));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailedKey(activeKey);
+      });
+    return () => controller.abort();
+  }, [activeKey, cachedGuide, retryToken, selectedOperation, variant]);
+
+  const activeGuide = cachedGuide ?? lastGuideRef.current;
+  const loadingGuide = Boolean(
+    variant && selectedOperation && !cachedGuide && failedKey !== activeKey,
+  );
+  const guideLoadFailed = Boolean(
+    variant && selectedOperation && !cachedGuide && failedKey === activeKey,
+  );
   // Never attach a text-only price or payload to an edit, reference or different variant.
   const estimate =
-    quote?.model.id === modelId && quote.model.operation === selectedOperation ? quote : undefined;
+    activeGuide &&
+    quote?.model.id === activeGuide.modelId &&
+    quote.model.operation === activeGuide.operation
+      ? quote
+      : undefined;
   const draft = useSeriesDraft(activeGuide, estimate);
   const origin = usePublicOrigin();
   const [codeLabel, setCodeLabel] = useState('cURL');
   if (!variant || !activeGuide) return null;
+  const displayedKey = activeGuide.modelId + '::' + activeGuide.operation;
   const selectedCode =
     activeGuide.codeTabs.find((item) => item.label === codeLabel) ?? activeGuide.codeTabs[0]!;
   const unitRate =
@@ -407,9 +466,10 @@ export function SeriesConnectSection({
       className={styles.section}
       id="connect"
       aria-labelledby="series-connect-heading"
+      aria-busy={loadingGuide || undefined}
       data-testid="series-connect"
-      data-model-id={modelId}
-      data-operation={selectedOperation}
+      data-model-id={activeGuide.modelId}
+      data-operation={activeGuide.operation}
     >
       <div className={styles.line}>
         <h2 id="series-connect-heading">
@@ -429,6 +489,14 @@ export function SeriesConnectSection({
       <p className={styles.scope}>
         The variant and operation apply to both requests, agent setup and code templates.
       </p>
+      {guideLoadFailed && (
+        <p role="alert" className={styles.notice}>
+          Unable to load connect templates for {variant.name}.{' '}
+          <button type="button" onClick={() => setRetryToken((count) => count + 1)}>
+            Retry
+          </button>
+        </p>
+      )}
       <div className={styles.workspace}>
         <div className={styles.selection}>
           <div className={styles.variant}>
@@ -491,7 +559,7 @@ export function SeriesConnectSection({
         {activeGuide.hasActiveRoutes ? (
           <GenerationRequests
             key={JSON.stringify([
-              activeKey,
+              displayedKey,
               estimate?.rate.id,
               estimate?.preset.resolution,
               estimate?.preset.quality,
@@ -512,9 +580,9 @@ export function SeriesConnectSection({
       <div className={styles.line}>
         <h3>Setup &amp; guides</h3>
         <div className={styles.identity}>
-          <ModelIcon modelId={modelId} size={16} />
-          <code>{modelId}</code>
-          <CopyButton key={modelId} text={modelId} label="Copy model ID" />
+          <ModelIcon modelId={activeGuide.modelId} size={16} />
+          <code>{activeGuide.modelId}</code>
+          <CopyButton key={activeGuide.modelId} text={activeGuide.modelId} label="Copy model ID" />
         </div>
       </div>
       <div className={styles.generate}>
@@ -526,10 +594,10 @@ export function SeriesConnectSection({
           what="instructions"
         >
           <AgentPromptBox
-            key={activeKey}
+            key={displayedKey}
             prompt={activeGuide.agentPrompt}
             markdownUrl={activeGuide.markdownPath}
-            label={'Agent instructions for ' + modelId}
+            label={'Agent instructions for ' + activeGuide.modelId}
           />
         </SetupRow>
         {activeGuide.hasActiveRoutes && (
@@ -542,7 +610,7 @@ export function SeriesConnectSection({
           >
             <p className={styles.hint}>
               These templates use default inputs for{' '}
-              <ModelIcon modelId={modelId} size={15} inline />
+              <ModelIcon modelId={activeGuide.modelId} size={15} inline />
               {activeGuide.modelName}.{' '}
               {activeGuide.requiresAssetUpload && (
                 <>
@@ -557,7 +625,7 @@ export function SeriesConnectSection({
             <CodeTabs
               tabs={activeGuide.codeTabs}
               onActiveLabelChange={setCodeLabel}
-              ariaLabel={'Code examples for ' + modelId + ' ' + selectedOperation}
+              ariaLabel={'Code examples for ' + activeGuide.modelId + ' ' + activeGuide.operation}
             />
             <ol className={styles.steps}>
               {activeGuide.steps.map((step) => (

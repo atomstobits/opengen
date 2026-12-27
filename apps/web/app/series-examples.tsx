@@ -1,14 +1,20 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import { ModelIcon } from './brand-icons';
 import { exampleSlug, type GalleryExample } from './example-slug';
-import { ExampleDialog, ExampleThumbnail } from './gallery-media';
+import { ExampleThumbnail } from './example-thumbnail';
 import { playgroundHref } from './links';
-import { PlaygroundVideo } from './playground-video';
+import type { SeriesExampleDialogProps } from './series-example-dialog';
 import { Icon } from './ui';
 import styles from './gallery-media.module.css';
+
+const LazySeriesExampleDialog = dynamic<SeriesExampleDialogProps>(
+  () => import('./series-example-dialog').then((mod) => mod.SeriesExampleDialog),
+  { ssr: false },
+);
 
 function TryExample({ example }: { example: GalleryExample }) {
   return (
@@ -263,7 +269,7 @@ export function SeriesExamples({
         })}
       </div>
       {open && (
-        <ExampleDialog
+        <LazySeriesExampleDialog
           example={open}
           step={
             examples.length > 1
@@ -273,25 +279,10 @@ export function SeriesExamples({
                 }
               : undefined
           }
-          autoPlay={open.kind === 'audio'}
-          media={
-            open.kind === 'video' ? (
-              <PlaygroundVideo
-                key={open.id}
-                src={open.src}
-                poster={open.thumbnail}
-                label={open.title}
-              />
-            ) : undefined
-          }
           modelName={names.get(open.modelId) ?? open.modelId}
           close={() => setOpen(undefined)}
-        >
-          <a href={`/examples/${exampleSlug(open)}`} className={styles.detailLink}>
-            Example page <Icon name="arrow" size={14} />
-          </a>
-          <TryExample example={open} />
-        </ExampleDialog>
+          tryAction={<TryExample example={open} />}
+        />
       )}
     </section>
   );

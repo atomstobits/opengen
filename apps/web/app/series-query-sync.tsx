@@ -4,6 +4,10 @@ import { createContext, useContext, useEffect, useLayoutEffect, useState } from 
 import { canonicalModelId, operationOrder } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
 import { buildLoginHref, useHeaderSession } from './header-session';
+import { buildSeriesHeroSignupState } from './series-signup-cta';
+import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
+import { Icon } from './ui';
+import { webEditionClient } from '@opengen/web-edition/client';
 
 // Undefined means the page is showing the automatic family default.
 export const SelectedVariantContext = createContext<string | undefined>(undefined);
@@ -78,20 +82,41 @@ export function useSelectedOperationParam(initialOperation?: Operation): Operati
 
 export function SeriesSignup() {
   const headerSession = useHeaderSession();
+  const initialSignup = usePublicSignup();
+  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
   const checkingAuthority = Boolean(headerSession?.checkingAuthority);
-  const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
-  const showSignupIngress = !signedIn && !checkingAuthority;
+  const authenticated = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const apiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
-  if (!showSignupIngress) return null;
+  const cta = buildSeriesHeroSignupState({
+    edition: webEditionClient.edition,
+    authenticated,
+    checkingAuthority,
+    oidcDisabled,
+    apiKeyHref: buildLoginHref({ returnTo: '/app/keys' }),
+    defaultSignupHref: buildLoginHref({ returnTo: '/playground' }),
+    initialSignup,
+    promotionBanner,
+    promotionsPending,
+    labels: {
+      signup: signupLabel,
+      generationSignup: generationSignupLabel,
+      apiKey: 'Get free API key',
+    },
+  });
+  if (!cta.visible) return null;
   return (
-    <a
-      href={apiKeyHref}
-      rel={apiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-      data-testid="series-hero-reassurance"
-    >
-      Get free API key ↗
-    </a>
+    <div className="series-hero-cta">
+      <a
+        className="button button-dark series-signup-cta"
+        href={cta.href}
+        rel={cta.nofollow ? 'nofollow' : undefined}
+        data-testid="series-hero-reassurance"
+      >
+        {cta.label} <Icon name="arrow" size={16} />
+      </a>
+      {cta.showSignupNote && <SignupNote offer={cta.offer} />}
+    </div>
   );
 }
 
