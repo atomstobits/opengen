@@ -1455,6 +1455,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           setPhase('idle');
           return;
         }
+        const starting = phaseRef.current === 'signaling';
         setPhase('stopping');
         setError('');
         endSentRef.current = current.id;
@@ -1494,9 +1495,12 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         } catch {
           // Lets leaving the page ask once more.
           endSentRef.current = null;
-          setError(
-            `${reason ? `${reason} ` : ''}OpenGen could not confirm that this session has ended. If it still runs, it ends by itself shortly.`,
-          );
+          const unconfirmed = `${reason ? `${reason} ` : ''}OpenGen could not confirm that this session has ended. If it still runs, it ends by itself shortly.`;
+          if (starting && current.status === 'creating') {
+            // A start was under way, so this session may no longer be waiting for one.
+            updateSession({ ...current, error: unconfirmed });
+          }
+          setError(unconfirmed);
           setPhase('error');
         }
       },
@@ -2409,18 +2413,34 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
                 'Session creation response was incomplete. Click Start again to recover the created session safely.',
               );
             }
-            // A newer start is under way and gets this same session through the pending key.
-            if (start !== startsRef.current && phaseRef.current === 'creating') return;
-            pendingCreateRef.current = null;
-            clearPendingWorldCreate(sessionStore);
+            const clearPending = () => {
+              pendingCreateRef.current = null;
+              clearPendingWorldCreate(sessionStore);
+            };
             if (abandoned()) {
-              // Stop, or leaving the page, came first: release the hold unless a new start took it.
-              if (activeSessionRef.current?.id !== resolved.id) {
-                await requestEnd(resolved.id).catch(() => null);
+              // Stop, or leaving the page, came first, so the hold has to be released.
+              const ownsPending = () =>
+                (pendingCreateRef.current ?? readPendingWorldCreate(sessionStore))
+                  ?.idempotencyKey === idempotencyKey;
+              const usedByNewerStart =
+                activeSessionRef.current?.id === resolved.id ||
+                (start !== startsRef.current && phaseRef.current === 'creating' && ownsPending());
+              if (usedByNewerStart) return;
+              try {
+                await requestEnd(resolved.id);
+                if (ownsPending()) clearPending();
+              } catch {
+                // The next start finds the session through the pending key.
+                if (start === startsRef.current) {
+                  setError(
+                    'OpenGen could not confirm that the stopped session released its hold. An unused hold is released by itself within a few minutes.',
+                  );
+                }
               }
               notifyHeaderBalanceChanged();
               return;
             }
+            clearPending();
             currentSession = resolved;
             updateSession(currentSession);
             notifyHeaderBalanceChanged();

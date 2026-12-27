@@ -1,7 +1,11 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 
 const SESSION_ID = '5f0c1d52-3a51-4d0e-9a36-0a4f7a1f4d11';
-const NEXT_SESSION_ID = '0c7a1f7e-2f0b-4c57-8a53-6d1f5b1f9e22';
+/** The sessions that the stand-in server creates, in order. */
+const NEW_SESSION_IDS = [
+  '0c7a1f7e-2f0b-4c57-8a53-6d1f5b1f9e22',
+  '7be1d1c4-90a5-4f5e-b0a6-2c1f0f6b7d33',
+];
 const START = 'Connect & Start World Session';
 const UNCLAIMED = 'Loaded unclaimed session';
 
@@ -143,19 +147,34 @@ async function openPreparedSession(page: Page, attempts: Attempt[], options: Opt
     route.fulfill({ json: { availableMicros: 50_000_000, reservedMicros: 0 } }),
   );
   await page.route('**/v1/generations**', (route) => route.abort());
-  let view: Record<string, unknown> = sessionView(options.session);
+  const sessions = new Map<string, Record<string, unknown>>([
+    [SESSION_ID, sessionView(options.session)],
+  ]);
+  const idByKey = new Map<string, string>();
+  const idOf = (route: Route) =>
+    route
+      .request()
+      .url()
+      .match(/[0-9a-f-]{36}/)![0];
   let activating = false;
-  await page.route('**/v1/world-sessions/lookup**', (route) =>
-    route.fulfill({ status: 404, json: { error: { message: 'Not found.' } } }),
-  );
+  await page.route('**/v1/world-sessions/lookup**', (route) => {
+    const key = new URL(route.request().url()).searchParams.get('idempotencyKey')!;
+    const found = sessions.get(idByKey.get(key) ?? '');
+    return found
+      ? route.fulfill({ json: { data: found } })
+      : route.fulfill({ status: 404, json: { error: { message: 'Not found.' } } });
+  });
   await page.route('**/v1/world-sessions', async (route) => {
     calls.create += 1;
-    view = sessionView({ ...options.session, id: NEXT_SESSION_ID });
+    const key = route.request().headers()['idempotency-key']!;
     await options.createGate;
-    return route.fulfill({ status: 201, json: { data: view } });
+    const id = idByKey.get(key) ?? NEW_SESSION_IDS[idByKey.size]!;
+    idByKey.set(key, id);
+    if (!sessions.has(id)) sessions.set(id, sessionView({ ...options.session, id }));
+    return route.fulfill({ status: 201, json: { data: sessions.get(id) } });
   });
   await page.route(/\/v1\/world-sessions\/[0-9a-f-]{36}$/, (route) =>
-    route.fulfill({ json: { data: view } }),
+    route.fulfill({ json: { data: sessions.get(idOf(route)) } }),
   );
   await page.route('**/v1/world-sessions/*/signal', async (route) => {
     if (route.request().postDataJSON().action === 'ice') {
@@ -169,22 +188,24 @@ async function openPreparedSession(page: Page, attempts: Attempt[], options: Opt
     activating = true;
     await options.signalGate;
     activating = false;
+    const id = idOf(route);
+    const view = sessions.get(id)!;
     if (options.signal) {
-      view = { ...view, ...options.afterSignal };
+      sessions.set(id, { ...view, ...options.afterSignal });
       return route.fulfill(options.signal);
     }
     const now = await page.evaluate(() => Date.now());
     const activatedAt = new Date(now).toISOString();
     const deadlineAt = new Date(now + Number(view.maxDurationSeconds) * 1000).toISOString();
-    view = { ...view, status: 'active' };
+    sessions.set(id, { ...view, status: 'active' });
     return route.fulfill({
       json: {
         data: {
           protocol: 'google-interactions-ws',
           action: 'activate',
           relayMode: 'server-metered',
-          relayPath: `/v1/world-sessions/${SESSION_ID}/relay`,
-          relayUrl: `wss://relay.test/v1/world-sessions/${SESSION_ID}/relay`,
+          relayPath: `/v1/world-sessions/${id}/relay`,
+          relayUrl: `wss://relay.test/v1/world-sessions/${id}/relay`,
           relayToken: 'a'.repeat(64),
           tokenExpiresAt: deadlineAt,
           activatedAt,
@@ -205,17 +226,18 @@ async function openPreparedSession(page: Page, attempts: Attempt[], options: Opt
   });
   await page.route('**/v1/world-sessions/*/end', (route) => {
     calls.end += 1;
-    ended.push(route.request().url().split('/').at(-2)!);
+    const id = idOf(route);
+    ended.push(id);
     if (options.endOffline) return route.abort();
+    let view = sessions.get(id)!;
     if (!activating && !view.error) {
-      view =
-        view.status === 'active'
-          ? { ...view, status: 'closing', endReason: 'client_ended' }
-          : view.status === 'creating'
-            ? { ...view, status: 'settled', settledMicros: 0, endReason: 'client_ended' }
-            : view;
+      if (view.status === 'active')
+        view = { ...view, status: 'closing', endReason: 'client_ended' };
+      if (view.status === 'creating')
+        view = { ...view, status: 'settled', settledMicros: 0, endReason: 'client_ended' };
+      sessions.set(id, view);
     }
-    const { id, status, endReason, endedAt, settledMicros } = view;
+    const { status, endReason, endedAt, settledMicros } = view;
     return route.fulfill({ json: { data: { id, status, endReason, endedAt, settledMicros } } });
   });
 
@@ -351,7 +373,7 @@ test('Stop during a new reservation is about the new session', async ({ page }) 
   await player.getByTestId('stop-world-session-btn').click();
   await expect(phase(player, 'idle')).toBeVisible();
   answer();
-  await expect.poll(() => ended).toEqual([SESSION_ID, NEXT_SESSION_ID]);
+  await expect.poll(() => ended).toEqual([SESSION_ID, NEW_SESSION_IDS[0]]);
   await expect(phase(player, 'idle')).toBeVisible();
   await expect(player.getByText(UNCLAIMED)).toHaveCount(0);
   expect(calls.signal).toBe(1);
@@ -371,6 +393,40 @@ test('Start again right after Stop keeps the session that both share', async ({ 
   answer();
   await expect(phase(player, 'live')).toBeVisible();
   expect(calls).toMatchObject({ signal: 1, end: 0 });
+});
+
+test('Stop, then a start with another prompt, releases the first reservation', async ({ page }) => {
+  let answer!: () => void;
+  const { player, calls, ended } = await openPreparedSession(page, ['open'], {
+    unprepared: true,
+    createGate: new Promise((resolve) => (answer = resolve)),
+  });
+  await expect.poll(() => calls.create).toBe(1);
+  await player.getByTestId('stop-world-session-btn').click();
+  await page.locator('textarea[name="prompt"]').fill('A stormy sea');
+  await page.getByRole('button', { name: 'Start World Session' }).first().click();
+  await expect.poll(() => calls.create).toBe(2);
+  answer();
+  await expect(phase(player, 'live')).toBeVisible();
+  await expect.poll(() => ended).toHaveLength(1);
+  await expect(player.getByRole('alert')).toHaveCount(0);
+  expect(calls.signal).toBe(1);
+});
+
+test('a reservation that could not be released after Stop is found again', async ({ page }) => {
+  let answer!: () => void;
+  const { player, calls } = await openPreparedSession(page, ['open'], {
+    unprepared: true,
+    endOffline: true,
+    createGate: new Promise((resolve) => (answer = resolve)),
+  });
+  await expect.poll(() => calls.create).toBe(1);
+  await player.getByTestId('stop-world-session-btn').click();
+  answer();
+  await expect(player.getByRole('alert')).toContainText('could not confirm');
+  await page.getByRole('button', { name: 'Start World Session' }).first().click();
+  await expect(phase(player, 'live')).toBeVisible();
+  expect(calls).toMatchObject({ create: 1, signal: 1 });
 });
 
 test('leaving while the session is being created starts nothing', async ({ page }) => {
@@ -460,6 +516,16 @@ test('a start that nobody can confirm is not called unstarted', async ({ page })
   await expect(player.getByText(UNCLAIMED)).toHaveCount(0);
   await expect(page.getByRole('button', { name: START })).toHaveCount(0);
   expect(calls.end).toBe(1);
+});
+
+test('an unconfirmed start stays unconfirmed when its end fails too', async ({ page }) => {
+  const { player } = await openPreparedSession(page, [], {
+    signal: { status: 502, json: { error: { message: 'The start could not be confirmed.' } } },
+    endOffline: true,
+  });
+  await expect(player.getByRole('alert')).toContainText('could not confirm that this session');
+  await expect(player.getByText(UNCLAIMED)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: START })).toHaveCount(0);
 });
 
 for (const [name, attempts] of [
