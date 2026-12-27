@@ -230,7 +230,7 @@ test('phone audio comparison distinguishes variable-duration and per-character m
   await expect(page.getByRole('dialog').locator('pre')).toContainText('estimate_cost');
   await page.keyboard.press('Escape');
   await choose('Alibaba CosyVoice v3 Flash');
-  await expect(panel.getByLabel('Text length')).toHaveValue('500');
+  await expect(panel.getByLabel('Text length')).toHaveValue('1000');
   await expect(panel.getByRole('button', { name: 'Select Alibaba Cloud · SG' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
