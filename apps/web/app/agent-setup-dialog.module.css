@@ -155,6 +155,48 @@
   margin: 12px 0;
   overflow-wrap: anywhere;
 }
+.ctaBar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 14px;
+}
+.ctaButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ctaPrimary,
+.ctaSecondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  min-height: 40px;
+  padding: 8px 14px;
+  font: 600 13.5px/1.35 var(--sans);
+  text-decoration: none;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.ctaPrimary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: 1px solid transparent;
+}
+.ctaPrimary:hover {
+  background: var(--accent-hover);
+}
+.ctaSecondary {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--control-line);
+}
+.ctaSecondary:hover {
+  background: var(--raised);
+  border-color: var(--control-line-hover);
+}
 .help {
   border-block: 1px solid var(--line);
 }
@@ -232,6 +274,13 @@
   }
   .preview button {
     white-space: normal;
+  }
+  .ctaButtons {
+    flex-direction: column;
+  }
+  .ctaPrimary,
+  .ctaSecondary {
+    width: 100%;
   }
 }
 @media (max-height: 790px) {

@@ -1,10 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { webEditionClient } from '@opengen/web-edition/client';
 import { AgentIcon } from './brand-icons';
+import { useHeaderSession } from './header-session';
 import { usePublicOrigin } from './public-origin';
 import { copySetup } from './agent-setup';
 import {
+  buildWorkspaceDialogCta,
   clientGuide,
   initialChoice,
   setupClients,
@@ -12,6 +15,7 @@ import {
   supportsWorkspace,
   type SetupChoice,
 } from './agent-setup-content';
+import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
 import styles from './agent-setup-dialog.module.css';
 
 const steps = ['prompt', 'manual', 'verify', 'api'] as const;
@@ -19,6 +23,21 @@ const copyError = 'Copy unavailable. Select and copy the text below.';
 
 export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: boolean }) {
   const origin = usePublicOrigin();
+  const { session, checked, checkingAuthority } = useHeaderSession();
+  const sessionUnresolved = !checked || checkingAuthority;
+  const signedIn = Boolean(session?.authenticated && !checkingAuthority);
+  const oidcDisabled = Boolean(session && !session.oidcEnabled);
+  const initialSignup = usePublicSignup();
+  const liveBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
+  const promotionOffer = promotionsPending ? (initialSignup?.offer ?? null) : liveBanner;
+  const workspaceCta = buildWorkspaceDialogCta({
+    signedIn,
+    oidcDisabled,
+    initialSignup,
+    promotionOffer,
+    labels: { signup: signupLabel, generationSignup: generationSignupLabel },
+  });
   const [choice, setChoice] = useState(initialChoice);
   const [message, setMessage] = useState(
     copyBlocked ? copyError : 'Choose a path, then copy the instructions below.',
@@ -181,6 +200,27 @@ export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: b
       {loopback && (
         <p className={styles.hint}>Local gateway. A hosted agent needs a public HTTPS address.</p>
       )}
+      {workspace && !sessionUnresolved && (
+        <div className={styles.ctaBar} data-testid="agent-setup-workspace-cta">
+          <div className={styles.ctaButtons}>
+            <a
+              className={styles.ctaPrimary}
+              href={workspaceCta.primary.href}
+              rel={workspaceCta.primary.nofollow ? 'nofollow' : undefined}
+            >
+              {workspaceCta.primary.label} →
+            </a>
+            <a
+              className={styles.ctaSecondary}
+              href={workspaceCta.secondary.href}
+              rel={workspaceCta.secondary.nofollow ? 'nofollow' : undefined}
+            >
+              {workspaceCta.secondary.label}
+            </a>
+          </div>
+          {workspaceCta.showSignupNote && <SignupNote offer={workspaceCta.offer} />}
+        </div>
+      )}
       <details key={client + mode + step} className={styles.help}>
         <summary>Having trouble connecting?</summary>
         {api || cli || client === 'muse-web' ? (
@@ -230,6 +270,7 @@ export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: b
             Share setup ↗
           </button>
         )}
+        {!workspace && <a href="/playground">Try in Playground →</a>}
         {!workspace && client !== 'instinct' && (
           <a
             href="/#compare"
