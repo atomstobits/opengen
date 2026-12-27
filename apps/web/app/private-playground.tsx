@@ -1,6 +1,5 @@
 'use client';
 
-import { AudioCapabilities } from './audio-capabilities';
 import dynamic from 'next/dynamic';
 import {
   useCallback,
@@ -2605,7 +2604,6 @@ export function Playground({
       ) : (
         <span className={styles.modelNameStatic}>{model.name}</span>
       )}
-      <AudioCapabilities model={model} />
       <PlaygroundOperationSelector
         model={model}
         catalog={catalog}
