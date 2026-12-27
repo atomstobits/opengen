@@ -225,14 +225,11 @@ test('phone audio comparison distinguishes variable-duration and per-character m
   await page.keyboard.press('Escape');
   await expect(panel).not.toContainText('$0.90');
   await expect(panel.getByRole('link', { name: 'Try in Playground' })).toBeVisible();
-  await choose('GPT-4o mini TTS');
-  await expect(panel.getByLabel('Text length')).toHaveCount(0);
   await expect(panel).toContainText('By duration');
-  await expect(panel.getByRole('link', { name: 'Try in Playground' })).toBeVisible();
   await panel.getByRole('button', { name: 'MCP prompt' }).click();
   await expect(page.getByRole('dialog').locator('pre')).toContainText('estimate_cost');
   await page.keyboard.press('Escape');
-  await choose('Qwen3-TTS Flash');
+  await choose('Alibaba CosyVoice v3 Flash');
   await expect(panel.getByLabel('Text length')).toHaveValue('500');
   await expect(panel.getByRole('button', { name: 'Select Alibaba Cloud · SG' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -245,11 +242,11 @@ test('model search crosses categories and preserves the exact variant and price 
   const panel = page.locator('#compare');
   const search = panel.getByRole('searchbox', { name: 'Search all models' });
   await search.click();
-  await search.fill('GPT image 2');
+  await search.fill('GPT image 2.5 flare');
   const results = panel.getByRole('listbox', { name: 'Search results' });
   const first = results.getByRole('option').first();
   await expect(first).toBeInViewport();
-  await expect(first.locator('strong')).toHaveText('GPT Image 2');
+  await expect(first.locator('strong')).toHaveText('GPT Image 2.5 Flare');
   await expect(first.locator('img')).toHaveAttribute('src', '/provider-icons/openai.svg');
   await search.press('Enter');
   await expect(results).toBeHidden();
@@ -257,11 +254,11 @@ test('model search crosses categories and preserves the exact variant and price 
     'aria-pressed',
     'true',
   );
-  await expect(panel.getByRole('combobox', { name: 'Model' })).toHaveText('GPT Image 2');
+  await expect(panel.getByRole('combobox', { name: 'Model' })).toHaveText('GPT Image 2.5 Flare');
   await expect(panel.getByLabel('Duration')).toHaveCount(0);
   const href = await panel.getByRole('link', { name: 'Try in Playground' }).getAttribute('href');
   const params = new URL(href!, page.url()).searchParams;
-  expect(params.get('model')).toBe('openai/gpt-image-2');
+  expect(params.get('model')).toBe('openai/gpt-image-2.5-flare');
   expect(params.get('sample')).toContain('medium');
   await panel.getByRole('button', { name: 'MCP prompt' }).click();
   const mcp = await page.getByRole('dialog').locator('pre').innerText();
@@ -303,10 +300,10 @@ test('phone search preserves pinned settings on cancel and offers model pages wi
   await panel.getByRole('button', { name: /Switch to lowest/ }).click();
   await expect(fal).toHaveAttribute('aria-pressed', 'false');
   await expect(panel.getByText('Lowest estimate')).toBeVisible();
-  await search.fill('gpt4o mini tts');
-  await panel.getByRole('option', { name: /GPT-4o mini TTS/ }).click();
+  await search.fill('seedaudio 1.5');
+  await panel.getByRole('option', { name: /Seed Audio 1\.5/ }).click();
   await expect(panel.getByRole('button', { name: 'Rate / second' })).toBeVisible();
-  await expect(panel.getByRole('combobox', { name: 'Model' })).toHaveText('GPT-4o mini TTS');
+  await expect(panel.getByRole('combobox', { name: 'Model' })).toHaveText('Seed Audio 1.5');
   await expect(panel.getByLabel('Duration')).toHaveCount(0);
   await search.fill('clarity');
   await details.click();

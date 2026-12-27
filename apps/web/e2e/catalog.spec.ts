@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { catalog, modelSeries } from '@media-router/catalog';
+import { listedModels, listedSeries } from '@media-router/catalog';
 import { expectPlaygroundModel, selectPlaygroundModel } from './playground-selector-helpers';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -45,8 +45,8 @@ test('the model catalog filters discovery while model pages preserve every regio
   const modelsPrompt = await page.evaluate(() => navigator.clipboard.readText());
   expect(modelsPrompt).toContain('/llms.txt');
   expect(modelsPrompt).toContain('find_models');
-  await expect(seriesGroups(page)).toHaveCount(modelSeries.length);
-  await expect(cards(page)).toHaveCount(catalog.models.length);
+  await expect(seriesGroups(page)).toHaveCount(listedSeries().length);
+  await expect(cards(page)).toHaveCount(listedModels().length);
   await expect(
     seriesGroup(page, 'bytedance/seedance-2.5').locator('.model-directory-card'),
   ).toHaveCount(2);
@@ -85,7 +85,7 @@ test('the model catalog filters discovery while model pages preserve every regio
     'SG',
     'US',
   ]);
-  await expect(card(page, 'openai/gpt-image-2')).not.toContainText(/not disclosed/i);
+  await expect(card(page, 'openai/gpt-image-2.5-flare')).not.toContainText(/not disclosed/i);
   await expect(card(page, 'alibaba/wan-3.0')).toContainText('Endpoints: CN, DE, HK, JP, SG, US');
   await page.getByLabel('Search models, providers or regions').fill('Wan 3.0');
   await expect(seriesGroups(page)).toHaveCount(1);
@@ -178,22 +178,22 @@ test('the separate playground displays published route pricing and preserves a s
       json: { error: 'Generation is disabled in this browser fixture.' },
     });
   });
-  await page.goto('/playground?model=openai%2Fgpt-image-2');
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-flare');
   await expect(
-    page.getByRole('heading', { level: 1, name: 'Playground · GPT Image 2' }),
+    page.getByRole('heading', { level: 1, name: 'Playground · GPT Image 2.5 Flare' }),
   ).toBeAttached();
   await expect(page.getByRole('tab', { name: 'Playground', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
   );
-  await expectPlaygroundModel(page, 'openai/gpt-image-2');
+  await expectPlaygroundModel(page, 'openai/gpt-image-2.5-flare');
   await expect(cards(page)).toHaveCount(0);
   await expect(page.getByRole('tablist', { name: 'Model view' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /quote/i })).toHaveCount(0);
   await page
     .getByLabel('Prompt', { exact: true })
     .fill('Hand-thrown stoneware pitcher in crisp morning studio light.');
-  const imagePricing = page.getByRole('region', { name: 'GPT Image 2 pricing' });
+  const imagePricing = page.getByRole('region', { name: 'GPT Image 2.5 Flare pricing' });
   await expect(
     imagePricing.getByText(/View \d+ regional route prices|Pricing details/),
   ).toBeVisible();
@@ -376,7 +376,7 @@ test.describe('phone model discovery', () => {
       : page.locator('.hero').getByRole('link', { name: 'Explore models', exact: true });
     await catalogLink.click();
     await expect(page).toHaveURL(/\/models$/);
-    await expect(cards(page)).toHaveCount(catalog.models.length);
+    await expect(cards(page)).toHaveCount(listedModels().length);
     const overflow = await page.evaluate(() => ({
       width: document.documentElement.scrollWidth,
       viewport: innerWidth,
@@ -397,7 +397,7 @@ test('catalog HTML is crawlable and legacy playground links preserve intent whil
   const html = await response.text();
   expect(
     new Set([...html.matchAll(/data-model-id="([^"]+)"/g)].map((match) => match[1])).size,
-  ).toBe(catalog.models.length);
+  ).toBe(listedModels().length);
   expect(html).toContain('href="/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5"');
   expect(html).toContain('href="/minimax/h3?variant=minimax%2Fh3-max"');
   await page.goto('/models');

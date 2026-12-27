@@ -253,7 +253,7 @@ for (const viewport of [
   }) => {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     const gateway = await stubGateway(page);
-    await gotoPlayground(page, '/playground?model=openai%2Fgpt-image-2');
+    await gotoPlayground(page, '/playground?model=openai%2Fgpt-image-2.5-flare');
     await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
     const codeTabs = page.getByTestId('playground-code-tabs');
     await expect(codeTabs).toContainText('requires a nonempty prompt');
@@ -321,7 +321,7 @@ for (const viewport of [
     expect(parsedMcp.steps[0]?.arguments).toMatchObject({
       operationId: 'media.generate',
       input: {
-        modelId: 'openai/gpt-image-2',
+        modelId: 'openai/gpt-image-2.5-flare',
         operation: 'text-to-image',
         input: { prompt },
       },
