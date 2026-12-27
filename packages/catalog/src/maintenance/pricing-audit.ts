@@ -67,6 +67,7 @@ export type AuditFindingKind =
   | 'rate-drift'
   | 'token-rate-drift'
   | 'removed'
+  | 'removal-date'
   | 'deprecation-undocumented'
   | 'fetch-error'
   | 'parse-error';
@@ -824,11 +825,8 @@ function parseCatalogInputSurcharges(
   return { inputImageMicros, inputVideoSecondMicros };
 }
 
-/**
- * Resolves Next.js RSC stream chunks from a fal.ai model page HTML document,
- * including `$<hex>` text pointers like `"pricingInfoOverride":"$140"`.
- */
-export function extractFalModelPricing(html: string): FalExtractedPricing {
+/** The decoded Next.js RSC stream chunks of a fal.ai model page. */
+function falPageChunks(html: string): string[] {
   const chunks: string[] = [];
   const pushRe = /self\.__next_f\.push\(\[1,"((?:\\.|[^"\\])*)"\]\)/g;
   for (const match of html.matchAll(pushRe)) {
@@ -840,7 +838,41 @@ export function extractFalModelPricing(html: string): FalExtractedPricing {
       chunks.push(raw);
     }
   }
-  const combined = chunks.join('\n');
+  return chunks;
+}
+
+/**
+ * The removal dates in the notices at the top of a fal.ai model page. A date is null when the
+ * notice names none that this can read. The result is null when the page has no list of notices.
+ */
+export function extractFalRemovalDates(html: string): Array<string | null> | null {
+  const list = falPageChunks(html)
+    .join('')
+    .match(/"endpointMessages":(\[(?:"(?:\\.|[^"\\])*"|[^"\]])*\])/)?.[1];
+  if (!list) return null;
+  let notices: unknown[];
+  try {
+    notices = JSON.parse(list) as unknown[];
+  } catch {
+    return [null];
+  }
+  return notices.flatMap((notice) => {
+    if (typeof notice !== 'object' || notice === null) return [null];
+    const { kind, message } = notice as { kind?: unknown; message?: unknown };
+    // "will be removed on February 8, 2027", and "was removed on ..." after the day.
+    const day = String(message).match(/\bremoved on ([A-Z][a-z]+ \d{1,2}, \d{4})\b/)?.[1];
+    if (!day) return kind === 'deprecation' ? [null] : [];
+    const time = Date.parse(`${day} UTC`);
+    return [Number.isNaN(time) ? null : new Date(time).toISOString().slice(0, 10)];
+  });
+}
+
+/**
+ * Resolves Next.js RSC stream chunks from a fal.ai model page HTML document,
+ * including `$<hex>` text pointers like `"pricingInfoOverride":"$140"`.
+ */
+export function extractFalModelPricing(html: string): FalExtractedPricing {
+  const combined = falPageChunks(html).join('\n');
 
   // Build lookup map of RSC text chunks: `<hexId>:T<hexLen>,<payload>`
   // Note: Next.js RSC chunks can follow another T-payload directly without a newline.
@@ -3471,6 +3503,7 @@ function catalogSummaryDollarNumbers(route: Route): number[] {
 }
 
 function routeAcknowledgesDeprecation(route: Route): boolean {
+  if (route.retirement) return true;
   const text = [
     route.publishedPricing?.summary ?? '',
     ...(route.publishedPricing?.conditions ?? []),
@@ -3782,6 +3815,63 @@ function falEndpointUrlsForRoute(route: Route): Array<{ operation?: Operation; u
     urls.push({ url: fallback });
   }
   return urls;
+}
+
+/** Endpoints that the fal adapter names itself, for a draft or for several images of one object. */
+const FAL_ADAPTER_ENDPOINTS: Readonly<Record<string, string>> = {
+  'fal-undisclosed/bytedance-seedance-2.5': 'bytedance/seedance-2.5/draft/complete',
+  'fal-undisclosed/kling-kling-4.5-preview': 'kling/v4.5-preview/draft-to-video',
+  'fal-undisclosed/tripo-tripo-h3.5': 'tripo3d/h3.5/multiview-to-3d',
+  'fal-undisclosed/tripo-tripo-h3.1': 'tripo3d/h3.1/multiview-to-3d',
+  'fal-undisclosed/meshy-meshy-7.5': 'meshy/v7.5/multi-image-to-3d',
+};
+
+/** The pages where fal announces a removal. `/llms.txt`, which has the price of a world, does not. */
+function falNoticeUrlsForRoute(route: Route): string[] {
+  const urls = falEndpointUrlsForRoute(route).map(({ url }) => url.replace(/\/llms\.txt$/, ''));
+  const own = FAL_ADAPTER_ENDPOINTS[route.id];
+  return [...new Set(own ? [...urls, `https://fal.ai/models/${own}`] : urls)];
+}
+
+/** Compares the removal date on the fal pages of a route with the one in the catalog. */
+function findFalRemovalDate(
+  route: Route,
+  pages: ReadonlyArray<{ url: string; dates: Array<string | null> }>,
+  allPagesRead: boolean,
+): PricingAuditFinding | undefined {
+  const held = route.retirement;
+  const heldFromFal = held?.source.url.startsWith('https://fal.ai/') ?? false;
+  const notices = pages.flatMap(({ url, dates }) => dates.map((date) => ({ url, date })));
+  const live = notices.flatMap(({ date }) => date ?? []).sort()[0];
+  const shown = notices.filter(({ date }) => date === (live ?? null)).map(({ url }) => url);
+  const endpoints = shown.map((url) => url.replace('https://fal.ai/models/', '')).join(', ');
+  const whatToDo =
+    'Put the date in packages/contracts/src/lifecycle.ts: in routeRetirements if other providers keep the model, in modelLifecycles if it ends everywhere.';
+
+  let message: string;
+  if (live) {
+    // The maker can end a model before fal removes it. The earlier day counts.
+    if (held && (heldFromFal ? live === held.removedOn : live >= held.removedOn)) return undefined;
+    const catalogHas = held ? `has ${held.removedOn}` : 'has no date for it';
+    message = `fal's removal date for ${endpoints} is ${live}. The catalog ${catalogHas}. ${whatToDo}`;
+  } else if (shown.length > 0) {
+    if (!heldFromFal && routeAcknowledgesDeprecation(route)) return undefined;
+    message = `fal shows a notice for ${endpoints}, and this check found no removal date in it. Read the notice. ${whatToDo}`;
+  } else {
+    if (!held || !heldFromFal || !allPagesRead) return undefined;
+    message = `The catalog says that fal removes this route on ${held.removedOn}. fal's pages show no date any more. Read them, and correct packages/contracts/src/lifecycle.ts (routeRetirements or modelLifecycles).`;
+  }
+  return {
+    providerId: 'fal',
+    routeId: route.id,
+    modelId: route.modelId,
+    kind: 'removal-date',
+    severity: 'drift',
+    catalogValue: held?.removedOn ?? 'no date',
+    liveValue: live ?? (shown.length > 0 ? 'a notice without a date' : 'no date'),
+    sourceUrl: shown[0] ?? pages[0]!.url,
+    message,
+  };
 }
 
 function replicateModelUrlsForRoute(route: Route): Array<{ operation?: Operation; url: string }> {
@@ -4374,8 +4464,9 @@ export async function auditCatalogPricing(
   for (const route of targetRoutes) {
     const providerId = getRouteProviderId(route, sourceCatalog);
     if (providerId === 'fal') {
-      for (const ep of falEndpointUrlsForRoute(route)) {
-        enqueue('fal', ep.url, 'text/html,application/xhtml+xml');
+      const priceUrls = falEndpointUrlsForRoute(route).map(({ url }) => url);
+      for (const url of [...priceUrls, ...falNoticeUrlsForRoute(route)]) {
+        enqueue('fal', url, 'text/html,application/xhtml+xml');
       }
     } else if (providerId === 'replicate') {
       for (const ep of replicateModelUrlsForRoute(route)) {
@@ -4485,6 +4576,19 @@ export async function auditCatalogPricing(
   const xaiDoc = sourceBodies.get('https://docs.x.ai/developers/pricing');
   const xaiParsed = xaiDoc && !xaiDoc.error ? extractXaiPricing(xaiDoc.body) : null;
   const xaiInputParsed = xaiDoc && !xaiDoc.error ? extractXaiInputSurcharges(xaiDoc.body) : null;
+
+  // Only real model pages: they always say what state the model is in.
+  const falRemovalDates = new Map<string, Array<string | null> | null>();
+  for (const route of targetRoutes) {
+    if (getRouteProviderId(route, sourceCatalog) !== 'fal') continue;
+    for (const url of falNoticeUrlsForRoute(route)) {
+      const doc = sourceBodies.get(url);
+      if (!doc || doc.error || !extractFalModelPricing(doc.body).status) continue;
+      falRemovalDates.set(url, extractFalRemovalDates(doc.body));
+    }
+  }
+  const falShowsNotices = [...falRemovalDates.values()].some((dates) => dates !== null);
+  let reportedMissingNotices = false;
 
   const routeResults: RouteAuditResult[] = [];
   const allFindings: PricingAuditFinding[] = [];
@@ -6895,6 +6999,31 @@ export async function auditCatalogPricing(
       );
     }
 
+    if (providerId === 'fal') {
+      const urls = falNoticeUrlsForRoute(route);
+      const pages: Array<{ url: string; dates: Array<string | null> }> = [];
+      for (const url of urls) {
+        const dates = falRemovalDates.get(url);
+        if (dates) {
+          pages.push({ url, dates });
+        } else if (dates === null) {
+          // One line is enough when fal has changed every page.
+          if (!falShowsNotices && reportedMissingNotices) continue;
+          reportedMissingNotices = true;
+          recordError(
+            url,
+            'parse-error',
+            `Could not find fal's notices on ${falShowsNotices ? 'this page' : 'any page'}, so a removal date would be missed.`,
+          );
+        } else if (!checkedUrls.includes(url)) {
+          recordError(url, 'fetch-error', sourceBodies.get(url)?.error ?? `Could not read ${url}`);
+        }
+        if (!checkedUrls.includes(url)) checkedUrls.push(url);
+      }
+      const finding = findFalRemovalDate(route, pages, pages.length === urls.length);
+      if (finding) findings.push(finding);
+    }
+
     const hasError = findings.some((f) => f.severity === 'error');
     const hasDrift = findings.some((f) => f.severity === 'drift');
     const hasWarning = findings.some((f) => f.severity === 'warning');
@@ -6974,9 +7103,20 @@ export function formatPricingAuditMarkdown(report: PricingAuditReport): string {
     ),
   ];
   const isNotice = (f: PricingAuditFinding) => f.severity === 'warning' || f.kind === 'removed';
-  const drift = report.findings.filter((f) => f.severity === 'drift' && !isNotice(f));
+  const removals = report.findings.filter((f) => f.kind === 'removal-date');
+  const drift = report.findings.filter(
+    (f) => f.severity === 'drift' && !isNotice(f) && f.kind !== 'removal-date',
+  );
   const notices = report.findings.filter(isNotice);
 
+  // The daily job copies the lines of this section into its comment on the issue.
+  if (removals.length > 0) {
+    lines.push('## Removal dates to update', '');
+    for (const f of removals) {
+      lines.push(`- \`${f.routeId}\`: ${f.message} [source](${f.sourceUrl})`);
+    }
+    lines.push('');
+  }
   lines.push('## Price differences', '');
   lines.push(...(drift.length > 0 ? findingsTable(drift) : ['No price differences found.']), '');
   if (notices.length > 0) lines.push('## Provider notices', '', ...findingsTable(notices), '');

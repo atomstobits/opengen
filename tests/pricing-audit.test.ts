@@ -1,7 +1,7 @@
 import { link, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { catalog, planGeneration as quote } from '@media-router/catalog';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { publishedTariffQuote } from '../packages/engine/src/opaque-tariff.js';
@@ -33,6 +33,10 @@ import {
 } from '../packages/catalog/src/maintenance/pricing-audit.js';
 
 describe('provider pricing audit module (zero-network unit tests)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('enforces a strict credential-free HTTPS allowlist of provider pricing hosts', () => {
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('fal.ai');
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('api.dev.pika.art');
@@ -474,6 +478,9 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
   });
 
   it('catches published quality drift, component-swapped token drift, OpenAI model-page errors, Runway detail drift, and fal token/empty-body failures', async () => {
+    // GPT Image 2 is used below. The check leaves out a route once it has closed.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-27T17:00:00Z'));
     // 1. xAI medium quality drift detected alongside fixed low-quality route.rates
     const xaiRoute = catalog.routes.find(
       (r) => r.id === 'xai-undisclosed/xai-grok-imagine-image-2.0',
@@ -2768,7 +2775,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () => {
         const chunk =
           `140:T${Buffer.byteLength(falSeedance26Prose, 'utf8').toString(16)},${falSeedance26Prose}\n` +
-          '5:["$","div",null,{"pricingInfoOverride":"$140","deprecated":false,"removed":false,"status":"public"}]';
+          '5:["$","div",null,{"pricingInfoOverride":"$140","deprecated":false,"removed":false,"status":"public","endpointMessages":[]}]';
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(chunk)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -2805,7 +2812,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () => {
         const chunk =
           `140:T${Buffer.byteLength(fal26Drifted4kProse, 'utf8').toString(16)},${fal26Drifted4kProse}\n` +
-          '5:["$","div",null,{"pricingInfoOverride":"$140","deprecated":false,"removed":false,"status":"public"}]';
+          '5:["$","div",null,{"pricingInfoOverride":"$140","deprecated":false,"removed":false,"status":"public","endpointMessages":[]}]';
         return new Response(`<script>self.__next_f.push([1,${JSON.stringify(chunk)}])</script>`, {
           status: 200,
           headers: { 'content-type': 'text/html' },
@@ -2879,6 +2886,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         deprecated: false,
         removed: false,
         status: 'public',
+        endpointMessages: [],
       });
       return new Response(
         `<script>self.__next_f.push([1,${JSON.stringify(`5:["$","div",null,${payload}]`)}])</script>`,

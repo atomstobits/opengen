@@ -1357,7 +1357,6 @@ const published: Record<string, PublishedPricing> = {
     'https://fal.ai/models/fal-ai/bytedance/seedream/v4/text-to-image',
     [
       'Published fal endpoint billing unit price is $0.03 per generated image across 1K, 2K and 4K.',
-      'fal marks this endpoint deprecated on its model page.',
     ],
     recheckedAt,
     outputRates('image', [

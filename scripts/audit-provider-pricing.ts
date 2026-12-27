@@ -198,7 +198,7 @@ async function main() {
         '  --markdown <path>         Write Markdown summary report to path',
         '  --concurrency <1..16>     Max concurrent HTTP requests (default: 6)',
         '  --deadline-ms <ms>        Overall fetch deadline in ms before reporting remaining sources as errors (default: 600000)',
-        '  --fail-on-drift           Exit with code 2 if any price drift or removed endpoint is detected',
+        '  --fail-on-drift           Exit with code 2 if any price drift, removed endpoint or removal date to update is detected',
         '  --fail-on-error           Exit with code 1 if any fetch or parse error occurs',
       ].join('\n'),
     );

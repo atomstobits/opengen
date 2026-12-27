@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalog } from '@media-router/catalog';
 import type { Route } from '@media-router/contracts';
 import { extractFalModelPrices } from '../packages/catalog/src/maintenance/fal-price-sentence.js';
 import {
   auditCatalogPricing,
   extractFalModelPricing,
+  extractFalRemovalDates,
   formatPricingAuditMarkdown,
 } from '../packages/catalog/src/maintenance/pricing-audit.js';
 
@@ -15,6 +16,15 @@ const fixture = <T>(name: string): T =>
   ) as T;
 const { pages } = fixture<{ pages: Record<string, string> }>('fal-3d-pages.json');
 const { models: atlasModels } = fixture<{ models: unknown[] }>('atlascloud-starting-prices.json');
+
+// The day the pages were saved. Later, the check leaves out the routes that have closed.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-27T17:00:00Z'));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const pageOf = (endpoint: string) => pages[`https://fal.ai/models/${endpoint}`]!;
 const findRoute = (id: string) => catalog.routes.find((route) => route.id === id)!;
@@ -317,6 +327,222 @@ describe('fal 3D and world prices in the daily price check', () => {
           'total to **$1.20**, or **$1.40** with 8K textures.',
       )?.defaultMicros,
     ).toBe(1_200_000);
+  });
+});
+
+describe('removal dates on fal pages', () => {
+  const PRO = 'fal-undisclosed/tencent-hunyuan-3d-3.1-pro';
+  const RAPID = 'fal-undisclosed/tencent-hunyuan-3d-3.1-rapid';
+  const TEXT = 'fal-ai/hunyuan-3d/v3.1/pro/text-to-3d';
+  const IMAGE = 'fal-ai/hunyuan-3d/v3.1/pro/image-to-3d';
+  const SENTENCE = 'This model will be removed on February 8, 2027.';
+  const NOTICES = /\\"endpointMessages\\":\[.*\](?=}"\]\)<)/;
+  const noDate = (id: string): Route => ({ ...findRoute(id), retirement: undefined });
+  const change = (endpoints: string[], from: string | RegExp, to: string) =>
+    Object.fromEntries(
+      endpoints.map((endpoint) => {
+        const changed = pageOf(endpoint).replace(from, to);
+        expect(changed).not.toBe(pageOf(endpoint));
+        return [`https://fal.ai/models/${endpoint}`, changed];
+      }),
+    );
+  const notice = (message: string) =>
+    `\\"endpointMessages\\":[{\\"kind\\":\\"deprecation\\",\\"message\\":\\"${message}\\"}]`;
+
+  it('finds nothing when the catalog has the same date', async () => {
+    expect(pageOf(TEXT)).toContain(SENTENCE);
+    expect((await audit([findRoute(PRO), findRoute(RAPID)])).findings).toEqual([]);
+  });
+
+  it('reports a date that the catalog does not have, and says where to put it', async () => {
+    const report = await audit([noDate(PRO)]);
+    expect(report.findings).toEqual([
+      expect.objectContaining({
+        routeId: PRO,
+        kind: 'removal-date',
+        severity: 'drift',
+        catalogValue: 'no date',
+        liveValue: '2027-02-08',
+        sourceUrl: `https://fal.ai/models/${TEXT}`,
+      }),
+    ]);
+    const { message } = report.findings[0]!;
+    expect(message).toContain(TEXT);
+    expect(message).toContain(IMAGE);
+    expect(message).toMatch(/packages\/contracts\/src\/lifecycle\.ts.*routeRetirements/);
+    expect(message).toContain('modelLifecycles');
+    // This count is what makes the daily job open or update the issue.
+    expect(report.summary.driftCount).toBe(1);
+    const [removals, prices] = formatPricingAuditMarkdown(report).split('## Price differences');
+    expect(removals).toContain(`## Removal dates to update\n\n- \`${PRO}\`: ${message}`);
+    expect(prices).toContain('No price differences found.');
+    expect(prices).not.toContain(PRO);
+    // The daily job finds the section by its title and copies it into a comment.
+    const job = new URL('../.github/workflows/daily-pricing-check.yml', import.meta.url);
+    expect(readFileSync(job, 'utf8')).toContain('/^## Removal dates to update$/');
+  });
+
+  it.each([
+    ['a later date on every page', [TEXT, IMAGE], 'March 1, 2027', '2027-03-01'],
+    ['an earlier date on one page', [IMAGE], 'January 20, 2027', '2027-01-20'],
+  ])('reports %s', async (_, endpoints, day, liveValue) => {
+    const report = await audit(
+      [findRoute(PRO)],
+      change(endpoints, 'removed on February 8, 2027', `removed on ${day}`),
+    );
+    expect(report.findings).toEqual([
+      expect.objectContaining({ kind: 'removal-date', catalogValue: '2027-02-08', liveValue }),
+    ]);
+    for (const endpoint of [TEXT, IMAGE])
+      expect(report.findings[0]!.message.includes(endpoint)).toBe(endpoints.includes(endpoint));
+  });
+
+  it('reports a date that fal has taken back, once no page shows it', async () => {
+    const none = '\\"endpointMessages\\":[]';
+    expect((await audit([findRoute(PRO)], change([TEXT], NOTICES, none))).findings).toEqual([]);
+    const report = await audit([findRoute(PRO)], change([TEXT, IMAGE], NOTICES, none));
+    expect(report.findings).toEqual([
+      expect.objectContaining({
+        kind: 'removal-date',
+        severity: 'drift',
+        catalogValue: '2027-02-08',
+        liveValue: 'no date',
+        message: expect.stringContaining('packages/contracts/src/lifecycle.ts'),
+      }),
+    ]);
+  });
+
+  it('does not say that fal took a date back when a page could not be read', async () => {
+    const changed = change([TEXT], NOTICES, '\\"endpointMessages\\":[]');
+    const report = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [findRoute(PRO)] },
+      fetchImpl: async (input) =>
+        String(input).endsWith(TEXT)
+          ? new Response(changed[String(input)])
+          : new Response('busy', { status: 429 }),
+    });
+    expect(report.findings.map(({ kind }) => kind)).toEqual(['fetch-error']);
+  });
+
+  it('reads the sentence that fal shows after the day', async () => {
+    // Word for word from fal-ai/bytedance/seedance/v1.5/pro/text-to-video.
+    const sentence =
+      'This model was removed on November 11, 2026. API requests are no longer supported.';
+    const report = await audit(
+      [noDate('fal-undisclosed/hyper3d-rigging')],
+      change(['hyper3d/rigging'], NOTICES, notice(sentence)),
+    );
+    expect(report.findings).toEqual([
+      expect.objectContaining({ kind: 'removal-date', liveValue: '2026-11-11' }),
+    ]);
+  });
+
+  it('reads a list of notices in the forms that a page can write it', () => {
+    const dates = (...parts: string[]) =>
+      extractFalRemovalDates(
+        parts
+          .map((part) => `<script>self.__next_f.push([1,${JSON.stringify(part)}])</script>`)
+          .join('\n'),
+      );
+    const list = (notices: unknown) => `{"endpointMessages":${JSON.stringify(notices)},"tags":[]}`;
+    const removal = { kind: 'deprecation', message: `See [v3.6]. ${SENTENCE}` };
+    expect(dates(list([]))).toEqual([]);
+    expect(dates(list([{ kind: 'info', message: 'Now faster.' }, removal]))).toEqual([
+      '2027-02-08',
+    ]);
+    // A page is sent in parts, and a part can end in the middle of a sentence.
+    const text = list([removal]);
+    const middle = text.indexOf('February') + 3;
+    expect(dates(text.slice(0, middle), text.slice(middle))).toEqual(['2027-02-08']);
+    // A pointer to another part of the page, and a list that is cut short: somebody has to look.
+    expect(dates(list([null, '$14a']))).toEqual([null, null]);
+    expect(dates('{"endpointMessages":[{"kind":["deprecation"]}]}')).toEqual([null]);
+    expect(dates('{"messages":[]}')).toBeNull();
+  });
+
+  it('reports a notice whose date it cannot read, unless the catalog already mentions it', async () => {
+    const route = noDate('fal-undisclosed/hyper3d-rigging');
+    const pagesWithNotice = change(['hyper3d/rigging'], NOTICES, notice('This model goes soon.'));
+    const report = await audit([route], pagesWithNotice);
+    expect(report.findings).toEqual([
+      expect.objectContaining({ kind: 'removal-date', liveValue: 'a notice without a date' }),
+    ]);
+    const known: Route = {
+      ...route,
+      pricingSource: { ...route.pricingSource, note: 'fal marks this endpoint deprecated.' },
+    };
+    expect((await audit([known], pagesWithNotice)).findings).toEqual([]);
+  });
+
+  it.each([
+    ['a world model', 'fal-undisclosed/alibaba-abot-world-0', 'alibaba/abot-world-0'],
+    [
+      'an endpoint for several images',
+      'fal-undisclosed/tripo-tripo-h3.5',
+      'tripo3d/h3.5/multiview-to-3d',
+    ],
+  ])('sees a date on the page of %s', async (_, id, endpoint) => {
+    const report = await audit([findRoute(id)], change([endpoint], NOTICES, notice(SENTENCE)));
+    expect(report.findings).toEqual([
+      expect.objectContaining({
+        kind: 'removal-date',
+        liveValue: '2027-02-08',
+        message: expect.stringContaining(endpoint),
+      }),
+    ]);
+  });
+
+  it('compares a date that the maker gave only with an earlier one from fal', async () => {
+    const source = { url: 'https://developers.openai.com/api/docs/deprecations', checkedAt: '' };
+    const from = (removedOn: string): Route => ({
+      ...findRoute(PRO),
+      retirement: { ...findRoute(PRO).retirement!, removedOn, source },
+    });
+    expect((await audit([from('2027-02-01')])).findings).toEqual([]);
+    expect((await audit([from('2027-03-01')])).findings).toEqual([
+      expect.objectContaining({ catalogValue: '2027-03-01', liveValue: '2027-02-08' }),
+    ]);
+    const rigging = { ...findRoute('fal-undisclosed/hyper3d-rigging') };
+    rigging.retirement = from('2027-03-01').retirement;
+    expect((await audit([rigging])).findings).toEqual([]);
+  });
+
+  it('says so once when fal pages have no place for notices any more', async () => {
+    const renamed = change([TEXT, IMAGE], 'endpointMessages', 'messages');
+    const report = await audit([findRoute(PRO)], renamed);
+    expect(report.findings).toEqual([
+      expect.objectContaining({
+        kind: 'parse-error',
+        severity: 'error',
+        message: expect.stringContaining('removal date'),
+      }),
+    ]);
+  });
+
+  it('takes the date as the notice of a model that fal also marks deprecated', async () => {
+    const marked = change([TEXT, IMAGE], '\\"deprecated\\":false', '\\"deprecated\\":true');
+    expect((await audit([findRoute(PRO)], marked)).findings).toEqual([]);
+  });
+
+  it('reads the page of every endpoint that the fal adapter names itself', async () => {
+    const engine = ['fal', 'fal-3d']
+      .map((name) =>
+        readFileSync(new URL(`../packages/engine/src/${name}.ts`, import.meta.url), 'utf8'),
+      )
+      .join('\n');
+    const endpoints = [
+      ...engine.matchAll(/(?:queue\.fal\.run\/|multiviewEndpoint: ')([\w.-]+(?:\/[\w.-]+)+)'/g),
+    ].map((match) => `https://fal.ai/models/${match[1]}`);
+    expect(endpoints).toHaveLength(5);
+    const fetched: string[] = [];
+    await auditCatalogPricing({
+      providers: ['fal'],
+      fetchImpl: async (input) => {
+        fetched.push(String(input));
+        return new Response('not saved', { status: 404 });
+      },
+    });
+    expect(fetched).toEqual(expect.arrayContaining(endpoints));
   });
 });
 
