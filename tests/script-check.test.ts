@@ -216,7 +216,9 @@ describe('checking a script on the render service', () => {
       return (result as CheckScriptResult).problem!.advice;
     };
     expect(
-      await advice("RuntimeError: Error: Cannot read '/x/Inter-Bold.ttf': No such file or directory"),
+      await advice(
+        "RuntimeError: Error: Cannot read '/x/Inter-Bold.ttf': No such file or directory",
+      ),
     ).toContain('/usr/share/fonts/opentype/inter/Inter-Bold.otf');
     expect(await advice("NameError: name 'x' is not defined")).not.toContain('/usr/share/fonts');
   });
