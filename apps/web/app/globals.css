@@ -3443,6 +3443,7 @@ select option {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 14px;
+  min-height: 44px;
   margin: 0 0 18px;
 }
 .series-signup-cta {
@@ -3509,6 +3510,7 @@ select option {
     gap: 10px;
   }
   .series-hero-cta {
+    min-height: 42px;
     margin-bottom: 14px;
     gap: 6px 12px;
   }

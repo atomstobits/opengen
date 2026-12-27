@@ -224,8 +224,14 @@ describe('Series page Desktop LCP, CSS, and RSC payload hygiene', () => {
     expect(metaIdx).toBeGreaterThan(signupIdx);
 
     const globalsCss = readFileSync(join(webAppDir, 'globals.css'), 'utf8');
+    expect(globalsCss).toMatch(/\.series-hero-cta\s*\{[^}]*min-height:\s*44px;/s);
     expect(globalsCss).toMatch(
       /\.series-pricing\s+#examples,\s*\.series-pricing\s+#connect,\s*\.series-pricing\s+\.series-about\s*\{[^}]*content-visibility:\s*auto;/s,
     );
+
+    const seriesConnectSrc = readFileSync(join(webAppDir, 'series-connect.tsx'), 'utf8');
+    expect(seriesConnectSrc).not.toContain('lastGuideRef');
+    expect(seriesConnectSrc).toContain('{!activeGuide ? (');
+    expect(seriesConnectSrc).toContain('{activeGuide && selectedCode && (');
   });
 });

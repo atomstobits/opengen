@@ -104,18 +104,21 @@ export function SeriesSignup() {
       apiKey: 'Get free API key',
     },
   });
-  if (!cta.visible) return null;
   return (
-    <div className="series-hero-cta">
-      <a
-        className="button button-dark series-signup-cta"
-        href={cta.href}
-        rel={cta.nofollow ? 'nofollow' : undefined}
-        data-testid="series-hero-reassurance"
-      >
-        {cta.label} <Icon name="arrow" size={16} />
-      </a>
-      {cta.showSignupNote && <SignupNote offer={cta.offer} />}
+    <div className="series-hero-cta" aria-hidden={!cta.visible || undefined}>
+      {cta.visible && (
+        <>
+          <a
+            className="button button-dark series-signup-cta"
+            href={cta.href}
+            rel={cta.nofollow ? 'nofollow' : undefined}
+            data-testid="series-hero-reassurance"
+          >
+            {cta.label} <Icon name="arrow" size={16} />
+          </a>
+          {cta.showSignupNote && <SignupNote offer={cta.offer} />}
+        </>
+      )}
     </div>
   );
 }
