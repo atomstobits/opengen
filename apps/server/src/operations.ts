@@ -8,6 +8,7 @@ import {
 } from './governance.js';
 import { assetCreateSchema, assetGetQuerySchema, assetKeySchema } from './owned-assets.js';
 import {
+  mediaCheckScriptSchema,
   mediaDiffSchema,
   mediaInspectSchema,
   mediaPrepareClipSchema,
@@ -125,6 +126,7 @@ const coreCallOptions = [
   paid('media.prepareClip', mediaPrepareClipSchema),
   paid('media.render', mediaRenderSchema),
   paid('media.diff', mediaDiffSchema),
+  paid('media.checkScript', mediaCheckScriptSchema),
   body('media.lookupTask', mediaTaskLookupQuerySchema),
   body(
     'media.getTask',
@@ -387,6 +389,7 @@ export const idempotentOperationIds = new Set<string>([
   'media.prepareClip',
   'media.render',
   'media.diff',
+  'media.checkScript',
   'worldSessions.create',
   'comparisons.create',
   'assets.create',

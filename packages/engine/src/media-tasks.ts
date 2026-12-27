@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { GetObjectCommand } from '@aws-sdk/client-s3';
 import type { Pool } from 'pg';
 import {
   DEFAULT_MEDIA_TASK_DAILY_QUOTA,
@@ -6,16 +7,24 @@ import {
   DEFAULT_MEDIA_TASK_DAILY_QUOTA_PER_USD,
   DEFAULT_MEDIA_TASK_MAX_ACTIVE,
   DEFAULT_MEDIA_TASK_SPEND_WINDOW_DAYS,
+  DEFAULT_SCRIPT_CHECK_DAILY_LIMIT,
   DEFAULT_UNFUNDED_INSPECT_LIMIT,
   DEFAULT_UNFUNDED_INSPECT_MAX_ACTIVE,
   DEFAULT_UNFUNDED_INSPECT_MAX_DURATION_SECONDS,
   DEFAULT_UNFUNDED_INSPECT_MAX_FRAMES,
+  DEFAULT_UNFUNDED_SCRIPT_CHECK_LIMIT,
+  CODE_VIDEO_MAX_SCRIPT_CHARS,
+  CODE_VIDEO_MAX_SECONDS,
+  codeVideoRatios,
+  codeVideoResolutions,
   MAX_COMPOSITION_HTML_BYTES,
   MAX_INSPECT_DURATION_SECONDS,
   MAX_MEDIA_AUDIO_TRACKS,
   MAX_MEDIA_OVERLAYS,
   MAX_MEDIA_RENDER_CLIPS,
   MAX_RENDER_DURATION_SECONDS,
+  type CheckScriptRequest,
+  type CheckScriptResult,
   type DiffVideoRequest,
   type InspectVideoRequest,
   type MediaAssetRef,
@@ -42,6 +51,7 @@ import {
   type MediaRunner,
   type MediaRunnerResolvedAsset,
 } from './media-runner.js';
+import { collectOutputBytes } from './output.js';
 import type { OwnedAssetService } from './owned-assets.js';
 import type { OwnedOutputAccess } from './owned-output-access.js';
 import type { AssetStore } from './storage.js';
@@ -52,6 +62,15 @@ import { renderReuseIssue } from './reverse-video.js';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_LEASE_MS = 360_000;
 const STORAGE_CAPABILITY_TTL_SECONDS = 3600;
+const MAX_CONTACT_SHEET_BYTES = 1024 * 1024;
+
+/**
+ * Script checks wait on a machine elsewhere, the other tasks keep this one busy. Each has workers
+ * and limits of its own, so that neither can hold up or use up the other.
+ */
+export type MediaTaskLane = 'media' | 'scripts';
+const laneOf = (kind: MediaTaskKind): MediaTaskLane =>
+  kind === 'check-script' ? 'scripts' : 'media';
 
 interface StoredMediaOutputRecord {
   kind: MediaTaskOutputAsset['kind'];
@@ -125,6 +144,8 @@ export interface MediaTaskQuotaConfiguration {
   unfundedInspectMaxActive?: number;
   unfundedInspectMaxDurationSeconds?: number;
   unfundedInspectMaxFrames?: number;
+  unfundedScriptCheckLimit?: number;
+  maxDailyScriptChecks?: number;
 }
 
 const MICROS_PER_USD = 1_000_000n;
@@ -326,6 +347,18 @@ export function readMediaTaskQuotaConfiguration(
     1,
     24,
   );
+  const unfundedScriptCheckLimit = parseOptionalQuotaIntEnv(
+    env,
+    'OPENGEN_MEDIA_UNFUNDED_SCRIPT_CHECK_LIMIT',
+    0,
+    10_000,
+  );
+  const maxDailyScriptChecks = parseOptionalQuotaIntEnv(
+    env,
+    'OPENGEN_MEDIA_DAILY_SCRIPT_CHECKS',
+    1,
+    100_000,
+  );
   const effectiveBase = maxDailyPerWorkspace ?? DEFAULT_MEDIA_TASK_DAILY_QUOTA;
   if (maxDailyCapPerWorkspace !== undefined && maxDailyCapPerWorkspace < effectiveBase) {
     throw new MediaTaskErrorResponse(
@@ -345,6 +378,8 @@ export function readMediaTaskQuotaConfiguration(
       ? { unfundedInspectMaxDurationSeconds }
       : {}),
     ...(unfundedInspectMaxFrames !== undefined ? { unfundedInspectMaxFrames } : {}),
+    ...(unfundedScriptCheckLimit !== undefined ? { unfundedScriptCheckLimit } : {}),
+    ...(maxDailyScriptChecks !== undefined ? { maxDailyScriptChecks } : {}),
   };
 }
 
@@ -358,6 +393,8 @@ export interface MediaTaskServiceOptions {
   runner?: MediaRunner;
   /** True when the server/deployment is wired to execute media tasks (even if runner runs on worker). */
   runnerConfigured?: boolean;
+  /** Tries Blender scripts. A gateway can have this without a media runner, and the other way round. */
+  scriptChecker?: MediaRunner;
   publicUrl?: string;
   mediaSigningSecret?: string;
   mediaCapabilityTtlSeconds?: number;
@@ -371,6 +408,10 @@ export interface MediaTaskServiceOptions {
   unfundedInspectMaxDurationSeconds?: number;
   /** Max contact-sheet frames allowed for unfunded `inspect_video` previews (default 12). */
   unfundedInspectMaxFrames?: number;
+  /** Free `check_blender_script` checks of an unfunded workspace, ever (default 10; 0 disables them). */
+  unfundedScriptCheckLimit?: number;
+  /** Script checks of a funded workspace in 24 hours (default 50). */
+  maxDailyScriptChecks?: number;
   maxActivePerWorkspace?: number;
   /** Base 24h media utility allowance before spend scaling (default 50). */
   maxDailyPerWorkspace?: number;
@@ -889,6 +930,29 @@ export function validateMediaTaskInput(kind: MediaTaskKind, input: unknown): Med
     } satisfies RenderCompositionRequest;
   }
 
+  if (kind === 'check-script') {
+    const { script, duration = 5, resolution = '1080p', aspectRatio = '16:9', ...rest } = body;
+    const invalid = (message: string) => new MediaTaskErrorResponse('invalid_input', message, 400);
+    const [unknown] = Object.keys(rest);
+    if (unknown) throw invalid(`Unknown field "${unknown.slice(0, 60)}".`);
+    if (typeof script !== 'string' || !script.trim())
+      throw invalid('Provide the Blender Python script in script.');
+    if (script.length > CODE_VIDEO_MAX_SCRIPT_CHARS)
+      throw invalid(`script can have up to ${CODE_VIDEO_MAX_SCRIPT_CHARS} characters.`);
+    if (script.includes('\u0000')) throw invalid('script must not contain null characters.');
+    if (
+      !Number.isInteger(duration) ||
+      (duration as number) < 1 ||
+      (duration as number) > CODE_VIDEO_MAX_SECONDS
+    )
+      throw invalid(`duration must be whole seconds from 1 to ${CODE_VIDEO_MAX_SECONDS}.`);
+    if (!codeVideoResolutions.some((item) => item === resolution))
+      throw invalid(`resolution must be one of ${codeVideoResolutions.join(', ')}.`);
+    if (!codeVideoRatios.some((item) => item === aspectRatio))
+      throw invalid(`aspectRatio must be one of ${codeVideoRatios.join(', ')}.`);
+    return { script, duration, resolution, aspectRatio } as CheckScriptRequest;
+  }
+
   // kind === 'diff'
   const referenceAsset = validateAssetRef(body.referenceAsset, 'referenceAsset');
   const candidateAsset = validateAssetRef(body.candidateAsset, 'candidateAsset');
@@ -918,15 +982,18 @@ export class MediaTaskService {
   private readonly ownedOutputAccess?: OwnedOutputAccess;
   private readonly runner?: MediaRunner;
   private readonly runnerConfigured: boolean;
+  private readonly scriptChecker?: MediaRunner;
   private readonly mediaOrigin?: string;
   private readonly mediaSigningSecret?: string;
   private readonly mediaCapabilityTtlSeconds: number;
   private readonly requireFundedWorkspace: boolean;
-  private queueTurns = 0;
+  private readonly queueTurns = { media: 0, scripts: 0 };
   private readonly unfundedInspectLimit: number;
   private readonly unfundedInspectMaxActive: number;
   private readonly unfundedInspectMaxDurationSeconds: number;
   private readonly unfundedInspectMaxFrames: number;
+  private readonly unfundedScriptCheckLimit: number;
+  private readonly maxDailyScriptChecks: number;
   private readonly maxActivePerWorkspace: number;
   private readonly maxDailyPerWorkspace: number;
   private readonly dailyQuotaPerUsd: number;
@@ -943,6 +1010,7 @@ export class MediaTaskService {
     this.ownedOutputAccess = options.ownedOutputAccess;
     this.runner = options.runner;
     this.runnerConfigured = options.runnerConfigured ?? Boolean(options.runner);
+    this.scriptChecker = options.scriptChecker;
     this.shouldPauseNewClaims = options.shouldPauseNewClaims;
     this.mediaOrigin = resolveMediaCapabilityOrigin(options.publicUrl);
     this.mediaSigningSecret = options.mediaSigningSecret;
@@ -972,6 +1040,16 @@ export class MediaTaskService {
       24,
       normalizeBoundedInt(options.unfundedInspectMaxFrames, DEFAULT_UNFUNDED_INSPECT_MAX_FRAMES, 1),
     );
+    this.unfundedScriptCheckLimit = normalizeBoundedInt(
+      options.unfundedScriptCheckLimit,
+      DEFAULT_UNFUNDED_SCRIPT_CHECK_LIMIT,
+      0,
+    );
+    this.maxDailyScriptChecks = normalizeBoundedInt(
+      options.maxDailyScriptChecks,
+      DEFAULT_SCRIPT_CHECK_DAILY_LIMIT,
+      1,
+    );
     this.maxActivePerWorkspace = normalizeBoundedInt(
       options.maxActivePerWorkspace,
       DEFAULT_MEDIA_TASK_MAX_ACTIVE,
@@ -1000,8 +1078,9 @@ export class MediaTaskService {
     this.workerId = options.workerId ?? `worker-${randomUUID().slice(0, 8)}`;
   }
 
-  isConfigured(): boolean {
-    return this.runnerConfigured && Boolean(this.storage);
+  isConfigured(kind: MediaTaskKind = 'inspect'): boolean {
+    const runs = laneOf(kind) === 'scripts' ? Boolean(this.scriptChecker) : this.runnerConfigured;
+    return runs && Boolean(this.storage);
   }
 
   private async assertWorkspaceEligible(
@@ -1014,10 +1093,13 @@ export class MediaTaskService {
     db: Pick<Pool, 'query'> = this.pool,
     workspaceRow?: { available_micros: string | number; reserved_micros: string | number } | null,
   ): Promise<{ isUnfundedPreview: boolean }> {
-    if (!this.isConfigured()) {
+    const scripts = kind === 'check-script';
+    if (!this.isConfigured(kind)) {
       throw new MediaTaskErrorResponse(
         'media_runner_not_configured',
-        'Server-side media processing is not configured on this gateway. Configure OPENGEN_MEDIA_RUNNER_URL and private object storage to enable /v1/media/* tasks.',
+        scripts
+          ? 'This gateway cannot check Blender scripts. Configure OPENGEN_CODE_VIDEO_URL and private object storage to enable /v1/media/check-script.'
+          : 'Server-side media processing is not configured on this gateway. Configure OPENGEN_MEDIA_RUNNER_URL and private object storage to enable /v1/media/* tasks.',
         503,
       );
     }
@@ -1025,55 +1107,58 @@ export class MediaTaskService {
     let isUnfundedPreview = false;
     if (this.requireFundedWorkspace) {
       if (!(await this.workspaceHasCredit(workspaceId, db, workspaceRow))) {
-        if (kind !== 'inspect') {
-          throw new MediaTaskErrorResponse(
-            'funded_workspace_required',
-            'Included media processing tasks (prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running this operation.',
-            402,
-          );
-        }
-        if (this.unfundedInspectLimit <= 0) {
-          throw new MediaTaskErrorResponse(
-            'funded_workspace_required',
-            'Included media utility tasks (inspect_video, prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running media processing.',
-            402,
-          );
-        }
-        if (
-          inspectOverrides.explicitMaxDurationSeconds !== undefined &&
-          inspectOverrides.explicitMaxDurationSeconds > this.unfundedInspectMaxDurationSeconds
-        ) {
-          throw new MediaTaskErrorResponse(
-            'funded_workspace_required',
-            `Free inspect_video previews on unfunded workspaces support maxDurationSeconds up to ${this.unfundedInspectMaxDurationSeconds}s. Lower maxDurationSeconds or add credit at /billing (or call create_topup_link in MCP) to inspect longer videos up to ${MAX_INSPECT_DURATION_SECONDS}s.`,
-            402,
-          );
-        }
-        if (
-          inspectOverrides.explicitMaxFrames !== undefined &&
-          inspectOverrides.explicitMaxFrames > this.unfundedInspectMaxFrames
-        ) {
-          throw new MediaTaskErrorResponse(
-            'funded_workspace_required',
-            `Free inspect_video previews on unfunded workspaces support maxFrames up to ${this.unfundedInspectMaxFrames}. Lower maxFrames or add credit at /billing (or call create_topup_link in MCP) to request up to 24 frames.`,
-            402,
-          );
-        }
-        const unfundedCount = await db.query<{ count: string | number }>(
-          `SELECT COUNT(*)::int AS count
+        if (scripts) await this.assertFreeScriptChecksLeft(workspaceId, db);
+        else {
+          if (kind !== 'inspect') {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              'Included media processing tasks (prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running this operation.',
+              402,
+            );
+          }
+          if (this.unfundedInspectLimit <= 0) {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              'Included media utility tasks (inspect_video, prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running media processing.',
+              402,
+            );
+          }
+          if (
+            inspectOverrides.explicitMaxDurationSeconds !== undefined &&
+            inspectOverrides.explicitMaxDurationSeconds > this.unfundedInspectMaxDurationSeconds
+          ) {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              `Free inspect_video previews on unfunded workspaces support maxDurationSeconds up to ${this.unfundedInspectMaxDurationSeconds}s. Lower maxDurationSeconds or add credit at /billing (or call create_topup_link in MCP) to inspect longer videos up to ${MAX_INSPECT_DURATION_SECONDS}s.`,
+              402,
+            );
+          }
+          if (
+            inspectOverrides.explicitMaxFrames !== undefined &&
+            inspectOverrides.explicitMaxFrames > this.unfundedInspectMaxFrames
+          ) {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              `Free inspect_video previews on unfunded workspaces support maxFrames up to ${this.unfundedInspectMaxFrames}. Lower maxFrames or add credit at /billing (or call create_topup_link in MCP) to request up to 24 frames.`,
+              402,
+            );
+          }
+          const unfundedCount = await db.query<{ count: string | number }>(
+            `SELECT COUNT(*)::int AS count
            FROM mr_media_tasks
            WHERE workspace_id=$1
              AND kind='inspect'
              AND NOT (status = 'cancelled' AND attempt_count = 0)
              AND NOT (status = 'failed' AND COALESCE(error->>'code', '') = 'video_too_long')`,
-          [workspaceId],
-        );
-        if (Number(unfundedCount.rows[0]?.count ?? 0) >= this.unfundedInspectLimit) {
-          throw new MediaTaskErrorResponse(
-            'funded_workspace_required',
-            `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add credit at /billing (or call create_topup_link in MCP) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,
-            402,
+            [workspaceId],
           );
+          if (Number(unfundedCount.rows[0]?.count ?? 0) >= this.unfundedInspectLimit) {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add credit at /billing (or call create_topup_link in MCP) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,
+              402,
+            );
+          }
         }
         isUnfundedPreview = true;
       }
@@ -1083,8 +1168,8 @@ export class MediaTaskService {
       ? Math.min(this.maxActivePerWorkspace, this.unfundedInspectMaxActive)
       : this.maxActivePerWorkspace;
     const active = await db.query<{ count: string | number }>(
-      "SELECT COUNT(*)::int AS count FROM mr_media_tasks WHERE workspace_id=$1 AND status IN ('queued','running')",
-      [workspaceId],
+      "SELECT COUNT(*)::int AS count FROM mr_media_tasks WHERE workspace_id=$1 AND status IN ('queued','running') AND (kind='check-script')=$2",
+      [workspaceId, scripts],
     );
     if (Number(active.rows[0]?.count ?? 0) >= effectiveMaxActive) {
       throw new MediaTaskErrorResponse(
@@ -1099,11 +1184,20 @@ export class MediaTaskService {
        FROM mr_media_tasks
        WHERE workspace_id=$1
          AND created_at >= now() - interval '24 hours'
-         AND NOT (status = 'cancelled' AND attempt_count = 0)`,
-      [workspaceId],
+         AND NOT (status = 'cancelled' AND attempt_count = 0)
+         AND (kind='check-script')=$2`,
+      [workspaceId, scripts],
     );
     const used = Number(daily.rows[0]?.count ?? 0);
-    if (used >= this.maxDailyPerWorkspace) {
+    if (scripts) {
+      if (used >= this.maxDailyScriptChecks)
+        throw new MediaTaskErrorResponse(
+          'media_daily_quota_exceeded',
+          `This workspace has made its ${this.maxDailyScriptChecks} free script checks of the last 24 hours. A render still works: estimate it, then generate with modelId opengen/blender-render.`,
+          429,
+          { retryAfterSeconds: 3600 },
+        );
+    } else if (used >= this.maxDailyPerWorkspace) {
       const quota = await resolveSpendScaledDailyQuota(db, workspaceId, {
         baseDaily: this.maxDailyPerWorkspace,
         extraDailyPerUsd: this.dailyQuotaPerUsd,
@@ -1119,6 +1213,7 @@ export class MediaTaskService {
            WHERE workspace_id=$1
              AND created_at >= now() - interval '24 hours'
              AND NOT (status = 'cancelled' AND attempt_count = 0)
+             AND kind <> 'check-script'
            ORDER BY created_at ASC
            OFFSET $2 LIMIT 1`,
           [workspaceId, Math.max(0, used - quota.limit)],
@@ -1147,6 +1242,25 @@ export class MediaTaskService {
       }
     }
     return { isUnfundedPreview };
+  }
+
+  /** A check that broke on our side does not count. A script with an error does: it was checked. */
+  private async assertFreeScriptChecksLeft(
+    workspaceId: string,
+    db: Pick<Pool, 'query'>,
+  ): Promise<void> {
+    const { rows } = await db.query<{ count: string | number }>(
+      `SELECT COUNT(*)::int AS count FROM mr_media_tasks
+       WHERE workspace_id=$1 AND kind='check-script' AND status NOT IN ('failed','cancelled')`,
+      [workspaceId],
+    );
+    const limit = this.unfundedScriptCheckLimit;
+    if (Number(rows[0]?.count ?? 0) >= limit)
+      throw new MediaTaskErrorResponse(
+        'funded_workspace_required',
+        `check_blender_script is free, and a workspace without credit gets ${limit} checks (${limit}/${limit} used). Add credit at /billing (or call create_topup_link in MCP) for ${this.maxDailyScriptChecks} checks a day.`,
+        402,
+      );
   }
 
   /** A balance, a hold or any earlier credit. Without one of them a workspace gets free checks only. */
@@ -1299,6 +1413,7 @@ export class MediaTaskService {
     kind: MediaTaskKind,
     input: MediaTaskInput,
   ): Array<{ id: string; ref: MediaAssetRef }> {
+    if (kind === 'check-script') return [];
     if (kind === 'inspect') {
       return [{ id: 'source', ref: (input as InspectVideoRequest).asset }];
     }
@@ -1665,6 +1780,31 @@ export class MediaTaskService {
     return this.projectTask(row);
   }
 
+  /** The picture that an assistant looks at, straight from private storage. */
+  async readContactSheet(
+    workspaceId: string,
+    taskId: string,
+  ): Promise<{ mediaType: string; bytes: Buffer } | null> {
+    const { rows } = await this.pool.query<Pick<MediaTaskRow, 'result' | 'outputs'>>(
+      "SELECT result, outputs FROM mr_media_tasks WHERE workspace_id=$1 AND id=$2 AND status='succeeded'",
+      [workspaceId, taskId],
+    );
+    const index = (rows[0]?.result as CheckScriptResult | undefined)?.contactSheetAssetIndex;
+    const sheet = typeof index === 'number' ? rows[0]?.outputs?.[index] : undefined;
+    if (!sheet || !this.storage || sheet.byteLength > MAX_CONTACT_SHEET_BYTES) return null;
+    const object = await this.storage.client.send(
+      new GetObjectCommand({ Bucket: this.storage.bucket, Key: sheet.storageKey }),
+      { abortSignal: AbortSignal.timeout(10_000) },
+    );
+    if (!object.Body) return null;
+    const bytes = await collectOutputBytes(
+      object.Body as AsyncIterable<Uint8Array>,
+      MAX_CONTACT_SHEET_BYTES,
+    );
+    if (createHash('sha256').update(bytes).digest('hex') !== sheet.sha256) return null;
+    return { mediaType: sheet.mediaType, bytes };
+  }
+
   private async releaseTaskPins(workspaceId: string, taskId: string): Promise<void> {
     await this.pool
       .query(
@@ -1698,11 +1838,12 @@ export class MediaTaskService {
   }
 
   /**
-   * Claim and execute at most one due queued (or expired-lease) media task via the configured `MediaRunner`.
+   * Claim and execute at most one due queued (or expired-lease) media task of a lane via its `MediaRunner`.
    * Safe to invoke from multiple concurrent worker instances via `FOR UPDATE SKIP LOCKED`.
    */
-  async workOnce(signal?: AbortSignal): Promise<boolean> {
-    if (!this.runner || !this.storage || signal?.aborted) return false;
+  async workOnce(signal?: AbortSignal, lane: MediaTaskLane = 'media'): Promise<boolean> {
+    const runner = lane === 'scripts' ? this.scriptChecker : this.runner;
+    if (!runner || !this.storage || signal?.aborted) return false;
     if (await this.shouldPauseNewClaims?.()) return false;
 
     const leaseSeconds = Math.max(30, Math.ceil(this.leaseMs / 1000));
@@ -1711,11 +1852,11 @@ export class MediaTaskService {
     // that many free workspaces cannot hold up paying ones. Every fourth turn takes the oldest
     // task of all, so that one busy paying workspace cannot hold up the free checks either.
     // Same rule as `workspaceHasCredit`, read when a task is taken, so credit added meanwhile counts.
-    this.queueTurns += 1;
-    const creditFirst = this.requireFundedWorkspace && this.queueTurns % 4 !== 0;
+    this.queueTurns[lane] += 1;
+    const creditFirst = this.requireFundedWorkspace && this.queueTurns[lane] % 4 !== 0;
     const freeChecksLast = creditFirst
       ? `CASE
-             WHEN t.kind <> 'inspect' THEN 0
+             WHEN t.kind NOT IN ('inspect', 'check-script') THEN 0
              WHEN EXISTS (
                SELECT 1 FROM mr_workspaces w
                WHERE w.id = t.workspace_id AND (w.available_micros > 0 OR w.reserved_micros > 0)
@@ -1737,13 +1878,14 @@ export class MediaTaskService {
              updated_at=now()
          WHERE id = (
            SELECT t.id FROM mr_media_tasks t
-           WHERE (t.status='queued') OR (t.status='running' AND t.lease_until < now())
+           WHERE ((t.status='queued') OR (t.status='running' AND t.lease_until < now()))
+             AND (t.kind='check-script')=$3
            ORDER BY ${freeChecksLast}t.created_at ASC
            LIMIT 1
            FOR UPDATE OF t SKIP LOCKED
          )
          RETURNING *`,
-        [attemptLeaseOwner, String(leaseSeconds)],
+        [attemptLeaseOwner, String(leaseSeconds), lane === 'scripts'],
       )
     ).rows[0];
     if (!claimed) return false;
@@ -1836,12 +1978,13 @@ export class MediaTaskService {
         );
       }
 
-      const execution = await this.runner.execute(
+      const execution = await runner.execute(
         {
           taskId: claimed.id,
           kind: claimed.kind,
           input: claimed.input,
           resolvedAssets,
+          ...(lane === 'scripts' ? { workspaceId: claimed.workspace_id } : {}),
         },
         abortController.signal,
       );

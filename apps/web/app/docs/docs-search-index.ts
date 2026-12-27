@@ -204,6 +204,13 @@ export const MCP_TOOLS: readonly {
     keywords: ['mcp', 'media', 'compare', 'diff', 'video', 'ssim', 'psnr'],
     access: 'MCP Tool · Write',
   },
+  {
+    name: 'check_blender_script',
+    summary:
+      'Try a Blender script for free before its render: pictures, measured notes and what to repair.',
+    keywords: ['mcp', 'media', 'blender', 'script', 'bpy', 'check', 'preview', '3d'],
+    access: 'MCP Tool · Write',
+  },
 ];
 
 export function buildDocsSearchIndex(): DocsSearchItem[] {
@@ -226,7 +233,7 @@ export function buildDocsSearchIndex(): DocsSearchItem[] {
       path: '/docs/api',
       section: 'Reference',
       summary:
-        'Browse all 38 public REST API endpoints across 8 groups with schemas, parameters, and cURL, TypeScript, and Python examples.',
+        'Browse all 39 public REST API endpoints across 8 groups with schemas, parameters, and cURL, TypeScript, and Python examples.',
       keywords: ['openapi', 'swagger', 'rest', 'api', 'endpoints', 'reference', 'http'],
     },
     {

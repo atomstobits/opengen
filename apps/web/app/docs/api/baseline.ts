@@ -68,6 +68,7 @@ const PUBLIC_DEVELOPER_OPERATIONS: readonly OperationId[] = [
   'media.prepareClip',
   'media.render',
   'media.diff',
+  'media.checkScript',
   'media.lookupTask',
   'media.getTask',
   'balance.get',
@@ -112,6 +113,8 @@ const OPERATION_SUMMARIES: Partial<Record<OperationId, string>> = {
   'media.prepareClip': 'Trim, extract frame or audio, or normalize audio',
   'media.render': 'Assemble and composite clips, audio, and HTML/CSS/SVG overlays into MP4',
   'media.diff': 'Compare a candidate video against a reference video with SSIM/PSNR and diff sheet',
+  'media.checkScript':
+    'Try a Blender script without a render and get pictures, measured notes, and what to fix',
   'media.lookupTask':
     'Recover an admitted private media utility task by its original Idempotency-Key',
   'media.getTask':
@@ -139,6 +142,7 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   'media.prepareClip',
   'media.render',
   'media.diff',
+  'media.checkScript',
 ]);
 const OPTIONAL_IDEMPOTENT_OPERATIONS = new Set<string>(['assets.create']);
 

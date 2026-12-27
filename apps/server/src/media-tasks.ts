@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { reverseVideoSchema } from '@media-router/contracts/generation';
 import {
+  CODE_VIDEO_MAX_SCRIPT_CHARS,
+  CODE_VIDEO_MAX_SECONDS,
   MAX_INSPECT_DURATION_SECONDS,
   MAX_MEDIA_AUDIO_TRACKS,
   MAX_MEDIA_OVERLAYS,
@@ -9,6 +11,8 @@ import {
   MAX_RENDER_DURATION_SECONDS,
   MEDIA_PREPARE_OPERATIONS,
   MEDIA_RENDER_MODES,
+  codeVideoRatios,
+  codeVideoResolutions,
   type MediaTaskKind,
 } from '@media-router/contracts';
 import type { KeyScope, MediaTaskService, Principal } from '@media-router/engine';
@@ -133,6 +137,27 @@ export const mediaDiffSchema = z
   })
   .strict();
 
+export const mediaCheckScriptSchema = z
+  .object({
+    script: z
+      .string()
+      .min(1)
+      .max(CODE_VIDEO_MAX_SCRIPT_CHARS)
+      .describe(
+        'Complete Blender 5.2 Python script (bpy) that builds the scene, its camera and its animation. The scene starts empty. Do not render, save or open files in it.',
+      ),
+    duration: z
+      .number()
+      .int()
+      .min(1)
+      .max(CODE_VIDEO_MAX_SECONDS)
+      .optional()
+      .describe('Length of the video in whole seconds (default 5).'),
+    resolution: z.enum(codeVideoResolutions).optional().describe('Default 1080p.'),
+    aspectRatio: z.enum(codeVideoRatios).optional().describe('Default 16:9.'),
+  })
+  .strict();
+
 export const mediaTaskGetQuerySchema = z
   .object({
     waitMs: z.coerce.number().int().min(0).max(25_000).optional(),
@@ -208,6 +233,7 @@ export async function registerMediaTaskRoutes(
   registerSubmitRoute('/v1/media/prepare-clip', 'prepare-clip', mediaPrepareClipSchema);
   registerSubmitRoute('/v1/media/render', 'render', mediaRenderSchema);
   registerSubmitRoute('/v1/media/diff', 'diff', mediaDiffSchema);
+  registerSubmitRoute('/v1/media/check-script', 'check-script', mediaCheckScriptSchema);
 
   app.get('/v1/media/tasks/lookup', async (request, reply) => {
     const principal = await options.authenticate(request, 'read');

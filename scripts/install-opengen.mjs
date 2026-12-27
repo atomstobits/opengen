@@ -92,6 +92,7 @@ const paths = {
     '.claude-plugin/plugin.json',
     'LICENSE',
     'NOTICE',
+    'skills/blender-video/SKILL.md',
     'skills/opengen/SKILL.md',
     'skills/reverse-video/SKILL.md',
   ],

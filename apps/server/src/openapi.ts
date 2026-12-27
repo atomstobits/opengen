@@ -48,6 +48,7 @@ export const publicDeveloperOperationIds = new Set<string>([
   'media.prepareClip',
   'media.render',
   'media.diff',
+  'media.checkScript',
   'media.lookupTask',
   'media.getTask',
   'jobs.list',
@@ -120,6 +121,8 @@ const operationSummaries: Record<string, string> = {
   'media.prepareClip': 'Trim, extract frame or audio, or normalize audio',
   'media.render': 'Assemble and composite clips, audio, and HTML/CSS/SVG overlays into MP4',
   'media.diff': 'Compare a candidate video against a reference video with SSIM/PSNR and diff sheet',
+  'media.checkScript':
+    'Try a Blender script without a render and get pictures, measured notes, and what to fix',
   'media.lookupTask': 'Recover a private media utility task by its idempotency key',
   'media.getTask':
     'Read or wait for a private media utility task and refresh output download links',
@@ -657,6 +660,7 @@ function responseSchema(id: string): Schema {
       'media.prepareClip',
       'media.render',
       'media.diff',
+      'media.checkScript',
       'media.lookupTask',
       'media.getTask',
     ].includes(id)
@@ -866,6 +870,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
               'media.prepareClip',
               'media.render',
               'media.diff',
+              'media.checkScript',
             ].includes(id)
           ? '202'
           : '200',
@@ -1011,6 +1016,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
         'media.prepareClip',
         'media.render',
         'media.diff',
+        'media.checkScript',
       ].includes(id)
     ) {
       parameters.push({
@@ -1055,7 +1061,15 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
         content: { 'application/json': { schema: responseSchema(id) } },
       };
     }
-    if (['media.inspect', 'media.prepareClip', 'media.render', 'media.diff'].includes(id)) {
+    if (
+      [
+        'media.inspect',
+        'media.prepareClip',
+        'media.render',
+        'media.diff',
+        'media.checkScript',
+      ].includes(id)
+    ) {
       responses['202'] = {
         description: 'Media task accepted. Poll GET /v1/media/tasks/{id} until terminal.',
         headers: {
@@ -2279,7 +2293,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
           {
             id: { type: 'string', format: 'uuid' },
             workspaceId: string,
-            kind: { enum: ['inspect', 'prepare-clip', 'render', 'diff'] },
+            kind: { enum: ['inspect', 'prepare-clip', 'render', 'diff', 'check-script'] },
             status: { enum: ['queued', 'running', 'succeeded', 'failed', 'cancelled'] },
             idempotencyKey: string,
             createdAt: { type: 'string', format: 'date-time' },

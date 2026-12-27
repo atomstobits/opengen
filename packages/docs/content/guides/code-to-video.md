@@ -9,13 +9,15 @@ description: Claude Opus 5.6 or GPT Astra writes a Blender scene from your descr
 summary: Describe a scene and a model writes the Blender script for it, or send a script that you or your own assistant wrote. OpenGen renders it on a GPU and returns the video, the script and the Blender file. You pay for tokens at the model maker's list price and for GPU time by the second.
 agentPrompt: |
   Help me make a video with Blender through OpenGen ({{ORIGIN}}).
-  1. Decide who writes the script. If you can write Blender Python yourself, write it and use the model opengen/blender-render with input.script, so that I pay for GPU time only. Otherwise use anthropic/claude-opus-5.6, openai/gpt-6.3-astra or openai/gpt-6.2-astra with input.prompt.
+  1. Decide who writes the script. If you can write Blender Python yourself, write it, try it for free with check_blender_script until the pictures are right, and use the model opengen/blender-render with input.script, so that I pay for GPU time only. Otherwise use anthropic/claude-opus-5.6, openai/gpt-6.3-astra or openai/gpt-6.2-astra with input.prompt.
   2. Read the inputs with get_model, detail="full" and operation="code-to-video".
   3. Run estimate_cost. Show me the estimated price and recommendedMaxCostMicros. Ask for approval before using generate.
   4. Save one idempotencyKey, submit once and follow the job with job_get. Give me the links to the video, the script and the Blender file.
 keywords:
   - code-to-video API
   - Blender API
+  - Blender MCP
+  - check Blender script
   - Blender Rendering on a GPU
   - Claude Opus 5.6
   - GPT Astra
@@ -69,6 +71,50 @@ scene.camera = bpy.context.object
 ```
 
 Scripts run on a machine without internet access. They cannot download files, start programs or keep anything for the next job.
+
+### Check your script for free
+
+Try the script before you render it. OpenGen builds the scene in the same Blender version, on a machine without a GPU, and answers in about a minute. Over MCP, your assistant sees the pictures in the chat, so it can improve the script by itself.
+
+```bash tab="cURL"
+curl -sS -X POST "{{ORIGIN}}/v1/media/check-script" \
+  -H "Authorization: Bearer $OPENGEN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: check-$(uuidgen)" \
+  -H "Prefer: wait=25" \
+  -d "$(jq -n --rawfile script scene.py '{script: $script, duration: 5, resolution: "1080p", aspectRatio: "16:9"}')"
+```
+
+```json tab="MCP"
+{
+  "tool": "check_blender_script",
+  "arguments": {
+    "script": "import bpy\n...",
+    "duration": 5,
+    "resolution": "1080p",
+    "aspectRatio": "16:9",
+    "idempotencyKey": "check-hexagon-1",
+    "waitMs": 25000
+  }
+}
+```
+
+```bash tab="CLI"
+opengen media check-script --script scene.py --duration 5 --resolution 1080p --aspect-ratio 16:9
+```
+
+If the check is still running, read it with `GET /v1/media/tasks/{id}` or `media_task_get`. A finished check has:
+
+| Field      | What it tells you                                                                                                                              |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `passed`   | Whether the script can become a video                                                                                                          |
+| `problem`  | The error with its line, and what to change                                                                                                    |
+| `notes`    | What was measured: words that are cut off, too small, covered or never seen, black or empty pictures, a video that stands still, a heavy scene |
+| `pictures` | Up to 11: eight from the whole length, and three close together where most changes. One image shows them all                                   |
+
+The notes are measured by a program, so they find mistakes but do not judge taste. Look at the pictures too. Then send the same script, length, resolution and aspect ratio to `generate`.
+
+A workspace without credit gets 10 checks. With credit it gets 50 checks in 24 hours.
 
 ![A brushed copper hexagon turning on a dark floor](/playground-examples/blender-render-hexagon.mp4 'A script of about 50 lines, rendered with Blender Render. 5 seconds at 1080p, $0.08 for 76 seconds of GPU time. In the Playground, choose Use script to load it.')
 
@@ -151,7 +197,7 @@ OpenGen checks a script on a cheaper machine before it uses a GPU. If the script
 | A machine of ours or the model maker's service broke | Nothing                                                                                              |
 | You cancelled the job                                | Tokens and GPU time used until then, at least 60 seconds once a render has started                   |
 
-Because a failed check is free, OpenGen accepts no more scripts from a workspace on a day when 20 of them have failed the check.
+These are the rules for jobs. [Checking your own script first](#check-your-script-for-free) is always free. Because a failed check inside a job is free too, OpenGen accepts no more scripts from a workspace on a day when 20 of them have failed the check.
 
 ## Privacy
 

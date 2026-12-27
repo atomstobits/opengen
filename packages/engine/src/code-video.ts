@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { codeVideoCharge } from '@media-router/catalog';
 import {
   CODE_VIDEO_FPS,
@@ -23,13 +22,17 @@ import {
   type ProviderResult,
 } from './adapters.js';
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
+import {
+  codeVideoAccount,
+  codeVideoServiceUrl,
+  connectCodeVideoService,
+} from './code-video-service.js';
 import { jobError, providerFailureError, providerProgress } from './execution-telemetry.js';
 import {
   configurationRejected,
   credentialsRejected,
   preflightRejected,
 } from './failure-classification.js';
-import { fetchGcpIdentityTokenHeader } from './media-runner.js';
 import { pollProviderJsonWithResponse, providerJson, providerObject } from './provider-http.js';
 
 const outputOrder = ['video', 'script', 'scene'] as const;
@@ -38,19 +41,6 @@ const LOST_START_MS = 10 * 60_000;
 
 const isWriter = (context: Pick<AdapterContext, 'route'>) =>
   context.route.modelId !== OWN_SCRIPT_MODEL;
-const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-
-function serviceUrl(raw: string | undefined): string | null {
-  try {
-    const url = new URL(raw?.trim() ?? '');
-    const local = ['127.0.0.1', 'localhost'].includes(url.hostname);
-    if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return null;
-    if (url.username || url.password || url.search || url.hash) return null;
-    return url.href.replace(/\/+$/, '');
-  } catch {
-    return null;
-  }
-}
 
 /**
  * What a finished run costs. Everything a video took is charged, repairs and repeated renders
@@ -133,21 +123,7 @@ export function createCodeVideoAdapter(
       ? (['prompt', 'script', 'references', 'duration', 'resolution', 'aspectRatio'] as const)
       : (['script', 'duration', 'resolution', 'aspectRatio'] as const);
 
-  async function service(): Promise<{ base: string; headers: Record<string, string> }> {
-    const base = serviceUrl(env.OPENGEN_CODE_VIDEO_URL);
-    if (!base) throw credentialsRejected('Configure OPENGEN_CODE_VIDEO_URL for code to video.');
-    const token = env.OPENGEN_CODE_VIDEO_TOKEN?.trim();
-    if (token) return { base, headers: { Authorization: `Bearer ${token}` } };
-    if (base.startsWith('http://')) return { base, headers: {} };
-    // On Google Cloud, the service lets in only this server's own identity.
-    const header = await fetchGcpIdentityTokenHeader(
-      new URL(base).origin,
-      AbortSignal.timeout(10_000),
-      request,
-    ).catch(() => undefined);
-    if (!header) throw credentialsRejected('No identity is available for the render service.');
-    return { base, headers: { Authorization: header } };
-  }
+  const service = () => connectCodeVideoService(env, request);
 
   function runRequest(context: AdapterContext, id: string): CodeVideoRunRequest {
     const { input, route } = context;
@@ -155,7 +131,7 @@ export function createCodeVideoAdapter(
     const seconds = typeof args.duration === 'number' ? args.duration : 5;
     return {
       id,
-      account: digest(`opengen:${context.workspaceId ?? context.jobId}`).slice(0, 32),
+      account: codeVideoAccount(context.workspaceId ?? context.jobId),
       model: isWriter(context)
         ? {
             provider: route.modelId.startsWith('anthropic/') ? 'anthropic' : 'openai',
@@ -186,7 +162,7 @@ export function createCodeVideoAdapter(
     isConfigured: (route, deployment) =>
       route.adapter === 'opengen' &&
       deployment.id === 'opengen-render' &&
-      serviceUrl(env.OPENGEN_CODE_VIDEO_URL) !== null,
+      codeVideoServiceUrl(env) !== null,
 
     async submit(context) {
       const issue = preflight(context);

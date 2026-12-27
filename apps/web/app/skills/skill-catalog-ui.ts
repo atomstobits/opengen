@@ -51,7 +51,18 @@ export interface McpSkillCatalogCard {
   reviewedAt: string;
   tools: readonly string[];
   zeroInstallNote: string;
+  /** Set when the skill has steps of its own. Without it, pages show the ones of Reverse Video. */
+  steps?: readonly SkillStep[];
   faqs: readonly SkillFaqItem[];
+}
+
+export interface SkillStep {
+  title: string;
+  /** Absent when the user's own agent does the step without us. */
+  tool?: string;
+  restEndpoint?: string;
+  billing: string;
+  detail: string;
 }
 
 export interface InspectedVideoPromptContext {
@@ -74,7 +85,7 @@ export const SKILLS_HUB_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'What are OpenGen Skills?',
     answer:
-      'OpenGen Skills are reusable instructions for AI agents. They use Model Context Protocol (MCP) to combine multiple tools in one workflow. Reverse Video takes a reference clip through shot planning, cost approval, generation and final assembly.',
+      'OpenGen Skills are reusable instructions for AI agents. They use Model Context Protocol (MCP) to combine multiple tools in one workflow. Reverse Video takes a reference clip through shot planning, cost approval, generation and final assembly. Blender Video lets your agent write a 3D scene as a script, check it for free and render it on our GPUs.',
   },
   {
     question: 'What does Reverse Video do?',
@@ -109,7 +120,7 @@ export const SKILLS_HUB_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'Which AI assistants and MCP clients work with OpenGen Skills?',
     answer:
-      'Any Streamable HTTP MCP client supporting OAuth 2.1 DCR + PKCE or Bearer keys works with OpenGen /mcp, including Claude, ChatGPT, Claude Code, Cursor, and Codex. Local workflows can also download /skills/reverse-video/SKILL.md directly or read MCP resource opengen://skills/reverse-video.',
+      'Any Streamable HTTP MCP client supporting OAuth 2.1 DCR + PKCE or Bearer keys works with OpenGen /mcp, including Claude, ChatGPT, Claude Code, Cursor, and Codex. Local workflows can also download /skills/reverse-video/SKILL.md or /skills/blender-video/SKILL.md, or read the same files as MCP resources (opengen://skills/reverse-video and opengen://skills/blender-video).',
   },
 ];
 
@@ -146,6 +157,70 @@ export const REVERSE_VIDEO_FAQS: readonly SkillFaqItem[] = [
   },
 ];
 
+export const BLENDER_VIDEO_STEPS: readonly SkillStep[] = [
+  {
+    title: 'Write the script',
+    billing: 'Your own Claude, ChatGPT or Codex',
+    detail:
+      'Your agent turns your wish into a Blender Python script. The skill tells it what our Blender offers and what usually goes wrong.',
+  },
+  {
+    title: 'Check it for free',
+    tool: 'check_blender_script',
+    restEndpoint: 'POST /v1/media/check-script',
+    billing: 'Free',
+    detail:
+      'We run the script and send back up to eleven pictures. We also measure problems such as words that are cut off or too small. If the script stops, you get the line and what to change.',
+  },
+  {
+    title: 'Agree on the price',
+    tool: 'estimate_cost',
+    restEndpoint: 'POST /v1/pricing/estimate',
+    billing: 'Free',
+    detail: 'Your agent shows you the pictures and the price, and waits for your yes.',
+  },
+  {
+    title: 'Render the video',
+    tool: 'generate',
+    restEndpoint: 'POST /v1/generations',
+    billing: 'GPU time by the second',
+    detail: 'You get the MP4, the script and the Blender file, so you can go on working by hand.',
+  },
+];
+
+export const BLENDER_VIDEO_FAQS: readonly SkillFaqItem[] = [
+  {
+    question: 'Do I need Blender on my computer?',
+    answer:
+      'No. Your agent writes the script and OpenGen runs it in Blender 5.2 on its own machines. You also get the Blender file, so you can open the scene in Blender later if you want to.',
+  },
+  {
+    question: 'What does it cost?',
+    answer:
+      'Checking a script is free. The render costs $4.00 per GPU hour, billed by the second with a minimum of 60 seconds. A usual 5-second video in 1080p costs about $0.15. Your agent shows you the price first and waits for your yes.',
+  },
+  {
+    question: 'How many free checks do I get?',
+    answer:
+      'A workspace without credit has 10 checks. With credit it has 50 in 24 hours. A check that fails because of a problem on our side does not count.',
+  },
+  {
+    question: 'Which agents can do this?',
+    answer:
+      'Claude, ChatGPT, Claude Code, Codex, Cursor and any other agent that can use an MCP server and write Python. Agents without MCP can use the REST API or the OpenGen CLI.',
+  },
+  {
+    question: 'What works well as a Blender script?',
+    answer:
+      'Logo reveals, animated charts, titles, product turns, diagrams and abstract loops: anything where words, numbers and shapes must be exact. For filmed people, animals or places, a video model is the better choice.',
+  },
+  {
+    question: 'Can OpenGen write the script for me?',
+    answer:
+      'Yes. Choose Claude Opus 5.6, GPT-6.3 Astra or GPT-6.2 Astra on OpenGen and describe the video. The model writes the script, looks at the pictures and corrects it. You then pay for its tokens as well as the GPU time.',
+  },
+];
+
 export const MCP_FEATURE_SKILLS: readonly McpSkillCatalogCard[] = [
   {
     slug: 'reverse-video',
@@ -175,6 +250,33 @@ export const MCP_FEATURE_SKILLS: readonly McpSkillCatalogCard[] = [
     zeroInstallNote:
       'Runs 100% server-side through OpenGen MCP — no local FFmpeg, Chromium, Python, or rendering CLIs.',
     faqs: REVERSE_VIDEO_FAQS,
+  },
+  {
+    slug: 'blender-video',
+    title: 'Blender Video',
+    seoTitle: 'Blender Skill for Claude, ChatGPT & Codex | OpenGen',
+    seoDescription:
+      'Your AI agent writes a Blender script. OpenGen checks it for free, shows you pictures and renders the video on a GPU. You need no Blender of your own.',
+    badge: 'No Blender install',
+    tagline:
+      'Your agent writes a Blender script, checks it for free and renders the video on our GPUs.',
+    summary:
+      'Your agent writes the scene as a Blender Python script, checks it for free with pictures and measured problems, agrees on the GPU price with you and renders the video.',
+    mcpPromptName: 'blender-video',
+    resourceUri: 'opengen://skills/blender-video',
+    skillDocPath: '/skills/blender-video/SKILL.md',
+    reviewedAt: '2026-12-26',
+    tools: [
+      'check_blender_script',
+      'media_task_get',
+      'estimate_cost',
+      'generate',
+      'job_get',
+      'render_composition',
+    ],
+    zeroInstallNote: 'Blender runs on OpenGen. You install nothing.',
+    steps: BLENDER_VIDEO_STEPS,
+    faqs: BLENDER_VIDEO_FAQS,
   },
 ];
 

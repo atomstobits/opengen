@@ -354,6 +354,7 @@ const MEDIA_TASK_SUBMIT_PATHS = new Set([
   '/v1/media/prepare-clip',
   '/v1/media/render',
   '/v1/media/diff',
+  '/v1/media/check-script',
 ]);
 const MCP_PATHS = new Set(['/mcp', '/mcp/readonly', '/mpc']);
 const WORLD_SESSION_SIGNAL_PATH_RE = /^\/v1\/world-sessions\/[a-f0-9-]{36}\/signal$/i;

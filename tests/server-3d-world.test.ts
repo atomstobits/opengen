@@ -383,7 +383,7 @@ afterEach(async () => {
 });
 
 describe('OpenAPI 3.1 parity for 3D and World Sessions', () => {
-  it('advertises 38 public endpoints across 8 tags with 3D/world modalities, units, operations, and valid schemas', () => {
+  it('advertises 39 public endpoints across 8 tags with 3D/world modalities, units, operations, and valid schemas', () => {
     const spec = openApiDocument({ publicUrl: PUBLIC_ORIGIN });
     const endpoints: string[] = [];
     for (const [path, methods] of Object.entries(spec.paths)) {
@@ -391,7 +391,7 @@ describe('OpenAPI 3.1 parity for 3D and World Sessions', () => {
         endpoints.push(`${method.toUpperCase()} ${path}`);
       }
     }
-    expect(endpoints).toHaveLength(38);
+    expect(endpoints).toHaveLength(39);
     expect(spec.tags.map((tag) => tag.name)).toEqual([
       'models',
       'pricing',
@@ -814,7 +814,7 @@ describe('MCP 25/4/13 tool registration, auth gating, world session tools & 3D p
     expect(roTools).not.toContain('world_session_create');
     expect(roTools).not.toContain('world_session_end');
 
-    // 3. Full /mcp -> 25 tools
+    // 3. Full /mcp -> 26 tools
     const fullClient = new Client({ name: 'test-full', version: '1' });
     await fullClient.connect(
       new StreamableHTTPClientTransport(new URL('/mcp', app.listeningOrigin), {
@@ -823,7 +823,7 @@ describe('MCP 25/4/13 tool registration, auth gating, world session tools & 3D p
     );
     activeResources.push(fullClient);
     const fullToolDefs = (await fullClient.listTools()).tools;
-    expect(fullToolDefs).toHaveLength(25);
+    expect(fullToolDefs).toHaveLength(26);
     for (const tool of fullToolDefs) {
       const serialized = JSON.stringify(tool.inputSchema);
       expect(serialized, `${tool.name} schema`).not.toContain('propertyNames');

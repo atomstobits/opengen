@@ -54,9 +54,13 @@ export function serializeCommandError(error: unknown, options: { baseUrl?: strin
       error.recoveryPath === '/v1/comparisons/lookup');
   const isMediaTaskUncertain =
     uncertain &&
-    (['media.inspect', 'media.prepareClip', 'media.render', 'media.diff'].includes(
-      error.operation ?? '',
-    ) ||
+    ([
+      'media.inspect',
+      'media.prepareClip',
+      'media.render',
+      'media.diff',
+      'media.checkScript',
+    ].includes(error.operation ?? '') ||
       error.recoveryOperation === 'media.lookupTask' ||
       error.recoveryOperation === 'media.getTask' ||
       error.recoveryPath.startsWith('/v1/media/tasks'));

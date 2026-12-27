@@ -1,4 +1,4 @@
-import { EngineError, type Engine } from '@media-router/engine';
+import { EngineError, type Engine, type MediaTaskLane } from '@media-router/engine';
 
 export const DEFAULT_WORKER_CONCURRENCY = 4;
 export const MAX_WORKER_CONCURRENCY = 16;
@@ -6,6 +6,8 @@ export const DEFAULT_WORKER_IDLE_MS = 500;
 export const DEFAULT_WORKER_MAINTENANCE_MS = 2_000;
 export const DEFAULT_WORLD_REAPER_INTERVAL_MS = 1_000;
 const MAX_MAINTENANCE_DRAIN_PER_TICK = 16;
+/** A script check waits about a minute for a machine elsewhere and needs next to nothing here. */
+const SCRIPT_CHECK_LANES = 3;
 
 export interface WorkerLoopConfiguration {
   concurrency: number;
@@ -73,8 +75,8 @@ export function installWorkerShutdownHandlers(options?: {
 export type WorkerTurnEngine = Pick<Engine, 'workOnce' | 'events'> & {
   notificationEmail?: { workOnce(): Promise<unknown> };
   mediaTasks?: {
-    isConfigured?(): boolean;
-    workOnce(signal?: AbortSignal): Promise<boolean>;
+    isConfigured?(kind?: 'inspect' | 'check-script'): boolean;
+    workOnce(signal?: AbortSignal, lane?: MediaTaskLane): Promise<boolean>;
   };
   workWorldSessionsOnce?: () => Promise<boolean>;
   reapWorldSessionDeadlinesOnce?: (options?: {
@@ -188,6 +190,8 @@ export async function workServerOnce(
   let mediaError: unknown;
   try {
     await engine.mediaTasks?.workOnce();
+    if (engine.mediaTasks?.isConfigured?.('check-script'))
+      await engine.mediaTasks.workOnce(undefined, 'scripts');
   } catch (error) {
     mediaError = error;
   }
@@ -283,11 +287,11 @@ export async function runWorkerLoop(
     }
   };
 
-  const mediaTaskLane = async () => {
+  const mediaTaskLane = async (lane: MediaTaskLane) => {
     while (!signal.aborted) {
       let worked = false;
       try {
-        worked = Boolean(await engine.mediaTasks?.workOnce(signal));
+        worked = Boolean(await engine.mediaTasks?.workOnce(signal, lane));
       } catch (error) {
         onError?.(error);
         await sleepAbortable(idleDelayMs, signal);
@@ -367,7 +371,10 @@ export async function runWorkerLoop(
 
   await Promise.all([
     ...Array.from({ length: concurrency }, () => generationLane()),
-    ...(engine.mediaTasks?.isConfigured?.() ? [mediaTaskLane()] : []),
+    ...(engine.mediaTasks?.isConfigured?.() ? [mediaTaskLane('media')] : []),
+    ...(engine.mediaTasks?.isConfigured?.('check-script')
+      ? Array.from({ length: SCRIPT_CHECK_LANES }, () => mediaTaskLane('scripts'))
+      : []),
     maintenanceLane(),
     worldSessionDeadlineLane(),
     worldSessionSettlementLane(),

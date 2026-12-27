@@ -36,6 +36,7 @@ import type {
   Provider,
   PublicPrivacyDisclosure,
   RenderCompositionRequest,
+  CheckScriptRequest,
   DiffVideoRequest,
   Route,
   RouteMetrics,
@@ -178,13 +179,14 @@ export class OpenGenAPIError extends Error {
   }
 }
 export type MediaSubmitOperation =
-  'media.inspect' | 'media.prepareClip' | 'media.render' | 'media.diff';
+  'media.inspect' | 'media.prepareClip' | 'media.render' | 'media.diff' | 'media.checkScript';
 
 const MEDIA_SUBMIT_OPERATIONS = new Set<string>([
   'media.inspect',
   'media.prepareClip',
   'media.render',
   'media.diff',
+  'media.checkScript',
 ]);
 
 export type SubmissionRecoveryOperation =
@@ -330,6 +332,7 @@ export interface OperationInputs {
   'media.prepareClip': PrepareVideoClipRequest;
   'media.render': RenderCompositionRequest;
   'media.diff': DiffVideoRequest;
+  'media.checkScript': CheckScriptRequest;
   'media.lookupTask': { idempotencyKey: string };
   'media.getTask': { id: string; waitMs?: number };
   'metrics.list': Empty;
@@ -424,6 +427,7 @@ export interface OperationOutputs extends Record<RegisteredOperation, unknown> {
   'media.prepareClip': MediaTask;
   'media.render': MediaTask;
   'media.diff': MediaTask;
+  'media.checkScript': MediaTask;
   'media.lookupTask': MediaTask;
   'media.getTask': MediaTask;
   'metrics.list': { data: RouteMetrics[] };
@@ -921,6 +925,7 @@ export class OpenGen {
       'media.prepareClip',
       'media.render',
       'media.diff',
+      'media.checkScript',
       'comparisons.create',
       'worldSessions.create',
     ].includes(operationId);
@@ -945,6 +950,7 @@ export class OpenGen {
         'media.prepareClip',
         'media.render',
         'media.diff',
+        'media.checkScript',
       ].includes(operationId)
         ? requestOptions.preferWaitSeconds
         : undefined,

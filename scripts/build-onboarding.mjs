@@ -116,7 +116,7 @@ export async function onboardingOutputs(sourceRoot = root) {
     name: 'opengen',
     version,
     description:
-      'Exact image/video/audio discovery, reverse-video planning, authorized generation and safe job recovery.',
+      'Exact image/video/audio discovery, reverse-video planning, Blender videos from your own scripts, authorized generation and safe job recovery.',
     license: 'Apache-2.0',
     homepage: 'https://opengen.dev/docs/clients/claude-code',
     mcpServers: { opengen: { type: 'http', url: 'https://opengen.dev/mcp' } },
