@@ -21,6 +21,11 @@ import {
   type AccountStore,
   type OwnedAssetService,
 } from '@media-router/engine';
+import {
+  buildModelConnectGuide,
+  renderDocsLlmsIndex,
+  renderModelConnectMarkdown,
+} from '@media-router/docs';
 import { OpenGen, SubmissionUncertainError } from '@media-router/sdk';
 import { runCommand, serializeCommandError } from '../apps/cli/src/index.js';
 import { buildApp, type EngineLike } from '../apps/server/src/app.js';
@@ -383,6 +388,21 @@ afterEach(async () => {
 });
 
 describe('OpenAPI 3.1 parity for 3D and World Sessions', () => {
+  it('names the real number of public endpoints in the docs index and in every model page', () => {
+    const spec = openApiDocument({ publicUrl: PUBLIC_ORIGIN });
+    const count = Object.values(spec.paths).flatMap((methods) => Object.keys(methods)).length;
+    expect(renderDocsLlmsIndex(PUBLIC_ORIGIN)).toContain(`${count} public REST endpoints`);
+
+    const guide = buildModelConnectGuide({
+      modelId: 'tripo/tripo-h3.5',
+      operation: 'text-to-3d',
+      origin: PUBLIC_ORIGIN,
+    });
+    expect(renderModelConnectMarkdown(guide, PUBLIC_ORIGIN)).toContain(
+      `All ${count} public REST endpoints`,
+    );
+  });
+
   it('advertises 39 public endpoints across 8 tags with 3D/world modalities, units, operations, and valid schemas', () => {
     const spec = openApiDocument({ publicUrl: PUBLIC_ORIGIN });
     const endpoints: string[] = [];

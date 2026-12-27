@@ -7,6 +7,7 @@ import {
 } from './catalog-models';
 import { RAW_DOC_SOURCES, type RawDocSource } from './generated';
 import {
+  PUBLIC_REST_ENDPOINT_COUNT,
   buildModelConnectGuideFromPages,
   buildOperationGuideLinksFromPages,
   renderModelConnectMarkdown,
@@ -203,7 +204,7 @@ export function renderDocsLlmsIndex(origin: string, pages: readonly DocPage[] = 
     '',
     `- [Docs Hub](${cleanOrigin}/docs.md): Entry point for quickstart, core concepts, operation guides, and API reference.`,
     `- [Full Documentation Bundle](${cleanOrigin}/llms-full.txt): Concatenated Markdown corpus of all documentation and operation guides.`,
-    `- [Interactive API Reference](${cleanOrigin}/docs/api.md): 38 public REST endpoints across 8 tags, backed by [\`/openapi.json\`](${cleanOrigin}/openapi.json).`,
+    `- [Interactive API Reference](${cleanOrigin}/docs/api.md): ${PUBLIC_REST_ENDPOINT_COUNT} public REST endpoints across 8 tags, backed by [\`/openapi.json\`](${cleanOrigin}/openapi.json).`,
     `- [Agent & MCP Client Setup](${cleanOrigin}/docs/clients.md): Setup guides and live verification boundaries for hosted and local MCP/CLI clients.`,
   ];
 
