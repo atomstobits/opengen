@@ -68,6 +68,7 @@ await build({
         buildGoogleWorldSetupEvent,
         buildWorldPricingDraft,
         buildWorldSessionCreatePayload,
+        canRetryWorldConnection,
         canStartWorldSession,
         clearPendingWorldCreate,
         computeWorldSessionPreStartQuote,
@@ -731,6 +732,16 @@ describe('WorldSessionPlayer consent gates, keyboard scoping, license notice, CS
     expect(playerSource).toContain('server-metered');
     expect(playerSource).toContain('opengen-relay-v1');
     expect(playerSource).toContain('GENIE_MAX_STEERING_MESSAGE_BYTES');
+
+    // A second connection try needs at least 10 s of the session besides its 1 s pause.
+    const thirtySeconds = {
+      activatedAt: '2026-12-27T01:00:00.000Z',
+      deadlineAt: '2026-12-27T01:00:30.000Z',
+    };
+    expect(web.canRetryWorldConnection(thirtySeconds, 10_000)).toBe(true);
+    expect(web.canRetryWorldConnection(thirtySeconds, 19_000)).toBe(true);
+    expect(web.canRetryWorldConnection(thirtySeconds, 19_001)).toBe(false);
+    expect(web.canRetryWorldConnection({ activatedAt: null, deadlineAt: null }, 0)).toBe(false);
 
     // Pending world-session creation recovery: retains idempotency key across ambiguous/lost
     // responses and clears only on definitive client rejections.

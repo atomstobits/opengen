@@ -108,8 +108,16 @@ export interface WorldSessionPlayerProps {
 export const FAL_WMA_CONTROL_CHANNEL_LABEL = 'fal';
 
 const HEARTBEAT_INTERVAL_MS = 5_000;
+/** The gateway answers a start within about 20 seconds. */
+const START_ANSWER_TIMEOUT_MS = 30_000;
 const FAL_SETUP_TIMEOUT_MS = 20_000;
 const GOOGLE_WS_OPEN_TIMEOUT_MS = 15_000;
+/** Both tries have to fit in the 30 seconds that a session lasts without a heartbeat. */
+const GOOGLE_WS_RETRY_OPEN_TIMEOUT_MS = 10_000;
+const GOOGLE_WS_RETRY_DELAY_MS = 1_000;
+const MIN_SESSION_LEFT_FOR_RETRY_MS = 10_000;
+const JPEG_2000_MESSAGE =
+  'Google Genie 4 streamed JPEG 2000 (video/jpeg2000) WebSocket frames, which this browser cannot decode natively. Open this session in Safari or connect via the API/CLI WebSocket client.';
 const FIRST_MEDIA_FRAME_TIMEOUT_MS = 35_000;
 
 export const GOOGLE_GENIE_KEY_MAP: Readonly<Record<string, string>> = {
@@ -866,6 +874,39 @@ export function shouldEndWorldSessionOnUnload(
   return false;
 }
 
+/**
+ * Whether enough of a started session is left to try its connection a second time. The try reuses
+ * the same session and single-use ticket, so it can never start or charge another session.
+ */
+export function canRetryWorldConnection(
+  session: Pick<WorldSessionView, 'activatedAt' | 'deadlineAt'>,
+  sinceActivationMs: number,
+): boolean {
+  // Both times come from the server, so a wrong clock on this computer does not matter.
+  const lengthMs = Date.parse(session.deadlineAt ?? '') - Date.parse(session.activatedAt ?? '');
+  return lengthMs - sinceActivationMs - GOOGLE_WS_RETRY_DELAY_MS >= MIN_SESSION_LEFT_FOR_RETRY_MS;
+}
+
+/** Reserved and still connectable. With an `error`, nobody knows whether the provider took it. */
+export function isUnclaimedWorldSession(
+  session: WorldSessionView | null | undefined,
+): session is WorldSessionView {
+  return session?.status === 'creating' && !session.error;
+}
+
+/**
+ * Why a start failed. `started`: the provider session runs or may run, so it has to be ended.
+ * `taken`: the session is no longer waiting for a start, for example because another tab made it.
+ */
+class WorldStartError extends Error {
+  constructor(
+    message: string,
+    readonly outcome: 'started' | 'taken' | 'refused',
+  ) {
+    super(message);
+  }
+}
+
 function extractErrorMessage(body: unknown, fallback: string): string {
   if (!body || typeof body !== 'object') return fallback;
   const record = body as { error?: unknown; message?: unknown };
@@ -1118,7 +1159,9 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
     const [error, setError] = useState(() =>
       initialSession?.status === 'failed'
         ? (initialSession.error ?? 'This world session failed.')
-        : '',
+        : initialSession?.status === 'creating'
+          ? (initialSession.error ?? '')
+          : '',
     );
     const [isMuted, setIsMuted] = useState(false);
     const [canvasFocused, setCanvasFocused] = useState(false);
@@ -1131,6 +1174,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
     );
     const [streamReady, setStreamReady] = useState(false);
     const [googleCanvasActive, setGoogleCanvasActive] = useState(false);
+    const [retryingConnection, setRetryingConnection] = useState(false);
 
     const viewportRef = useRef<HTMLDivElement | null>(null);
     const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -1147,7 +1191,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
     const googleVideoSeqRef = useRef(0);
     const googleLatestRenderedSeqRef = useRef(0);
     const googleTransportGenerationRef = useRef(0);
-    const googleDecodeErrorNotifiedRef = useRef(false);
+    const googleJpeg2000Ref = useRef(false);
     const falPromptVersionRef = useRef(1);
     const activeSessionRef = useRef<WorldSessionView | null>(null);
     const phaseRef = useRef<WorldSessionPlayerPhase>(phase);
@@ -1155,6 +1199,10 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
     const authorityRef = useRef<Record<string, string>>(authorityHeaders);
     const serverOffsetMsRef = useRef(0);
     const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+    /** Pending while the gateway has not yet answered a start. */
+    const startAnsweredRef = useRef<Promise<void> | null>(null);
+    /** Counts the starts, so that an abandoned one can tell whether another followed. */
+    const startsRef = useRef(0);
     const endSentRef = useRef<string | null>(null);
     const pendingCreateRef = useRef<PendingWorldSessionCreate | null>(null);
 
@@ -1231,10 +1279,11 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       googleVideoSeqRef.current = 0;
       googleLatestRenderedSeqRef.current = 0;
       googleTransportGenerationRef.current += 1;
-      googleDecodeErrorNotifiedRef.current = false;
+      googleJpeg2000Ref.current = false;
       falPromptVersionRef.current = 1;
       setGoogleCanvasActive(false);
       setStreamReady(false);
+      setRetryingConnection(false);
       setPressedActions([]);
     }, []);
 
@@ -1288,6 +1337,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           } else {
             // Status 'creating' or 'active' waits for explicit user action to connect.
             setPhase('idle');
+            setError(loaded.error ?? '');
           }
         })
         .catch((cause) => {
@@ -1298,39 +1348,65 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       return () => controller.abort();
     }, [initialWorldSessionId, initialSession, authenticated, updateSession]);
 
-    const fireKeepaliveEnd = useCallback((sessionId: string) => {
-      if (endSentRef.current === sessionId) return;
-      endSentRef.current = sessionId;
-      try {
-        void fetch(worldSessionPaths(sessionId).end, {
+    /** Asks the gateway to start the session at the provider. Only a refusal means it did not. */
+    const requestStart = useCallback(
+      async (sessionId: string, payload: Record<string, unknown>, failure: string) => {
+        let answered!: () => void;
+        startAnsweredRef.current = new Promise<void>((resolve) => {
+          answered = resolve;
+        });
+        try {
+          const res = await fetch(worldSessionPaths(sessionId).signal, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json', ...authorityRef.current },
+            body: JSON.stringify(payload),
+          }).catch(() => null);
+          const body: unknown = await res?.json().catch(() => null);
+          if (!res?.ok || !body) {
+            const refused = res && res.status >= 400 && res.status < 500;
+            throw new WorldStartError(
+              extractErrorMessage(body, failure),
+              refused ? (res.status === 409 ? 'taken' : 'refused') : 'started',
+            );
+          }
+          return ((body as { data?: WorldSessionSignalResponse }).data ??
+            body) as WorldSessionSignalResponse;
+        } finally {
+          startAnsweredRef.current = null;
+          answered();
+        }
+      },
+      [],
+    );
+
+    const requestEnd = useCallback(async (sessionId: string) => {
+      const send = async () => {
+        const res = await fetch(worldSessionPaths(sessionId).end, {
           method: 'POST',
           credentials: 'same-origin',
           keepalive: true,
           headers: authorityRef.current,
         });
-      } catch {
-        /* server reaper enforces heartbeat_timeout as backup */
-      }
-    }, []);
-
-    // Ensure tab close / navigation / unmount always attempts clean keepalive /end teardown!
-    useEffect(() => {
-      const onUnload = () => {
-        const current = activeSessionRef.current;
-        const currentPhase = phaseRef.current;
-        if (current && shouldEndWorldSessionOnUnload(currentPhase, current)) {
-          closeTransport({ sendComplete: true });
-          fireKeepaliveEnd(current.id);
+        const body = await res.json();
+        if (!res.ok) {
+          throw new Error(extractErrorMessage(body, 'Failed to stop world session.'));
         }
+        return ((body as { data?: WorldSessionEndResponse }).data ??
+          body) as WorldSessionEndResponse;
       };
-      window.addEventListener('pagehide', onUnload);
-      window.addEventListener('beforeunload', onUnload);
-      return () => {
-        window.removeEventListener('pagehide', onUnload);
-        window.removeEventListener('beforeunload', onUnload);
-        onUnload();
-      };
-    }, [closeTransport, fireKeepaliveEnd]);
+      // The gateway cannot end a session while it is being started, so ask again once it has.
+      const startAnswered = startAnsweredRef.current;
+      if (startAnswered) {
+        const early = await send().catch(() => null);
+        if (early && early.status !== 'creating') return early;
+        await Promise.race([
+          startAnswered,
+          new Promise((resolve) => setTimeout(resolve, START_ANSWER_TIMEOUT_MS)),
+        ]);
+      }
+      return send();
+    }, []);
 
     const pollUntilSettled = useCallback(
       async (sessionId: string) => {
@@ -1347,6 +1423,8 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
             const body = await res.json();
             const refreshed = ((body as { data?: WorldSessionView }).data ??
               body) as WorldSessionView;
+            if (phaseRef.current === 'creating' || activeSessionRef.current?.id !== sessionId)
+              return;
             updateSession(refreshed);
             if (refreshed.status === 'settled') {
               setPhase('settled');
@@ -1367,54 +1445,143 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       [updateSession],
     );
 
-    const stopSession = useCallback(async () => {
-      const current = activeSessionRef.current;
-      closeTransport({ sendComplete: true });
-      if (!current) {
-        setPhase('idle');
-        return;
-      }
-      setPhase('stopping');
-      setError('');
-      endSentRef.current = current.id;
-      try {
-        const res = await fetch(worldSessionPaths(current.id).end, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: authorityRef.current,
-        });
-        const body = await res.json();
-        if (!res.ok) {
-          throw new Error(extractErrorMessage(body, 'Failed to stop world session.'));
+    /** Ends the session. A `reason` says why it was not the user who ended it. */
+    const stopSession = useCallback(
+      async (reason?: string) => {
+        // While a session is being reserved, the page may still hold the finished one before it.
+        const current = phaseRef.current === 'creating' ? null : activeSessionRef.current;
+        closeTransport({ sendComplete: true });
+        if (!current) {
+          setPhase('idle');
+          return;
         }
-        const ended = ((body as { data?: WorldSessionEndResponse }).data ??
-          body) as WorldSessionEndResponse;
-        const merged: WorldSessionView = {
-          ...current,
-          status: ended.status,
-          endReason: ended.endReason,
-          endedAt: ended.endedAt,
-          settledMicros: ended.settledMicros,
-        };
-        updateSession(merged);
-        notifyHeaderBalanceChanged();
-        if (
-          ended.status === 'settled' ||
-          (ended.status === 'failed' && ended.settledMicros !== null)
-        ) {
-          setPhase('settled');
-        } else if (ended.status === 'failed') {
-          setError('World session ended without settling.');
+        const starting = phaseRef.current === 'signaling';
+        setPhase('stopping');
+        setError('');
+        endSentRef.current = current.id;
+        try {
+          const ended = await requestEnd(current.id);
+          notifyHeaderBalanceChanged();
+          if (ended.status === 'creating') {
+            // Not even the gateway knows yet whether the provider took this session.
+            endSentRef.current = null;
+            const unconfirmed =
+              'OpenGen could not confirm whether this session started. Its hold stays until that is clear.';
+            updateSession({ ...current, error: unconfirmed });
+            setError(unconfirmed);
+            setPhase('error');
+            return;
+          }
+          updateSession({
+            ...current,
+            status: ended.status,
+            endReason: ended.endReason,
+            endedAt: ended.endedAt,
+            settledMicros: ended.settledMicros,
+          });
+          if (reason) setError(`${reason} This session has ended.`);
+          if (
+            ended.status === 'settled' ||
+            (ended.status === 'failed' && ended.settledMicros !== null)
+          ) {
+            setPhase('settled');
+          } else if (ended.status === 'failed') {
+            setError('World session ended without settling.');
+            setPhase('error');
+          } else {
+            setPhase('ended');
+            void pollUntilSettled(current.id);
+          }
+        } catch {
+          // Lets leaving the page ask once more.
+          endSentRef.current = null;
+          const unconfirmed = `${reason ? `${reason} ` : ''}OpenGen could not confirm that this session has ended. If it still runs, it ends by itself shortly.`;
+          if (starting && current.status === 'creating') {
+            // A start was under way, so this session may no longer be waiting for one.
+            updateSession({ ...current, error: unconfirmed });
+          }
+          setError(unconfirmed);
           setPhase('error');
-        } else {
-          setPhase('ended');
-          void pollUntilSettled(current.id);
         }
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : 'Failed to stop world session.');
-        setPhase('error');
+      },
+      [closeTransport, pollUntilSettled, requestEnd, updateSession],
+    );
+
+    // Ensure tab close / navigation / unmount always attempts clean keepalive /end teardown!
+    const endOnLeaveRef = useRef<() => void>(() => {});
+    endOnLeaveRef.current = () => {
+      const current = activeSessionRef.current;
+      if (
+        current &&
+        endSentRef.current !== current.id &&
+        shouldEndWorldSessionOnUnload(phaseRef.current, current)
+      ) {
+        void stopSession();
       }
-    }, [closeTransport, pollUntilSettled, updateSession]);
+    };
+    useEffect(() => {
+      const onUnload = () => endOnLeaveRef.current();
+      window.addEventListener('pagehide', onUnload);
+      window.addEventListener('beforeunload', onUnload);
+      return () => {
+        window.removeEventListener('pagehide', onUnload);
+        window.removeEventListener('beforeunload', onUnload);
+        onUnload();
+        // Also abandons a start that has no session yet.
+        closeTransport();
+      };
+    }, [closeTransport]);
+
+    /** After a failed start the page shows what became of the session, not what it was before. */
+    const finishFailedStart = useCallback(
+      async (failed: WorldSessionView, cause: unknown) => {
+        const message = cause instanceof Error ? cause.message : 'World session failed to start.';
+        const outcome = cause instanceof WorldStartError ? cause.outcome : 'refused';
+        if (outcome === 'started') {
+          await stopSession(message);
+          return;
+        }
+        let latest = failed;
+        const generation = googleTransportGenerationRef.current;
+        try {
+          const res = await fetch(worldSessionPaths(failed.id).get, {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: authorityRef.current,
+          });
+          if (res.ok) {
+            const body = await res.json();
+            latest = ((body as { data?: WorldSessionView }).data ?? body) as WorldSessionView;
+          }
+        } catch {
+          // The last known state stays on the page.
+        }
+        if (generation !== googleTransportGenerationRef.current) return;
+        notifyHeaderBalanceChanged();
+        if (latest.status === 'active' || (outcome === 'taken' && latest.status === 'creating')) {
+          // Whoever started it is using it, so leaving this page must not end it: 'idle' sees to that.
+          updateSession({ ...latest, error: latest.error ?? message });
+          setError(
+            latest.status === 'active'
+              ? 'This session is already running in another tab or app.'
+              : message,
+          );
+          setPhase('idle');
+          return;
+        }
+        updateSession(latest);
+        setError(message);
+        setPhase(
+          latest.status === 'settled'
+            ? 'settled'
+            : latest.status === 'closing' || latest.status === 'ended'
+              ? 'ended'
+              : 'error',
+        );
+      },
+      [stopSession, updateSession],
+    );
 
     // 5-second heartbeat loop while session is live.
     useEffect(() => {
@@ -1469,6 +1636,8 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         }
       };
 
+      // The gateway has been counting since the activation, and connecting can take a while.
+      void sendHeartbeat();
       const timer = setInterval(() => {
         void sendHeartbeat();
       }, HEARTBEAT_INTERVAL_MS);
@@ -1511,10 +1680,11 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       if (phase !== 'live' || streamReady) return;
       const timer = setTimeout(() => {
         if (phaseRef.current === 'live') {
-          setError(
-            'World stream did not deliver playable media; session stopped to avoid charges.',
+          void stopSession(
+            googleJpeg2000Ref.current
+              ? 'Genie 4 sent JPEG 2000 pictures, which this browser cannot show. Safari can.'
+              : 'The world stream did not deliver playable media.',
           );
-          void stopSession();
         }
       }, FIRST_MEDIA_FRAME_TIMEOUT_MS);
       return () => clearTimeout(timer);
@@ -1571,18 +1741,15 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       };
       const notifyDecodeFailure = () => {
         if (
+          !resolved.isJpeg2000 ||
           transportGeneration !== googleTransportGenerationRef.current ||
-          googleDecodeErrorNotifiedRef.current ||
+          googleJpeg2000Ref.current ||
           googleLatestRenderedSeqRef.current > 0
         ) {
           return;
         }
-        googleDecodeErrorNotifiedRef.current = true;
-        if (resolved.isJpeg2000) {
-          setError(
-            'Google Genie 4 streamed JPEG 2000 (video/jpeg2000) WebSocket frames, which this browser cannot decode natively. Open this session in Safari or connect via the API/CLI WebSocket client.',
-          );
-        }
+        googleJpeg2000Ref.current = true;
+        setError(JPEG_2000_MESSAGE);
       };
 
       if (typeof createImageBitmap === 'function') {
@@ -1677,6 +1844,12 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         if (typeof RTCPeerConnection === 'undefined') {
           throw new Error('WebRTC is unavailable in this browser.');
         }
+        const generation = googleTransportGenerationRef.current;
+        const stopIfAbandoned = () => {
+          if (generation !== googleTransportGenerationRef.current) {
+            throw new Error('Stopped while it was starting.');
+          }
+        };
         const iceRes = await fetch(worldSessionPaths(created.id).signal, {
           method: 'POST',
           credentials: 'same-origin',
@@ -1694,6 +1867,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
             ? icePayload.iceServers
             : [];
 
+        stopIfAbandoned();
         const pc = new RTCPeerConnection({ iceServers });
         pcRef.current = pc;
         pc.addTransceiver('video', { direction: 'recvonly' });
@@ -1795,8 +1969,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
               'WebRTC media connection failed before session configuration completed.',
             );
             if (phaseRef.current === 'live') {
-              setError('WebRTC media connection disconnected.');
-              void stopSession();
+              void stopSession('WebRTC media connection disconnected.');
             }
           }
         };
@@ -1809,21 +1982,22 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           throw new Error('Browser did not produce a valid SDP offer.');
         }
 
-        const offerRes = await fetch(worldSessionPaths(created.id).signal, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'content-type': 'application/json', ...authorityRef.current },
-          body: JSON.stringify({ action: 'offer', sdp: localSdp }),
-        });
-        const offerBody = await offerRes.json();
-        if (!offerRes.ok) {
-          throw new Error(extractErrorMessage(offerBody, 'Failed to negotiate world session SDP.'));
-        }
-        const signalResp = ((offerBody as { data?: WorldSessionSignalResponse }).data ??
-          offerBody) as WorldSessionSignalResponse;
+        stopIfAbandoned();
+        const signalResp = await requestStart(
+          created.id,
+          { action: 'offer', sdp: localSdp },
+          'Failed to negotiate world session SDP.',
+        );
+        stopIfAbandoned();
         if (signalResp.protocol !== 'fal-wma-webrtc-proxy' || signalResp.action !== 'offer') {
-          throw new Error('Unexpected signaling response from gateway.');
+          throw new WorldStartError('Unexpected signaling response from gateway.', 'started');
         }
+        updateSession({
+          ...created,
+          status: 'active',
+          activatedAt: signalResp.activatedAt,
+          deadlineAt: signalResp.deadlineAt,
+        });
 
         initialConfigurePayload =
           signalResp.configurePayload ?? buildFalConfigurePayloadFromSession(created);
@@ -1845,9 +2019,11 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
             clearTimeout(timeoutId);
           }
         } catch (setupError) {
-          // Offer already activated upstream billing; immediately stop session so it cannot leak spend.
-          fireKeepaliveEnd(created.id);
-          throw setupError;
+          // The offer already started upstream billing, so the caller ends the session at once.
+          throw new WorldStartError(
+            setupError instanceof Error ? setupError.message : 'World session setup failed.',
+            'started',
+          );
         }
 
         return {
@@ -1855,7 +2031,14 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           deadlineAt: signalResp.deadlineAt,
         };
       },
-      [attachMediaTrack, closeTransport, fireKeepaliveEnd, pollUntilSettled, stopSession],
+      [
+        attachMediaTrack,
+        closeTransport,
+        pollUntilSettled,
+        requestStart,
+        stopSession,
+        updateSession,
+      ],
     );
 
     const connectGoogleGenie = useCallback(
@@ -1863,28 +2046,32 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         if (typeof WebSocket === 'undefined') {
           throw new Error('WebSocket is unavailable in this browser.');
         }
-        const activateRes = await fetch(worldSessionPaths(created.id).signal, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'content-type': 'application/json', ...authorityRef.current },
-          body: JSON.stringify({ action: 'activate', transport: 'websocket' }),
-        });
-        const activateBody = await activateRes.json();
-        if (!activateRes.ok) {
-          throw new Error(
-            extractErrorMessage(activateBody, 'Failed to activate Google Genie 4 session.'),
-          );
-        }
-        const signalResp = ((activateBody as { data?: WorldSessionSignalResponse }).data ??
-          activateBody) as WorldSessionSignalResponse;
+        const generation = googleTransportGenerationRef.current;
+        const abandoned = () => generation !== googleTransportGenerationRef.current;
+        const signalResp = await requestStart(
+          created.id,
+          { action: 'activate', transport: 'websocket' },
+          'Failed to activate Google Genie 4 session.',
+        );
+        const activatedAtMs = Date.now();
+        if (abandoned()) throw new Error('Stopped while it was starting.');
         if (
           signalResp.protocol !== 'google-interactions-webrtc' &&
           signalResp.protocol !== 'google-interactions-ws'
         ) {
-          throw new Error('Unexpected Google Interactions activation payload.');
+          throw new WorldStartError(
+            'Unexpected Google Interactions activation payload.',
+            'started',
+          );
         }
+        updateSession({
+          ...created,
+          status: 'active',
+          activatedAt: signalResp.activatedAt,
+          deadlineAt: signalResp.deadlineAt,
+        });
 
-        let ws: WebSocket;
+        let createSocket: () => WebSocket;
         let connectEvent: { event_type: 'interaction.connect'; id: string } | null = null;
         let setupEvent: Record<string, unknown> | null = null;
         steeringUsedTokensRef.current = 0;
@@ -1894,131 +2081,160 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           // Managed sessions connect through OpenGen's single-use server-metered WebSocket relay;
           // the ticket travels in Sec-WebSocket-Protocol (never in query params) and the server
           // sends interaction.connect + world_setup automatically while enforcing steering ceilings.
-          ws = new WebSocket(signalResp.relayUrl, [
-            'opengen-relay-v1',
-            `opengen-ticket.${signalResp.relayToken}`,
-          ]);
+          createSocket = () =>
+            new WebSocket(signalResp.relayUrl, [
+              'opengen-relay-v1',
+              `opengen-ticket.${signalResp.relayToken}`,
+            ]);
         } else {
           steeringBudgetRef.current = DEFAULT_GOOGLE_STEERING_BUDGET;
           // BYOK sessions connect directly to Google's official Live Interactions endpoint with
           // ?auth_token=<ephemeralToken>, then send interaction.connect followed by world_setup.
-          ws = new WebSocket(buildGoogleGenieBrowserWsUrl(signalResp.ephemeralToken));
+          createSocket = () =>
+            new WebSocket(buildGoogleGenieBrowserWsUrl(signalResp.ephemeralToken));
           connectEvent = buildGoogleInteractionConnectEvent(signalResp.interactionId);
           setupEvent = buildGoogleWorldSetupEvent(signalResp.worldSetupPayload);
         }
-        wsRef.current = ws;
+        const openSocket = async (timeoutMs: number) => {
+          const ws = createSocket();
+          wsRef.current = ws;
 
-        let openSettled = false;
-        let resolveOpen!: () => void;
-        let rejectOpen!: (reason: Error) => void;
-        const openPromise = new Promise<void>((resolve, reject) => {
-          resolveOpen = resolve;
-          rejectOpen = reject;
-        });
-        const finishOpenOk = () => {
-          if (openSettled) return;
-          openSettled = true;
-          resolveOpen();
-        };
-        const finishOpenErr = (message: string) => {
-          if (openSettled) return;
-          openSettled = true;
-          rejectOpen(new Error(message));
-        };
+          let openSettled = false;
+          let resolveOpen!: () => void;
+          let rejectOpen!: (reason: Error) => void;
+          const openPromise = new Promise<void>((resolve, reject) => {
+            resolveOpen = resolve;
+            rejectOpen = reject;
+          });
+          const finishOpenOk = () => {
+            if (openSettled) return;
+            openSettled = true;
+            resolveOpen();
+          };
+          const finishOpenErr = (message: string) => {
+            if (openSettled) return;
+            openSettled = true;
+            rejectOpen(new Error(message));
+          };
 
-        ws.addEventListener('open', () => {
-          if (wsRef.current !== ws) return;
-          if (connectEvent) {
-            ws.send(JSON.stringify(connectEvent));
-          }
-          if (setupEvent) {
-            ws.send(JSON.stringify(setupEvent));
-          }
-          finishOpenOk();
-        });
-
-        ws.addEventListener('message', (event) => {
-          if (wsRef.current !== ws) return;
-          const handleRaw = (raw: string) => {
+          ws.addEventListener('open', () => {
             if (wsRef.current !== ws) return;
-            for (const parsed of parseGoogleWorldEvents(raw)) {
+            if (connectEvent) {
+              ws.send(JSON.stringify(connectEvent));
+            }
+            if (setupEvent) {
+              ws.send(JSON.stringify(setupEvent));
+            }
+            finishOpenOk();
+          });
+
+          ws.addEventListener('message', (event) => {
+            if (wsRef.current !== ws) return;
+            const handleRaw = (raw: string) => {
               if (wsRef.current !== ws) return;
-              if (parsed.kind === 'video') {
-                renderGoogleVideoFrame(parsed.data, parsed.mimeType);
-                continue;
-              }
-              if (parsed.kind === 'audio') {
-                scheduleGoogleAudioPcm(parsed.data, parsed.sampleRate, parsed.channels);
-                continue;
-              }
-              if (parsed.kind === 'completed') {
-                closeTransport({ sendComplete: false });
-                setPhase('ended');
-                void pollUntilSettled(created.id);
-                return;
-              }
-              if (parsed.kind === 'error') {
-                if (
-                  phaseRef.current === 'live' &&
-                  parsed.code &&
-                  NON_FATAL_RELAY_ERROR_CODES.has(parsed.code)
-                ) {
-                  setSteerStatus(parsed.message);
+              for (const parsed of parseGoogleWorldEvents(raw)) {
+                if (wsRef.current !== ws) return;
+                if (parsed.kind === 'video') {
+                  renderGoogleVideoFrame(parsed.data, parsed.mimeType);
                   continue;
                 }
-                finishOpenErr(parsed.message);
-                setError(parsed.message);
-                if (phaseRef.current === 'live') {
-                  void stopSession();
+                if (parsed.kind === 'audio') {
+                  scheduleGoogleAudioPcm(parsed.data, parsed.sampleRate, parsed.channels);
+                  continue;
                 }
-                return;
+                if (parsed.kind === 'completed') {
+                  closeTransport({ sendComplete: false });
+                  setPhase('ended');
+                  void pollUntilSettled(created.id);
+                  return;
+                }
+                if (parsed.kind === 'error') {
+                  if (
+                    phaseRef.current === 'live' &&
+                    parsed.code &&
+                    NON_FATAL_RELAY_ERROR_CODES.has(parsed.code)
+                  ) {
+                    setSteerStatus(parsed.message);
+                    continue;
+                  }
+                  if (phaseRef.current === 'live') {
+                    // Reaching the reserved length is how a full session ends, not a failure.
+                    void stopSession(
+                      parsed.code === 'deadline_reached' ? undefined : parsed.message,
+                    );
+                  } else {
+                    setError(parsed.message);
+                  }
+                  return;
+                }
               }
+            };
+            if (typeof event.data === 'string') {
+              handleRaw(event.data);
+            } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+              void event.data
+                .text()
+                .then(handleRaw)
+                .catch(() => {});
+            } else if (event.data instanceof ArrayBuffer) {
+              handleRaw(new TextDecoder('utf-8').decode(new Uint8Array(event.data)));
             }
-          };
-          if (typeof event.data === 'string') {
-            handleRaw(event.data);
-          } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
-            void event.data
-              .text()
-              .then(handleRaw)
-              .catch(() => {});
-          } else if (event.data instanceof ArrayBuffer) {
-            handleRaw(new TextDecoder('utf-8').decode(new Uint8Array(event.data)));
-          }
-        });
+          });
 
-        ws.addEventListener('error', () => {
-          if (wsRef.current !== ws) return;
-          const msg = 'Realtime connection to Google Genie 4 encountered a transport error.';
-          finishOpenErr(msg);
-          if (phaseRef.current === 'live') {
-            setError(msg);
-            void stopSession();
-          }
-        });
+          ws.addEventListener('error', () => {
+            if (wsRef.current !== ws) return;
+            const msg = 'Realtime connection to Google Genie 4 encountered a transport error.';
+            finishOpenErr(msg);
+            if (phaseRef.current === 'live') {
+              void stopSession(msg);
+            }
+          });
 
-        ws.addEventListener('close', () => {
-          if (wsRef.current !== ws) return;
-          finishOpenErr('Google Genie 4 realtime connection closed before setup completed.');
-          if (phaseRef.current === 'live') {
-            setError('Google Genie 4 realtime connection closed.');
-            void stopSession();
-          }
-        });
+          ws.addEventListener('close', () => {
+            if (wsRef.current !== ws) return;
+            finishOpenErr('Google Genie 4 realtime connection closed before setup completed.');
+            if (phaseRef.current === 'live') {
+              void stopSession('Google Genie 4 realtime connection closed.');
+            }
+          });
 
-        try {
           const timeoutId = setTimeout(() => {
             finishOpenErr('Timed out connecting to Google Genie 4 realtime stream.');
-          }, GOOGLE_WS_OPEN_TIMEOUT_MS);
+          }, timeoutMs);
           try {
             await openPromise;
           } finally {
             clearTimeout(timeoutId);
           }
-        } catch (wsError) {
-          // Activate already created upstream interaction; end immediately so billing halts.
-          fireKeepaliveEnd(created.id);
-          throw wsError;
+        };
+
+        try {
+          await openSocket(GOOGLE_WS_OPEN_TIMEOUT_MS);
+        } catch (firstError) {
+          // Activation already created the upstream interaction, so the caller ends the session.
+          const failure = new WorldStartError(
+            firstError instanceof Error ? firstError.message : 'Google Genie 4 did not connect.',
+            'started',
+          );
+          if (abandoned() || !canRetryWorldConnection(signalResp, Date.now() - activatedAtMs)) {
+            throw failure;
+          }
+          // Browsers open one WebSocket per host at a time, so the first has to be gone.
+          const firstSocket = wsRef.current;
+          wsRef.current = null;
+          firstSocket?.close();
+          setRetryingConnection(true);
+          await new Promise((resolve) => setTimeout(resolve, GOOGLE_WS_RETRY_DELAY_MS));
+          if (abandoned()) throw failure;
+          try {
+            await openSocket(GOOGLE_WS_RETRY_OPEN_TIMEOUT_MS);
+          } catch {
+            throw new WorldStartError(
+              'Google Genie 4 could not be reached, even with a second try.',
+              'started',
+            );
+          }
+          setRetryingConnection(false);
         }
 
         return {
@@ -2028,11 +2244,12 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       },
       [
         closeTransport,
-        fireKeepaliveEnd,
         pollUntilSettled,
         renderGoogleVideoFrame,
+        requestStart,
         scheduleGoogleAudioPcm,
         stopSession,
+        updateSession,
       ],
     );
 
@@ -2041,8 +2258,9 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         phase: phaseRef.current,
         authenticated,
         canGenerate,
-        existingSession:
-          activeSessionRef.current?.status === 'creating' ? activeSessionRef.current : null,
+        existingSession: isUnclaimedWorldSession(activeSessionRef.current)
+          ? activeSessionRef.current
+          : null,
         promptRequired: Boolean(effectiveDefinition?.promptRequired),
         prompt: effectiveDraft.input.prompt,
       });
@@ -2055,9 +2273,14 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       setSteerStatus('');
       endSentRef.current = null;
       closeTransport();
+      // Every later closeTransport() (Stop, leaving the page, the end of the stream) moves this on.
+      const generation = googleTransportGenerationRef.current;
+      const abandoned = () => generation !== googleTransportGenerationRef.current;
+      const start = ++startsRef.current;
 
-      let currentSession =
-        activeSessionRef.current?.status === 'creating' ? activeSessionRef.current : null;
+      let currentSession = isUnclaimedWorldSession(activeSessionRef.current)
+        ? activeSessionRef.current
+        : null;
 
       try {
         if (!currentSession) {
@@ -2071,6 +2294,32 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           const sessionStore = typeof window !== 'undefined' ? window.sessionStorage : undefined;
           let pending = pendingCreateRef.current ?? readPendingWorldCreate(sessionStore);
           let idempotencyKey: string | null = null;
+          const clearPending = () => {
+            pendingCreateRef.current = null;
+            clearPendingWorldCreate(sessionStore);
+          };
+          // Stop, or leaving the page, came first: gives the hold back unless a newer start has it.
+          const releaseAbandoned = async (sessionId: string, key: string) => {
+            const ownsPending = () =>
+              (pendingCreateRef.current ?? readPendingWorldCreate(sessionStore))?.idempotencyKey ===
+              key;
+            const usedByNewerStart =
+              activeSessionRef.current?.id === sessionId ||
+              (start !== startsRef.current && phaseRef.current === 'creating' && ownsPending());
+            if (usedByNewerStart) return;
+            try {
+              await requestEnd(sessionId);
+              if (ownsPending()) clearPending();
+            } catch {
+              // The next start finds the session through the pending key.
+              if (start === startsRef.current) {
+                setError(
+                  'OpenGen could not confirm that the stopped session released its hold. An unused hold is released by itself within a few minutes.',
+                );
+              }
+            }
+            notifyHeaderBalanceChanged();
+          };
 
           // If a previous create request had an ambiguous/lost response, recover read-only via
           // GET /v1/world-sessions/lookup BEFORE ever minting another idempotency key or hold.
@@ -2099,15 +2348,18 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
               outcome = { kind: 'ambiguous' };
             }
 
+            if (abandoned()) {
+              if (outcome.kind === 'found' && outcome.session.status === 'creating') {
+                await releaseAbandoned(outcome.session.id, pending.idempotencyKey);
+              }
+              return;
+            }
             const decision = reconcilePendingWorldCreateLookup(
               pending,
               payloadFingerprint,
               outcome,
             );
-            if (decision.clearPending) {
-              pendingCreateRef.current = null;
-              clearPendingWorldCreate(sessionStore);
-            }
+            if (decision.clearPending) clearPending();
             if (decision.action === 'resume_creating') {
               currentSession = decision.session;
               updateSession(decision.session);
@@ -2171,10 +2423,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
             }
 
             if (!createRes.ok) {
-              if (isDefinitiveCreateRejectionStatus(createRes.status)) {
-                pendingCreateRef.current = null;
-                clearPendingWorldCreate(sessionStore);
-              }
+              if (isDefinitiveCreateRejectionStatus(createRes.status)) clearPending();
               throw new Error(extractErrorMessage(createBody, 'Could not create world session.'));
             }
             if (!bodyParsed || !createBody || typeof createBody !== 'object') {
@@ -2189,19 +2438,24 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
                 'Session creation response was incomplete. Click Start again to recover the created session safely.',
               );
             }
-            pendingCreateRef.current = null;
-            clearPendingWorldCreate(sessionStore);
+            if (abandoned()) {
+              await releaseAbandoned(resolved.id, idempotencyKey);
+              return;
+            }
+            clearPending();
             currentSession = resolved;
             updateSession(currentSession);
             notifyHeaderBalanceChanged();
           }
         }
 
+        if (abandoned()) return;
         setPhase('signaling');
         const timing =
           currentSession.protocol === 'fal-wma-webrtc-proxy'
             ? await connectFalWma(currentSession)
             : await connectGoogleGenie(currentSession);
+        if (abandoned()) return;
 
         const liveSession: WorldSessionView = {
           ...currentSession,
@@ -2215,9 +2469,15 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         setPhase('live');
         viewportRef.current?.focus({ preventScroll: true });
       } catch (cause) {
+        // Whoever abandoned the start has ended the session and shows what became of it.
+        if (abandoned()) return;
         closeTransport();
-        setError(cause instanceof Error ? cause.message : 'World session failed to start.');
-        setPhase('error');
+        if (currentSession) {
+          await finishFailedStart(currentSession, cause);
+        } else {
+          setError(cause instanceof Error ? cause.message : 'World session failed to start.');
+          setPhase('error');
+        }
       }
     }, [
       authenticated,
@@ -2229,7 +2489,9 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       effectiveDefinition?.promptRequired,
       effectiveDraft.input.prompt,
       effectiveModel.id,
+      finishFailedStart,
       preStartQuote.effectiveDurationSeconds,
+      requestEnd,
       updateSession,
     ]);
 
@@ -2386,7 +2648,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       phase,
       authenticated,
       canGenerate,
-      existingSession: session?.status === 'creating' ? session : null,
+      existingSession: isUnclaimedWorldSession(session) ? session : null,
       promptRequired: Boolean(effectiveDefinition?.promptRequired),
       prompt: effectiveDraft.input.prompt,
     });
@@ -2402,6 +2664,11 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
     const isLiveOrConnecting =
       phase === 'creating' || phase === 'signaling' || phase === 'live' || phase === 'stopping';
     const isTerminal = phase === 'ended' || phase === 'settled';
+    const prepareNewSession = () => {
+      updateSession(null);
+      setPhase('idle');
+      setError('');
+    };
     const releasedMicros =
       session && session.settledMicros !== null
         ? Math.max(0, session.reservedMicros - session.settledMicros)
@@ -2441,8 +2708,9 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       isLiveOrConnecting,
     ]);
 
-    const effectiveHoldMicros =
-      session?.status === 'creating' ? session.reservedMicros : preStartQuote.maxHoldMicros;
+    const effectiveHoldMicros = isUnclaimedWorldSession(session)
+      ? session.reservedMicros
+      : preStartQuote.maxHoldMicros;
 
     return (
       <section
@@ -2478,9 +2746,11 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           >
             <span className={styles.statusDot} aria-hidden="true" />
             {phase === 'idle'
-              ? session?.status === 'creating'
+              ? isUnclaimedWorldSession(session)
                 ? 'Ready to connect'
-                : 'Idle · No hold yet'
+                : session
+                  ? 'Not connected'
+                  : 'Idle · No hold yet'
               : phase === 'loading-session'
                 ? 'Loading session'
                 : phase === 'creating'
@@ -2556,7 +2826,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
 
         {!isLiveOrConnecting && !isTerminal && (
           <div className={styles.disclosureCard} data-testid="world-session-disclosure">
-            {session?.status === 'creating' && (
+            {isUnclaimedWorldSession(session) && (
               <div
                 className={`${styles.unclaimedBanner} og-private-content ph-no-capture`}
                 data-og-private="true"
@@ -2581,6 +2851,14 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
               </div>
             )}
 
+            {session && !isUnclaimedWorldSession(session) && (
+              <div className={styles.unclaimedActions}>
+                <button type="button" className={styles.actionBtn} onClick={prepareNewSession}>
+                  Prepare new session
+                </button>
+              </div>
+            )}
+
             <p className={styles.disclosureNote}>
               Sessions never auto-start on page load. Starting reserves up to{' '}
               <strong>{formatSessionUsd(effectiveHoldMicros)}</strong> for up to{' '}
@@ -2589,6 +2867,14 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
               billed only for active session usage; any unused hold is released automatically when
               you click Stop.
             </p>
+
+            {effectiveModel.id === 'google/genie-4' && (
+              <p className={styles.disclosureNote} data-testid="world-session-speed-note">
+                <strong>Needs a fast connection.</strong> Genie 4 sends about 120 Mbit/s while it
+                runs, close to 900 MB a minute. On a slower connection the picture can stutter or
+                fall behind.
+              </p>
+            )}
 
             <div className={styles.metaCaps}>
               <span className={styles.metaCapChip}>{preStartQuote.rateLabel}</span>
@@ -2690,7 +2976,9 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
                       {phase === 'creating'
                         ? 'Reserving bounded session hold…'
                         : phase === 'signaling'
-                          ? 'Negotiating secure world stream…'
+                          ? retryingConnection
+                            ? 'The first try did not connect. Trying once more…'
+                            : 'Negotiating secure world stream…'
                           : phase === 'live'
                             ? 'Waiting for first playable world frame…'
                             : 'Stopping session & releasing unused hold…'}
@@ -2820,6 +3108,16 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
           </>
         )}
 
+        {error && (
+          <p
+            className={`${styles.errorBox} og-private-content ph-no-capture`}
+            data-og-private="true"
+            role="alert"
+          >
+            {error}
+          </p>
+        )}
+
         {isTerminal && session && (
           <div
             className={`${baseStyles.receiptCard} og-private-content ph-no-capture`}
@@ -2865,29 +3163,18 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
                 <dd>{releasedMicros !== null ? formatSessionUsd(releasedMicros) : 'Pending'}</dd>
               </div>
             </dl>
+            {phase === 'ended' && error && (
+              <p className={styles.disclosureNote}>
+                The charge is still being worked out. Any unused hold is released when it is final,
+                usually within about 10 minutes.
+              </p>
+            )}
             <div className={baseStyles.outputActions}>
-              <button
-                type="button"
-                onClick={() => {
-                  updateSession(null);
-                  setPhase('idle');
-                  setError('');
-                }}
-              >
+              <button type="button" onClick={prepareNewSession}>
                 Prepare new session
               </button>
             </div>
           </div>
-        )}
-
-        {error && (
-          <p
-            className={`${styles.errorBox} og-private-content ph-no-capture`}
-            data-og-private="true"
-            role="alert"
-          >
-            {error}
-          </p>
         )}
       </section>
     );

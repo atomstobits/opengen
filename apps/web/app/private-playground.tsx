@@ -85,6 +85,7 @@ import {
 import {
   buildWorldPricingDraft,
   canStartWorldSession,
+  isUnclaimedWorldSession,
   WorldSessionPlayer,
   type WorldSessionControlSnapshot,
   type WorldSessionPlayerHandle,
@@ -2280,7 +2281,7 @@ export function Playground({
     worldPhase === 'signaling' ||
     worldPhase === 'stopping';
   const worldIsLive = worldPhase === 'live';
-  const worldUnclaimedCreating = worldState?.session?.status === 'creating';
+  const worldUnclaimedCreating = isUnclaimedWorldSession(worldState?.session);
   const worldDefinition = isWorldSession
     ? getGenerationDefinition(worldEffectiveModel.id, 'world-session')
     : undefined;
