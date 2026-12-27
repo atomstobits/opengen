@@ -480,6 +480,8 @@ body:has([data-signup='true']) .header-auth-signup {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
+  min-width: 5.5ch;
+  text-align: center;
 }
 .header-balance-funded .header-balance-amount,
 .header-menu-balance .header-balance-funded {
@@ -4259,6 +4261,7 @@ select option {
   }
   .header-balance-amount {
     font-size: 12px;
+    min-width: 4.5ch;
   }
   .header-balance-add {
     width: 22px;

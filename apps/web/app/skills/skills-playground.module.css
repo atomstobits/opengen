@@ -231,9 +231,12 @@
   flex-direction: column;
   gap: var(--tile-gap);
   min-width: 0;
+  min-height: calc(var(--tile-h) * 2 + var(--tile-gap) + 8px);
 }
 
 .masonryScroller {
+  height: calc(var(--tile-h) + 4px);
+  contain: layout style;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;

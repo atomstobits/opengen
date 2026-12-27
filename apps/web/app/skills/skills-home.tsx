@@ -34,7 +34,8 @@ import {
 } from './example-estimate';
 import s from './skills-home.module.css';
 
-const Tools = lazy(() => import('./skill-tools').then((m) => ({ default: m.SkillTools })));
+const loadSkillTools = () => import('./skill-tools').then((m) => ({ default: m.SkillTools }));
+const Tools = lazy(loadSkillTools);
 const options = [
   ['url', 'Social or video link'],
   ['attachment', 'Chat attachment'],
@@ -1131,11 +1132,20 @@ export function SkillsHome({
               }
             }}
           >
-            <summary>
+            <summary
+              onPointerEnter={() => void loadSkillTools()}
+              onFocus={() => void loadSkillTools()}
+            >
               <Icon name="code" size={18} /> Explore MCP tools and sample pricing
             </summary>
             {tools && (
-              <Suspense fallback={<p role="status">Loading tools…</p>}>
+              <Suspense
+                fallback={
+                  <p className={s.toolsFallback} role="status">
+                    Loading tools…
+                  </p>
+                }
+              >
                 <Tools state={draft} />
               </Suspense>
             )}
