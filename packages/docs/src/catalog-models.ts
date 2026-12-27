@@ -61,9 +61,9 @@ function resolveLowestPriceLabel(
 
 function buildSeriesPath(modelId: string, operation: Operation): string {
   const path = seriesHref(modelId);
-  return path
-    ? `${path}&operation=${operation}#variant-${modelId.replaceAll('/', '-')}`
-    : '/models';
+  if (!path) return '/models';
+  const separator = path.includes('?') ? '&' : '?';
+  return `${path}${separator}operation=${operation}#variant-${modelId.replaceAll('/', '-')}`;
 }
 
 function buildApiDetailPath(modelId: string, operation: Operation): string {

@@ -36,13 +36,13 @@ test('company pages expose every owned variant through its canonical series', as
   await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*\$0\.009\s*\/ sec/);
   await expect(seedance10Card.getByTestId('card-savings')).toHaveText('Up to 17% off');
   for (const [name, href] of [
-    ['Seedance 2.6', '/bytedance/seedance-2.6?variant=bytedance%2Fseedance-2.6'],
+    ['Seedance 2.6', '/bytedance/seedance-2.6'],
     ['Seedance 2.5', '/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5'],
     ['Seedance 2.5 Flash', '/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5-flash'],
     ['Seedance 2.0', '/bytedance/seedance-2.0?variant=bytedance%2Fseedance-2.0'],
     ['Seedance 2.0 Fast', '/bytedance/seedance-2.0?variant=bytedance%2Fseedance-2.0-fast'],
     ['Seedance 2.0 Mini', '/bytedance/seedance-2.0?variant=bytedance%2Fseedance-2.0-mini'],
-    ['Seedream 5.0 Pro', '/bytedance/seedream-5.0-pro?variant=bytedance%2Fseedream-5.0-pro'],
+    ['Seedream 5.0 Pro', '/bytedance/seedream-5.0-pro'],
   ] as const) {
     const link = page.locator(`a[href="${href}"]`).filter({ hasText: name }).first();
     await expect(link).toBeVisible();
@@ -839,9 +839,7 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await expect(page).toHaveURL(/\/docs\/guides\/image-edit$/);
   await expect(page.locator('#supported-models')).toBeVisible();
   await expect(
-    page.locator(
-      'a[href="/openai/gpt-image-2?variant=openai%2Fgpt-image-2&operation=image-edit#variant-openai-gpt-image-2"]',
-    ),
+    page.locator('a[href="/openai/gpt-image-2?operation=image-edit#variant-openai-gpt-image-2"]'),
   ).toBeVisible();
 
   // Multi-variant switching updates modelId across prompt & code tabs + zero mobile overflow

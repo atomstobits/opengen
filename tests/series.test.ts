@@ -138,12 +138,21 @@ describe('public provider and model-series identity', () => {
     }
   });
 
-  it('preserves exact variant selection in canonical links', () => {
+  it('preserves exact variant selection for multi-variant series and uses clean canonical paths for single-model series', () => {
     for (const model of catalog.models) {
+      const series = getSeriesForModel(model.id)!;
       const link = new URL(seriesHref(model.id)!, 'https://opengen.dev');
-      expect(link.searchParams.get('variant')).toBe(model.id);
-      expect(link.pathname).toBe('/' + getSeriesForModel(model.id)!.id);
+      expect(link.pathname).toBe('/' + series.id);
+      if (series.modelIds.length === 1) {
+        expect(link.searchParams.has('variant')).toBe(false);
+        expect(link.search).toBe('');
+      } else {
+        expect(link.searchParams.get('variant')).toBe(model.id);
+      }
     }
+    expect(seriesHref('tripo/tripo-h3.5')).toBe('/tripo/tripo-h3.5');
+    expect(seriesHref('google/genie-4')).toBe('/google/genie-4');
+    expect(seriesHref('bytedance/seedance-2.6')).toBe('/bytedance/seedance-2.6');
     expect(seriesHref('bytedance/seedance-2.5')).toBe(
       '/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5',
     );

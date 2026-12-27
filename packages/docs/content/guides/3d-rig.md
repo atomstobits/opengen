@@ -24,17 +24,17 @@ keywords:
   - OpenGen
 schemaType: HowTo
 supportedOperation: 3d-rig
-reviewedAt: 2026-12-16
+reviewedAt: 2026-12-27
 mcpTopic: generation
 ---
 
 OpenGen `3d-rig` automatically generates an animation-ready skeletal rig and vertex skin weights for a workspace-private **`.glb` (`model/gltf-binary`)** character mesh supplied in `input.sourceMesh`.
 
-For best rigging quality, start from a clean humanoid character generated in **A-pose or T-pose** (for example using `pose: "t-pose"` or `pose: "a-pose"` on [Meshy 7.5](/meshy/meshy-7.5) or [Rodin V2.5](/hyper3d/rodin-2.5)). Note that `3d-rig` accepts `input.sourceMesh` and `outputFormat: "glb"` only — `prompt`, `references`, `texture`, and `pbr` are rejected upfront by schema validation.
+For best rigging quality, start from a clean, compact polygon humanoid character `.glb` generated in **A-pose or T-pose** (for example using `pose: "t-pose"` or `pose: "a-pose"` on [Meshy 7.5](/meshy/meshy-7.5) or [Rodin V2.5](/hyper3d/rodin-2.5); avoid point-cloud `.glb`s or overly dense raw meshes, which auto-riggers reject with `invalid_request`). Note that `3d-rig` accepts `input.sourceMesh` and `outputFormat: "glb"` only — `prompt`, `references`, `texture`, and `pbr` are rejected upfront by schema validation.
 
 ## 1. Compare `3d-rig` models
 
-| Model                                                         | Route (`documented`)                  | Published Rate  | Accepted `input` Fields                      |
+| Model                                                         | Route (`live-verified`)               | Published Rate  | Accepted `input` Fields                      |
 | ------------------------------------------------------------- | ------------------------------------- | --------------- | -------------------------------------------- |
 | [Meshy Rigging](/meshy/meshy-rigging) (`meshy/meshy-rigging`) | `fal-undisclosed/meshy-meshy-rigging` | `$0.20 / model` | `sourceMesh` (`.glb`), `outputFormat: "glb"` |
 | [Hyper3D Rigging](/hyper3d/rigging) (`hyper3d/rigging`)       | `fal-undisclosed/hyper3d-rigging`     | `$0.20 / model` | `sourceMesh` (`.glb`), `outputFormat: "glb"` |

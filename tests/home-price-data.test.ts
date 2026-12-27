@@ -123,7 +123,7 @@ it('searches the exact catalog across modalities, ranking exact variants and ali
   expect(first('模型')).toBeUndefined();
   expect(first('nothing matches this')).toBeUndefined();
   const edit = searchModels(directory, 'clarity')[0]!;
-  expect(edit.href).toContain('variant=clarity%2Fclarity-upscaler');
+  expect(edit.href).toBe('/clarity/clarity-upscaler');
   expect(edit).not.toHaveProperty('presets');
 });
 
