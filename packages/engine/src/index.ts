@@ -5842,12 +5842,18 @@ export class Engine {
     return this.getWorkerDrainState();
   }
 
-  supportsRouteCancellation(routeId: string): boolean {
+  supportsRouteCancellation(routeId: string, billing: 'managed' | 'byok' = 'managed'): boolean {
     if (!this.providerExecutionEnabled) return false;
     const route = resolveCatalogRoute(this.catalog, routeId)?.route;
     if (!route?.adapter) return false;
     const adapter = this.adapters.find((value) => value.id === route.adapter);
-    return typeof adapter?.cancel === 'function';
+    if (typeof adapter?.cancel !== 'function') return false;
+    if (typeof adapter.supportsRunningCancel === 'function') {
+      const deployment = this.catalog.deployments.find((value) => value.id === route.deploymentId);
+      if (!deployment) return false;
+      return adapter.supportsRunningCancel(route, deployment, billing);
+    }
+    return true;
   }
 
   async cancel(workspaceId: string, id: string): Promise<Job> {
@@ -5900,11 +5906,17 @@ export class Engine {
         return job(updated.rows[0]!);
       }
       const adapter = this.adapters.find((value) => value.id === row.route_snapshot.adapter);
+      const billing = row.input.billing ?? 'managed';
+      const adapterCanCancelRunning =
+        typeof adapter?.cancel === 'function' &&
+        (typeof adapter.supportsRunningCancel === 'function'
+          ? adapter.supportsRunningCancel(row.route_snapshot, row.deployment_snapshot, billing)
+          : true);
       if (
         this.providerExecutionEnabled &&
         row.status === 'running' &&
         row.upstream_id &&
-        typeof adapter?.cancel === 'function'
+        adapterCanCancelRunning
       ) {
         if (row.cancellation_state === 'requested') return job(row);
         if (!row.cancellation_state || row.cancellation_state === 'none') {
@@ -7483,7 +7495,9 @@ export class Engine {
                         : 'delivery_failed',
                   )
                 : status === 'cancelled' && result.error
-                  ? jobError('provider_outcome_unknown')
+                  ? result.billedCostMicros !== undefined && result.billedCostMicros !== null
+                    ? providerFailureError('technical', 'cancelled')
+                    : jobError('provider_outcome_unknown')
                   : result.error
                     ? jobError('status_unavailable')
                     : null));
@@ -9665,11 +9679,11 @@ export class Engine {
         if (
           cancelOutcome?.nonBillableConfirmed &&
           result.status === 'cancelled' &&
-          (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
-          !row.fee_admission
+          (result.billedCostMicros === undefined || result.billedCostMicros === null)
         ) {
           result.billedCostMicros = 0;
           result.supplierCostMicros = 0;
+          result.verifiedZeroBill = true;
         }
         providerReadSucceeded = true;
         await this.applyProviderResult(row.workspace_id, row.id, result, undefined, {

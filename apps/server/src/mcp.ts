@@ -1086,7 +1086,8 @@ function storagePreviewOrigins(env: Readonly<Record<string, string | undefined>>
   return [`https://${bucket}.${host}`, `https://${host}`];
 }
 
-const DEFAULT_CANCEL_ADAPTERS = new Set(['fal', 'replicate']);
+const DEFAULT_MANAGED_CANCEL_ADAPTERS = new Set(['fal', 'opengen']);
+const DEFAULT_BYOK_CANCEL_ADAPTERS = new Set(['fal', 'opengen', 'replicate']);
 const ACTIVE_JOB_STATUSES = new Set(['queued', 'submitting', 'running']);
 
 export type NormalizedInlineBase64Result =
@@ -1209,10 +1210,27 @@ function buildActiveJobPollGuidance(
       : typeof nestedJob?.cancellationState === 'string'
         ? nestedJob.cancellationState
         : 'none';
+  const nestedInput =
+    nestedJob?.input && typeof nestedJob.input === 'object' && !Array.isArray(nestedJob.input)
+      ? (nestedJob.input as Record<string, unknown>)
+      : undefined;
+  const rawBilling =
+    rawInput?.billing === 'byok' ||
+    nestedInput?.billing === 'byok' ||
+    jobRecord.billing === 'byok' ||
+    nestedJob?.billing === 'byok'
+      ? 'byok'
+      : 'managed';
   const supportsAdapterCancel = routeId
     ? engine?.supportsRouteCancellation
-      ? engine.supportsRouteCancellation(routeId)
-      : Boolean(resolvedRoute?.adapter && DEFAULT_CANCEL_ADAPTERS.has(resolvedRoute.adapter))
+      ? engine.supportsRouteCancellation(routeId, rawBilling)
+      : Boolean(
+          resolvedRoute?.adapter &&
+          (rawBilling === 'byok'
+            ? DEFAULT_BYOK_CANCEL_ADAPTERS
+            : DEFAULT_MANAGED_CANCEL_ADAPTERS
+          ).has(resolvedRoute.adapter),
+        )
     : false;
   const cancellable =
     status === 'queued' ||

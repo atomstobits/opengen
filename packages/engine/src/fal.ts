@@ -1654,6 +1654,10 @@ export function createFalAdapter(
       );
     },
     supportsDeferredBillingPoll: () => Boolean(env.FAL_BILLING_KEY?.trim()),
+    // Managed running fal cancellations require FAL_BILLING_KEY so deferred billing polling
+    // can observe the authoritative $0 or actual charge and release/settle the credit hold.
+    supportsRunningCancel: (_route, _deployment, billing = 'managed') =>
+      billing === 'byok' || Boolean(env.FAL_BILLING_KEY?.trim()),
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw preflightRejected(issue);
