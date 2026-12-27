@@ -634,10 +634,11 @@
     flex-wrap: wrap;
     gap: 4px;
   }
-  .tasks > div {
+  /* A single mode stays a plain label with its help beside it. */
+  .tasks:not([data-count='1']) > div {
     display: contents;
   }
-  .tasks[data-count] > div > button:first-child {
+  .tasks:not([data-count='1']) > div > button:first-child {
     flex: 1 1 min-content;
     flex-direction: row;
     width: auto;
@@ -652,19 +653,19 @@
     line-height: 1.15;
     text-align: center;
   }
-  .tasks[data-count] > div > button:first-child svg {
+  .tasks:not([data-count='1']) > div > button:first-child svg {
     display: none;
   }
-  .tasks[data-count] > div[data-active='true'] > button:first-child {
+  .tasks:not([data-count='1']) > div[data-active='true'] > button:first-child {
     border-color: transparent;
     background: var(--panel-stat);
     color: var(--on-light);
   }
   /* One help button, for the selected mode, after the last mode. */
-  .tasks[data-count] > div > button:last-child {
+  .tasks:not([data-count='1']) > div > button:last-child {
     display: none;
   }
-  .tasks[data-count] > div[data-active='true'] > button:last-child {
+  .tasks:not([data-count='1']) > div[data-active='true'] > button:last-child {
     position: static;
     display: grid;
     order: 1;
@@ -741,10 +742,10 @@
   }
 }
 @media (max-width: 374px) {
-  .tasks[data-count] > div > button:first-child {
+  .tasks:not([data-count='1']) > div > button:first-child {
     padding: 0 3px;
   }
-  .tasks[data-count] > div[data-active='true'] > button:last-child {
+  .tasks:not([data-count='1']) > div[data-active='true'] > button:last-child {
     width: 24px;
   }
 }
@@ -946,8 +947,10 @@
   .mobilePaneTabs button[aria-pressed='true'] .mobileStatusDot {
     box-shadow: 0 0 0 1.5px var(--on-light);
   }
-  /* Keep the tabs in view when the result opens. */
-  .side:global(#playground-result) {
+  /* The sticky tabs must not cover what the page scrolls to. */
+  .side:global(#playground-result),
+  .selectors,
+  .editor :global(#playground-input-form) {
     scroll-margin-top: 72px;
   }
   .layout[data-mobile-pane='result'] > .editor,

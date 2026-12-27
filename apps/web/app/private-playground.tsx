@@ -956,6 +956,7 @@ export function Playground({
         );
         pendingRouteSwitch.current = null;
         setJob(null);
+        setMobilePane('input');
         setJson('');
         setJsonDirty(false);
         setError('');
@@ -1501,6 +1502,15 @@ export function Playground({
     input?.scrollIntoView({ block: 'start' });
   }, [promptFocusNonce]);
 
+  const [inputReveal, setInputReveal] = useState<{ focus: boolean }>();
+  useEffect(() => {
+    // After the commit: a form that is still hidden behind the result can't get focus or scroll.
+    if (!inputReveal) return;
+    const input = document.getElementById('playground-input');
+    if (inputReveal.focus) input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: 'start' });
+  }, [inputReveal]);
+
   const [resultFocusNonce, setResultFocusNonce] = useState(0);
   useEffect(() => {
     // Wide screens show the result beside the form, so nothing has to move there.
@@ -1535,6 +1545,8 @@ export function Playground({
     if (transferredDraft.focusPrompt) {
       setMobilePane('input');
       setPromptFocusNonce((nonce) => nonce + 1);
+    } else if (isNarrowScreen()) {
+      setInputReveal({ focus: true });
     }
   }, [transferredDraft, resultKey, authorityPending]);
 
@@ -1741,9 +1753,7 @@ export function Playground({
     setNewAttempt(null);
     update(next);
     setNotice(note);
-    const input = document.getElementById('playground-input');
-    input?.focus({ preventScroll: true });
-    input?.scrollIntoView({ block: 'start' });
+    setInputReveal({ focus: true });
   }
 
   function copyResultSettings(current: Job, startNew: boolean) {
@@ -2203,6 +2213,8 @@ export function Playground({
     setNewAttempt(null);
     update(fresh);
     setNotice('Inputs reset to model defaults.');
+    // On narrow screens Reset stands at the end of the form, far below this notice.
+    if (isNarrowScreen()) setInputReveal({ focus: false });
   };
 
   const canReadWorkspace = !authorityPending && !!context?.scopes.includes('read');
@@ -2379,6 +2391,7 @@ export function Playground({
     setHasInteracted(true);
     setResultTab('output');
     setMobilePane('result');
+    setResultFocusNonce((nonce) => nonce + 1);
     void worldPlayerRef.current?.startSession();
   };
 
@@ -2744,7 +2757,11 @@ export function Playground({
               type="button"
               className={narrow.pane === 'input' ? 'ph-no-deadclick' : undefined}
               aria-pressed={narrow.pane === 'input'}
-              onClick={() => setMobilePane('input')}
+              onClick={() => {
+                setMobilePane('input');
+                // The browser would hold the page at the result that stood here.
+                if (narrow.pane !== 'input' && window.scrollY > 0) setInputReveal({ focus: false });
+              }}
             >
               Input
             </button>

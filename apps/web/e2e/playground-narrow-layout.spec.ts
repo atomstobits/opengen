@@ -21,6 +21,7 @@ async function signedIn(page: Page) {
   let authenticated = true;
   await page.route('**/api/session', (route) => {
     if (route.request().method() === 'DELETE') authenticated = false;
+    if (route.request().method() === 'POST') authenticated = true;
     return route.fulfill({
       json: {
         authenticated,
@@ -32,8 +33,12 @@ async function signedIn(page: Page) {
       },
     });
   });
+  let created: Job | undefined;
   await page.route('**/api/generations**', (route) => {
-    if (route.request().method() !== 'POST') return route.fulfill({ status: 404, json: {} });
+    if (route.request().method() !== 'POST')
+      return created && route.request().url().endsWith(created.id)
+        ? route.fulfill({ json: created })
+        : route.fulfill({ status: 404, json: {} });
     const input = route.request().postDataJSON() as GenerateInput;
     const selected =
       catalog.routes.find((entry) => entry.id === input.routeId) ??
@@ -62,6 +67,7 @@ async function signedIn(page: Page) {
       attemptCount: 1,
       deliveryStatus: 'available',
     };
+    created = job;
     return route.fulfill({ json: job });
   });
   await page.route('https://owned.example/**', (route) =>
@@ -261,6 +267,32 @@ test('switching to JSON and back keeps a phone at the editor', async ({ page }) 
   await expect(prompt(page)).toBeInViewport({ ratio: 1 });
 });
 
+test('Reset, Form and JSON end below the pane tabs, with the notice in view', async ({ page }) => {
+  await signedIn(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image');
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  await prompt(page).fill('A paper sailboat on a quiet lake');
+  await generate(page).click();
+  await panes(page).getByRole('button', { name: 'Input', exact: true }).click();
+  const label = page.locator('#playground-input-form label').first();
+  const belowTabs = async (locator: Locator) => {
+    const tabs = await box(panes(page));
+    await expect
+      .poll(async () => (await box(locator)).y)
+      .toBeGreaterThanOrEqual(tabs.y + tabs.height);
+    await expect(locator).toBeInViewport({ ratio: 1 });
+  };
+
+  await page.getByRole('button', { name: 'JSON', exact: true }).click();
+  await belowTabs(page.getByRole('textbox', { name: 'Canonical request JSON', exact: true }));
+  await page.getByRole('button', { name: 'Form', exact: true }).click();
+  await belowTabs(label);
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(prompt(page)).toHaveValue('');
+  await belowTabs(page.getByText('Inputs reset to model defaults.', { exact: true }));
+});
+
 test('the MCP & API tab keeps the modes and their help on one line', async ({ page }) => {
   await signedOut(page);
   await page.setViewportSize({ width: 375, height: 812 });
@@ -284,7 +316,7 @@ test('no example row and no gap for a model without examples', async ({ page }) 
 
 test('Generate opens the result on a phone, and Input brings the prompt back', async ({ page }) => {
   await signedIn(page);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 390, height: 600 });
   await page.goto('/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image');
   await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
   await prompt(page).fill('A paper sailboat on a quiet lake');
@@ -301,9 +333,100 @@ test('Generate opens the result on a phone, and Input brings the prompt back', a
   await expect(prompt(page)).toBeHidden();
   await expect(panes(page).getByRole('button', { name: 'Examples' })).toHaveCount(0);
 
+  // Also after a scroll inside the result, which would otherwise hold the page at the result.
+  await page.evaluate(() => window.scrollBy({ top: 150, behavior: 'instant' }));
+  expect((await box(result)).y).toBeLessThan(60);
   await panes(page).getByRole('button', { name: 'Input', exact: true }).click();
-  await expect(prompt(page)).toBeVisible();
+  await expect(prompt(page)).toBeInViewport({ ratio: 1 });
   await expect(prompt(page)).toHaveValue('A paper sailboat on a quiet lake');
+});
+
+test('reusing a result shows a phone the form and its notice', async ({ page }) => {
+  await signedIn(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image');
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  await prompt(page).fill('A paper sailboat on a quiet lake');
+  await generate(page).click();
+  await expect(page.locator('#playground-result')).toBeFocused();
+  await page.getByRole('button', { name: 'Copy settings to form', exact: true }).click();
+  await expect(page.locator('#playground-input')).toBeFocused();
+  await expect(prompt(page)).toBeInViewport({ ratio: 1 });
+  await expect(
+    page.getByText('Job settings copied to this draft.', { exact: false }),
+  ).toBeInViewport({ ratio: 1 });
+});
+
+test('reusing a result with another model shows a phone the new form', async ({ page }) => {
+  await signedIn(page);
+  await page.route('**/api/assets', (route) =>
+    route.fulfill({
+      json: {
+        assetKey: 'inputs/fixture-frame.png',
+        state: 'ready',
+        mediaType: 'image/png',
+        expiresAt: null,
+        deletionPending: false,
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image');
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  await prompt(page).fill('A paper sailboat on a quiet lake');
+  await generate(page).click();
+  await expect(page.locator('#playground-result')).toBeFocused();
+  await page
+    .getByRole('combobox', { name: 'Destination model', exact: true })
+    .selectOption('alibaba/wan-3.0');
+  await page.getByRole('button', { name: 'Use output as input', exact: true }).click();
+  await expect(page.locator('#playground-input')).toBeFocused();
+  await expect(page.locator('#playground-input')).toBeInViewport();
+  await expect(page.locator('#playground-input')).toContainText('Wan 3.0');
+  const tabs = panes(page);
+  const top = (await box(page.locator('#playground-input'))).y;
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(top).toBeLessThan(200);
+  if (await tabs.count()) expect(top).toBeGreaterThanOrEqual((await box(tabs)).y);
+});
+
+test('typing during the request keeps a phone at the form', async ({ page }) => {
+  await signedIn(page);
+  let answer = () => {};
+  const gate = new Promise<void>((resolve) => (answer = resolve));
+  await page.route('**/api/generations', async (route) => {
+    await gate;
+    return route.fallback();
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image');
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  await prompt(page).fill('A paper sailboat on a quiet lake');
+  await generate(page).click();
+  await prompt(page).fill('A paper sailboat at night');
+  answer();
+  await expect(panes(page).getByRole('button', { name: 'Result' })).toBeVisible();
+  await expect(prompt(page)).toBeVisible();
+  await expect(prompt(page)).toBeFocused();
+});
+
+test('a new sign-in starts at the form, not at an old result', async ({ page }) => {
+  await signedIn(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image');
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  await prompt(page).fill('A paper sailboat on a quiet lake');
+  await generate(page).click();
+  await expect(prompt(page)).toBeHidden();
+  await page.getByRole('button', { name: /^(Sign out|Log out)$/ }).click();
+  await expect(prompt(page)).toBeVisible();
+  await page
+    .getByText('Self-hosted access with an existing workspace key', { exact: true })
+    .click();
+  await page.getByLabel('Workspace API key', { exact: true }).fill('fixture-key');
+  await page.getByRole('button', { name: 'Connect workspace', exact: true }).click();
+  await expect(panes(page).getByRole('button', { name: 'Result' })).toBeVisible();
+  await expect(prompt(page)).toBeVisible();
 });
 
 test('losing the result returns a phone to the form', async ({ page }) => {
@@ -336,4 +459,97 @@ test('Generate does not move a wide screen', async ({ page }) => {
   expect(await page.evaluate(() => window.scrollY)).toBe(before);
   await expect(page.locator('#playground-result')).not.toBeFocused();
   await expect(prompt(page)).toBeVisible();
+});
+
+for (const { width, height } of [
+  { width: 844, height: 340 },
+  { width: 667, height: 331 },
+])
+  test(`the price bar never covers a short ${width}x${height} screen`, async ({ page }) => {
+    await signedIn(page);
+    await page.route('**/api/generations', (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({ status: 400, json: { error: { message: 'The prompt was refused.' } } })
+        : route.fallback(),
+    );
+    await page.setViewportSize({ width, height });
+    await page.goto('/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image');
+    await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+    await prompt(page).fill('A paper sailboat on a quiet lake');
+    await generate(page).click();
+    await expect(page.getByText('The prompt was refused.').locator('visible=true')).toHaveCount(1);
+    await prompt(page).scrollIntoViewIfNeeded();
+    // In the page like the rest of the form: nothing fixed stands in front of the prompt.
+    const fixed = await page
+      .getByRole('button', { name: 'Compare providers', exact: true })
+      .evaluate((element) => {
+        for (let node: Element | null = element; node; node = node.parentElement)
+          if (getComputedStyle(node).position === 'fixed') return true;
+        return false;
+      });
+    expect(fixed).toBe(false);
+    await expectNoSidewaysScroll(page, width);
+  });
+
+test('a page without the price bar has no empty space for it', async ({ page }) => {
+  await signedIn(page);
+  await page.setViewportSize({ width: 760, height: 1024 });
+  const space = () =>
+    page.evaluate(() => parseFloat(getComputedStyle(document.body).paddingBottom));
+  await page.goto('/playground/compare');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  expect(await space()).toBeLessThan(40);
+
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image');
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  expect(await space()).toBeGreaterThan(80);
+  await prompt(page).fill('A paper sailboat on a quiet lake');
+  await generate(page).click();
+  await expect(prompt(page)).toBeHidden();
+  expect(await space()).toBeLessThan(40);
+});
+
+test('the drawing of a sound stands in the middle of its card', async ({ page }) => {
+  await signedOut(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(video);
+  // This edition has no sound example, so the first card gets the drawing that such a card shows.
+  const offset = await row(page)
+    .getByRole('button')
+    .first()
+    .locator('img')
+    .first()
+    .evaluate((picture) => {
+      const wave = [...document.styleSheets]
+        .flatMap((sheet) => [...sheet.cssRules])
+        .map(
+          (rule) =>
+            (rule as CSSStyleRule).selectorText?.match(/^\.(gallery-media_wave[\w-]*) svg$/)?.[1],
+        )
+        .find(Boolean);
+      if (!wave) throw new Error('The style of the drawing was not found.');
+      const drawing = document.createElement('div');
+      drawing.className = wave;
+      drawing.append(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+      picture.replaceWith(drawing);
+      const card = drawing.parentElement!.getBoundingClientRect();
+      const mark = drawing.firstElementChild!.getBoundingClientRect();
+      return {
+        x: Math.abs(mark.x + mark.width / 2 - (card.x + card.width / 2)),
+        y: Math.abs(mark.y + mark.height / 2 - (card.y + card.height / 2)),
+      };
+    });
+  expect(offset.x).toBeLessThanOrEqual(2);
+  expect(offset.y).toBeLessThanOrEqual(2);
+});
+
+test('the only mode of a model is a label, not a bright button', async ({ page }) => {
+  await signedOut(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/playground?model=elevenlabs%2Fflash-v2.5&operation=text-to-speech');
+  const modes = page.locator('[data-operation]');
+  await expect(modes).toHaveCount(1);
+  expect((await box(modes)).width).toBeLessThan(200);
+  await expect(modes).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(page.locator('[data-operation-help]:visible')).toHaveCount(1);
 });

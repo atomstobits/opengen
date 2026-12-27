@@ -287,7 +287,8 @@
 .promoNote a:hover {
   color: var(--ink);
 }
-@media (max-width: 960px) {
+/* On a short screen, such as a phone on its side, a fixed bar would hide most of the page. */
+@media (max-width: 960px) and (min-height: 500px) {
   .actionDock {
     position: fixed;
     z-index: 30;
@@ -753,7 +754,7 @@
 .details summary {
   font-size: 12px;
 }
-@media (max-width: 960px) {
+@media (max-width: 960px) and (min-height: 500px) {
   .pricing {
     padding: 8px 12px 128px;
   }
@@ -785,7 +786,7 @@
     gap: 5px;
   }
 }
-@media (min-width: 601px) and (max-width: 960px) {
+@media (min-width: 601px) and (max-width: 960px) and (min-height: 500px) {
   .actionDock {
     grid-template-columns: minmax(0, 1fr) 240px;
     align-items: center;
