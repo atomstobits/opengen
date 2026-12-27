@@ -1959,6 +1959,7 @@ export function Playground({
           loginHref,
           billingEnabled: webEditionClient.features.billing,
           hasDraft: hasSignedOutDraft,
+          authProviders: session.authProviders,
           onNavigate: () => {
             keepDraftForSignIn();
             trackSignInClick('playground_cta');
