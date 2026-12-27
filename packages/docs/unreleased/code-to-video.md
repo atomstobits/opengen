@@ -23,11 +23,13 @@ keywords:
   - motion graphics
 schemaType: HowTo
 supportedOperation: code-to-video
-reviewedAt: 2026-12-25
+reviewedAt: 2026-12-26
 mcpTopic: generation
 ---
 
 Use `code-to-video` for logo reveals, animated charts, product turns and other scenes that must be exact. Text stays readable, numbers stay correct, and you can change one detail and render again. For filmed people and places, use [text to video](/docs/guides/text-to-video).
+
+![A glass perfume bottle glowing amber between the words NOIR and ELIXIR](/playground-examples/gpt-6-3-astra-perfume.mp4 'GPT-6.3 Astra wrote this Blender scene from one prompt. 5 seconds at 1080p, $0.81 for tokens and GPU time.')
 
 ## 1. Choose who writes the script
 
@@ -41,6 +43,8 @@ Use `code-to-video` for logo reveals, animated charts, product turns and other s
 The first three need `input.prompt`. They also take up to 10 pictures in `input.references`, for example a logo, and an earlier script in `input.script` that they change as you ask. Blender Render takes `input.script` only.
 
 A video is 1 to 30 seconds long at 24 frames a second, in `480p`, `720p` or `1080p`, and in `16:9`, `9:16`, `1:1`, `4:3` or `3:4`. It has no sound. Add a track with [render_composition](/docs/media-processing).
+
+![A 3D bar chart titled Sign-ups 2026 with bars from 120 in January to 640 in May](/playground-examples/gpt-6-2-astra-chart.mp4 'GPT-6.2 Astra made this chart from five numbers in the prompt. The numbers stand in the script, so you can change one and render again.')
 
 ## 2. Write a script yourself
 
@@ -65,6 +69,8 @@ scene.camera = bpy.context.object
 ```
 
 Scripts run on a machine without internet access. They cannot download files, start programs or keep anything for the next job.
+
+![A brushed copper hexagon turning on a dark floor](/playground-examples/blender-render-hexagon.mp4 'A script of about 50 lines, rendered with Blender Render. 5 seconds at 1080p, $0.08 for 76 seconds of GPU time. In the Playground, choose Use script to load it.')
 
 ## 3. Estimate the cost
 
@@ -107,10 +113,10 @@ GPU time costs **$4.00 an hour**, billed by the second, with a minimum of 60 sec
 | RunPod   | $3.69                               | Serverless. You build and run the renderer yourself.                 |
 | OpenGen  | $4.00                               | Blender is set up. Send a script, or a prompt, and get a video back. |
 | fal      | $4.00                               | Serverless. You build and run the renderer yourself.                 |
-| Modal    | $4.73                               | Serverless. You build and run the renderer yourself.                 |
-| Krea     | from $8.00                          | Lowest listed price.                                                 |
+| Modal    | $4.50                               | Serverless. You build and run the renderer yourself.                 |
+| Krea     | from $8.00                          | A machine with Blender installed. You work in Blender yourself.      |
 
-Prices were read on 25 December 2026 from the price pages of [RunPod](https://www.runpod.io/pricing), [fal](https://fal.ai/pricing), [Modal](https://modal.com/pricing) and [Krea](https://www.krea.ai/features/gpus). Modal's price includes the same processors and memory.
+Prices were read on 26 December 2026 from the price pages of [RunPod](https://www.runpod.io/pricing), [fal](https://fal.ai/pricing), [Modal](https://modal.com/pricing) and [Krea](https://www.krea.ai/features/gpus). RunPod also rents the card as a machine that you start and stop yourself, for $2.69. Modal's price includes the same processors and memory; the card alone is $3.39.
 
 Tokens cost what the model maker lists, for a million tokens:
 
@@ -119,18 +125,34 @@ Tokens cost what the model maker lists, for a million tokens:
 | Claude Opus 5.6              | $4.00 | $0.20        | $5.00            | $20.00 |
 | GPT-6.3 Astra, GPT-6.2 Astra | $8.00 | $0.40        | $10.00           | $40.00 |
 
+These are the prices of our own tests on 26 December 2026, one run each, 5 seconds at 1080p:
+
+| Scene                | Model           | Tokens | GPU time | Total | Time from prompt to video |
+| -------------------- | --------------- | ------ | -------- | ----- | ------------------------- |
+| Perfume bottle       | GPT-6.3 Astra   | $0.68  | $0.13    | $0.81 | 9.9 minutes               |
+| Perfume bottle       | Claude Opus 5.6 | $0.67  | $0.09    | $0.76 | 10.5 minutes              |
+| Perfume bottle       | GPT-6.2 Astra   | $0.39  | $0.12    | $0.52 | 7.1 minutes               |
+| 3D chart             | Claude Opus 5.6 | $0.45  | $0.11    | $0.56 | 9.5 minutes               |
+| 3D chart             | GPT-6.3 Astra   | $0.37  | $0.09    | $0.46 | 6.5 minutes               |
+| 3D chart             | GPT-6.2 Astra   | $0.27  | $0.10    | $0.37 | 8.0 minutes               |
+| Chart, edited script | Blender Render  | none   | $0.09    | $0.09 | 4.8 minutes               |
+
+Totals are rounded from exact amounts, so they can differ from the sum by a cent.
+
 ## If a script does not work
 
 OpenGen checks a script on a cheaper machine before it uses a GPU. If the script stops with an error, or the scene has no camera or nothing in it, the model reads the reason, repairs the script and tries again. Once the check passes, the model looks at four pictures of the scene and can improve it one time. Attempts and renders add to the cost of the job, within the hold. What you pay depends on how the job ends:
 
-| What happened                                        | What you pay                                                                    |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
-| You get a video, at the first attempt or a later one | All tokens and all GPU time of the job                                          |
-| The model declined, or never got a script to work    | Tokens. The job says what went wrong                                            |
-| Your own script failed                               | GPU time it used. A script that fails the check before the render costs nothing |
-| A machine of ours or the model maker's service broke | Nothing                                                                         |
-| You cancelled the job                                | Tokens and GPU time used until then                                             |
+| What happened                                        | What you pay                                                                                         |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| You get a video, at the first attempt or a later one | All tokens and all GPU time of the job                                                               |
+| The model declined, or never got a script to work    | Tokens. The job says what went wrong                                                                 |
+| Your own script failed                               | GPU time it used, at least 60 seconds. A script that fails the check before the render costs nothing |
+| A machine of ours or the model maker's service broke | Nothing                                                                                              |
+| You cancelled the job                                | Tokens and GPU time used until then, at least 60 seconds once a render has started                   |
+
+Because a failed check is free, OpenGen accepts no more scripts from a workspace on a day when 20 of them have failed the check.
 
 ## Privacy
 
-Your prompt, pictures and script go to the maker of the model you choose, Anthropic or OpenAI. Blender Render sends nothing to either. Each script runs on its own machine that is deleted after the job. See [asset privacy](/docs/assets).
+Your prompt, pictures and script go through [OpenRouter](https://openrouter.ai/privacy) to the maker of the model you choose, Anthropic or OpenAI. Anthropic keeps requests to Claude Opus 5.6 for 30 days. Blender Render sends nothing to any of them. Each script runs on its own machine that is deleted after the job. See [asset privacy](/docs/assets).

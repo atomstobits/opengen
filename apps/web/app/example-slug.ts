@@ -15,6 +15,8 @@ export interface GalleryExample {
   waveform?: string;
   settings: string;
   prompt?: string;
+  /** The Blender script, for an example that has a script instead of a prompt. */
+  script?: string;
   /** Verified ISO-8601 publication or generation date (`YYYY-MM-DD` or RFC-3339 with timezone). */
   publishedAt?: string;
   /** Optional explicit license / attribution notice (e.g. CC BY-NC-SA 4.0 research-only models). */

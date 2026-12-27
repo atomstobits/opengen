@@ -200,6 +200,39 @@ describe('@media-router/docs engine', () => {
     ).toThrow(/supportedOperation/);
   });
 
+  it('shows a clip of the site on a line of its own, and keeps any other picture as text', () => {
+    const blocksOf = (body: string) =>
+      parseMarkdownDocument(SAMPLE_DOC.replace(/(\n---\n)[\s\S]*$/, `$1\n${body}\n`)).blocks;
+
+    expect(
+      blocksOf('Before.\n![A cube turns](/playground-examples/cube-1.mp4 "Made in **9** minutes")'),
+    ).toEqual([
+      { type: 'paragraph', text: 'Before.' },
+      {
+        type: 'video',
+        src: '/playground-examples/cube-1.mp4',
+        poster: '/playground-examples/cube-1.webp',
+        alt: 'A cube turns',
+        caption: 'Made in **9** minutes',
+      },
+    ]);
+    // Prettier writes the caption in single quotes.
+    expect(
+      blocksOf("![A cube turns](/playground-examples/cube-1.mp4 'Made here')")[0],
+    ).toMatchObject({ caption: 'Made here' });
+    expect(blocksOf('![A cube turns](/playground-examples/cube-1.mp4)')[0]).not.toHaveProperty(
+      'caption',
+    );
+    for (const other of [
+      '![x](https://example.com/x.mp4)',
+      '![x](//example.com/x.mp4)',
+      '![x](/x.png)',
+      'See ![x](/x.mp4)',
+      '![x](/x.mp4 "One") ![y](/y.mp4 "Two")',
+    ])
+      expect(blocksOf(other)).toEqual([{ type: 'paragraph', text: other }]);
+  });
+
   it('groups consecutive tab="..." fences, parses GFM tables, callouts, lists, and deduplicates heading IDs', () => {
     const page = parseMarkdownDocument(SAMPLE_DOC);
 

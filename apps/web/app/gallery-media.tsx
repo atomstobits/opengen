@@ -236,6 +236,9 @@ export function ExampleDialog({
         )}
       </div>
       {example.prompt && <ExampleText text={example.prompt} kind={speech ? 'script' : 'prompt'} />}
+      {!example.prompt && example.script && (
+        <ExampleText text={example.script} kind="script" code />
+      )}
     </ExampleViewer>
   );
 }

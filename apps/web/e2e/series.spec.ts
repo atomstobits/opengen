@@ -1438,7 +1438,7 @@ test('mobile pricing stays readable, without empty galleries on video, image, sp
     if (slug.startsWith('elevenlabs'))
       await expect(page.getByLabel('Text length')).toHaveValue('100');
     if (slug.startsWith('bria'))
-      await expect(page.locator('#estimate')).toContainText('no text-only estimate');
+      await expect(page.locator('#estimate')).toContainText('The price depends on your request');
   }
 });
 

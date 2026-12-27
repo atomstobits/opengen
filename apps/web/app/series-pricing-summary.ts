@@ -758,6 +758,15 @@ export function buildSeriesPricingSummary(
     costPer1kProseUnit,
     allDisclosedRegions,
     hasApproximateRates,
+    usagePrices: [
+      ...new Set(
+        routes.flatMap((route) =>
+          route.operations.includes('code-to-video') && route.publishedPricing
+            ? [route.publishedPricing.summary]
+            : [],
+        ),
+      ),
+    ],
   });
 
   const creatorName =
@@ -800,6 +809,7 @@ function buildProseSentences({
   costPer1kProseUnit,
   allDisclosedRegions,
   hasApproximateRates,
+  usagePrices,
 }: {
   seriesName: string;
   reviewDate?: string;
@@ -812,6 +822,8 @@ function buildProseSentences({
   costPer1kProseUnit: string;
   allDisclosedRegions: readonly string[];
   hasApproximateRates: boolean;
+  /** What a video costs where the price follows the tokens and the GPU time, not a unit. */
+  usagePrices: readonly string[];
 }): string[] {
   const sentences: string[] = [];
   const datePrefix = reviewDate ? `As of ${reviewDate}, ` : '';
@@ -845,6 +857,10 @@ function buildProseSentences({
     const priceKind = lowest.approximate ? 'an estimated' : 'a list price of';
     sentences.push(
       `${datePrefix}${seriesName} API pricing starts at ${priceKind} ${lowest.unitPriceLabel} (${lowest.costPer1kLabel} ${costPer1kProseUnit}${tierQualifier})${providerClause}, ${coverageClause}.${offerNote}`,
+    );
+  } else if (usagePrices.length) {
+    sentences.push(
+      `${datePrefix}this is what a video with ${seriesName} costs. ${usagePrices.join(' ')}`,
     );
   } else {
     const providerWord = providerCount === 1 ? 'serving provider' : 'serving providers';

@@ -36,12 +36,15 @@ import {
   snapshotCredentialEnvironment,
   type DeliverySource,
 } from '@media-router/engine';
-import { buildModelConnectGuide } from '@media-router/docs';
+import { buildModelConnectGuide, parseMarkdownDocument } from '@media-router/docs';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenGen } from '@media-router/sdk';
 import { runCommand } from '../apps/cli/src/index';
+import { codeVideoExamples } from '../apps/web/app/code-video-examples';
+import { getPlaygroundExample } from '../apps/web/app/playground-example-data';
 import { codeVideoWriters } from '../packages/catalog/src/code-video';
 import { generationExamples } from '../packages/catalog/src/examples';
 import { inputMediaIssue } from '../packages/engine/src/input-media-rules';
@@ -78,7 +81,7 @@ describe('code to video in the catalog', () => {
     expect(GPU_HOUR_USD_MICROS).toBe(4_000_000);
     for (const { source, usdPerHour } of gpuHourComparison) {
       expect(source.url).toMatch(/^https:/);
-      expect(source.checkedAt).toBe('2026-12-25');
+      expect(source.checkedAt).toBe('2026-12-26');
       expect(usdPerHour).toBeGreaterThan(0);
     }
   });
@@ -591,6 +594,27 @@ describe('what customers read', () => {
   it('has a connect page for every model', () => {
     for (const modelId of models)
       expect(JSON.stringify(buildModelConnectGuide({ modelId }))).toContain('code-to-video');
+  });
+  it('opens the Playground with a real result that can be ordered again', () => {
+    expect(Object.keys(codeVideoExamples)).toEqual(models.map((id) => `${id}:code-to-video`));
+    for (const modelId of models) {
+      const example = getPlaygroundExample(modelId, 'code-to-video')!;
+      expect(example.result?.kind).toBe('video');
+      expect(issuesOf(parseGenerationRequest(request(modelId, example.input)))).toEqual([]);
+    }
+  });
+  it('shows only clips that exist in the guide', async () => {
+    const guide = await readFile(
+      new URL('../packages/docs/unreleased/code-to-video.md', import.meta.url),
+      'utf8',
+    );
+    const clips = parseMarkdownDocument(guide).blocks.flatMap((block) =>
+      block.type === 'video' ? [block] : [],
+    );
+    expect(clips).toHaveLength(3);
+    for (const { src, poster } of clips)
+      for (const file of [src, poster])
+        expect(existsSync(new URL(`../apps/web/public${file}`, import.meta.url)), file).toBe(true);
   });
   it('states the prices of the catalog in the guide', async () => {
     const guide = await readFile(

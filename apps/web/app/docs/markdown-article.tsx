@@ -7,6 +7,7 @@ import {
   type DocPage,
 } from '@media-router/docs';
 import { ModelIcon } from '../brand-icons';
+import { ExampleVideo } from './clients/example-video';
 import { CodeSample } from './code-sample';
 import { CodeTabs } from './code-tabs';
 import styles from './markdown-article.module.css';
@@ -287,6 +288,14 @@ function renderBlock(block: DocBlock, index: number, origin: string): ReactNode 
             code: resolveOrigin(tab.code, origin),
           }))}
         />
+      );
+
+    case 'video':
+      return (
+        <figure key={`video-${index}`} className={styles.video}>
+          <ExampleVideo src={block.src} poster={block.poster} alt={block.alt} />
+          {block.caption && <figcaption>{renderInlineMarkdown(block.caption, origin)}</figcaption>}
+        </figure>
       );
   }
 }
