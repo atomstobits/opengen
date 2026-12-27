@@ -422,6 +422,13 @@
 .tools[open] {
   padding-bottom: 18px;
 }
+.toolsFallback {
+  min-block-size: 228px;
+  display: flex;
+  align-items: center;
+  color: var(--subtle);
+  font-size: 14px;
+}
 .resources {
   flex-wrap: wrap;
   gap: 22px;

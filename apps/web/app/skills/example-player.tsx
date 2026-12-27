@@ -59,6 +59,12 @@ export function ExamplePlayer({
     if (suspended || !visible || !loaded || !autoplay) pair.current?.pause();
     else if (!manual.current) pair.current?.start();
   }, [source, result, fallbackDuration, visible, loaded, autoplay, suspended]);
+  const togglePlayback = () => {
+    if (!ready) return;
+    manual.current = true;
+    if (playing) pair.current?.pause();
+    else pair.current?.start();
+  };
   return (
     <section
       aria-label="Video comparison"
@@ -72,11 +78,13 @@ export function ExamplePlayer({
             playsInline
             preload="none"
             controls={!ready}
+            data-interactive={ready || undefined}
             ref={a}
             muted={sound !== 'original'}
             src={e.media.originalVideoUrl}
             poster={e.media.originalPosterUrl}
             aria-label={'Original from ' + e.source.authorHandle}
+            onClick={togglePlayback}
           />
           <figcaption>Original · {platform(e)}</figcaption>
         </figure>
@@ -85,25 +93,19 @@ export function ExamplePlayer({
             playsInline
             preload="none"
             controls={!ready}
+            data-interactive={ready || undefined}
             ref={b}
             muted={sound !== 'result'}
             src={e.media.replicaVideoUrl}
             poster={e.media.replicaPosterUrl}
             aria-label={e.title}
+            onClick={togglePlayback}
           />
           <figcaption>OpenGen · {modeLabel(e)}</figcaption>
         </figure>
       </div>
       <div className={g.transport}>
-        <button
-          type="button"
-          disabled={!ready}
-          onClick={() => {
-            manual.current = true;
-            if (playing) pair.current?.pause();
-            else pair.current?.start();
-          }}
-        >
+        <button type="button" disabled={!ready} onClick={togglePlayback}>
           {playing ? 'Pause both' : 'Play both'}
         </button>
         <button
