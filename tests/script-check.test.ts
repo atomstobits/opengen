@@ -133,6 +133,27 @@ describe('the contract with a render service', () => {
 });
 
 describe('checking a script on the render service', () => {
+  it('stops reading a picture that is longer than the service said', async () => {
+    const { fetch } = service([passed]);
+    let read = 0;
+    const endless = async (url: string | URL | Request, init?: RequestInit) =>
+      String(url).endsWith('/sheet.jpg')
+        ? new Response(
+            new ReadableStream<Uint8Array>({
+              pull(stream) {
+                read += 65_536;
+                if (read > 4_000_000) stream.close();
+                else stream.enqueue(new Uint8Array(65_536));
+              },
+            }),
+          )
+        : fetch(url as string, init);
+    await expect(
+      checker(endless as unknown as typeof globalThis.fetch).execute(order(), go()),
+    ).rejects.toThrow('A picture of the check arrived damaged.');
+    expect(read).toBeLessThan(500_000);
+  });
+
   it('exists only where a render service is set up', () => {
     expect(createScriptChecker({})).toBeUndefined();
     expect(createScriptChecker({ OPENGEN_CODE_VIDEO_URL: 'ftp://x' })).toBeUndefined();

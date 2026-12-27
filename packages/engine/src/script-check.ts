@@ -20,6 +20,7 @@ import {
   type MediaRunnerExecutionRequest,
   type MediaRunnerExecutionResult,
 } from './media-runner.js';
+import { collectOutputBytes } from './output.js';
 import { providerJson, providerObject } from './provider-http.js';
 
 /** A check takes two to three minutes, mostly for starting a machine. Longer than this, it is lost. */
@@ -163,7 +164,14 @@ export function createScriptChecker(
       signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
     }).catch(() => null);
     signal.throwIfAborted();
-    const bytes = response?.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+    // Not one byte more than the service said, so a wrong answer cannot fill the memory.
+    const bytes = response?.ok
+      ? await collectOutputBytes(
+          response.body as unknown as AsyncIterable<Uint8Array>,
+          file.bytes,
+        ).catch(() => null)
+      : null;
+    signal.throwIfAborted();
     if (
       bytes?.byteLength !== file.bytes ||
       createHash('sha256').update(bytes).digest('hex') !== file.sha256
