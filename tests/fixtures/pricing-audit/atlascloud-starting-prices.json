@@ -1,0 +1,101 @@
+{
+  "savedOn": "2026-12-27",
+  "note": "Entries from https://www.atlascloud.ai/pricing/models, which since about 25 December 2026 gives one rounded starting price per model.",
+  "models": [
+    {
+      "id": "minimax/h3-max/text-to-video",
+      "type": "video",
+      "name": "MiniMax H3 Max Text-to-Video",
+      "discount": "0.95",
+      "price_rows": [
+        {
+          "row_id": "base",
+          "model_label": "Standard",
+          "price_role": "base",
+          "billing_unit": "/s",
+          "our_price": "0.048",
+          "official_price": "0.05",
+          "discount_text": "-5%"
+        }
+      ],
+      "price_count": 1,
+      "requires_runtime_quote": false
+    },
+    {
+      "id": "minimax/h3-max/image-to-video",
+      "type": "video",
+      "name": "MiniMax H3 Max Image-to-Video",
+      "discount": "0.95",
+      "price_rows": [
+        {
+          "row_id": "base",
+          "model_label": "Standard",
+          "price_role": "base",
+          "billing_unit": "/s",
+          "our_price": "0.048",
+          "official_price": "0.05",
+          "discount_text": "-5%"
+        }
+      ],
+      "price_count": 1,
+      "requires_runtime_quote": false
+    },
+    {
+      "id": "xai/tts-v1",
+      "type": "audio",
+      "name": "xAI TTS v1",
+      "discount": "1",
+      "price_rows": [
+        {
+          "row_id": "base",
+          "model_label": "Standard",
+          "price_role": "base",
+          "billing_unit": "/1K chars",
+          "our_price": "0.016",
+          "official_price": "0.016",
+          "discount_text": "-"
+        }
+      ],
+      "price_count": 1,
+      "requires_runtime_quote": false
+    },
+    {
+      "id": "bytedance/seedance-2.0/text-to-video",
+      "type": "video",
+      "name": "Seedance 2.0 Text-to-Video",
+      "discount": "0.75",
+      "price_rows": [
+        {
+          "row_id": "base",
+          "model_label": "Standard",
+          "price_role": "base",
+          "billing_unit": "/s",
+          "our_price": "0.084",
+          "official_price": "0.112",
+          "discount_text": "-25%"
+        }
+      ],
+      "price_count": 1,
+      "requires_runtime_quote": false
+    },
+    {
+      "id": "minimax/h3-max/reference-to-video",
+      "type": "video",
+      "name": "MiniMax H3 Max Reference-to-Video",
+      "discount": "0.95",
+      "price_rows": [
+        {
+          "row_id": "base",
+          "model_label": "Standard",
+          "price_role": "base",
+          "billing_unit": "/s",
+          "our_price": "0.048",
+          "official_price": "0.05",
+          "discount_text": "-5%"
+        }
+      ],
+      "price_count": 1,
+      "requires_runtime_quote": false
+    }
+  ]
+}
