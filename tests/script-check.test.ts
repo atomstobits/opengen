@@ -500,14 +500,115 @@ describe('the free script check of a workspace', () => {
     }
   }, 60_000);
 
+  it('counts the checks of a day with credit, but none that broke on our side', async () => {
+    let broken = true;
+    const { engine, post, get, close } = await gateway({
+      scriptChecker: {
+        execute: async (request, signal) => {
+          if (broken) throw new MediaRunnerError('script_check_failed', 'broke', 502, false);
+          return good.execute(request, signal);
+        },
+      },
+    });
+    try {
+      const { id } = (await post('broken')).json();
+      expect(await engine.mediaTasks.workOnce(undefined, 'scripts')).toBe(true);
+      expect((await get(id)).status).toBe('failed');
+      broken = false;
+      for (let index = 1; index <= 50; index += 1) {
+        expect((await post(`day-${index}`)).statusCode, `check ${index}`).toBe(202);
+        expect(await engine.mediaTasks.workOnce(undefined, 'scripts')).toBe(true);
+      }
+      const refused = await post('day-51');
+      expect(refused.statusCode).toBe(429);
+      expect(refused.json().error.code).toBe('media_daily_quota_exceeded');
+    } finally {
+      await close();
+    }
+  }, 60_000);
+
+  // Bytes on the wire, as in mcp-reply-size.test.ts. Real sheets had 59 to 99 KB in December 2026.
+  it('keeps the largest reply small enough for an assistant', async () => {
+    const KB = 1024;
+    const notes = Array.from({ length: 20 }, () => 'n'.repeat(400));
+    const frames = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    // A valid JPEG of an exact size: comments of up to 64 KB after its first two bytes.
+    const sheetOf = (bytes: number) => {
+      const parts = [JPEG.subarray(0, 2)];
+      for (let left = bytes - JPEG.byteLength; left > 0;) {
+        const size = left > 65_000 + 4 ? 65_000 : left;
+        const comment = Buffer.alloc(size, 'c');
+        comment.writeUInt16BE(0xfffe, 0);
+        comment.writeUInt16BE(size - 2, 2);
+        parts.push(comment);
+        left -= size;
+      }
+      return Buffer.concat([...parts, JPEG.subarray(2)]);
+    };
+    const largest = (sheet: Buffer) =>
+      run({
+        status: 'succeeded',
+        outputs: [
+          picture('sheet.jpg', 'sheet', sheet, 'image/jpeg'),
+          ...frames.map((index) => picture(`still${index}.png`, 'still', PNG, 'image/png')),
+        ],
+        look: { stillFrames: frames.slice(0, 8), motionFrames: frames.slice(8), notes },
+      });
+    const problem = run({
+      status: 'failed',
+      fault: 'script',
+      error: { code: 'script_error', message: 'm'.repeat(4000), detail: 'd'.repeat(8000) },
+    });
+    const cases: Array<[string, CodeVideoRun, Buffer, string[], number]> = [
+      // Measured: 693 KB, of which the picture is 683 KB.
+      ['picture', largest(sheetOf(512 * KB)), sheetOf(512 * KB), ['text', 'image'], 704 * KB],
+      // Measured: 19 KB. A larger sheet comes as a link.
+      ['link', largest(sheetOf(512 * KB + 1)), sheetOf(512 * KB + 1), ['text'], 22 * KB],
+      // Measured: 24 KB.
+      ['problem', problem, JPEG, ['text'], 28 * KB],
+    ];
+    const answers = [...cases];
+    const { engine, tool, close } = await gateway({
+      scriptChecker: {
+        execute: async (request) => {
+          const [, state, sheet] = answers.shift()!;
+          return checker(service([state], { '/sheet.jpg': sheet }).fetch).execute(request, go());
+        },
+      },
+    });
+    try {
+      for (const [name, , , types, limit] of cases) {
+        const args = { script, idempotencyKey: `size-${name}` };
+        await tool('check_blender_script', args);
+        await engine.mediaTasks.workOnce(undefined, 'scripts');
+        const first = await tool('check_blender_script', args);
+        const { id } = (first.structuredContent ?? JSON.parse(first.content[0]!.text!)) as {
+          id: string;
+        };
+        for (const reply of [first, await tool('media_task_get', { id })]) {
+          expect(
+            reply.content.map(({ type }) => type),
+            name,
+          ).toEqual(types);
+          expect(Buffer.byteLength(JSON.stringify(reply)), name).toBeLessThan(limit);
+        }
+      }
+    } finally {
+      await close();
+    }
+  }, 30_000);
+
   it('shows the pictures to an assistant inside the reply', async () => {
     const { engine, tool, close } = await gateway();
     try {
       const args = { script, idempotencyKey: 'mcp-1' };
       const waiting = await tool('check_blender_script', args);
-      const { id, status } = JSON.parse(waiting.content[0]!.text!);
+      const { id, status } = waiting.structuredContent as { id: string; status: string };
       expect(status).toBe('queued');
-      expect(waiting.content).toHaveLength(1);
+      expect(waiting.content).toEqual([
+        { type: 'text', text: expect.stringMatching(/^Script check [0-9a-f-]{36} is queued\.\n/) },
+      ]);
+      expect(waiting.content[0]!.text).toContain('Call media_task_get');
       await engine.mediaTasks.workOnce(undefined, 'scripts');
 
       for (const reply of [
@@ -521,7 +622,7 @@ describe('the free script check of a workspace', () => {
           mimeType: 'image/jpeg',
           data: JPEG.toString('base64'),
         });
-        // Some assistants read only structured content when a reply has it, and never see a picture.
+        // Codex reads only structured content when a reply has it, and would never see the picture.
         expect(reply.structuredContent).toBeUndefined();
         const body = JSON.parse(reply.content[0]!.text!);
         expect(body).toMatchObject({ id, status: 'succeeded', passed: true, problem: null });
@@ -556,20 +657,26 @@ describe('the free script check of a workspace', () => {
       await tool('check_blender_script', broken);
       await engine.mediaTasks.workOnce(undefined, 'scripts');
       const reply = await tool('check_blender_script', broken);
-      expect(reply.content).toHaveLength(1);
-      expect(JSON.parse(reply.content[0]!.text!)).toMatchObject({
+      expect(reply.structuredContent).toMatchObject({
         passed: false,
         problem: { code: 'script_error', message: "NameError: name 'x'", detail: 'line 4' },
         next: expect.stringMatching(/new idempotencyKey/),
       });
+      expect(reply.content).toHaveLength(1);
+      expect(reply.content[0]!.text).toMatch(
+        /needs a repair[^]*script_error: NameError: name 'x'\nline 4\n[^]*new idempotencyKey/,
+      );
 
       const lost = { script, idempotencyKey: 'lost' };
       await tool('check_blender_script', lost);
       await engine.mediaTasks.workOnce(undefined, 'scripts');
       vi.spyOn(engine.mediaTasks, 'readContactSheet').mockRejectedValue(new Error('gone'));
       const without = await tool('check_blender_script', lost);
+      const { contactSheetUrl } = without.structuredContent as { contactSheetUrl: string };
+      expect(contactSheetUrl).toMatch(/^https:/);
       expect(without.content).toHaveLength(1);
-      expect(JSON.parse(without.content[0]!.text!).contactSheetUrl).toMatch(/^https:/);
+      expect(without.content[0]!.text).toContain(contactSheetUrl);
+      expect(without.content[0]!.text).toContain('- The words "Sale" are cut off');
     } finally {
       await close();
     }

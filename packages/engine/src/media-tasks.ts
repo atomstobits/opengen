@@ -62,7 +62,8 @@ import { renderReuseIssue } from './reverse-video.js';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_LEASE_MS = 360_000;
 const STORAGE_CAPABILITY_TTL_SECONDS = 3600;
-const MAX_CONTACT_SHEET_BYTES = 1024 * 1024;
+/** Assistants get a larger sheet as a link: some refuse a reply of 1 MB, and base64 adds a third. */
+const MAX_CONTACT_SHEET_BYTES = 512 * 1024;
 
 /**
  * Script checks wait on a machine elsewhere, the other tasks keep this one busy. Each has workers
@@ -1185,6 +1186,7 @@ export class MediaTaskService {
        WHERE workspace_id=$1
          AND created_at >= now() - interval '24 hours'
          AND NOT (status = 'cancelled' AND attempt_count = 0)
+         AND NOT (kind = 'check-script' AND status = 'failed')
          AND (kind='check-script')=$2`,
       [workspaceId, scripts],
     );

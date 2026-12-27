@@ -204,7 +204,9 @@ function withoutScript<T>(value: T): T {
   };
 }
 
-function describeScriptCheck(task: MediaTask): Record<string, unknown> {
+type ScriptCheckView = Record<string, unknown> & { next: string; contactSheetUrl?: string };
+
+function describeScriptCheck(task: MediaTask): ScriptCheckView {
   const check = task.result as CheckScriptResult | null;
   if (!check)
     return task.error
@@ -228,6 +230,23 @@ function describeScriptCheck(task: MediaTask): Record<string, unknown> {
       ? `Look at every picture: they come in the order of the list, row by row. Change the script and check it again, with a new idempotencyKey, until it shows what the user asked for. Then call estimate_cost, confirm the price with the user and call generate with modelId "${OWN_SCRIPT_MODEL}", operation "code-to-video" and the same script, duration, resolution and aspectRatio.`
       : 'Repair the script and call check_blender_script again with a new idempotencyKey. A render would fail in the same way and cost money.',
   };
+}
+
+/** The same for people and for assistants that show only text: one plain line per fact. */
+function scriptCheckLines({ id, status, result: check, error }: MediaTask, reply: ScriptCheckView) {
+  const { problem, notes = [] } = (check as CheckScriptResult | null) ?? {};
+  return [
+    problem
+      ? `Script check ${id}: the script needs a repair.`
+      : `Script check ${id} ${check ? 'passed' : error ? status : `is ${status}`}.`,
+    ...(error ? [`${error.code}: ${error.message}`] : []),
+    ...(problem ? [`${problem.code}: ${problem.message}`, problem.detail, problem.advice] : []),
+    ...notes.map((note) => `- ${note}`),
+    ...(reply.contactSheetUrl ? [`Pictures: ${reply.contactSheetUrl}`] : []),
+    reply.next,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 const compactResult = (value: Record<string, unknown>, text: string) => ({
@@ -2561,19 +2580,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .mediaTasks?.readContactSheet(task.workspaceId, id)
               .catch(() => null)
           : null;
-        // No structured content: some assistants read only that when it is there, and miss the picture.
+        const view = describeScriptCheck(task);
+        const value = { id, status, ...view };
+        if (!sheet) return compactResult(value, scriptCheckLines(task, view));
+        // The one reply without structured content: Codex reads only that when it is there, and
+        // its model would never see the picture. The text has the data instead.
         return {
           content: [
-            { type: 'text', text: JSON.stringify({ id, status, ...describeScriptCheck(task) }) },
-            ...(sheet
-              ? [
-                  {
-                    type: 'image' as const,
-                    mimeType: sheet.mediaType,
-                    data: sheet.bytes.toString('base64'),
-                  },
-                ]
-              : []),
+            { type: 'text', text: JSON.stringify(value) },
+            { type: 'image', mimeType: sheet.mediaType, data: sheet.bytes.toString('base64') },
           ],
         };
       };
