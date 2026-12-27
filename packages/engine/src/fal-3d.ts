@@ -111,14 +111,15 @@ const SEED3D_EXTRA_VIEW_KEYS = [
   'bottom_image_url',
 ] as const;
 
-const HUNYUAN_31_PRO_EXTRA_VIEW_KEYS = [
-  'back_image_url',
-  'left_image_url',
-  'right_image_url',
-  'top_image_url',
-  'bottom_image_url',
-  'left_front_image_url',
-  'right_front_image_url',
+/** The side each image after the front one shows. The image-to-3d guide gives the same order. */
+const HUNYUAN_EXTRA_VIEWS = [
+  'back',
+  'left',
+  'right',
+  'top',
+  'bottom',
+  'left_front',
+  'right_front',
 ] as const;
 
 export function isFal3dEndpoint(endpoint: string): boolean {
@@ -639,7 +640,14 @@ export function fal3dInput(context: Omit<AdapterContext, 'jobId'>): Fal3dInputRe
     return {
       body: {
         image_url: imageRefs[0],
-        ...(imageRefs.length > 1 ? { view_images: imageRefs.slice(1) } : {}),
+        ...(imageRefs.length > 1
+          ? {
+              view_images: imageRefs.slice(1).map((image_url, index) => ({
+                view: HUNYUAN_EXTRA_VIEWS[index]!,
+                image_url,
+              })),
+            }
+          : {}),
         ...shared,
       },
     };
@@ -668,7 +676,7 @@ export function fal3dInput(context: Omit<AdapterContext, 'jobId'>): Fal3dInputRe
     }
     const views: Record<string, string> = {};
     for (let i = 1; i < imageRefs.length; i += 1) {
-      views[HUNYUAN_31_PRO_EXTRA_VIEW_KEYS[i - 1]!] = imageRefs[i]!;
+      views[`${HUNYUAN_EXTRA_VIEWS[i - 1]!}_image_url`] = imageRefs[i]!;
     }
     return { body: { input_image_url: imageRefs[0], ...views, ...shared } };
   }

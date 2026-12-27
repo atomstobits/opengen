@@ -944,9 +944,9 @@ describe('fal 3D adapter (all 17 routes, multiview switching, output quirks & bi
       body: {
         image_url: 'https://example.com/view1.png',
         view_images: [
-          'https://example.com/view2.png',
-          'https://example.com/view3.png',
-          'https://example.com/view4.png',
+          { view: 'back', image_url: 'https://example.com/view2.png' },
+          { view: 'left', image_url: 'https://example.com/view3.png' },
+          { view: 'right', image_url: 'https://example.com/view4.png' },
         ],
         generate_type: 'Normal',
         enable_pbr: true,
@@ -995,6 +995,40 @@ describe('fal 3D adapter (all 17 routes, multiview switching, output quirks & bi
       url: 'https://queue.fal.run/speridlabs/idol/max',
       body: { image_url: 'https://example.com/view1.png', enable_pbr: true },
     });
+  });
+
+  it('names each side of the object for Hunyuan 3D 3.6 in the order the guide gives', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const adapter = createFalAdapter({
+      env: { FAL_KEY: 'fal-key' },
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ request_id: 'req_views' });
+      },
+    });
+    const route = findRoute('tencent/hunyuan-3d-3.6', 'fal');
+    const views = (count: number) =>
+      makeContext(route, 'image-to-3d', {
+        references: Array.from({ length: count }, (_, index) => IMG(index + 1)),
+      });
+
+    await adapter.submit(views(8));
+    expect(bodies[0]).toMatchObject({
+      image_url: 'https://example.com/view1.png',
+      view_images: [
+        { view: 'back', image_url: 'https://example.com/view2.png' },
+        { view: 'left', image_url: 'https://example.com/view3.png' },
+        { view: 'right', image_url: 'https://example.com/view4.png' },
+        { view: 'top', image_url: 'https://example.com/view5.png' },
+        { view: 'bottom', image_url: 'https://example.com/view6.png' },
+        { view: 'left_front', image_url: 'https://example.com/view7.png' },
+        { view: 'right_front', image_url: 'https://example.com/view8.png' },
+      ],
+    });
+
+    await adapter.submit(views(1));
+    expect(bodies[1]).not.toHaveProperty('view_images');
+    expect(adapter.preflight!(views(9))).toMatch(/1–8 image references/);
   });
 
   it('handles fal 3D output extraction quirks (Hunyuan Rapid model_urls.glb, Rigging rigged_character_glb, Idol game_glb/model_splat_glb)', async () => {
