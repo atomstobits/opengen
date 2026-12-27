@@ -1240,11 +1240,76 @@
 }
 @media (max-width: 960px) {
   .workspaceTabs {
-    margin-left: auto;
+    gap: 0;
   }
   .workspaceTabs button,
   .workspaceTabs a {
-    padding: 7px;
-    font-size: 12px;
+    min-height: 44px;
+    padding: 0 9px;
+    font-size: 14px;
+  }
+  .workspaceTabs button {
+    gap: 5px;
+  }
+  .copyLinkBtn {
+    justify-content: center;
+    width: 44px;
+    min-height: 44px;
+    padding: 0 !important;
+  }
+  .copyLinkBtn > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .modeToggle button,
+  .resetBtn {
+    min-height: 44px;
+  }
+  /* Starter prompts and asset shortcuts share one line that scrolls sideways. */
+  .promptFooterStack {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 4px -12px 0;
+    padding: 4px 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .promptFooterStack::-webkit-scrollbar {
+    display: none;
+  }
+  .promptFooterStack > * {
+    flex: none;
+  }
+  .starterBar,
+  .assetShortcutBar,
+  .starterChips {
+    flex-wrap: nowrap;
+    gap: 7px;
+  }
+  .starterChip,
+  .assetShortcutChip {
+    min-height: 36px;
+    padding: 0 11px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 550px) {
+  .workspaceTabs button,
+  .workspaceTabs a {
+    padding: 0 7px;
+    font-size: 13.5px;
+  }
+  .workspaceTabs button svg {
+    display: none;
+  }
+  .copyLinkBtn {
+    width: 36px;
   }
 }

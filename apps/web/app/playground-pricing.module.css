@@ -287,7 +287,7 @@
 .promoNote a:hover {
   color: var(--ink);
 }
-@media (max-width: 600px) {
+@media (max-width: 960px) {
   .actionDock {
     position: fixed;
     z-index: 30;
@@ -753,7 +753,7 @@
 .details summary {
   font-size: 12px;
 }
-@media (max-width: 600px) {
+@media (max-width: 960px) {
   .pricing {
     padding: 8px 12px 128px;
   }
@@ -783,5 +783,24 @@
   }
   .actionRow {
     gap: 5px;
+  }
+}
+@media (min-width: 601px) and (max-width: 960px) {
+  .actionDock {
+    grid-template-columns: minmax(0, 1fr) 240px;
+    align-items: center;
+    gap: 6px 20px;
+    padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right));
+  }
+  .actionDock > * {
+    grid-column: 1 / -1;
+  }
+  .actionDock > button[aria-haspopup='dialog'],
+  .actionDock > .actionRow {
+    order: 1;
+    grid-column: auto;
+  }
+  .actionDock > .actionRow ~ * {
+    order: 2;
   }
 }

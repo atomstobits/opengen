@@ -7156,7 +7156,7 @@ select option {
     padding: 14px;
   }
 }
-@media (max-width: 600px) {
+@media (max-width: 960px) {
   html:has(.playground-page .standalone-playground) {
     scroll-padding-bottom: calc(168px + env(safe-area-inset-bottom));
   }
