@@ -60,7 +60,7 @@ Read `notes`. They are measured: words that are cut off, too small, covered or n
 - Does the light give it shape, without large black, white or flat areas?
 - Does anything float, cut through something else, or jump?
 
-Fix the weakest points and check again. Two or three rounds are usual. Stop when the pictures show what the user asked for, or when a round no longer makes them better, and keep the best version. A workspace without credit has 10 checks, one with credit has 50 in 24 hours, so do not check a script that you did not change.
+Fix the weakest points and check again. Two or three rounds are usual. Stop when the pictures show what the user asked for, or when a round no longer makes them better, and keep the best version. A workspace that never had credit has 10 checks, every other one has 50 in 24 hours, so do not check a script that you did not change.
 
 ## 4. Agree on the price, then render
 

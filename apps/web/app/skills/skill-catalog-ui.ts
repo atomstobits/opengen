@@ -202,7 +202,7 @@ export const BLENDER_VIDEO_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'How many free checks do I get?',
     answer:
-      'A workspace without credit has 10 checks. With credit it has 50 in 24 hours. A check that fails because of a problem on our side does not count.',
+      'A workspace that never had credit has 10 checks. Every other workspace has 50 in 24 hours, also when its balance is zero now. A check that fails because of a problem on our side does not count.',
   },
   {
     question: 'Which agents can do this?',

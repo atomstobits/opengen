@@ -1260,7 +1260,7 @@ export class MediaTaskService {
     if (Number(rows[0]?.count ?? 0) >= limit)
       throw new MediaTaskErrorResponse(
         'funded_workspace_required',
-        `check_blender_script is free, and a workspace without credit gets ${limit} checks (${limit}/${limit} used). Add credit at /billing (or call create_topup_link in MCP) for ${this.maxDailyScriptChecks} checks a day.`,
+        `check_blender_script is free, and a workspace that never had credit gets ${limit} checks (${limit}/${limit} used). Add credit at /billing (or call create_topup_link in MCP) for ${this.maxDailyScriptChecks} checks a day.`,
         402,
       );
   }

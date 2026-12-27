@@ -38,7 +38,7 @@ describe('Blender Video skill', () => {
     expect(skill).toContain(`$${(GPU_HOUR_USD_MICROS / 1e6).toFixed(2)} an hour`);
     expect(skill).toContain(`minimum of ${CODE_VIDEO_MIN_RENDER_SECONDS} seconds`);
     expect(skill).toContain(
-      `without credit has ${DEFAULT_UNFUNDED_SCRIPT_CHECK_LIMIT} checks, one with credit has ${DEFAULT_SCRIPT_CHECK_DAILY_LIMIT} in 24 hours`,
+      `never had credit has ${DEFAULT_UNFUNDED_SCRIPT_CHECK_LIMIT} checks, every other one has ${DEFAULT_SCRIPT_CHECK_DAILY_LIMIT} in 24 hours`,
     );
     for (const value of [...codeVideoResolutions, ...codeVideoRatios])
       expect(skill, value).toContain(`\`${value}\``);

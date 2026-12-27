@@ -22,6 +22,7 @@ import {
 import { buildApp } from '../apps/server/src/app';
 import { runWorkerLoop, workServerOnce } from '../apps/server/src/worker-turn';
 import { runCommand } from '../apps/cli/src/index';
+import { serializeCommandError } from '../apps/cli/src/recovery';
 import { OpenGen } from '@media-router/sdk';
 import { proxyUpstreamTimeoutMs } from '../apps/web/app/proxy';
 import { privateStorageFixture } from './helpers/private-storage';
@@ -720,6 +721,33 @@ describe('the command line tool', () => {
         Array(2).fill(`/v1/media/tasks/${taskId}?waitMs=25000`),
       );
       await expect(runCommand(['media', 'check-script'], { client })).rejects.toThrow('--script');
+    } finally {
+      await rm(folder, { recursive: true });
+    }
+  });
+
+  it('names the check when the connection breaks while it waits', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'check-'));
+    const file = join(folder, 'scene.py');
+    await writeFile(file, script);
+    const client = new OpenGen({
+      baseUrl: 'https://opengen.dev',
+      token: 'check-token',
+      fetch: (async (_url: string, init?: RequestInit) => {
+        if (init?.method !== 'POST') throw new TypeError('fetch failed');
+        return Response.json(
+          { id: taskId, kind: 'check-script', status: 'queued' },
+          { status: 202 },
+        );
+      }) as unknown as typeof globalThis.fetch,
+    });
+    try {
+      const args = ['media', 'check-script', '--script', file, '--idempotency-key', 'my-check'];
+      const error = await runCommand(args, { client }).catch((reason: unknown) => reason);
+      const { error: told } = serializeCommandError(error, { baseUrl: 'https://opengen.dev' });
+      expect(told).toMatchObject({ jobId: taskId, idempotencyKey: 'my-check' });
+      expect(JSON.stringify(told.resume)).toContain(taskId);
+      expect(JSON.stringify(told.resume)).toMatch(/media\W+task/);
     } finally {
       await rm(folder, { recursive: true });
     }

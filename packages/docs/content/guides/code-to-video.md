@@ -112,7 +112,7 @@ If the check is still running, read it with `GET /v1/media/tasks/{id}` or `media
 
 The notes are measured by a program, so they find mistakes but do not judge taste. Look at the pictures too. Then send the same script, length, resolution and aspect ratio to `generate`.
 
-A workspace without credit gets 10 checks. With credit it gets 50 checks in 24 hours.
+A workspace that never had credit gets 10 checks. Every other workspace gets 50 checks in 24 hours, also when its balance is zero now.
 
 ![A brushed copper hexagon turning on a dark floor](/playground-examples/blender-render-hexagon.mp4 'A script of about 50 lines, rendered with Blender Render. 5 seconds at 1080p, $0.08 for 76 seconds of GPU time. In the Playground, choose Use script to load it.')
 

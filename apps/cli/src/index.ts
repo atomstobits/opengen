@@ -736,6 +736,7 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
       const {
         input: { script },
       } = (await withScript({})) as { input: { script: string } };
+      const idempotencyKey = values['idempotency-key'] ?? randomUUID();
       let task = await client.call(
         'media.checkScript',
         {
@@ -749,12 +750,23 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
             : {}),
         },
         // Nothing is charged, so a lost answer costs no more than another check.
-        { idempotencyKey: values['idempotency-key'] ?? randomUUID(), signal },
+        { idempotencyKey, signal },
       );
       // Later than this, no worker is running. The task can still be read with `media task <id>`.
       const deadline = Date.now() + 15 * 60_000;
-      while ((task.status === 'queued' || task.status === 'running') && Date.now() < deadline)
-        task = await client.call('media.getTask', { id: task.id, waitMs: 25_000 }, { signal });
+      try {
+        while ((task.status === 'queued' || task.status === 'running') && Date.now() < deadline)
+          task = await client.call('media.getTask', { id: task.id, waitMs: 25_000 }, { signal });
+      } catch (error) {
+        // The check goes on without this command, so its ID has to reach the user.
+        throw new SubmissionUncertainError(
+          idempotencyKey,
+          error instanceof OpenGenAPIError ? error.status : undefined,
+          error,
+          task.id,
+          { operation: 'media.checkScript' },
+        );
+      }
       return task;
     }
     if (action === 'recover') {
