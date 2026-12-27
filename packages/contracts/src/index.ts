@@ -19,7 +19,7 @@ export type {
   ActiveJobPollGuidance,
   CancellationUnconfirmedDetails,
 } from './core-types';
-export { inferModalityFromOperation, typicalDurationForModality } from './core-types';
+export { inferModalityFromOperation, typicalDurationForOperation } from './core-types';
 import type { GenerationRequest } from './generation-types';
 export { canonicalModelId } from './model-identity';
 export const keyScopes = [
@@ -470,6 +470,7 @@ export * from './media-tasks';
 export * from './code-video-options';
 export { OWN_SCRIPT_MODEL } from './code-video-models';
 export { reverseVideoInstructions } from './reverse-video';
+export { blenderVideoPrompt, type BlenderVideoWish } from './blender-video';
 export * from './world-sessions';
 
 export type { DoctorReport, DoctorBlocker, WorkspaceReadiness } from './doctor';

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
@@ -14,6 +15,7 @@ import {
   type SubmitOptions,
 } from '@media-router/sdk';
 import {
+  type CheckScriptRequest,
   type Job,
   type OwnedAssetMediaPrefix,
   type OwnedAssetState,
@@ -81,6 +83,8 @@ Commands:
   call <registered-operation-id> [--input <private.json|->] [--idempotency-key <persisted-key>]
   job recover --idempotency-key <persisted-key> (read-only lookup)
   comparison recover --idempotency-key <persisted-key> (read-only lookup)
+  media check-script --script <scene.py> [--duration <1-30>] [--resolution 480p|720p|1080p]
+      [--aspect-ratio 16:9|9:16|1:1|4:3|3:4] (free try of a Blender script before its render)
   media recover --idempotency-key <persisted-key> (read-only lookup)
   media task <id> [--wait-ms <0-25000>]
   job get <id>
@@ -243,6 +247,9 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
           collection: { type: 'string' },
           input: { type: 'string' },
           script: { type: 'string' },
+          duration: { type: 'string' },
+          resolution: { type: 'string' },
+          'aspect-ratio': { type: 'string' },
           'idempotency-key': { type: 'string' },
           'media-type': { type: 'string' },
           'media-type-prefix': { type: 'string' },
@@ -721,6 +728,47 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
     }
   }
   if (command === 'media') {
+    if (action === 'check-script') {
+      if (values.script === undefined)
+        throw new Error('Supply the Blender script: --script <scene.py>.');
+      if (values.duration !== undefined && !/^\d{1,2}$/.test(values.duration))
+        throw new Error('--duration must be whole seconds from 1 to 30.');
+      const {
+        input: { script },
+      } = (await withScript({})) as { input: { script: string } };
+      const idempotencyKey = values['idempotency-key'] ?? randomUUID();
+      let task = await client.call(
+        'media.checkScript',
+        {
+          script,
+          ...(values.duration !== undefined ? { duration: Number(values.duration) } : {}),
+          ...(values.resolution !== undefined
+            ? { resolution: values.resolution as CheckScriptRequest['resolution'] }
+            : {}),
+          ...(values['aspect-ratio'] !== undefined
+            ? { aspectRatio: values['aspect-ratio'] as CheckScriptRequest['aspectRatio'] }
+            : {}),
+        },
+        // Nothing is charged, so a lost answer costs no more than another check.
+        { idempotencyKey, signal },
+      );
+      // Later than this, no worker is running. The task can still be read with `media task <id>`.
+      const deadline = Date.now() + 15 * 60_000;
+      try {
+        while ((task.status === 'queued' || task.status === 'running') && Date.now() < deadline)
+          task = await client.call('media.getTask', { id: task.id, waitMs: 25_000 }, { signal });
+      } catch (error) {
+        // The check goes on without this command, so its ID has to reach the user.
+        throw new SubmissionUncertainError(
+          idempotencyKey,
+          error instanceof OpenGenAPIError ? error.status : undefined,
+          error,
+          task.id,
+          { operation: 'media.checkScript' },
+        );
+      }
+      return task;
+    }
     if (action === 'recover') {
       if (!values['idempotency-key'])
         throw new Error('Supply the original persisted --idempotency-key for read-only lookup.');

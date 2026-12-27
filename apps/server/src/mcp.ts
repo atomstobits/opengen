@@ -21,15 +21,17 @@ import {
   normalizeMcpAcceptHeader,
   skillBySlug,
   skillCatalog,
-  typicalDurationForModality,
+  typicalDurationForOperation,
   worldSessionStatuses,
   type ActiveJobPollGuidance,
   catalogModelsSortSchema,
   type CatalogModelsSort,
+  type CheckScriptResult,
   type GenerateInput,
   type GenerationIssue,
   type GenerationProfile,
   type Job,
+  type MediaTask,
   type Operation,
   type OperationId,
   type PricingEstimateBatchResponse,
@@ -37,7 +39,11 @@ import {
   type PublicPrivacyDisclosure,
   type Route,
   type RoutePricing,
+  OWN_SCRIPT_MODEL,
   withAudioOperationEvidence,
+  blenderVideoPrompt,
+  codeVideoRatios,
+  codeVideoResolutions,
   reverseVideoInstructions,
 } from '@media-router/contracts';
 export { normalizeMcpAcceptHeader } from '@media-router/contracts';
@@ -111,6 +117,7 @@ import {
 import { withinTime } from './within-time.js';
 import { acceptedJobMessage, generationSchema } from './validation.js';
 import {
+  mediaCheckScriptSchema,
   mediaDiffSchema,
   mediaInspectSchema,
   mediaPrepareClipSchema,
@@ -195,6 +202,51 @@ function withoutScript<T>(value: T): T {
     input: { ...request, input },
     scriptOmitted: `The script has ${(script as string).length} characters. A finished job has it as a file in outputs. GET /v1/generations/{id} returns it for every job.`,
   };
+}
+
+type ScriptCheckView = Record<string, unknown> & { next: string; contactSheetUrl?: string };
+
+function describeScriptCheck(task: MediaTask): ScriptCheckView {
+  const check = task.result as CheckScriptResult | null;
+  if (!check)
+    return task.error
+      ? { error: task.error, next: 'Call check_blender_script again with a new idempotencyKey.' }
+      : {
+          next: 'A check takes two to three minutes. Call media_task_get with this id and waitMs 25000.',
+        };
+  const { passed, video, problem, notes, contactSheetAssetIndex } = check;
+  const sheet = contactSheetAssetIndex === null ? undefined : task.outputs[contactSheetAssetIndex];
+  return {
+    passed,
+    video,
+    problem,
+    notes,
+    pictures: check.pictures.map(({ assetIndex, ...picture }) => ({
+      ...picture,
+      url: task.outputs[assetIndex]?.url,
+    })),
+    ...(sheet ? { contactSheetUrl: sheet.url, linksExpireAt: sheet.expiresAt } : {}),
+    next: passed
+      ? `Look at every picture: they come in the order of the list, row by row. Change the script and check it again, with a new idempotencyKey, until it shows what the user asked for. Then call estimate_cost, confirm the price with the user and call generate with modelId "${OWN_SCRIPT_MODEL}", operation "code-to-video" and the same script, duration, resolution and aspectRatio.`
+      : 'Repair the script and call check_blender_script again with a new idempotencyKey. A render would fail in the same way and cost money.',
+  };
+}
+
+/** The same for people and for assistants that show only text: one plain line per fact. */
+function scriptCheckLines({ id, status, result: check, error }: MediaTask, reply: ScriptCheckView) {
+  const { problem, notes = [] } = (check as CheckScriptResult | null) ?? {};
+  return [
+    problem
+      ? `Script check ${id}: the script needs a repair.`
+      : `Script check ${id} ${check ? 'passed' : error ? status : `is ${status}`}.`,
+    ...(error ? [`${error.code}: ${error.message}`] : []),
+    ...(problem ? [`${problem.code}: ${problem.message}`, problem.detail, problem.advice] : []),
+    ...notes.map((note) => `- ${note}`),
+    ...(reply.contactSheetUrl ? [`Pictures: ${reply.contactSheetUrl}`] : []),
+    reply.next,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 const compactResult = (value: Record<string, unknown>, text: string) => ({
@@ -1133,7 +1185,13 @@ function buildActiveJobPollGuidance(
     ? catalog.models.find((item) => item.id === canonicalModelId(modelId))
     : undefined;
   const modality = catalogModel?.modality ?? inferModalityFromOperation(operation);
-  const { typicalDurationSeconds, recommendedWaitMs } = typicalDurationForModality(modality);
+  // A short status has the route but not the request. A route with one operation still tells it.
+  const routeOperation =
+    resolvedRoute?.operations.length === 1 ? resolvedRoute.operations[0] : undefined;
+  const { typicalDurationSeconds, recommendedWaitMs } = typicalDurationForOperation(
+    operation ?? routeOperation,
+    modality,
+  );
   const createdAtRaw =
     typeof jobRecord.createdAt === 'string'
       ? jobRecord.createdAt
@@ -2324,6 +2382,29 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         }),
       );
 
+      server.registerPrompt(
+        'blender-video',
+        {
+          title: 'Make a video with a Blender script',
+          description:
+            'Write a Blender script, check it for free with pictures of the result, agree on the GPU price, then render the video.',
+          argsSchema: {
+            brief: z.string().optional().describe('What the video should show, with exact words.'),
+            duration: z.string().optional().describe('Length in whole seconds, 1 to 30.'),
+            aspectRatio: z.enum(codeVideoRatios).optional().describe('Shape of the video.'),
+            resolution: z.enum(codeVideoResolutions).optional().describe('Size of the video.'),
+          },
+        },
+        async (wish) => ({
+          messages: [
+            {
+              role: 'user',
+              content: { type: 'text', text: blenderVideoPrompt(wish, publicOrigin) },
+            },
+          ],
+        }),
+      );
+
       const enabledExtraOps = enabledExtensionOperations(
         context.extensions,
         Boolean(context.billingAvailable),
@@ -2486,6 +2567,30 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             isError: true,
           };
         }
+      };
+
+      /** A script check as its author needs it: what to repair, and the pictures to look at. */
+      const scriptCheckReply = async (reply: CallToolResult): Promise<CallToolResult> => {
+        const task = reply.structuredContent as MediaTask | undefined;
+        if (reply.isError || task?.kind !== 'check-script') return reply;
+        const { id, status } = task;
+        const sheet = task.result
+          ? await context
+              .requireEngine()
+              .mediaTasks?.readContactSheet(task.workspaceId, id)
+              .catch(() => null)
+          : null;
+        const view = describeScriptCheck(task);
+        const value = { id, status, ...view };
+        if (!sheet) return compactResult(value, scriptCheckLines(task, view));
+        // The one reply without structured content: Codex reads only that when it is there, and
+        // its model would never see the picture. The text has the data instead.
+        return {
+          content: [
+            { type: 'text', text: JSON.stringify(value) },
+            { type: 'image', mimeType: sheet.mediaType, data: sheet.bytes.toString('base64') },
+          ],
+        };
       };
 
       const executeOperation = async (
@@ -3954,7 +4059,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Get Media Task Status'),
             description:
-              'Poll or retrieve a workspace-private server-side media processing task created by inspect_video, prepare_video_clip, render_composition, or diff_video, refreshing expiring private download links. Pass optional waitMs (0–25000) to wait for completion. Read-only (requires read scope).',
+              'Poll or retrieve a workspace-private server-side media processing task created by inspect_video, prepare_video_clip, render_composition, diff_video, or check_blender_script (its reply includes the pictures), refreshing expiring private download links. Pass optional waitMs (0–25000) to wait for completion. Read-only (requires read scope).',
             inputSchema: {
               id: z
                 .string()
@@ -3969,7 +4074,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 .describe('Optional bounded wait in milliseconds (0–25000) before returning.'),
             },
           },
-          async (args) => executeOperation('media.getTask', args, undefined, true),
+          async (args) =>
+            scriptCheckReply(await executeOperation('media.getTask', args, undefined, true)),
         );
 
         server.registerTool(
@@ -4888,6 +4994,45 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               waitMs && waitMs > 0
                 ? { prefer: `wait=${Math.max(1, Math.ceil(waitMs / 1000))}` }
                 : undefined,
+            ),
+        );
+
+        server.registerTool(
+          'check_blender_script',
+          {
+            ...writeTool('Check Blender Script', {
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            }),
+            description:
+              'Try a Blender script that you wrote, before paying for its render. Free. Returns pictures of the video as one image, measured notes (text that is cut off, too small or never seen, an empty or black picture), and on an error the line and what to change. Repair the script and check again until it looks right. Then render it with generate, modelId "opengen/blender-render". Takes two to three minutes (requires generate scope). Workspaces that never had credit get 10 checks, others 50 a day.',
+            inputSchema: {
+              ...mediaCheckScriptSchema.shape,
+              idempotencyKey: z
+                .string()
+                .min(1)
+                .max(200)
+                .describe('Unique key (1–200 chars). Use a new one for every changed script.'),
+              waitMs: z
+                .number()
+                .int()
+                .min(0)
+                .max(25_000)
+                .optional()
+                .describe('Optional wait in milliseconds (0–25000). Then use media_task_get.'),
+            },
+          },
+          async ({ idempotencyKey, waitMs, ...input }) =>
+            scriptCheckReply(
+              await invoke(
+                'media.checkScript',
+                input,
+                idempotencyKey,
+                waitMs && waitMs > 0
+                  ? { prefer: `wait=${Math.max(1, Math.ceil(waitMs / 1000))}` }
+                  : undefined,
+              ),
             ),
         );
 

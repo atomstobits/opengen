@@ -30,6 +30,11 @@ export const codeVideoRunRequestSchema = z.strictObject({
     .nullable(),
   prompt: z.string().min(1).max(20_000).optional(),
   script: z.string().min(1).max(CODE_VIDEO_MAX_SCRIPT_CHARS).optional(),
+  /**
+   * Only try the script, without a model and without GPU time. The run ends with pictures and notes
+   * instead of a video, and its usage stays zero.
+   */
+  check: z.literal(true).optional(),
   images: z.array(z.strictObject({ url: z.url().max(4096) })).max(CODE_VIDEO_MAX_IMAGES),
   video: z.strictObject({
     width: z.number().int().min(64).max(3840),
@@ -89,7 +94,8 @@ export const codeVideoRunSchema = z.object({
   outputs: z
     .array(
       z.object({
-        kind: z.enum(['video', 'script', 'scene', 'still']),
+        /** `sheet`: all pictures of a check in one image. */
+        kind: z.enum(['video', 'script', 'scene', 'still', 'sheet']),
         url: z.url().max(4096),
         mediaType: z.string().max(100),
         bytes: count,
@@ -97,5 +103,14 @@ export const codeVideoRunSchema = z.object({
       }),
     )
     .max(12),
+  /** What a check saw. Its stills come in the order of `stillFrames`, then of `motionFrames`. */
+  look: z
+    .object({
+      stillFrames: z.array(count).max(8),
+      /** Neighbouring frames from the moment where most changes. */
+      motionFrames: z.array(count).max(4),
+      notes: z.array(z.string().max(400)).max(20),
+    })
+    .nullish(),
 });
 export type CodeVideoRun = z.infer<typeof codeVideoRunSchema>;

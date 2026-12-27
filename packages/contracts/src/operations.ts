@@ -16,6 +16,7 @@ export const operationTargets = {
   'media.prepareClip': { method: 'POST', path: '/v1/media/prepare-clip' },
   'media.render': { method: 'POST', path: '/v1/media/render' },
   'media.diff': { method: 'POST', path: '/v1/media/diff' },
+  'media.checkScript': { method: 'POST', path: '/v1/media/check-script' },
   'media.lookupTask': { method: 'GET', path: '/v1/media/tasks/lookup' },
   'media.getTask': { method: 'GET', path: '/v1/media/tasks/:id' },
   'assets.create': { method: 'POST', path: '/v1/assets' },

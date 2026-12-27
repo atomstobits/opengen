@@ -22,6 +22,7 @@ export const apiTools: Readonly<Record<string, string>> = {
   'media.prepareClip': 'prepare_video_clip',
   'media.render': 'render_composition',
   'media.diff': 'diff_video',
+  'media.checkScript': 'check_blender_script',
   'media.getTask': 'media_task_get',
   'worldSessions.create': 'world_session_create',
   'worldSessions.list': 'world_session_list',

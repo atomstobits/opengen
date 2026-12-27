@@ -217,7 +217,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
         for (const tag of op.tags ?? []) tags.add(tag);
       }
     }
-    expect(endpoints).toHaveLength(38);
+    expect(endpoints).toHaveLength(39);
     expect([...tags].sort()).toEqual([
       'account',
       'assets',

@@ -7,14 +7,15 @@ import {
   listPublishedMcpSkills,
   type McpSkillCatalogCard,
 } from './skill-catalog-ui';
+import { BlenderVideoSkill } from './blender-video-skill';
 import { SkillsHome } from './skills-home';
 import { SkillsPlayground } from './skills-playground';
 
-// The directory showcases the only published skill. Reverse Video keeps the
-// same composer at its permanent address even when the directory grows.
+// The directory opens with Reverse Video and links to the other skills. Reverse Video
+// keeps the same composer at its permanent address.
 export async function SkillsLanding({ skill }: { skill?: McpSkillCatalogCard }) {
   const skills = listPublishedMcpSkills();
-  const active = skill ?? (skills.length === 1 ? skills[0] : undefined);
+  const active = skill ?? skills.find((item) => item.slug === 'reverse-video');
   const reverseVideo = active?.slug === 'reverse-video';
   const snapshot = await skillSnapshot();
   const examples = active
@@ -50,6 +51,8 @@ export async function SkillsLanding({ skill }: { skill?: McpSkillCatalogCard }) 
           examples={examples}
           origin={origin}
         />
+      ) : skill?.slug === 'blender-video' ? (
+        <BlenderVideoSkill skill={skill} origin={origin} />
       ) : (
         <SkillsPlayground
           mode={skill ? 'detail' : 'hub'}

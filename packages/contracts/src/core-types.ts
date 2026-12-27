@@ -155,12 +155,18 @@ export function inferModalityFromOperation(
   return 'image';
 }
 
-export function typicalDurationForModality(
+export function typicalDurationForOperation(
+  operation: string | undefined,
   modality: 'image' | 'video' | 'audio' | '3d' | 'world',
 ): {
   typicalDurationSeconds: JobTypicalDurationSeconds;
   recommendedWaitMs: number;
 } {
+  // A model writes a script, looks at its pictures and corrects it before the render. With a
+  // script of the customer's own, only two machines have to start.
+  if (operation === 'code-to-video') {
+    return { typicalDurationSeconds: { min: 180, max: 1200 }, recommendedWaitMs: 40_000 };
+  }
   if (modality === 'video') {
     return { typicalDurationSeconds: { min: 120, max: 240 }, recommendedWaitMs: 40_000 };
   }

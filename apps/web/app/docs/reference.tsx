@@ -77,6 +77,7 @@ const tasks: Record<string, string> = {
   prepare_video_clip: 'Prepare a clip',
   render_composition: 'Assemble a video',
   diff_video: 'Compare two videos',
+  check_blender_script: 'Check a Blender script',
 };
 
 export function McpReference({ origin }: { origin: string }) {

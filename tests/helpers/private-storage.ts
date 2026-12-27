@@ -28,6 +28,7 @@ const mp4 = Buffer.from(
 );
 const extensions: Record<string, string> = {
   'image/png': 'png',
+  'image/jpeg': 'jpg',
   'video/mp4': 'mp4',
   'video/quicktime': 'mov',
   'video/webm': 'webm',

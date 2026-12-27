@@ -589,4 +589,4 @@ opengen job get "$JOB_ID"
 - Connect ChatGPT, Claude, Codex, Claude Code, Cursor, or Grok Bot via [MCP Server & Tools](/docs/mcp) and [Agent Clients](/docs/clients).
 - Upload private images, videos, audio, or `.glb` 3D meshes in [Private Assets](/docs/assets), [Image-to-Video Guide](/docs/guides/image-to-video), and [Text-to-3D Guide](/docs/guides/text-to-3d).
 - Launch real-time interactive WebRTC world sessions on Google Genie 4 and fal Worlds in [Real-Time World Sessions](/docs/world-sessions) and [Interactive World Sessions Guide](/docs/guides/world-session).
-- Explore all 38 public OpenAPI 3.1 endpoints interactively in the [API Reference](/docs/api).
+- Explore all 39 public OpenAPI 3.1 endpoints interactively in the [API Reference](/docs/api).
