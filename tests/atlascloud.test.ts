@@ -1344,7 +1344,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       );
     }
 
-    // FLUX 3 Video Edit: 5s measured source reserves 6s ($0.18), settles unpadded 5s ($0.15), and fails closed if unmeasured
+    // FLUX 3 Video Edit: 5s measured source reserves 6s ($0.198), settles unpadded 5s ($0.165), and fails closed if unmeasured
     const fluxRoute = findRoute('atlascloud-undisclosed/bfl-flux-3-video');
     const fluxDep = deploymentsById.get(fluxRoute.deploymentId)!;
     const fluxEdit = parseGenerationRequest({
@@ -1358,12 +1358,12 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       boundedManagedRouteQuote(fluxRoute, fluxEdit, {
         inputMedia: { sourceVideoDurationSeconds: 5 },
       })?.estimatedCostMicros,
-    ).toBe(180_000);
+    ).toBe(198_000);
     expect(
       listedPriceFallbackQuote(fluxRoute, fluxEdit, fluxDep, {
         inputMedia: { sourceVideoDurationSeconds: 5 },
       })?.amountMicros,
-    ).toBe(150_000);
+    ).toBe(165_000);
     expect(listedPriceFallbackQuote(fluxRoute, fluxEdit, fluxDep)).toBeNull();
 
     // Grok Imagine Video Extend: 5s output + 5s measured source reserves 6s input ($0.451), settles 5s input ($0.44)
@@ -1934,8 +1934,8 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       operation: 'image-edit',
       unit: 'image',
       quantity: 1,
-      unitRateMicros: 49_770,
-      amountMicros: 49_770,
+      unitRateMicros: 49_778,
+      amountMicros: 49_778,
     });
     const klingRoute = findRoute('atlascloud-undisclosed/kling-kling-4.0');
     const klingEditTariff = opaquePublishedTariffQuote(

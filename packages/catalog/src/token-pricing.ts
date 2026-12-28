@@ -717,7 +717,7 @@ export function maxTextTokens(...texts: (string | undefined)[]): number {
 }
 
 /** Typical BPE / SentencePiece text token estimate (~4 UTF-8 bytes per token) for normal-case guidance. */
-function typicalTextTokens(...texts: (string | undefined)[]): number {
+export function typicalTextTokens(...texts: (string | undefined)[]): number {
   let bytes = 0;
   for (const text of texts) {
     if (text) bytes += Buffer.byteLength(text, 'utf8');

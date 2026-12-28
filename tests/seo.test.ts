@@ -1115,8 +1115,8 @@ describe('crawler discovery', () => {
         expect(prev.updated >= entry.updated).toBe(true);
       }
     }
-    // The newest review: 3.1 Pro by its fal price, and 3.6 once fal's 3.1 routes have closed.
-    expect(parsedEntries[0]!.id).toMatch(/^https:\/\/opengen\.dev\/examples\/hunyuan-3d-3-/);
+    // The newest review: FLUX 3 by its Atlas Cloud price.
+    expect(parsedEntries[0]!.id).toBe('https://opengen.dev/bfl/flux-3-image');
 
     // Escapes XML entities, strips invalid XML 1.0 control chars, and merges extra feed items cleanly.
     expect(escapeXml(`A & B <tag> "q" 'a'\u0000`)).toBe(
@@ -1185,7 +1185,7 @@ describe('crawler discovery', () => {
     expect(modalities.filter((m) => m === '3d')).toHaveLength(1);
     expect(modalities.filter((m) => m === 'world')).toHaveLength(1);
     // The cards compare prices per unit. Code to video has none, however new its models are.
-    expect(featured[0]!.id).toBe('bytedance/seedance-2.6');
+    expect(featured[0]!.id).toBe('bfl/flux-3-video');
     expect(featured[1]!.id).toBe('google/nano-banana-3');
     expect(featured[2]!.id).toBe('elevenlabs/eleven-v4');
 
@@ -1240,8 +1240,8 @@ describe('crawler discovery', () => {
     );
     const latest = selectLatestModelSeries(modelSeries, { limit: 3 });
     expect(latest).toHaveLength(3);
-    // 3.1 leads by the date of its fal prices, and 3.6 takes over when fal's 3.1 routes close.
-    expect(['tencent/hunyuan-3d-3.1', 'tencent/hunyuan-3d-3.6']).toContain(latest[0]!.id);
+    // Nano Banana 3 leads by the date of its Atlas Cloud prices.
+    expect(latest[0]!.id).toBe('google/nano-banana-3');
 
     const syntheticNewSeries = {
       id: 'acme/future-image-5',

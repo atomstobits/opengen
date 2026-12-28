@@ -211,18 +211,39 @@ describe('Atlas Cloud prices in the daily price check', () => {
     expect(markdown).toContain('have not changed since we recorded them');
   });
 
-  it('keeps reporting the prices that the shortened page shows lower than the full one did', () => {
-    // On 24 December the full page had $0.187, $0.03675 and $0.0245 as their lowest prices. Two days
-    // later the shortened page started lower, and nobody has confirmed the full prices since.
-    expect(atlasCloudStartingPrices['black-forest-labs/flux-3/text-to-video']![0]).toBe(
-      '$0.187/s, list $0.187, no discount',
-    );
-    expect(atlasCloudStartingPrices['google/nano-banana-3/text-to-image']![0]).toBe(
-      '$0.03675/pic, list $0.049, 25% off',
-    );
-    expect(atlasCloudStartingPrices['bytedance/seedream-v5.5/text-to-image']![0]).toBe(
-      '$0.0245/pic, list $0.035, 30% off',
-    );
+  it('knows why four models start lower on the page than what OpenGen charges', () => {
+    // Atlas Cloud's price calculator confirmed our prices on 28 December. The page leaves out its
+    // own 10% on FLUX 3, and the cost of thinking on Nano Banana 3.
+    const recordOf = (endpoint: string) => atlasCloudStartingPrices[endpoint];
+    const day = '2026-12-28';
+    expect(recordOf('black-forest-labs/flux-3/text-to-video')).toEqual([
+      '$0.17/s, list $0.17, no discount',
+      day,
+    ]);
+    expect(recordOf('black-forest-labs/flux-3/edit')).toEqual([
+      '$0.02/pic, list $0.02, no discount',
+      day,
+    ]);
+    expect(recordOf('google/nano-banana-3/edit')).toEqual([
+      '$0.026/pic, list $0.034, 25% off',
+      day,
+    ]);
+    expect(recordOf('bytedance/seedream-v5.5/edit')).toEqual([
+      '$0.014/pic, list $0.02, 30% off',
+      day,
+    ]);
+  });
+
+  it('shows the day the calculator confirmed a price', () => {
+    for (const model of [
+      'bfl-flux-3-video',
+      'bfl-flux-3-image',
+      'google-nano-banana-3',
+      'bytedance-seedream-5.5',
+    ]) {
+      const route = catalog.routes.find(({ id }) => id === `atlascloud-undisclosed/${model}`)!;
+      expect(route.pricingSource.checkedAt).toBe('2026-12-28');
+    }
   });
 
   it('has a record for every endpoint that OpenGen uses, and for no other', () => {
