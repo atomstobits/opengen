@@ -1436,7 +1436,9 @@ for (const [path, area, label, list] of [
     await expect(options.first()).toBeVisible();
   });
 
-test('an early click that is taken back leaves the menu closed after hydration', async ({ page }) => {
+test('an early click that is taken back leaves the menu closed after hydration', async ({
+  page,
+}) => {
   const resume = await holdScripts(page);
   const picker = page.locator('#connect').getByRole('combobox', { name: 'Exact variant' });
   try {
