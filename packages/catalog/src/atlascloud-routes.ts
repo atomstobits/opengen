@@ -9,14 +9,17 @@ import type {
 } from '@media-router/contracts';
 
 export const atlasCloudCheckedAt = '2026-12-17';
-/** The last day somebody checked these prices against Atlas Cloud's page. */
-const atlasCloudPricesCheckedAt = '2026-12-22';
+/** The last day somebody checked these prices with Atlas Cloud's price calculator. It needs a key. */
+const atlasCloudPricesCheckedAt = '2026-12-28';
 export const atlasCloudPricingUrl = 'https://www.atlascloud.ai/pricing/models';
 const atlasCloudModelUrl = (upstream: string) => `https://www.atlascloud.ai/models/${upstream}`;
 
 const regionUnknown = 'No region-specific tariff or inference/storage residency was verified.';
 const usResidencyNote =
   'Atlas Cloud documents US-hosted inference ("all data and servers are located in the United States only"). Storage residency, logs, retention, and ZDR remain unestablished at the public catalog level.';
+
+const seedance25InputNote =
+  'With a video input, at least two seconds of input count for every three seconds of output.';
 
 const src = (url: string, note?: string): Source => ({
   url,
@@ -52,6 +55,25 @@ const seedreamFlashRates = [
   ]),
 ];
 
+const qwenImageRates = [
+  ...fixedRates(
+    'image',
+    [
+      ['1K', 40_000],
+      ['2K', 75_000],
+    ],
+    { operation: 'text-to-image' },
+  ),
+  ...fixedRates(
+    'image',
+    [
+      ['1K', 40_000],
+      ['2K', 40_000],
+    ],
+    { operation: 'image-edit' },
+  ),
+];
+
 const approxRates = (
   unit: Rate['unit'],
   entries: ReadonlyArray<readonly [resolution: string, usdMicros: number]>,
@@ -78,12 +100,6 @@ const tariff = (
   source: { url, checkedAt: atlasCloudPricesCheckedAt },
   conditions: regional ? conditions : [...conditions, regionUnknown],
   ...(outputRates?.length ? { outputRates } : {}),
-});
-
-/** Prices from Atlas Cloud's price calculator, which counts the options too. It needs a key. */
-const calculatedTariff: typeof tariff = (summary, url, conditions, outputRates) => ({
-  ...tariff(summary, url, conditions, outputRates),
-  source: { url, checkedAt: '2026-12-28' },
 });
 
 /**
@@ -298,10 +314,11 @@ export const atlasCloudRoutes: Route[] = [
     },
     rates: [],
     publishedPricing: tariff(
-      'Token-billed postpaid (-25% off official): $13.040625/1M video tokens (480p/720p), $14.3446875/1M (1080p), $7.80/1M with reference video.',
+      'Token-billed postpaid (-25% off official): $13.040625/1M video tokens (480p/720p), $14.3446875/1M (1080p), $7.80/1M with reference video ($8.58/1M at 1080p).',
       atlasCloudPricingUrl,
       [
         'Worked per-second examples without reference video: ~$0.1310/s (480p), ~$0.2817/s (720p), ~$0.6972/s (1080p).',
+        seedance25InputNote,
         'Supports draft mode (480p preview returning draft_id) and draft finalization via bytedance/seedance-2.5/draft-complete.',
         'Video-edit and video-extend route through bytedance/seedance-2.5/reference-to-video with omni_reference_task_type.',
       ],
@@ -316,7 +333,7 @@ export const atlasCloudRoutes: Route[] = [
       ),
     ),
     pricingNote:
-      'Published Atlas Cloud Seedance 2.5 postpaid video-token tariff ($13.040625/1M at 480p/720p, $14.3446875/1M at 1080p, $7.80/1M with video input). Settled from reported completion_tokens.',
+      'Published Atlas Cloud Seedance 2.5 postpaid video-token tariff ($13.040625/1M at 480p/720p, $14.3446875/1M at 1080p, $7.80/1M with video input or $8.58/1M at 1080p). Settled from reported completion_tokens.',
     sourceNote:
       'Documented Atlas Cloud Seedance 2.5 async video endpoints including omni reference/edit/extend and draft-complete. Live execution remains unverified.',
   }),
@@ -341,10 +358,11 @@ export const atlasCloudRoutes: Route[] = [
     },
     rates: [],
     publishedPricing: tariff(
-      'US-hosted token-billed postpaid: $19.26/1M video tokens (480p/720p), $21.186/1M (1080p), $11.52/1M with reference video.',
+      'US-hosted token-billed postpaid: $19.26/1M video tokens (480p/720p), $21.186/1M (1080p), $11.52/1M with reference video ($12.672/1M at 1080p).',
       atlasCloudPricingUrl,
       [
         'Worked per-second examples without reference video: ~$0.1934/s (480p), ~$0.4160/s (720p), ~$1.0296/s (1080p).',
+        seedance25InputNote,
         'Draft mode and draft-complete are not supported on the US-hosted endpoint.',
         usResidencyNote,
       ],
@@ -360,7 +378,7 @@ export const atlasCloudRoutes: Route[] = [
       true,
     ),
     pricingNote:
-      'Published Atlas Cloud Seedance 2.5 US postpaid video-token tariff ($19.26/1M at 480p/720p, $21.186/1M at 1080p, $11.52/1M with video input). Settled from reported completion_tokens.',
+      'Published Atlas Cloud Seedance 2.5 US postpaid video-token tariff ($19.26/1M at 480p/720p, $21.186/1M at 1080p, $11.52/1M with video input or $12.672/1M at 1080p). Settled from reported completion_tokens.',
     sourceNote:
       'Documented Atlas Cloud US-hosted Seedance 2.5 endpoints ("all data and servers are located in the United States only"). Live execution remains unverified.',
   }),
@@ -388,6 +406,7 @@ export const atlasCloudRoutes: Route[] = [
       atlasCloudPricingUrl,
       [
         'Worked per-second examples without reference video: ~$0.0787/s (480p), ~$0.1693/s (720p).',
+        seedance25InputNote,
         'Video-edit and video-extend route through bytedance/seedance-2.5-flash/reference-to-video with omni_reference_task_type.',
       ],
       approxRates(
@@ -419,10 +438,10 @@ export const atlasCloudRoutes: Route[] = [
     durations: dur(4, 15),
     rates: [],
     publishedPricing: tariff(
-      'Token-billed postpaid (-25% off official): $8.40/1M video tokens (480p/720p), $9.24/1M (1080p), $4.6875/1M (4K), $5.16/1M with reference video.',
+      'Token-billed postpaid (-25% off official): $8.40/1M video tokens (480p/720p), $9.24/1M (1080p), $4.80/1M (4K), $5.16/1M with reference video ($5.676/1M at 1080p, $2.9486/1M at 4K).',
       atlasCloudPricingUrl,
       [
-        'Worked per-second examples without reference video: ~$0.0844/s (480p), ~$0.1814/s (720p), ~$0.4491/s (1080p), ~$0.9114/s (4K).',
+        'Worked per-second examples without reference video: ~$0.0844/s (480p), ~$0.1814/s (720p), ~$0.4491/s (1080p), ~$0.9331/s (4K).',
       ],
       approxRates(
         'output-second',
@@ -430,13 +449,13 @@ export const atlasCloudRoutes: Route[] = [
           ['480p', 84_370],
           ['720p', 181_440],
           ['1080p', 449_064],
-          ['4K', 911_420],
+          ['4K', 933_120],
         ],
         'Atlas Cloud worked example without reference video. Actual billing uses reported completion_tokens.',
       ),
     ),
     pricingNote:
-      'Published Atlas Cloud Seedance 2.0 postpaid video-token tariff ($8.40/1M at 480p/720p, $9.24/1M at 1080p, $4.6875/1M at 4K, $5.16/1M with video input).',
+      'Published Atlas Cloud Seedance 2.0 postpaid video-token tariff ($8.40/1M at 480p/720p, $9.24/1M at 1080p, $4.80/1M at 4K, $5.16/1M with video input, $5.676/1M at 1080p or $2.9486/1M at 4K).',
     sourceNote:
       'Documented Atlas Cloud Seedance 2.0 async video endpoints (480p–4K). Live execution remains unverified.',
   }),
@@ -456,10 +475,10 @@ export const atlasCloudRoutes: Route[] = [
     durations: dur(4, 15),
     rates: [],
     publishedPricing: tariff(
-      'US-hosted token-billed postpaid: $12.60/1M video tokens (480p/720p), $13.86/1M (1080p), $7.5014/1M (4K), $7.74/1M with reference video.',
+      'US-hosted token-billed postpaid: $12.60/1M video tokens (480p/720p), $13.86/1M (1080p), $7.0326/1M (4K), $7.74/1M with reference video ($8.514/1M at 1080p, $4.32/1M at 4K).',
       atlasCloudPricingUrl,
       [
-        'Worked per-second examples without reference video: ~$0.1266/s (480p), ~$0.2722/s (720p), ~$0.6736/s (1080p), ~$1.4583/s (4K).',
+        'Worked per-second examples without reference video: ~$0.1266/s (480p), ~$0.2722/s (720p), ~$0.6736/s (1080p), ~$1.3671/s (4K).',
         usResidencyNote,
       ],
       approxRates(
@@ -468,14 +487,14 @@ export const atlasCloudRoutes: Route[] = [
           ['480p', 126_554],
           ['720p', 272_160],
           ['1080p', 673_596],
-          ['4K', 1_458_272],
+          ['4K', 1_367_129],
         ],
         'Atlas Cloud US-hosted worked example without reference video. Actual billing uses reported completion_tokens.',
       ),
       true,
     ),
     pricingNote:
-      'Published Atlas Cloud Seedance 2.0 US postpaid video-token tariff ($12.60/1M at 480p/720p, $13.86/1M at 1080p, $7.5014/1M at 4K, $7.74/1M with video input).',
+      'Published Atlas Cloud Seedance 2.0 US postpaid video-token tariff ($12.60/1M at 480p/720p, $13.86/1M at 1080p, $7.0326/1M at 4K, $7.74/1M with video input, $8.514/1M at 1080p or $4.32/1M at 4K).',
     liveVerification: {
       checkedAt: atlasCloudCheckedAt,
       operation: 'text-to-video',
@@ -655,27 +674,27 @@ export const atlasCloudRoutes: Route[] = [
       ...fixedRates(
         'output-second',
         [
-          ['720p', 91_060],
-          ['1080p', 136_300],
-          ['4K', 318_420],
+          ['720p', 118_378],
+          ['1080p', 177_190],
+          ['4K', 413_946],
         ],
         { operation: 'reference-to-video' },
       ),
       ...fixedRates(
         'output-second',
         [
-          ['720p', 91_060],
-          ['1080p', 136_300],
-          ['4K', 318_420],
+          ['720p', 141_752],
+          ['1080p', 212_628],
+          ['4K', 496_132],
         ],
         { operation: 'video-edit' },
       ),
     ],
     publishedPricing: tariff(
-      'Per second (-42% off official): t2v/i2v $0.118378 (720p), $0.17719 (1080p), $0.413946 (4K); r2v/video-edit $0.09106 (720p), $0.1363 (1080p), $0.31842 (4K) per billable second.',
+      'Per output second: $0.118378 (720p), $0.17719 (1080p), $0.413946 (4K); with a video input $0.141752 (720p), $0.212628 (1080p), $0.496132 (4K).',
       atlasCloudPricingUrl,
       [
-        'Reference-to-video with video input and video-edit include input video duration in managed reservations.',
+        'Reference images add no charge. With a video input, half the rate is due for each second of input and output, and at least the full rate for the output.',
       ],
       [
         ...fixedRates(
@@ -699,25 +718,25 @@ export const atlasCloudRoutes: Route[] = [
         ...fixedRates(
           'output-second',
           [
-            ['720p', 91_060],
-            ['1080p', 136_300],
-            ['4K', 318_420],
+            ['720p', 118_378],
+            ['1080p', 177_190],
+            ['4K', 413_946],
           ],
           { operation: 'reference-to-video' },
         ),
         ...fixedRates(
           'output-second',
           [
-            ['720p', 91_060],
-            ['1080p', 136_300],
-            ['4K', 318_420],
+            ['720p', 141_752],
+            ['1080p', 212_628],
+            ['4K', 496_132],
           ],
           { operation: 'video-edit' },
         ),
       ],
     ),
     pricingNote:
-      'Published Atlas Cloud Kling 4.0 per-second tariff (-42%): $0.118378/$0.17719/$0.413946 (t2v/i2v) and $0.09106/$0.1363/$0.31842 (r2v/edit) across 720p/1080p/4K.',
+      'Published Atlas Cloud Kling 4.0 per-second tariff: $0.118378/$0.17719/$0.413946, or $0.141752/$0.212628/$0.496132 with a video input, across 720p/1080p/4K.',
     sourceNote:
       'Documented Atlas Cloud Kling Video 4.0 async endpoints (t2v, i2v, r2v, video-edit). Live execution remains unverified.',
   }),
@@ -738,24 +757,24 @@ export const atlasCloudRoutes: Route[] = [
     rates: [
       ...fixedRates('output-second', [['720p', 85_722]], { operation: 'text-to-video' }),
       ...fixedRates('output-second', [['720p', 85_722]], { operation: 'image-to-video' }),
-      ...fixedRates('output-second', [['720p', 65_940]], { operation: 'reference-to-video' }),
-      ...fixedRates('output-second', [['720p', 65_940]], { operation: 'video-edit' }),
+      ...fixedRates('output-second', [['720p', 85_722]], { operation: 'reference-to-video' }),
+      ...fixedRates('output-second', [['720p', 114_296]], { operation: 'video-edit' }),
     ],
     publishedPricing: tariff(
-      'Per second at 720p (-30% off official): $0.085722 (t2v/i2v); $0.06594 (r2v/video-edit) per billable second.',
+      'Per output second at 720p: $0.085722; with a video input $0.114296.',
       atlasCloudPricingUrl,
       [
-        'Reference-to-video with video input and video-edit include input video duration in managed reservations.',
+        'Reference images add no charge. With a video input, half the rate is due for each second of input and output, and at least the full rate for the output.',
       ],
       [
         ...fixedRates('output-second', [['720p', 85_722]], { operation: 'text-to-video' }),
         ...fixedRates('output-second', [['720p', 85_722]], { operation: 'image-to-video' }),
-        ...fixedRates('output-second', [['720p', 65_940]], { operation: 'reference-to-video' }),
-        ...fixedRates('output-second', [['720p', 65_940]], { operation: 'video-edit' }),
+        ...fixedRates('output-second', [['720p', 85_722]], { operation: 'reference-to-video' }),
+        ...fixedRates('output-second', [['720p', 114_296]], { operation: 'video-edit' }),
       ],
     ),
     pricingNote:
-      'Published Atlas Cloud Kling 4.0 Flash per-second tariff (-30%): $0.085722/s (t2v/i2v) and $0.06594/s (r2v/edit) at 720p.',
+      'Published Atlas Cloud Kling 4.0 Flash per-second tariff: $0.085722/s, or $0.114296/s with a video input, at 720p.',
     sourceNote:
       'Documented Atlas Cloud Kling Video 4.0 Flash async endpoints. Live execution remains unverified.',
   }),
@@ -859,7 +878,7 @@ export const atlasCloudRoutes: Route[] = [
       'Per billable second (-5% off official): $0.0646 (480p), $0.133 (720p), $0.266 (1080p).',
       atlasCloudPricingUrl,
       [
-        'Video-edit follows input clip length; reference-to-video, video-edit, and video-extend reserve output + input video seconds.',
+        'Video-edit follows input clip length; reference-to-video, video-edit, and video-extend add 60% of the rate per input video second.',
       ],
       fixedRates('output-second', [
         ['480p', 64_600],
@@ -1089,7 +1108,7 @@ export const atlasCloudRoutes: Route[] = [
       'Per output second (-5% off official): $0.0475 (480p), $0.076 (768p); prompt expansion +$0.11115/request.',
       atlasCloudPricingUrl,
       [
-        '5s 768p default clip is $0.38 ($0.49115 with prompt expansion). Reference-to-video is calculated from inputs (adds reference video seconds at resolution rate and $0.038 per image beyond five).',
+        '5s 768p default clip is $0.38 ($0.49115 with prompt expansion). Reference-to-video is calculated from inputs (adds $0.052535 (480p) or $0.13585 (768p) per reference video second and $0.0703 per image beyond two).',
       ],
       [
         ...fixedRates(
@@ -1167,8 +1186,8 @@ export const atlasCloudRoutes: Route[] = [
       'Per output second (-20% off official): $0.0596352 (720p), $0.0874368 (1080p), $0.1708416 (4K).',
       atlasCloudPricingUrl,
       [
-        'Reference-to-video adds $0.001344 per applied reference image and $0.02088 per applied reference video clip.',
-        'Video-edit preserves source clip length and resolution (calculated from inputs); video-extend supports 3–10 seconds.',
+        'Each frame or reference image adds $0.001344, and each reference video clip $0.02088.',
+        'Video-edit preserves source clip length and resolution (calculated from inputs); video-extend supports 3–10 seconds. Both add $0.00696 per second of the source video.',
       ],
       [
         ...fixedRates(
@@ -1210,7 +1229,7 @@ export const atlasCloudRoutes: Route[] = [
       ],
     ),
     pricingNote:
-      'Published Atlas Cloud Gemini Omni 1.2 Flash per-second tariff (-20%): $0.0596352 (720p), $0.0874368 (1080p), $0.1708416 (4K), plus R2V reference surcharges.',
+      'Published Atlas Cloud Gemini Omni 1.2 Flash per-second tariff (-20%): $0.0596352 (720p), $0.0874368 (1080p), $0.1708416 (4K), plus image and video input surcharges.',
     sourceNote:
       'Documented Atlas Cloud Gemini Omni 1.2 Flash async video endpoints (t2v, i2v, r2v, edit, extend). Live execution remains unverified.',
   }),
@@ -1266,7 +1285,7 @@ export const atlasCloudRoutes: Route[] = [
       atlasCloudPricingUrl,
       [
         'Reference-to-video adds $0.001512 per applied reference image and $0.02349 per applied reference video clip.',
-        'Video-edit preserves source clip length and resolution (calculated from inputs).',
+        'Video-edit preserves source clip length and resolution (calculated from inputs). Video-edit and video-extend add $0.00783 per second of the source video.',
       ],
       [
         ...fixedRates(
@@ -1308,7 +1327,7 @@ export const atlasCloudRoutes: Route[] = [
       ],
     ),
     pricingNote:
-      'Published Atlas Cloud Gemini Omni 1.1 Flash per-second tariff (-10%): $0.099 (720p), $0.144 (1080p), $0.279 (4K), plus R2V reference surcharges.',
+      'Published Atlas Cloud Gemini Omni 1.1 Flash per-second tariff (-10%): $0.099 (720p), $0.144 (1080p), $0.279 (4K), plus reference and source video surcharges.',
     sourceNote:
       'Documented Atlas Cloud Gemini Omni 1.1 Flash async video endpoints (t2v, i2v, r2v, edit, extend). Live execution remains unverified.',
   }),
@@ -1330,7 +1349,7 @@ export const atlasCloudRoutes: Route[] = [
       'video-edit': {
         resolutions: [],
         durations: [],
-        publishedPricing: calculatedTariff(
+        publishedPricing: tariff(
           'Video edit: $0.033 per input video second.',
           atlasCloudPricingUrl,
           ['Preserves source clip duration (up to 15s).'],
@@ -1338,7 +1357,7 @@ export const atlasCloudRoutes: Route[] = [
         ),
       },
       'video-extend': {
-        publishedPricing: calculatedTariff(
+        publishedPricing: tariff(
           'Video extend: $0.451/s (720p), $0.583/s (1080p).',
           atlasCloudPricingUrl,
           ['Billed per output extension second across 5–20 seconds.'],
@@ -1380,7 +1399,7 @@ export const atlasCloudRoutes: Route[] = [
       ),
       { resolution: '', operation: 'video-edit', unit: 'output-second', usdMicros: 33_000 },
     ],
-    publishedPricing: calculatedTariff(
+    publishedPricing: tariff(
       'Per output second: t2v/i2v $0.187 (720p), $0.319 (1080p); video-extend $0.451 (720p), $0.583 (1080p); video-edit $0.033/s.',
       atlasCloudPricingUrl,
       [
@@ -1444,7 +1463,7 @@ export const atlasCloudRoutes: Route[] = [
       ...fixedRates('output-second', [['1080p', 275_000]], { operation: 'image-to-video' }),
     ],
     publishedPricing: tariff(
-      'Per output second: $0.088 (480p), $0.154 (720p), $0.275 (1080p on t2v/i2v).',
+      'Per output second: $0.088 (480p), $0.154 (720p), $0.275 (1080p on t2v/i2v); +$0.011 per input image.',
       atlasCloudPricingUrl,
       ['Reference-to-video supports 480p and 720p (up to 7 reference images).'],
       [
@@ -1487,7 +1506,7 @@ export const atlasCloudRoutes: Route[] = [
       ...fixedRates('output-second', [['1080p', 87_500]], { operation: 'image-to-video' }),
     ],
     publishedPricing: tariff(
-      'Developer tier (-65%): $0.028/s (480p), $0.049/s (720p), $0.0875/s (1080p on t2v/i2v).',
+      'Developer tier (-65%): $0.028/s (480p), $0.049/s (720p), $0.0875/s (1080p on t2v/i2v); +$0.0035 per input image.',
       atlasCloudPricingUrl,
       ['Reference-to-video supports 480p and 720p (up to 7 reference images).'],
       [
@@ -1522,7 +1541,7 @@ export const atlasCloudRoutes: Route[] = [
       ['1080p', 154_000],
     ]),
     publishedPricing: tariff(
-      'Per output second: $0.022 (480p), $0.033 (720p), $0.154 (1080p).',
+      'Per output second: $0.022 (480p), $0.033 (720p), $0.154 (1080p); +$0.011 for the first frame.',
       atlasCloudPricingUrl,
       ['1080p is upscaled from 720p on Grok Imagine Video 1.5 Lite.'],
       fixedRates('output-second', [
@@ -1555,7 +1574,7 @@ export const atlasCloudRoutes: Route[] = [
       ['1080p', 49_000],
     ]),
     publishedPricing: tariff(
-      'Developer tier (-65%): $0.007/s (480p), $0.0105/s (720p), $0.049/s (1080p).',
+      'Developer tier (-65%): $0.007/s (480p), $0.0105/s (720p), $0.049/s (1080p); +$0.0035 for the first frame.',
       atlasCloudPricingUrl,
       ['1080p is upscaled from 720p on Grok Imagine Video 1.5 Lite.'],
       fixedRates('output-second', [
@@ -1940,7 +1959,7 @@ export const atlasCloudRoutes: Route[] = [
       { operation: 'text-to-image' },
     ),
     publishedPricing: tariff(
-      'Per image (-10% off official): $0.0567 (2K), $0.0846 (4K), $0.1413 (8K); +$0.0027 per reference image.',
+      'Per image (-10% off official): $0.0567 (2K), $0.0846 (4K), $0.1413 (8K); +$0.0027 per reference image, once per request.',
       atlasCloudPricingUrl,
       [
         'Both text-to-image and multi-reference image-edit use kwaivgi/kling-image-v4.0/text-to-image; each reference image adds $0.0027 ($0.0594 / $0.0873 / $0.144 with 1 ref).',
@@ -1975,7 +1994,7 @@ export const atlasCloudRoutes: Route[] = [
     operationCapabilities: {
       'image-upscale': {
         resolutions: ['2K', '4K', '8K'],
-        publishedPricing: calculatedTariff(
+        publishedPricing: tariff(
           'Image upscale (-25% off official, incl. 1 input image): $0.03876 (2K), $0.08601 (4K), $0.25626 (8K).',
           atlasCloudPricingUrl,
           ['Direct upsampling via google/nano-banana-3/upscale.'],
@@ -2012,7 +2031,7 @@ export const atlasCloudRoutes: Route[] = [
         { operation: 'image-upscale' },
       ),
     ],
-    publishedPricing: calculatedTariff(
+    publishedPricing: tariff(
       'Per image (-25% off official): t2i $0.03675 (1K), $0.04875 (2K), $0.096 (4K), $0.26625 (8K); upscale $0.03876 (2K), $0.08601 (4K), $0.25626 (8K).',
       atlasCloudPricingUrl,
       [
@@ -2350,7 +2369,7 @@ export const atlasCloudRoutes: Route[] = [
       ['2K', 111_100],
       ['4K', 441_100],
     ]),
-    publishedPricing: calculatedTariff(
+    publishedPricing: tariff(
       'Per image: $0.02255 (768sq), $0.0275 (1K), $0.1111 (2K), $0.4411 (4K).',
       atlasCloudPricingUrl,
       ['Multi-reference image editing up to 10 images incurs no per-reference surcharge.'],
@@ -2379,7 +2398,7 @@ export const atlasCloudRoutes: Route[] = [
     resolutions: ['1K', '2K'],
     rates: fixedRates('image', [['1K', 44_000]], { operation: 'text-to-image' }),
     publishedPricing: tariff(
-      'Per image: low $0.044 (1K), $0.066 (2K); medium $0.066 (1K), $0.088 (2K); image-edit adds $0.011 per reference image.',
+      'Per image: low $0.044 (1K), $0.066 (2K); medium $0.066 (1K), $0.088 (2K); image-edit adds $0.011 per reference image, once per request.',
       atlasCloudPricingUrl,
       [
         'Adapter defaults quality to low when omitted ($0.044 1K on /pricing/models; $0.066 2K); setting quality="medium", 2K low, or editing with reference images uses bounded managed quotes.',
@@ -2429,7 +2448,7 @@ export const atlasCloudRoutes: Route[] = [
     resolutions: ['1K', '2K'],
     rates: fixedRates('image', [['1K', 14_000]], { operation: 'text-to-image' }),
     publishedPricing: tariff(
-      'Developer tier (-65%): low $0.014 (1K), $0.021 (2K); medium $0.021 (1K), $0.028 (2K); image-edit adds $0.0035 per reference image.',
+      'Developer tier (-65%): low $0.014 (1K), $0.021 (2K); medium $0.021 (1K), $0.028 (2K); image-edit adds $0.0035 per reference image, once per request.',
       atlasCloudPricingUrl,
       [
         'Adapter defaults quality to low when omitted ($0.014 1K on /pricing/models; $0.021 2K at -65% Developer discount); setting quality="medium", 2K low, or editing with reference images uses bounded managed quotes.',
@@ -2496,7 +2515,7 @@ export const atlasCloudRoutes: Route[] = [
         { operation: 'image-edit' },
       ),
     ],
-    publishedPricing: calculatedTariff(
+    publishedPricing: tariff(
       'Per image: $0.014 (1K, 1.5K), $0.0245 (2K); image-edit adds $0.0056 per reference image.',
       atlasCloudPricingUrl,
       ['The listed image-edit rates include one reference image.'],
@@ -2689,21 +2708,18 @@ export const atlasCloudRoutes: Route[] = [
     providerModelName: 'Qwen Image 3.0 Pro',
     operations: [...imgOps],
     resolutions: ['1K', '2K'],
-    rates: fixedRates('image', [
-      ['1K', 40_000],
-      ['2K', 75_000],
-    ]),
+    rates: qwenImageRates,
     publishedPricing: tariff(
-      'Per image: $0.04 (1K), $0.075 (2K) across text-to-image and image-edit.',
+      'Per image: text-to-image $0.04 (1K), $0.075 (2K); image-edit $0.04 at any size, +$0.003 per reference image.',
       atlasCloudPricingUrl,
-      ['Supports 1–4 images per request; image-edit accepts up to 3 reference images.'],
-      fixedRates('image', [
-        ['1K', 40_000],
-        ['2K', 75_000],
-      ]),
+      [
+        'Supports 1–4 images per request; image-edit accepts up to 3 reference images.',
+        'A text-to-image size of up to 2,097,152 pixels has the 1K price.',
+      ],
+      qwenImageRates,
     ),
     pricingNote:
-      'Published Atlas Cloud Qwen Image 3.0 Pro tariff: $0.04/image (1K), $0.075/image (2K).',
+      'Published Atlas Cloud Qwen Image 3.0 Pro tariff: text-to-image $0.04 (1K), $0.075 (2K); image-edit $0.04 + $0.003 per reference image.',
     sourceNote:
       'Documented Atlas Cloud Qwen Image 3.0 Pro async endpoints. Live execution remains unverified.',
   }),

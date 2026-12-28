@@ -73,7 +73,7 @@ import {
   type InputMediaHints,
   type ManagedQuoteOptions,
 } from './token-pricing';
-import { boundedManagedRouteQuote } from './managed-pricing';
+import { atlasCloudFramesCostExtra, boundedManagedRouteQuote } from './managed-pricing';
 import { expectedRateUnitsForModality, listRoutePricing, validateCatalogPricing } from './pricing';
 import {
   collectionNotFound,
@@ -127,6 +127,7 @@ export {
   type ManagedQuoteOptions,
 } from './token-pricing';
 export {
+  atlasCloudFramesCostExtra,
   boundedManagedRouteQuote,
   resolveAtlasCloudGptImage25DeveloperTier,
   resolveAtlasCloudSeedreamTier,
@@ -1454,6 +1455,7 @@ export function planGeneration(
           args.aspectRatio !== undefined &&
           args.aspectRatio !== 'auto' &&
           args.aspectRatio !== '1:1') ||
+        atlasCloudFramesCostExtra(route, input.operation) ||
         (route.adapter === 'atlascloud' && route.modelId === 'google/nano-banana-3') ||
         (route.adapter === 'atlascloud' &&
           route.modelId === 'xai/grok-imagine-image-2.0' &&
