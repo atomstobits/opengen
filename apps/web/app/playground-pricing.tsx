@@ -46,7 +46,7 @@ import {
 import { formatUsdPrice } from './format-usd';
 import { DiscountBadge } from './discount-badge';
 import { percentOff } from './price-discount';
-import { hasCompletionSamples, Icon } from './ui';
+import { hasCompletionSamples, Icon, resolveSafeHeaderPromoHref } from './ui';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 export { routeIdentity };
 import { eligibleReuseRoutes } from './playground-request';
@@ -1356,13 +1356,17 @@ export function PlaygroundPricing({
     !signInNotice && activePromotion?.coversFullCost
       ? activePromotion.remainingFreeUnits
       : undefined;
-  const signedInCrossModelPromo =
+  const safeCrossModelPromoHref =
     !signInNotice &&
     !activePromotion?.coversFullCost &&
     promotionBanner &&
     !promotionBanner.requiresSignUp &&
     (promotionBanner.freeRemainingUnits ?? 0) > 0
-      ? promotionBanner
+      ? resolveSafeHeaderPromoHref(promotionBanner.ctaHref)
+      : null;
+  const signedInCrossModelPromo =
+    safeCrossModelPromoHref && promotionBanner
+      ? { ...promotionBanner, ctaHref: safeCrossModelPromoHref }
       : null;
 
   const compareInfo = useMemo(
@@ -1592,11 +1596,25 @@ export function PlaygroundPricing({
                 ? 'Insufficient credit'
                 : '$0.00 credit'}
             </span>
-            {resolvedBillingHref ? (
-              <a href={resolvedBillingHref}>Add credit →</a>
-            ) : (
-              <a href="/app/providers">Use BYOK →</a>
-            )}
+            <span className={styles.mobileDockCreditActions}>
+              {signedInCrossModelPromo && (
+                <a
+                  href={signedInCrossModelPromo.ctaHref}
+                  data-testid="playground-mobile-credit-free-offer-cta"
+                >
+                  {signedInCrossModelPromo.ctaLabel}
+                  {signedInCrossModelPromo.freeRemainingUnits != null
+                    ? ` (${signedInCrossModelPromo.freeRemainingUnits})`
+                    : ''}{' '}
+                  →
+                </a>
+              )}
+              {resolvedBillingHref ? (
+                <a href={resolvedBillingHref}>Add credit →</a>
+              ) : (
+                <a href="/app/providers">Use BYOK →</a>
+              )}
+            </span>
           </div>
         )}
         <p className={styles.desktopStatus} role="status" aria-atomic="true">
@@ -1933,21 +1951,32 @@ export function PlaygroundPricing({
                 ? resolvedBillingHref
                   ? `Try ${freeOfferAction.modelName} at $0${freeOfferAction.remainingFreeUnits != null ? ` (${freeOfferAction.remainingFreeUnits} left)` : ''}, or top up your workspace credit for this model.`
                   : `Try ${freeOfferAction.modelName} at $0${freeOfferAction.remainingFreeUnits != null ? ` (${freeOfferAction.remainingFreeUnits} left)` : ''}, or add workspace credit / switch Pay with to BYOK.`
+                : signedInCrossModelPromo
+                  ? resolvedBillingHref
+                    ? `${signedInCrossModelPromo.headline} at $0, or top up your workspace credit for this model.`
+                    : `${signedInCrossModelPromo.headline} at $0, or add workspace credit / switch Pay with to BYOK.`
+                  : resolvedBillingHref
+                    ? 'Top up your workspace credit, then try generating again.'
+                    : 'Add workspace credit on your gateway or switch Pay with to BYOK, then try generating again.'
+              : signedInCrossModelPromo
+                ? resolvedBillingHref
+                  ? effectiveCreditNotice.showByokOption
+                    ? `${signedInCrossModelPromo.headline} at $0, or add prepaid credit / switch Pay with to your provider account for this model.`
+                    : `${signedInCrossModelPromo.headline} at $0, or add prepaid credit to generate with this model.`
+                  : effectiveCreditNotice.showByokOption
+                    ? `${signedInCrossModelPromo.headline} at $0, or switch Pay with to your provider account (BYOK) / fund workspace credit on your gateway.`
+                    : `${signedInCrossModelPromo.headline} at $0, or connect a provider key (BYOK) / fund workspace credit on your gateway.`
                 : resolvedBillingHref
-                  ? 'Top up your workspace credit, then try generating again.'
-                  : 'Add workspace credit on your gateway or switch Pay with to BYOK, then try generating again.'
-              : resolvedBillingHref
-                ? effectiveCreditNotice.showByokOption
-                  ? 'Add prepaid credit or switch Pay with to your provider account.'
-                  : 'Add prepaid credit to generate with OpenGen.'
-                : effectiveCreditNotice.showByokOption
-                  ? 'Switch Pay with to your provider account (BYOK) or fund workspace credit on your gateway.'
-                  : 'Connect a provider key (BYOK) or fund workspace credit on your gateway.'}
+                  ? effectiveCreditNotice.showByokOption
+                    ? 'Add prepaid credit or switch Pay with to your provider account.'
+                    : 'Add prepaid credit to generate with OpenGen.'
+                  : effectiveCreditNotice.showByokOption
+                    ? 'Switch Pay with to your provider account (BYOK) or fund workspace credit on your gateway.'
+                    : 'Connect a provider key (BYOK) or fund workspace credit on your gateway.'}
           </p>
           <div className={styles.creditActions}>
-            {effectiveCreditNotice.kind === 'insufficient-balance' &&
-              freeOfferAction &&
-              (freeOfferAction.onApply ? (
+            {effectiveCreditNotice.kind === 'insufficient-balance' && freeOfferAction ? (
+              freeOfferAction.onApply ? (
                 <button
                   type="button"
                   className={styles.freeOfferAction}
@@ -1968,7 +1997,25 @@ export function PlaygroundPricing({
                   <span>{freeOfferAction.label}</span>
                   <Icon name="arrow" size={14} />
                 </a>
-              ))}
+              )
+            ) : (
+              signedInCrossModelPromo && (
+                <a
+                  className={styles.freeOfferAction}
+                  href={signedInCrossModelPromo.ctaHref}
+                  data-testid="playground-credit-free-offer-cta"
+                >
+                  <Icon name="spark" size={14} />
+                  <span>
+                    {signedInCrossModelPromo.ctaLabel}
+                    {signedInCrossModelPromo.freeRemainingUnits != null
+                      ? ` (${signedInCrossModelPromo.freeRemainingUnits} left)`
+                      : ''}
+                  </span>
+                  <Icon name="arrow" size={14} />
+                </a>
+              )
+            )}
             {resolvedBillingHref ? (
               <a className={styles.creditAction} href={resolvedBillingHref}>
                 Add workspace credit →

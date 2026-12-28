@@ -136,6 +136,15 @@ export async function PlaygroundScreen({ query }: { query: SearchParams }) {
       <SiteHeader active="playground" />
       <main className="playground-page page-width">
         <PlaygroundApp
+          key={[
+            initialModelId,
+            initialOperation ?? '',
+            route?.id ?? '',
+            route ? '' : (region ?? ''),
+            example?.id ?? '',
+            sample ? `${sample.modelId}:${sample.operation}` : '',
+            rawWorldSessionId ?? '',
+          ].join('|')}
           extraExamples={extraExamples?.filter((item) => item.operation === initialTask)}
           initialExampleId={example?.id}
           initialSample={

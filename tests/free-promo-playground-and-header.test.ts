@@ -75,7 +75,10 @@ await build({
         computePlaygroundCostSummary,
         selectPlaygroundOffer,
       } from './apps/web/app/playground-pricing';
-      export { resolveHeaderBalanceDisplay } from './apps/web/app/ui';
+      export {
+        resolveHeaderBalanceDisplay,
+        resolveSafeHeaderPromoHref,
+      } from './apps/web/app/ui';
       export { __setMockPromotions } from ${JSON.stringify(mockEditionPath)};
     `,
     resolveDir: ossDir,
@@ -115,6 +118,7 @@ const {
   computePlaygroundCostSummary,
   selectPlaygroundOffer,
   resolveHeaderBalanceDisplay,
+  resolveSafeHeaderPromoHref,
   __setMockPromotions,
 } = requireFromTest(entry) as typeof import('../apps/web/app/playground-pricing') &
   typeof import('../apps/web/app/ui') & {
@@ -499,5 +503,107 @@ describe('SiteHeader balance pill free-generation awareness', () => {
     expect(funded.freeRemainingUnits).toBe(2);
     expect(funded.title).toContain('2 free generations ready');
     expect(funded.title).toContain('Reserved for jobs: $0.40');
+    expect(funded.actionIcon).toBe('plus');
+  });
+
+  it('routes the 2 free header badge directly to the free Playground offer with arrow icon and safe internal URL guard', () => {
+    const freeOfferHref =
+      '/playground?model=kling%2Fkling-image-4.0&operation=text-to-image&route=kling-ap-southeast-1%2Fkling-kling-image-4.0';
+    const headline = '2 free Kling Image 4 · Official Kling AI generations ready';
+
+    expect(resolveSafeHeaderPromoHref(freeOfferHref)).toBe(freeOfferHref);
+    expect(resolveSafeHeaderPromoHref('https://evil.example/playground')).toBeNull();
+    expect(resolveSafeHeaderPromoHref('//evil.example/playground')).toBeNull();
+    expect(resolveSafeHeaderPromoHref('/\\evil.example/playground')).toBeNull();
+    expect(resolveSafeHeaderPromoHref('/\t/evil.example')).toBeNull();
+    expect(resolveSafeHeaderPromoHref('/\n/evil.example')).toBeNull();
+    expect(resolveSafeHeaderPromoHref('')).toBeNull();
+
+    const promoWithHref = resolveHeaderBalanceDisplay({
+      balance: { availableMicros: 0, reservedMicros: 0 },
+      balanceStatus: 'ready',
+      freeRemainingUnits: 2,
+      promotionsPending: false,
+      freeOfferHref,
+      freeOfferHeadline: headline,
+    });
+    expect(promoWithHref.text).toBe('2 free');
+    expect(promoWithHref.tone).toBe('header-balance-promo');
+    expect(promoWithHref.icon).toBe('spark');
+    expect(promoWithHref.actionIcon).toBe('arrow');
+    expect(promoWithHref.title).toContain(headline);
+    expect(promoWithHref.title).toContain('Open Playground to use your free generations.');
+    expect(promoWithHref.ariaLabel).toContain('Open Playground to generate free');
+
+    // Unsafe external ctaHref falls back to billing semantics instead of an open redirect.
+    const unsafeHref = resolveHeaderBalanceDisplay({
+      balance: { availableMicros: 0, reservedMicros: 0 },
+      balanceStatus: 'ready',
+      freeRemainingUnits: 2,
+      promotionsPending: false,
+      freeOfferHref: 'https://evil.example',
+      freeOfferHeadline: headline,
+    });
+    expect(unsafeHref.actionIcon).toBe('plus');
+    expect(unsafeHref.title).toContain('Open billing');
+  });
+
+  it('surfaces a direct free-model CTA inside $0.00 credit callouts when viewing a paid model', () => {
+    const paidModel = catalog.models.find((m) => m.id === 'openai/gpt-image-2.5-flare')!;
+    const routes = catalog.routes.filter(
+      (r) => r.modelId === paidModel.id && r.status !== 'retired',
+    );
+    const draft = initialPlaygroundRequest(paidModel, routes, undefined, 'text-to-image');
+    draft.input.prompt = 'Sunlit ceramic studio still life';
+
+    const freeHref =
+      '/playground?model=kling%2Fkling-image-4.0&operation=text-to-image&route=kling-ap-southeast-1%2Fkling-kling-image-4.0';
+
+    __setMockPromotions({
+      routeMatcher: () => null,
+      pending: false,
+      banner: {
+        campaignKey: 'kling-image-4-new-user-free',
+        eyebrow: '2/2 FREE LEFT',
+        headline: '2 free Kling Image 4 · Official Kling AI generations ready',
+        detail: 'Auto-applied at $0.',
+        ctaLabel: 'Generate free',
+        ctaHref: freeHref,
+        requiresSignUp: false,
+        freeRemainingUnits: 2,
+        freeQuotaLimit: 2,
+      },
+    });
+
+    const paidModelZeroBalanceHtml = renderToStaticMarkup(
+      createElement(PlaygroundPricing, {
+        catalog,
+        model: paidModel,
+        routes,
+        draft,
+        job: null,
+        readiness: 'Review the estimated cost below and select Generate.',
+        mobileStatus: 'Ready to generate',
+        busy: false,
+        canGenerate: true,
+        onGenerate: () => {},
+        error: '',
+        creditNotice: {
+          kind: 'zero-balance',
+          billingHref: '/billing?topup=1&returnTo=%2Fplayground',
+          showByokOption: false,
+        },
+      }),
+    );
+
+    expect(paidModelZeroBalanceHtml).toContain('data-testid="playground-credit-free-offer-cta"');
+    expect(paidModelZeroBalanceHtml).toContain(
+      'data-testid="playground-mobile-credit-free-offer-cta"',
+    );
+    expect(paidModelZeroBalanceHtml).toContain('Generate free (2 left)');
+    expect(paidModelZeroBalanceHtml).toContain(freeHref.replaceAll('&', '&amp;'));
+    expect(paidModelZeroBalanceHtml).toContain('Add workspace credit →');
+
+    __setMockPromotions({ routeMatcher: null, pending: false, banner: null });
   });
 });
