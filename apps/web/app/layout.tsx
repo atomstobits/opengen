@@ -4,6 +4,7 @@ import { fontVariableClassName } from './fonts';
 import { JsonLd, SITE_DESCRIPTION, canonicalUrl, siteOrigin, siteStructuredData } from './seo';
 import { PublicOriginProvider } from './public-origin';
 import { LegalPresentationProvider } from './legal/presentation';
+import { EarlyClicks } from './early-clicks';
 import { EditionAnalyticsProvider } from './edition-analytics-provider';
 import { webEdition } from '@opengen/web-edition';
 
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" className={fontVariableClassName}>
       <body>
+        <EarlyClicks />
         <JsonLd data={siteStructuredData()} />
         <PublicOriginProvider origin={siteOrigin()}>
           <LegalPresentationProvider presentation={webEdition.readLegalPresentation()}>

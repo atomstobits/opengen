@@ -811,6 +811,7 @@ export function SiteHeader({
               <button
                 type="button"
                 className={`header-action header-connect ${signedIn ? 'header-connect-compact' : ''}`}
+                data-early-click="open"
                 aria-haspopup="dialog"
                 aria-label={overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
                 title={overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
@@ -1137,6 +1138,7 @@ export function SiteHeader({
                 )}
                 <button
                   type="button"
+                  data-early-click="open"
                   onClick={() => openSetup(mobileNavRef.current?.querySelector('summary') ?? null)}
                 >
                   {overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
@@ -1476,6 +1478,7 @@ export function HomeHero({
           />
           <button
             className="hero-reel-trigger"
+            data-early-click="open"
             type="button"
             aria-haspopup="dialog"
             aria-label="View the shared prompt and full comparison"
@@ -1494,7 +1497,7 @@ export function HomeHero({
       )}
 
       {activeClip ? (
-        <div className="hero-prompt-dock" data-testid="hero-prompt-dock">
+        <div className="hero-prompt-dock" data-testid="hero-prompt-dock" data-early-click="open">
           <div className="hero-prompt-capsule">
             <button
               type="button"

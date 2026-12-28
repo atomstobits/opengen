@@ -110,7 +110,7 @@ export function ExamplesHub({ items }: { items: readonly CuratedExampleCardItem[
   return (
     <>
       <section className={styles.filters} aria-label="Filter curated examples">
-        <div className={styles.pills} role="group" aria-label="Filter by modality">
+        <div className={styles.pills} role="group" aria-label="Filter by modality" data-early-click>
           {MODALITY_OPTIONS.filter(
             (opt) => opt.value === 'all' || countsByModality[opt.value] > 0,
           ).map((opt) => {

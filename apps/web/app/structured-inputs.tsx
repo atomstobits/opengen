@@ -459,6 +459,7 @@ export function SizeInput({
               <button
                 type="button"
                 className={styles.infoBtn}
+                data-early-click
                 aria-label="About Exact output size"
                 title={description}
                 aria-expanded={infoOpen}
@@ -590,7 +591,7 @@ export function SizeInput({
         )}
       </div>
 
-      <div className={styles.chipRow} role="group" aria-label="Size presets">
+      <div className={styles.chipRow} role="group" aria-label="Size presets" data-early-click>
         {SIZE_PRESETS.map((preset) => {
           const active = value?.width === preset.width && value?.height === preset.height;
           return (
@@ -725,6 +726,7 @@ export function ShotsEditor({
               <button
                 type="button"
                 className={styles.infoBtn}
+                data-early-click
                 aria-label="About Shots"
                 title={description}
                 aria-expanded={infoOpen}
@@ -1022,6 +1024,7 @@ export function ElementsEditor({
               <button
                 type="button"
                 className={styles.infoBtn}
+                data-early-click
                 aria-label="About Elements"
                 title={description}
                 aria-expanded={infoOpen}
@@ -1369,6 +1372,7 @@ export function KeyframesEditor({
               <button
                 type="button"
                 className={styles.infoBtn}
+                data-early-click
                 aria-label="About Keyframes"
                 title={description}
                 aria-expanded={infoOpen}

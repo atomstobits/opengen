@@ -277,6 +277,7 @@ function SetupRow({
           aria-label={(open ? 'Hide ' : 'Preview ') + title}
           aria-expanded={open}
           aria-controls={id}
+          data-early-click
           onClick={() => onOpenChange(!open)}
         >
           <Icon name={open ? 'close' : 'plus'} size={20} />
@@ -347,6 +348,7 @@ function GuideLinks({
       <button
         type="button"
         className={styles.guideToggle}
+        data-early-click
         aria-expanded={open}
         aria-controls={id}
         onClick={() => onOpenChange(!open)}
