@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { catalog, planGeneration, type ManagedQuoteOptions } from '@media-router/catalog';
 import type { GenerationArguments, Operation } from '@media-router/contracts';
@@ -72,6 +73,18 @@ describe('Seedream 5.5 on Atlas Cloud', () => {
 });
 
 describe('FLUX 3 on Atlas Cloud', () => {
+  it('has the same price for an edit in the guide', () => {
+    const { route } = request('bfl/flux-3-video', 'video-edit', {
+      sourceVideo: { url: 'https://media.example.com/a.mp4' },
+    });
+    const rate = route.rates.find(({ operation }) => operation === 'video-edit')!;
+    const guide = readFileSync(
+      new URL('../packages/docs/content/guides/video-edit.md', import.meta.url),
+      'utf8',
+    );
+    expect(guide).toContain(`\`$${rate.usdMicros / 1_000_000}/s\` (Atlas Cloud)`);
+  });
+
   it('bills an edit at $0.033 per second of the source video', () => {
     const input = { sourceVideo: { url: 'https://media.example.com/a.mp4' } };
     const inputMedia = { sourceVideoDurationSeconds: 5 };
