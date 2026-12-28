@@ -228,7 +228,7 @@ function signProxyClientIpProof(params: {
 }
 
 const KNOWN_AUTH_CRAWLER_UA_PATTERN =
-  /\b(?:googlebot|google-inspectiontool|google-extended|bingbot|applebot|applebot-extended|duckduckbot|duckassistbot|baiduspider|yandexbot|slurp|petalbot|bytespider|ahrefsbot|semrushbot|mj12bot|dotbot|barkrowler|dataforseobot|gptbot|oai-searchbot|chatgpt-user|claudebot|claude-web|claude-user|anthropic-ai|perplexitybot|perplexity-user|mistralai-user|amazonbot|meta-externalagent|meta-externalfetcher|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|telegrambot|pinterestbot|ccbot|screaming frog|sitebulb|seznambot|sogou|exabot|rogerbot|blexbot|prongbot|headlesschrome|phantomjs|puppeteer|playwright|selenium|webdriver|crawler|spider|scraper|bot)\b|\b[a-z0-9_-]+bot\/\d/i;
+  /\b(?:googlebot|google-inspectiontool|google-extended|bingbot|applebot|applebot-extended|duckduckbot|duckassistbot|baiduspider|yandexbot|slurp|petalbot|bytespider|ahrefsbot|semrushbot|mj12bot|dotbot|barkrowler|dataforseobot|gptbot|oai-searchbot|chatgpt-user|claudebot|claude-web|claude-user|anthropic-ai|perplexitybot|perplexity-user|mistralai-user|amazonbot|meta-externalagent|meta-externalfetcher|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|telegrambot|pinterestbot|ccbot|screaming frog|sitebulb|seznambot|sogou|exabot|rogerbot|blexbot|prongbot|crawler|spider|scraper|bot)\b|\b[a-z0-9_-]+bot\/\d/i;
 const SPOOFED_ANCIENT_CHROMIUM_UA_PATTERN = /\b(?:Chrome|Chromium)\/(\d+)\./i;
 const MIN_HUMAN_CHROMIUM_MAJOR = 80;
 
