@@ -41,7 +41,7 @@ describe('Atlas Cloud prices in the daily price check', () => {
     expect(report.findings).toEqual([]);
     expect(report.routes[0]).toMatchObject({
       status: 'unchanged',
-      pricesConfirmedOn: '2026-12-24',
+      pricesConfirmedOn: '2026-12-28',
     });
     expect(report.summary).toMatchObject({ verifiedRoutes: 0, unchangedRoutes: 1, errorRoutes: 0 });
   });
@@ -205,7 +205,7 @@ describe('Atlas Cloud prices in the daily price check', () => {
     expect(markdown).toContain('**Verified clean:** 1 | **Unchanged:** 1 |');
     expect(markdown).toContain('No price differences found.');
     expect(markdown).toContain('## Starting prices without a change');
-    expect(markdown).toContain('| atlascloud | 1 | 2026-12-24 |');
+    expect(markdown).toContain('| atlascloud | 1 | 2026-12-28 |');
     expect(markdown).not.toContain('## Prices that could not be checked');
     expect(markdown).not.toContain('All audited catalog routes match');
     expect(markdown).toContain('have not changed since we recorded them');
@@ -234,16 +234,45 @@ describe('Atlas Cloud prices in the daily price check', () => {
     ]);
   });
 
-  it('shows the day the calculator confirmed a price', () => {
-    for (const model of [
-      'bfl-flux-3-video',
-      'bfl-flux-3-image',
-      'google-nano-banana-3',
-      'bytedance-seedream-5.5',
-    ]) {
-      const route = catalog.routes.find(({ id }) => id === `atlascloud-undisclosed/${model}`)!;
-      expect(route.pricingSource.checkedAt).toBe('2026-12-28');
-    }
+  it('shows the day the calculator confirmed the prices', () => {
+    const routes = catalog.routes.filter(
+      ({ id, status }) => id.startsWith('atlascloud-') && status !== 'retired',
+    );
+    expect(new Set(routes.map((route) => route.pricingSource.checkedAt))).toEqual(
+      new Set(['2026-12-28']),
+    );
+    expect(new Set(Object.values(atlasCloudStartingPrices).map(([, day]) => day))).toEqual(
+      new Set(['2026-12-28']),
+    );
+  });
+
+  it.each([
+    ['bytedance-seedance-2.0', '5.16', [84_370, 181_440, 449_064, 933_120]],
+    ['bytedance-seedance-2.5', '7.8', [130_980, 281_678, 697_152]],
+  ])('knows that %s has a token rate with video for each resolution', async (id, rate, prices) => {
+    const route = findRoute(`atlascloud-undisclosed/${id}`);
+    const pageAt = (withVideo: string) =>
+      endpointsOf(route).map((endpoint) => ({
+        id: endpoint,
+        price_rows: [
+          ...prices.map((micros, index) => ({
+            row_id: route.resolutions[index]!.toLowerCase(),
+            billing_unit: '/s (estimated)',
+            our_price: String(micros / 1_000_000),
+          })),
+          {
+            row_id: 'video-tokens-with-video',
+            billing_unit: '/1M video tokens',
+            our_price: withVideo,
+          },
+        ],
+      }));
+    expect((await audit([route], pageAt(rate))).findings).toEqual([]);
+    const changed = (await audit([route], pageAt('9'))).findings.map(({ tier }) => tier);
+    expect(changed).toEqual([
+      'video-tokens-with-video (summary)',
+      ...route.resolutions.map((tier) => `${tier.toLowerCase()} video-tokens-with-video`),
+    ]);
   });
 
   it('has a record for every endpoint that OpenGen uses, and for no other', () => {

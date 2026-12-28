@@ -71,8 +71,8 @@ const openAI4KRatios = new Set(['16:9', '9:16']);
 const gptImage2OutputCeiling: Record<string, Record<'1K' | '2K' | '4K', number>> = {
   low: { '1K': 1_000, '2K': 2_500, '4K': 6_000 },
   medium: { '1K': 2_500, '2K': 5_500, '4K': 12_000 },
-  high: { '1K': 6_500, '2K': 14_000, '4K': 30_000 },
-  auto: { '1K': 6_500, '2K': 14_000, '4K': 30_000 },
+  high: { '1K': 7_500, '2K': 15_000, '4K': 30_000 },
+  auto: { '1K': 7_500, '2K': 15_000, '4K': 30_000 },
 };
 
 const gptImage25OutputCeiling: Record<string, Record<'1K' | '2K' | '4K', number>> = {
@@ -94,12 +94,11 @@ const gptImage26OutputCeiling: Record<string, Record<'1K' | '2K' | '4K', number>
 };
 
 // Canonical normal-case output tokens from OpenAI's GptImageTokenCalculator (matching published-pricing.ts:
-// 1024x1024, 2048x2048, 3840x2160). Every entry stays <= the corresponding ceiling table above
-// (gpt-image-2 high 1K/2K are capped at gptImage2OutputCeiling.high 6,500 / 14,000).
+// 1024x1024, 2048x2048, 3840x2160). Every entry stays <= the corresponding ceiling table above.
 const gptImage2OutputTypical: Record<string, Record<'1K' | '2K' | '4K', number>> = {
   low: { '1K': 196, '2K': 397, '4K': 371 },
   medium: { '1K': 1_756, '2K': 3_568, '4K': 3_336 },
-  high: { '1K': 6_500, '2K': 14_000, '4K': 13_344 },
+  high: { '1K': 7_024, '2K': 14_272, '4K': 13_344 },
   auto: { '1K': 1_756, '2K': 3_568, '4K': 3_336 },
 };
 
@@ -655,9 +654,11 @@ export function atlasCloudSeedanceTokenRateNano(
     case 'bytedance/seedance-2.5': {
       if (resolution === '4k') return null;
       if (isUs) {
-        return hasVideoInput ? 11_520n : resolution === '1080p' ? 21_186n : 19_260n;
+        if (resolution === '1080p') return hasVideoInput ? 12_672n : 21_186n;
+        return hasVideoInput ? 11_520n : 19_260n;
       }
-      return hasVideoInput ? 7_800n : resolution === '1080p' ? 14_345n : 13_041n;
+      if (resolution === '1080p') return hasVideoInput ? 8_580n : 14_345n;
+      return hasVideoInput ? 7_800n : 13_041n;
     }
     case 'bytedance/seedance-2.5-flash': {
       if (isUs || (resolution !== '480p' && resolution !== '720p')) return null;
@@ -665,11 +666,13 @@ export function atlasCloudSeedanceTokenRateNano(
     }
     case 'bytedance/seedance-2.0': {
       if (isUs) {
-        if (hasVideoInput) return 7_740n;
-        return resolution === '4k' ? 7_502n : resolution === '1080p' ? 13_860n : 12_600n;
+        if (resolution === '4k') return hasVideoInput ? 4_320n : 7_033n;
+        if (resolution === '1080p') return hasVideoInput ? 8_514n : 13_860n;
+        return hasVideoInput ? 7_740n : 12_600n;
       }
-      if (hasVideoInput) return 5_160n;
-      return resolution === '4k' ? 4_688n : resolution === '1080p' ? 9_240n : 8_400n;
+      if (resolution === '4k') return hasVideoInput ? 2_949n : 4_800n;
+      if (resolution === '1080p') return hasVideoInput ? 5_676n : 9_240n;
+      return hasVideoInput ? 5_160n : 8_400n;
     }
     case 'bytedance/seedance-2.0-fast': {
       if (isUs || (resolution !== '480p' && resolution !== '720p')) return null;
@@ -2226,9 +2229,12 @@ function seedanceVideoBoundedQuote(
     maxDuration,
     maxDuration,
   );
-  const combinedInputVideoSeconds = Math.min(
-    maxDuration,
-    sourceVideoBound.seconds + refVideoInput.seconds,
+  // Atlas Cloud bills Seedance 2.5 for at least two seconds of input per three seconds of output.
+  const minInputSeconds = (outputSeconds: number) =>
+    isAtlas25 && hasVideoInput ? Math.ceil((outputSeconds * 2) / 3) : 0;
+  const combinedInputVideoSeconds = Math.max(
+    minInputSeconds(outputDuration),
+    Math.min(maxDuration, sourceVideoBound.seconds + refVideoInput.seconds),
   );
   // BytePlus ModelArk's published billing formula is `width × height × 24 × duration ÷ 1,024`
   // (e.g. 5s = 120 frames: 48,000 tokens / $0.5136 ≈ $0.514 at 480p; 108,000 tokens / $1.1556 ≈ $1.156 at 720p).
@@ -2277,7 +2283,10 @@ function seedanceVideoBoundedQuote(
         )
       : 0;
   const normalInputSeconds = hasVideoInput
-    ? Math.min(combinedInputVideoSeconds, maxDuration, normalSourceSeconds + normalRefSeconds)
+    ? Math.max(
+        minInputSeconds(normalOutputDuration),
+        Math.min(combinedInputVideoSeconds, maxDuration, normalSourceSeconds + normalRefSeconds),
+      )
     : 0;
   const normalTotalSeconds = normalOutputDuration + normalInputSeconds;
   const normalFrames = 24 * normalTotalSeconds;

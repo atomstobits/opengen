@@ -646,8 +646,9 @@ describe('the date a price was checked', () => {
     expect(findRoute('fal-undisclosed/meshy-meshy-7.5').pricingSource.checkedAt).toBe('2026-12-16');
     // Checked by that audit.
     expect(findRoute('fal-undisclosed/minimax-h3').pricingSource.checkedAt).toBe('2026-12-22');
+    // Checked again later, with Atlas Cloud's price calculator.
     expect(findRoute('atlascloud-undisclosed/google-nano-banana-pro').pricingSource.checkedAt).toBe(
-      '2026-12-22',
+      '2026-12-28',
     );
   });
 });

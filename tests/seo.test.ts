@@ -1115,8 +1115,8 @@ describe('crawler discovery', () => {
         expect(prev.updated >= entry.updated).toBe(true);
       }
     }
-    // The newest review: FLUX 3 by its Atlas Cloud price.
-    expect(parsedEntries[0]!.id).toBe('https://opengen.dev/bfl/flux-3-image');
+    // Many prices were last checked on the same day, so the first of them by address leads.
+    expect(parsedEntries[0]!.id).toBe('https://opengen.dev/alibaba/happy-horse-1.1');
 
     // Escapes XML entities, strips invalid XML 1.0 control chars, and merges extra feed items cleanly.
     expect(escapeXml(`A & B <tag> "q" 'a'\u0000`)).toBe(
@@ -1185,7 +1185,7 @@ describe('crawler discovery', () => {
     expect(modalities.filter((m) => m === '3d')).toHaveLength(1);
     expect(modalities.filter((m) => m === 'world')).toHaveLength(1);
     // The cards compare prices per unit. Code to video has none, however new its models are.
-    expect(featured[0]!.id).toBe('bfl/flux-3-video');
+    expect(featured[0]!.id).toBe('alibaba/happy-wan');
     expect(featured[1]!.id).toBe('google/nano-banana-3');
     expect(featured[2]!.id).toBe('elevenlabs/eleven-v4');
 
@@ -1240,8 +1240,8 @@ describe('crawler discovery', () => {
     );
     const latest = selectLatestModelSeries(modelSeries, { limit: 3 });
     expect(latest).toHaveLength(3);
-    // Nano Banana 3 leads by the date of its Atlas Cloud prices.
-    expect(latest[0]!.id).toBe('google/nano-banana-3');
+    // Atlas Cloud's prices share a date, so the newest of its models leads.
+    expect(latest[0]!.id).toBe('elevenlabs/eleven-v4');
 
     const syntheticNewSeries = {
       id: 'acme/future-image-5',

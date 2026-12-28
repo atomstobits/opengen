@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { catalog, planGeneration, type ManagedQuoteOptions } from '@media-router/catalog';
+import {
+  atlasCloudSeedanceTokenRateNano,
+  catalog,
+  planGeneration,
+  type ManagedQuoteOptions,
+} from '@media-router/catalog';
 import type { GenerationArguments, Operation } from '@media-router/contracts';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import {
@@ -16,8 +21,13 @@ import {
 const image = { type: 'image' as const, asset: { url: 'https://media.example.com/a.png' } };
 const images = (count: number) => Array.from({ length: count }, () => image);
 
-function request(modelId: string, operation: Operation, input: Partial<GenerationArguments>) {
-  const routeId = `atlascloud-undisclosed/${modelId.replace('/', '-')}`;
+function request(
+  modelId: string,
+  operation: Operation,
+  input: Partial<GenerationArguments>,
+  deploymentId = 'atlascloud-undisclosed',
+) {
+  const routeId = `${deploymentId}/${modelId.replace('/', '-')}`;
   const route = catalog.routes.find(({ id }) => id === routeId)!;
   const parsed = parseGenerationRequest({
     modelId,
@@ -34,8 +44,9 @@ function priceOf(
   operation: Operation,
   input: Partial<GenerationArguments>,
   inputMedia?: ManagedQuoteOptions['inputMedia'],
+  deploymentId?: string,
 ) {
-  const { route, parsed } = request(modelId, operation, input);
+  const { route, parsed } = request(modelId, operation, input, deploymentId);
   const plan = planGeneration(parsed, { executableRouteIds: [route.id], inputMedia });
   return {
     estimate: plan.candidates.find(({ routeId }) => routeId === route.id)!.estimatedCostMicros!,
@@ -227,6 +238,310 @@ describe('what a customer pays for a finished job', () => {
       expect(listedPriceFallbackQuote(route, parsed, deployment)?.amountMicros).toBe(
         priceOf('google/nano-banana-3', 'text-to-image', input).estimate,
       );
+    },
+  );
+});
+
+const developer = 'atlascloud-developer-undisclosed';
+const clip = { type: 'video' as const, asset: { url: 'https://media.example.com/a.mp4' } };
+const frame = image.asset;
+const sourceVideo = clip.asset;
+
+/** What a finished job costs when Atlas Cloud reports no price for it. */
+function chargeOf(
+  modelId: string,
+  operation: Operation,
+  input: Partial<GenerationArguments>,
+  inputMedia?: ManagedQuoteOptions['inputMedia'],
+  deploymentId?: string,
+) {
+  const { route, parsed } = request(modelId, operation, input, deploymentId);
+  const deployment = catalog.deployments.find(({ id }) => id === route.deploymentId)!;
+  return listedPriceFallbackQuote(route, parsed, deployment, { inputMedia })?.amountMicros;
+}
+
+describe('Kling 4.0 on Atlas Cloud', () => {
+  it.each([
+    ['kling/kling-4.0', '720p', 710_268],
+    ['kling/kling-4.0', '1080p', 1_063_140],
+    ['kling/kling-4.0', '4K', 2_483_676],
+    ['kling/kling-4.0-flash', '720p', 514_332],
+  ])('%s costs as much with reference images as from text at %s', (modelId, resolution, price) => {
+    const input = { resolution, duration: 6 };
+    const expected = { estimate: price, hold: price };
+    expect(priceOf(modelId, 'text-to-video', input)).toEqual(expected);
+    const references = images(3);
+    expect(priceOf(modelId, 'reference-to-video', { ...input, references })).toEqual(expected);
+  });
+
+  // Half the rate for every second of input and output, and never less than the output alone.
+  it.each([
+    ['kling/kling-4.0', '720p', 4.5, 3, 531_570],
+    ['kling/kling-4.0', '720p', 4.5, 7, 992_264],
+    ['kling/kling-4.0', '720p', 4.5, 20, 2_835_040],
+    ['kling/kling-4.0', '1080p', 4.5, 12, 2_551_536],
+    ['kling/kling-4.0', '4K', 4.5, 4, 2_108_561],
+    ['kling/kling-4.0', '4K', 4.5, 20, 9_922_640],
+    ['kling/kling-4.0-flash', '720p', 4.5, 3, 428_610],
+    ['kling/kling-4.0-flash', '720p', 4.5, 20, 2_285_920],
+  ])(
+    'holds enough for %s at %s with a clip of %d s and an output of %i s',
+    (modelId, resolution, seconds, duration, price) => {
+      const { hold } = priceOf(
+        modelId,
+        'reference-to-video',
+        { resolution, duration, references: [clip] },
+        { referenceVideoDurationsSeconds: [seconds] },
+      );
+      expect(hold).toBeGreaterThanOrEqual(price);
+      expect(hold).toBeLessThan(price * 1.25);
+    },
+  );
+
+  it('bills an edit by the length of the source video', () => {
+    const media = { sourceVideoDurationSeconds: 5, deliveredOutputDurationSeconds: 5 };
+    const charge = (modelId: string, resolution: string) =>
+      chargeOf(modelId, 'video-edit', { resolution, sourceVideo }, media);
+    expect(charge('kling/kling-4.0', '720p')).toBe(5 * 141_752);
+    expect(charge('kling/kling-4.0', '1080p')).toBe(5 * 212_628);
+    expect(charge('kling/kling-4.0', '4K')).toBe(5 * 496_132);
+    expect(charge('kling/kling-4.0-flash', '720p')).toBe(5 * 114_296);
+  });
+
+  it('names no discount, because the page works it out from the prices', () => {
+    for (const model of ['kling-kling-4.0', 'kling-kling-4.0-flash']) {
+      const route = catalog.routes.find(({ id }) => id === `atlascloud-undisclosed/${model}`)!;
+      expect(route.publishedPricing!.summary).not.toMatch(/%/);
+      expect(route.pricingSource.note).not.toMatch(/%/);
+    }
+  });
+});
+
+describe('MiniMax H3 Max on Atlas Cloud', () => {
+  it.each([
+    ['480p', 1, 285_000],
+    ['480p', 2, 285_000],
+    ['480p', 3, 355_300],
+    ['480p', 7, 636_500],
+    ['768p', 2, 456_000],
+    ['768p', 4, 596_600],
+  ])('includes two reference images at %s, and costs more with %i', (resolution, count, price) => {
+    const input = { resolution, duration: 6, references: images(count) };
+    expect(priceOf('minimax/h3-max', 'reference-to-video', input)).toEqual({
+      estimate: price,
+      hold: price,
+    });
+  });
+
+  it.each([
+    ['480p', 6 * 47_500 + 5 * 52_535],
+    ['768p', 6 * 76_000 + 5 * 135_850],
+  ])('has a rate of its own for a reference video at %s', (resolution, price) => {
+    const input = { resolution, duration: 6, references: [clip] };
+    const media = { referenceVideoDurationsSeconds: [5] };
+    expect(chargeOf('minimax/h3-max', 'reference-to-video', input, media)).toBe(price);
+  });
+});
+
+describe('HappyWan Prime on Atlas Cloud', () => {
+  // One second of input video costs 60% of one second of output.
+  it.each([
+    ['reference-to-video', '480p', 5.366667, 531_012, 38_760],
+    ['reference-to-video', '1080p', 5.366667, 2_186_520, 159_600],
+    ['video-extend', '720p', 5.366667, 1_093_260, 79_800],
+    ['video-edit', '480p', 4.5, 465_120, 103_360],
+  ] as const)(
+    'charges less for the input video: %s at %s with a clip of %d s',
+    (operation, resolution, seconds, price, inputSecond) => {
+      const url = 'https://media.example.com/clip.mp4';
+      const isReference = operation === 'reference-to-video';
+      const input = {
+        resolution,
+        ...(operation === 'video-edit' ? {} : { duration: 5 }),
+        ...(isReference
+          ? { references: [{ type: 'video' as const, asset: { url } }] }
+          : { sourceVideo: { url } }),
+      };
+      const media = isReference
+        ? { referenceVideoDurationsSeconds: [seconds] }
+        : { sourceVideoDurationSeconds: seconds };
+      const { hold } = priceOf('alibaba/happy-wan-prime', operation, input, media);
+      const charge = chargeOf('alibaba/happy-wan-prime', operation, input, media)!;
+      // We round a clip up to whole seconds, and hold one second more.
+      expect(charge).toBeGreaterThanOrEqual(price);
+      expect(charge).toBeLessThanOrEqual(price + inputSecond);
+      expect(hold).toBe(charge + inputSecond);
+    },
+  );
+});
+
+describe('Grok Imagine Video 1.5 on Atlas Cloud', () => {
+  it.each([
+    ['xai/grok-imagine-video-1.5', undefined, '480p', 627_000],
+    ['xai/grok-imagine-video-1.5', undefined, '1080p', 1_936_000],
+    ['xai/grok-imagine-video-1.5', developer, '720p', 346_500],
+    ['xai/grok-imagine-video-1.5-lite', undefined, '720p', 242_000],
+    ['xai/grok-imagine-video-1.5-lite', developer, '480p', 52_500],
+  ])('charges %s (%s) for the first frame at %s', (modelId, deploymentId, resolution, price) => {
+    const input = { resolution, duration: 7, firstFrame: frame };
+    expect(priceOf(modelId, 'image-to-video', input, undefined, deploymentId)).toEqual({
+      estimate: price,
+      hold: price,
+    });
+    expect(chargeOf(modelId, 'image-to-video', input, undefined, deploymentId)).toBe(price);
+  });
+
+  it.each([
+    [undefined, 1, 1_089_000],
+    [undefined, 7, 1_155_000],
+    [developer, 1, 346_500],
+    [developer, 7, 367_500],
+  ])('charges for every reference image (%s, %i)', (deploymentId, count, price) => {
+    const input = { resolution: '720p', duration: 7, references: images(count) };
+    expect(
+      priceOf('xai/grok-imagine-video-1.5', 'reference-to-video', input, undefined, deploymentId),
+    ).toEqual({ estimate: price, hold: price });
+  });
+});
+
+describe('Gemini Omni Flash on Atlas Cloud', () => {
+  it('charges for the frames on 1.2 only', () => {
+    const at = (modelId: string, input: Partial<GenerationArguments>) =>
+      priceOf(modelId, 'image-to-video', { resolution: '720p', duration: 7, ...input }).hold;
+    const both = { firstFrame: frame, lastFrame: frame };
+    // Our rates per second are rounded, so a sum can be a few micro-dollars off.
+    expect(
+      Math.abs(at('google/gemini-omni-1.2-flash', { firstFrame: frame }) - 418_790),
+    ).toBeLessThan(5);
+    expect(Math.abs(at('google/gemini-omni-1.2-flash', both) - 420_134)).toBeLessThan(5);
+    expect(at('google/gemini-omni-1.1-flash', { firstFrame: frame })).toBe(693_000);
+    expect(at('google/gemini-omni-1.1-flash', both)).toBe(693_000);
+  });
+
+  it.each([
+    ['google/gemini-omni-1.2-flash', 7 * 59_635 + 5 * 6_960],
+    ['google/gemini-omni-1.1-flash', 7 * 99_000 + 5 * 7_830],
+  ])('charges %s for each second of the video it extends', (modelId, price) => {
+    const input = { resolution: '720p', duration: 7, sourceVideo };
+    const media = { sourceVideoDurationSeconds: 5 };
+    expect(chargeOf(modelId, 'video-extend', input, media)).toBe(price);
+  });
+
+  it.each([
+    ['google/gemini-omni-1.2-flash', 5 * (87_437 + 6_960)],
+    ['google/gemini-omni-1.1-flash', 5 * (144_000 + 7_830)],
+  ])('charges %s for each second of the video it edits', (modelId, price) => {
+    const media = {
+      sourceVideoDurationSeconds: 5,
+      sourceVideoDimensions: { width: 1920, height: 1080 },
+    };
+    expect(chargeOf(modelId, 'video-edit', { sourceVideo }, media)).toBe(price);
+  });
+});
+
+describe('Images on Atlas Cloud', () => {
+  it.each([
+    ['kling/kling-image-4.0', undefined, 4, { resolution: '4K' }, 346_500],
+    ['xai/grok-imagine-image-2.0', undefined, 3, { resolution: '2K', quality: 'medium' }, 297_000],
+    ['xai/grok-imagine-image-2.0', developer, 3, { resolution: '2K', quality: 'medium' }, 94_500],
+  ] as const)(
+    'charges %s (%s) once for the reference images of %i outputs',
+    (modelId, deploymentId, count, options, price) => {
+      const input = { ...options, count, references: images(3) };
+      expect(priceOf(modelId, 'image-edit', input, undefined, deploymentId)).toEqual({
+        estimate: price,
+        hold: price,
+      });
+    },
+  );
+
+  it.each([
+    [1024, 1024, 1, 43_000],
+    [1440, 1440, 1, 43_000],
+    [1024, 1024, 3, 49_000],
+  ])(
+    'has one price for a Qwen edit of any size (%i×%i, %i images)',
+    (width, height, count, price) => {
+      const input = { size: { width, height }, references: images(count) };
+      expect(priceOf('alibaba/qwen-image-3.0-pro', 'image-edit', input).hold).toBe(price);
+    },
+  );
+
+  it.each([
+    [1100, 1100, 40_000],
+    [1920, 1080, 40_000],
+    [2048, 1024, 40_000],
+    [1536, 1536, 75_000],
+    [2048, 2048, 75_000],
+  ])('prices a Qwen image of %i×%i', (width, height, price) => {
+    const input = { size: { width, height } };
+    expect(priceOf('alibaba/qwen-image-3.0-pro', 'text-to-image', input).hold).toBe(price);
+  });
+});
+
+describe('GPT Image 2 on Atlas Cloud', () => {
+  // The calculator adds $0.005 for a prompt of 1,000 tokens.
+  it.each([
+    [undefined, 1024, 210_720],
+    [undefined, 2048, 428_160],
+    [developer, 1024, 105_360],
+    [developer, 2048, 214_080],
+  ])('holds enough for high quality (%s, %i px)', (deploymentId, side, image) => {
+    const { estimate, hold } = priceOf(
+      'openai/gpt-image-2',
+      'text-to-image',
+      { size: { width: side, height: side }, quality: 'high' },
+      undefined,
+      deploymentId,
+    );
+    expect(estimate).toBeGreaterThanOrEqual(image);
+    expect(estimate).toBeLessThan(image + 100);
+    expect(hold).toBeGreaterThan(image);
+  });
+});
+
+describe('Seedance on Atlas Cloud', () => {
+  it.each([
+    ['bytedance/seedance-2.0', 'atlascloud-undisclosed', '720p', 8_400n, 5_160n],
+    ['bytedance/seedance-2.0', 'atlascloud-undisclosed', '1080p', 9_240n, 5_676n],
+    ['bytedance/seedance-2.0', 'atlascloud-undisclosed', '4k', 4_800n, 2_949n],
+    ['bytedance/seedance-2.0', 'atlascloud-us', '720p', 12_600n, 7_740n],
+    ['bytedance/seedance-2.0', 'atlascloud-us', '1080p', 13_860n, 8_514n],
+    ['bytedance/seedance-2.0', 'atlascloud-us', '4k', 7_033n, 4_320n],
+    ['bytedance/seedance-2.5', 'atlascloud-undisclosed', '720p', 13_041n, 7_800n],
+    ['bytedance/seedance-2.5', 'atlascloud-undisclosed', '1080p', 14_345n, 8_580n],
+    ['bytedance/seedance-2.5', 'atlascloud-us', '720p', 19_260n, 11_520n],
+    ['bytedance/seedance-2.5', 'atlascloud-us', '1080p', 21_186n, 12_672n],
+  ] as const)(
+    'has the rates per token of %s (%s) at %s',
+    (modelId, deployment, tier, none, video) => {
+      expect(atlasCloudSeedanceTokenRateNano(modelId, deployment, tier, false)).toBe(none);
+      expect(atlasCloudSeedanceTokenRateNano(modelId, deployment, tier, true)).toBe(video);
+    },
+  );
+
+  // 2.5 counts at least two seconds of input for every three seconds of output.
+  it.each([
+    ['bytedance/seedance-2.5', 'atlascloud-undisclosed', '480p', 11, 1_426_948],
+    ['bytedance/seedance-2.5', 'atlascloud-undisclosed', '480p', 25, 3_150_537],
+    ['bytedance/seedance-2.5', 'atlascloud-undisclosed', '1080p', 10, 7_106_170],
+    ['bytedance/seedance-2.5', 'atlascloud-us', '480p', 25, 4_653_101],
+    ['bytedance/seedance-2.5-flash', 'atlascloud-undisclosed', '480p', 25, 1_945_255],
+    ['bytedance/seedance-2.0', 'atlascloud-undisclosed', '1080p', 15, 5_390_639],
+    ['bytedance/seedance-2.0', 'atlascloud-us', '4K', 15, 16_411_262],
+  ])(
+    'holds enough for %s (%s) at %s with a clip of 4.5 s and an output of %i s',
+    (modelId, deploymentId, resolution, duration, price) => {
+      const { estimate, hold } = priceOf(
+        modelId,
+        'reference-to-video',
+        { resolution, duration, references: [clip] },
+        { referenceVideoDurationsSeconds: [4.5] },
+        deploymentId,
+      );
+      expect(hold).toBeGreaterThanOrEqual(price);
+      expect(hold).toBeLessThan(price * 1.15);
+      expect(Math.abs(estimate - price)).toBeLessThan(price * 0.06);
     },
   );
 });

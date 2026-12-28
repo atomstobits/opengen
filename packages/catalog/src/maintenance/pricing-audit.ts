@@ -5607,18 +5607,21 @@ export async function auditCatalogPricing(
                   message: `Atlas Cloud ${epId} with-reference-video summary token rate drifted.`,
                 });
               }
+              // The page has one rate with video. The rate of a resolution differs from it as much
+              // as the rates without video differ from each other.
+              const nanoOf = (tier: '480p' | '720p' | '1080p' | '4k', withVideo: boolean) =>
+                atlasCloudSeedanceTokenRateNano(route.modelId, route.deploymentId, tier, withVideo);
+              const baseNano = nanoOf('720p', false);
               for (const rawRes of route.resolutions) {
                 const tier = rawRes.toLowerCase() as '480p' | '720p' | '1080p' | '4k';
-                const withVidNano = atlasCloudSeedanceTokenRateNano(
-                  route.modelId,
-                  route.deploymentId,
-                  tier,
-                  true,
-                );
-                if (withVidNano === null) continue;
+                const withVidNano = nanoOf(tier, true);
+                const noVidNano = nanoOf(tier, false);
+                if (withVidNano === null || noVidNano === null || baseNano === null) continue;
                 const runtimePer1MUsd = Number(withVidNano) / 1_000;
+                const livePer1MUsd =
+                  (liveEp.withVideoTokenRatePerMillionUsd * Number(noVidNano)) / Number(baseNano);
                 checkedRates += 1;
-                if (Math.abs(runtimePer1MUsd - liveEp.withVideoTokenRatePerMillionUsd) > 0.005) {
+                if (Math.abs(runtimePer1MUsd - livePer1MUsd) > 0.005) {
                   findings.push({
                     providerId,
                     routeId: route.id,
@@ -5628,9 +5631,9 @@ export async function auditCatalogPricing(
                     severity: 'drift',
                     tier: `${tier} video-tokens-with-video`,
                     catalogValue: `$${runtimePer1MUsd.toFixed(4)}/1M`,
-                    liveValue: `$${liveEp.withVideoTokenRatePerMillionUsd}/1M`,
+                    liveValue: `$${livePer1MUsd.toFixed(4)}/1M`,
                     sourceUrl: url,
-                    message: `Atlas Cloud ${epId} ${tier} managed with-reference-video token tariff drifted from $${runtimePer1MUsd.toFixed(4)}/1M to $${liveEp.withVideoTokenRatePerMillionUsd}/1M.`,
+                    message: `Atlas Cloud ${epId} ${tier} managed with-reference-video token tariff drifted from $${runtimePer1MUsd.toFixed(4)}/1M to $${livePer1MUsd.toFixed(4)}/1M.`,
                   });
                 }
               }
