@@ -1649,7 +1649,7 @@ function formatStatusError(error: unknown): CallToolResult {
 
 function invalidArgsError(message: string): CallToolResult {
   return {
-    ...result({ error: { code: 'invalid_request', message } }),
+    ...compactResult({ error: { code: 'invalid_request', message } }, message),
     isError: true,
   };
 }
@@ -3756,15 +3756,20 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             : restArgs;
           if (!resolvedModelId || !args.operation || !args.input) {
             const hint = buildGenerationValidationHint('pricing.estimate', normalizedArgs);
+            const message =
+              'Single-request estimate_cost requires modelId (or id), operation, and input (or pass requests[] for batch mode).';
+            const text = hint.hint ? `${message} ${hint.hint}` : message;
             return {
-              ...result({
-                error: {
-                  code: 'invalid_request',
-                  message:
-                    'Single-request estimate_cost requires modelId (or id), operation, and input (or pass requests[] for batch mode).',
-                  ...hint,
+              ...compactResult(
+                {
+                  error: {
+                    code: 'invalid_request',
+                    message,
+                    ...hint,
+                  },
                 },
-              }),
+                text,
+              ),
               isError: true,
             };
           }

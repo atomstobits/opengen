@@ -371,6 +371,61 @@ describe('MCP reply size', () => {
       expect(line).toMatch(model.operations.length ? /price unknown/ : /no route available/);
     }
   }, 30_000);
+
+  it('returns compact plain-text summaries for estimate_cost alias validation errors', async () => {
+    const cases: Array<[string, object]> = [
+      ['blank top-level id', { id: '   ', operation: 'text-to-image', input: { prompt: 'x' } }],
+      [
+        'conflicting top-level id and modelId',
+        {
+          id: 'minimax/h3',
+          modelId: 'google/nano-banana-3',
+          operation: 'text-to-image',
+          input: { prompt: 'x' },
+        },
+      ],
+      [
+        'mixed id and requests[]',
+        {
+          id: 'minimax/h3',
+          requests: [
+            {
+              modelId: 'minimax/h3',
+              operation: 'text-to-video',
+              input: { prompt: 'x', resolution: '768p', duration: 5 },
+            },
+          ],
+        },
+      ],
+      [
+        'blank batch item id',
+        { requests: [{ id: '   ', operation: 'text-to-image', input: { prompt: 'x' } }] },
+      ],
+      [
+        'conflicting batch item id and modelId',
+        {
+          requests: [
+            {
+              id: 'minimax/h3',
+              modelId: 'google/nano-banana-3',
+              operation: 'text-to-image',
+              input: { prompt: 'x' },
+            },
+          ],
+        },
+      ],
+      ['partial single request by id', { id: 'minimax/h3' }],
+    ];
+    for (const [label, args] of cases) {
+      const { bytes, result } = await rpc('tools/call', { name: 'estimate_cost', arguments: args });
+      expect(result.isError, label).toBe(true);
+      expect(bytes, label).toBeLessThan(toolLimits.estimate_cost!);
+      const text = result.content[0]?.text as string;
+      expect(text, label).toContain(result.structuredContent.error.message);
+      expect(text, label).not.toMatch(/^\s*\{/);
+      expect(text, label).not.toContain('"code":"invalid_request"');
+    }
+  });
 });
 
 // These two take the place of the job, so they are the only thing the assistant has to go on.

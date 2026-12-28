@@ -248,14 +248,36 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       expect(mcpBatchById.structuredContent.estimates).toHaveLength(2);
 
       // 5. Validation & error guardrails for id alias and truly unsupported resolutions.
+      const assertPlainTextError = (
+        callResult: {
+          isError?: boolean;
+          content: Array<{ type: string; text: string }>;
+          structuredContent: { error: { code: string; message: string } };
+        },
+        expectedCode: string,
+      ) => {
+        expect(callResult.isError).toBe(true);
+        expect(callResult.structuredContent.error.code).toBe(expectedCode);
+        const text = callResult.content[0]?.text ?? '';
+        expect(text).toContain(callResult.structuredContent.error.message);
+        expect(text).not.toMatch(/^\s*\{/);
+      };
+
       const conflictingTop = await callReadonly({
         id: 'minimax/h3',
         modelId: 'google/nano-banana-3',
         operation: 'text-to-image',
         input: { prompt: 'Conflict' },
       });
-      expect(conflictingTop.isError).toBe(true);
-      expect(conflictingTop.structuredContent.error.code).toBe('invalid_request');
+      assertPlainTextError(conflictingTop, 'invalid_request');
+
+      const blankTopId = await callReadonly({
+        id: '   ',
+        operation: 'text-to-image',
+        input: { prompt: 'Blank top id' },
+      });
+      assertPlainTextError(blankTopId, 'invalid_request');
+      expect(blankTopId.content[0].text).toBe('id must be a non-empty string.');
 
       const mixedBatchAndId = await callReadonly({
         id: 'minimax/h3',
@@ -267,8 +289,7 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
           },
         ],
       });
-      expect(mixedBatchAndId.isError).toBe(true);
-      expect(mixedBatchAndId.structuredContent.error.code).toBe('invalid_request');
+      assertPlainTextError(mixedBatchAndId, 'invalid_request');
 
       const conflictingBatchItem = await callReadonly({
         requests: [
@@ -280,8 +301,7 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
           },
         ],
       });
-      expect(conflictingBatchItem.isError).toBe(true);
-      expect(conflictingBatchItem.structuredContent.error.code).toBe('invalid_request');
+      assertPlainTextError(conflictingBatchItem, 'invalid_request');
       expect(conflictingBatchItem.structuredContent.error.message).toContain('requests[0]');
 
       const blankBatchId = await callReadonly({
@@ -293,13 +313,12 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
           },
         ],
       });
-      expect(blankBatchId.isError).toBe(true);
-      expect(blankBatchId.structuredContent.error.code).toBe('invalid_request');
+      assertPlainTextError(blankBatchId, 'invalid_request');
       expect(blankBatchId.structuredContent.error.message).toContain('requests[0].id');
 
-      // Partial single-request with id still produces model-specific validation hints.
+      // Partial single-request with id still produces model-specific validation hints and plain-text summary.
       const partialById = await callReadonly({ id: 'minimax/h3' });
-      expect(partialById.isError).toBe(true);
+      assertPlainTextError(partialById, 'invalid_request');
       expect(partialById.structuredContent.error).toMatchObject({
         code: 'invalid_request',
         supportedOperations: expect.arrayContaining(['text-to-video']),
