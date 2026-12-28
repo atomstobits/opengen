@@ -1394,6 +1394,68 @@ test('MCP and API show the exact model icon in the trigger, menu and selected va
   await expect(picker).toBeFocused();
 });
 
+// Keeps the page as it is before hydration until the returned function is called.
+async function holdScripts(page: import('@playwright/test').Page) {
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route('**/_next/**/*.js*', async (route) => {
+    await gate;
+    await route.continue();
+  });
+  return resume;
+}
+
+for (const [path, area, label, list] of [
+  ['/minimax/h3', '#estimate', 'Model', 'Models'],
+  ['/minimax/h3', '#connect', 'Exact variant', 'Model variants'],
+  ['/', '#compare', 'Model', 'Models'],
+] as const)
+  test(`a click before hydration still opens the ${label} menu in ${path}${area}`, async ({
+    page,
+  }) => {
+    const resume = await holdScripts(page);
+    const card = page.locator(area);
+    const picker = card.getByRole('combobox', { name: label, exact: true });
+    const options = card.getByRole('listbox', { name: list }).getByRole('option');
+    try {
+      await page.goto(path, { waitUntil: 'commit' });
+      await picker.click();
+      await expect(options).toHaveCount(0);
+    } finally {
+      resume();
+    }
+    await expect(picker).toHaveAttribute('aria-expanded', 'true', { timeout: 10_000 });
+    await expect(options.first()).toBeVisible();
+    // After that the menu works as usual.
+    await picker.click();
+    await expect(picker).toHaveAttribute('aria-expanded', 'false');
+    await expect(options).toHaveCount(0);
+    await picker.click();
+    await expect(options.first()).toBeVisible();
+  });
+
+test('an early click that is taken back leaves the menu closed after hydration', async ({
+  page,
+}) => {
+  const resume = await holdScripts(page);
+  const picker = page.locator('#connect').getByRole('combobox', { name: 'Exact variant' });
+  try {
+    await page.goto('/minimax/h3', { waitUntil: 'commit' });
+    await expect(picker).toHaveAttribute('popovertarget', /./);
+    await picker.click();
+    await page.locator('#series-connect-heading').click();
+  } finally {
+    resume();
+  }
+  // The menu drops this attribute at the moment it takes over from the browser.
+  await expect(picker).not.toHaveAttribute('popovertarget', /./, { timeout: 10_000 });
+  await expect(picker).toHaveAttribute('aria-expanded', 'false');
+  await picker.click();
+  await expect(picker).toHaveAttribute('aria-expanded', 'true');
+});
+
 test('mobile pricing stays readable, without empty galleries on video, image, speech, and asset-only models', async ({
   page,
 }) => {
