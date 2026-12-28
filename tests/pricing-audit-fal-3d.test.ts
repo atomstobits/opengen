@@ -589,34 +589,6 @@ describe('removal dates on fal pages', () => {
   });
 });
 
-describe('Atlas Cloud prices in the daily price check', () => {
-  const startingPriceRoute = findRoute('atlascloud-undisclosed/minimax-h3-max');
-
-  it('says once per route that the page has starting prices only', async () => {
-    const report = await audit([startingPriceRoute]);
-    expect(report.findings).toEqual([
-      expect.objectContaining({
-        kind: 'parse-error',
-        severity: 'error',
-        message: expect.stringContaining('one starting price per model'),
-      }),
-    ]);
-  });
-
-  it('allows for the rounding of those starting prices, and still reports a change', async () => {
-    const speech = findRoute('atlascloud-undisclosed/xai-grok-tts');
-    expect((await audit([speech])).findings).toEqual([]);
-    const report = await auditCatalogPricing({
-      catalog: { ...catalog, routes: [speech] },
-      fetchImpl: async () =>
-        new Response(JSON.stringify(atlasModels).replaceAll('"0.016"', '"0.019"'), { status: 200 }),
-    });
-    expect(report.findings).toEqual([
-      expect.objectContaining({ kind: 'rate-drift', catalogValue: '$0.0165', liveValue: '$0.019' }),
-    ]);
-  });
-});
-
 describe('the report of the daily price check', () => {
   it('lists price differences first, and one line for each source it could not read', async () => {
     const hunyuan = findRoute('fal-undisclosed/tencent-hunyuan-3d-3.6');
@@ -626,7 +598,9 @@ describe('the report of the daily price check', () => {
         route.id.startsWith('atlascloud-undisclosed/'),
     );
     expect(atlas).toHaveLength(2);
-    const report = await audit([withWrongPrice(hunyuan, 1_300_000, 975_000), ...atlas]);
+    const report = await audit([withWrongPrice(hunyuan, 1_300_000, 975_000), ...atlas], {
+      'https://www.atlascloud.ai/pricing/models': 'a page without prices',
+    });
     const markdown = formatPricingAuditMarkdown(report);
     const [differences, unread] = markdown.split('## Prices that could not be checked');
 
@@ -653,7 +627,9 @@ describe('the report of the daily price check', () => {
   });
 
   it('says so when no price differs but some could not be read', async () => {
-    const report = await audit([findRoute('atlascloud-undisclosed/minimax-h3-max')]);
+    const report = await audit([findRoute('atlascloud-undisclosed/minimax-h3-max')], {
+      'https://www.atlascloud.ai/pricing/models': 'a page without prices',
+    });
     expect(formatPricingAuditMarkdown(report)).toContain('No price differences found.');
   });
 });

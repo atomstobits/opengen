@@ -96,6 +96,44 @@
       ],
       "price_count": 1,
       "requires_runtime_quote": false
+    },
+    {
+      "id": "bytedance/seedance-2.0/image-to-video",
+      "type": "video",
+      "name": "Seedance 2.0 Image-to-Video",
+      "discount": "0.75",
+      "price_rows": [
+        {
+          "row_id": "base",
+          "model_label": "Standard",
+          "price_role": "base",
+          "billing_unit": "/s",
+          "our_price": "0.084",
+          "official_price": "0.112",
+          "discount_text": "-25%"
+        }
+      ],
+      "price_count": 1,
+      "requires_runtime_quote": false
+    },
+    {
+      "id": "bytedance/seedance-2.0/reference-to-video",
+      "type": "video",
+      "name": "Seedance 2.0 Reference-to-Video",
+      "discount": "0.75",
+      "price_rows": [
+        {
+          "row_id": "base",
+          "model_label": "Standard",
+          "price_role": "base",
+          "billing_unit": "/s",
+          "our_price": "0.084",
+          "official_price": "0.112",
+          "discount_text": "-25%"
+        }
+      ],
+      "price_count": 1,
+      "requires_runtime_quote": false
     }
   ]
 }
