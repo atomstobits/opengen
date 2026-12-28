@@ -1818,6 +1818,77 @@ function reverseVideoIssues(request: GenerationRequest): GenerationIssue[] {
     );
   return [];
 }
+function canonicalizeAllowedValue(value: string, allowed: readonly string[] | undefined): string {
+  if (!allowed?.length) return value;
+  const trimmed = value.trim();
+  if (!trimmed) return value;
+  if (allowed.includes(trimmed)) return trimmed;
+  const lower = trimmed.toLowerCase();
+  return allowed.find((candidate) => candidate.toLowerCase() === lower) ?? value;
+}
+
+export function canonicalizeGenerationResolution(
+  modelId: string,
+  operation: Operation,
+  resolution: string,
+): string {
+  const definition = getGenerationDefinition(modelId, operation);
+  return canonicalizeAllowedValue(resolution, definition?.capabilities.resolutions);
+}
+
+export function normalizeGenerationInputRaw(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  const rawModelId = typeof record.modelId === 'string' ? record.modelId : '';
+  const rawOperation = typeof record.operation === 'string' ? record.operation : '';
+  const rawInput = record.input;
+  if (
+    !rawModelId ||
+    !rawOperation ||
+    !rawInput ||
+    typeof rawInput !== 'object' ||
+    Array.isArray(rawInput)
+  ) {
+    return value;
+  }
+  const definition = getGenerationDefinition(rawModelId, rawOperation as Operation);
+  if (!definition) return value;
+  const inputRecord = rawInput as Record<string, unknown>;
+  let nextInput: Record<string, unknown> | undefined;
+  if (typeof inputRecord.resolution === 'string') {
+    const canonical = canonicalizeAllowedValue(
+      inputRecord.resolution,
+      definition.capabilities.resolutions,
+    );
+    if (canonical !== inputRecord.resolution) {
+      nextInput = { ...(nextInput ?? inputRecord), resolution: canonical };
+    }
+  }
+  if (typeof inputRecord.quality === 'string') {
+    const canonical = canonicalizeAllowedValue(
+      inputRecord.quality,
+      definition.capabilities.quality,
+    );
+    if (canonical !== inputRecord.quality) {
+      nextInput = { ...(nextInput ?? inputRecord), quality: canonical };
+    }
+  }
+  if (typeof inputRecord.aspectRatio === 'string') {
+    const canonical = canonicalizeAllowedValue(
+      inputRecord.aspectRatio,
+      definition.capabilities.aspectRatios,
+    );
+    if (canonical !== inputRecord.aspectRatio) {
+      nextInput = { ...(nextInput ?? inputRecord), aspectRatio: canonical };
+    }
+  }
+  if (!nextInput) return value;
+  return {
+    ...record,
+    input: nextInput,
+  };
+}
+
 export function validateGenerationInput(request: GenerationRequest): GenerationIssue[] {
   request = { ...request, modelId: canonicalModelId(request.modelId) };
   const definition = getGenerationDefinition(request.modelId, request.operation);
@@ -1841,7 +1912,7 @@ export const generationSchema = envelopeSchema.superRefine((request, context) =>
     });
 });
 export function parseGenerationRequest(value: unknown): GenerationRequest {
-  const result = envelopeSchema.safeParse(value);
+  const result = envelopeSchema.safeParse(normalizeGenerationInputRaw(value));
   if (!result.success)
     throw new GenerationValidationError(
       result.error.issues.flatMap<GenerationIssue>((issue) =>
