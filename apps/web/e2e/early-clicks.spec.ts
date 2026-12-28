@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { holdScripts, hydrated } from './hydration-helpers';
 
 // Public pages only. No provider traffic, credentials, or billable jobs.
@@ -207,6 +207,81 @@ for (const { next, act } of [
     await expect(setup(page)).toBeHidden();
   });
 
+// React has taken over here, but the early clicks are not repeated yet.
+test.describe('in the moment before the early clicks are repeated', () => {
+  const release = (page: Page) =>
+    page.evaluate(() => (window as unknown as { runTimers(): void }).runTimers());
+  test.beforeEach(({ page }) =>
+    page.addInitScript(() => {
+      const held: (() => void)[] = [];
+      const real = window.setTimeout;
+      const hold = (run: () => void, ms?: number, ...args: unknown[]) =>
+        ms ? real(run, ms, ...args) : held.push(run);
+      Object.assign(window, {
+        setTimeout: hold,
+        runTimers: () => held.splice(0).forEach((run) => run()),
+      });
+    }),
+  );
+
+  test('a newer choice wins', async ({ page }) => {
+    await beforeScripts(page, '/skills/blender-video', () => button(page, '10 s').click());
+    await hydrated(button(page, '15 s'));
+    await button(page, '15 s').click();
+    await release(page);
+    await expect(button(page, '15 s')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('another click still cancels a window', async ({ page }) => {
+    await beforeScripts(page, '/skills/blender-video', () => connect(page).click());
+    await hydrated(button(page, '10 s'));
+    await button(page, '10 s').click();
+    await release(page);
+    await expect(button(page, '10 s')).toHaveAttribute('aria-pressed', 'true');
+    await expect(setup(page)).toBeHidden();
+  });
+
+  test('typing still protects the text from an idea', async ({ page }) => {
+    await beforeScripts(page, '/skills/blender-video', () => button(page, 'Logo reveal').click());
+    await hydrated(wish(page));
+    await wish(page).fill('A paper boat');
+    await release(page);
+    await expect(wish(page)).toHaveValue('A paper boat');
+  });
+});
+
+test('a number typed after an early preset cancels it', async ({ page }) => {
+  // These stand in a folded section, which opens without scripts.
+  const preset = page.locator('[aria-label="Size presets"] button').first();
+  const section = page.locator('details', { has: page.locator('[aria-label="Size presets"]') });
+  await beforeScripts(page, '/playground?model=minimax%2Fh3-image', async () => {
+    await section.locator('summary').first().click();
+    await preset.click();
+    await page.getByLabel('Width (px)').fill('700');
+    await button(page, 'JSON').click();
+  });
+  await expect(button(page, 'JSON')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByLabel('Input mode').getByRole('button', { name: 'Form' }).click();
+  await expect(preset).toHaveAttribute('aria-pressed', 'false');
+});
+
+for (const { how, act } of [
+  { how: 'mouse', act: (trigger: Locator) => trigger.click() },
+  { how: 'keyboard', act: (trigger: Locator) => trigger.press('Enter') },
+])
+  test(`a route menu opened early by ${how} puts the focus where it belongs`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const trigger = page
+      .getByRole('button', { name: /^Try / })
+      .and(page.locator('[aria-haspopup=menu]'))
+      .first();
+    await beforeScripts(page, '/minimax/h3', () => act(trigger));
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    const first = page.getByRole('menuitem').first();
+    if (how === 'keyboard') await expect(first).toBeFocused();
+    else await expect(first).not.toBeFocused();
+  });
+
 test('only buttons that change what the page shows take early clicks', async ({ page }) => {
   for (const path of [
     '/',
@@ -241,14 +316,16 @@ test('only buttons that change what the page shows take early clicks', async ({ 
 
 test('an early click on any other button is not repeated', async ({ page }) => {
   await page.addInitScript(() => {
-    // Counts the clicks that a script makes.
-    const click = HTMLElement.prototype.click;
+    // Counts the clicks that a script makes, in whatever way.
     const repeated: string[] = [];
     Object.assign(window, { repeated });
-    HTMLElement.prototype.click = function () {
-      repeated.push(this.textContent!);
-      click.call(this);
-    };
+    addEventListener(
+      'click',
+      ({ isTrusted, target }) => {
+        if (!isTrusted) repeated.push((target as Element).textContent!);
+      },
+      true,
+    );
   });
   await beforeScripts(page, '/skills/blender-video', async () => {
     await button(page, 'Copy prompt').click();

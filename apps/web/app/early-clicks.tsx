@@ -1,44 +1,53 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { flushSync } from 'react-dom';
 
 declare global {
   interface Window {
-    /** Set by the script below, until React has taken over the page. */
+    /** Set by the script below, until the early clicks are repeated. */
     openGenEarlyClicks?: { take(): EarlyClick[] };
   }
 }
 
-type EarlyClick = { button: HTMLButtonElement; wasOn: boolean };
+type EarlyClick = { button: HTMLButtonElement; wasOn: boolean; detail: number };
 
 const on =
   '[aria-pressed="true"], [aria-checked="true"], [aria-expanded="true"], [data-early-click-on]';
 
 // This is in the HTML ahead of the page, because a click leaves no trace that a later script could
-// read. It listens where a click ends, on the window. When React takes over during a click and
-// handles that click itself, `take` has run by then and the click is not counted twice.
+// read. It listens on the window, ahead of React, and keeps the clicks on marked buttons to itself
+// until `take`. So each of them counts once and in its order, also while React takes over.
 const recorder = `(() => {
   const clicks = new Map();
-  const forget = (...kinds) => {
-    for (const [button, { kind }] of clicks) if (kinds.includes(kind)) clicks.delete(button);
+  const forget = (test) => {
+    for (const [button, early] of clicks) if (test(early)) clicks.delete(button);
   };
-  const click = ({ target }) => {
-    forget('open');
-    const button = target.closest?.('button');
+  const click = (event) => {
+    forget(({ kind }) => kind === 'open');
+    const button = event.target.closest?.('button');
     const marked = button?.closest('[data-early-click]');
     if (!marked) return;
+    event.stopImmediatePropagation();
     clicks.delete(button);
-    clicks.set(button, { kind: marked.dataset.earlyClick, wasOn: button.matches('${on}') });
+    clicks.set(button, {
+      kind: marked.dataset.earlyClick,
+      field: marked.parentElement,
+      wasOn: button.matches('${on}'),
+      detail: event.detail,
+    });
   };
-  const input = () => forget('open', 'text');
-  addEventListener('click', click);
-  addEventListener('input', input);
+  const input = ({ target }) => {
+    const number = ['number', 'range'].includes(target.type);
+    forget(({ kind, field }) => kind || (number && field.contains(target)));
+  };
+  addEventListener('click', click, true);
+  addEventListener('input', input, true);
   window.openGenEarlyClicks = {
     take() {
-      removeEventListener('click', click);
-      removeEventListener('input', input);
-      const early = [...clicks].map(([button, { wasOn }]) => ({ button, wasOn }));
+      removeEventListener('click', click, true);
+      removeEventListener('input', input, true);
+      const early = [...clicks].map(([button, { wasOn, detail }]) => ({ button, wasOn, detail }));
       clicks.clear();
       return early;
     },
@@ -50,7 +59,8 @@ const recorder = `(() => {
  * This repeats such clicks once, in their order, on buttons that carry `data-early-click` or stand
  * in an element that does:
  *
- * - `data-early-click` for a choice, a tab or a part of the page that opens in place;
+ * - `data-early-click` for a choice, a tab or a part of the page that opens in place. A number that
+ *   is typed or set with a slider next to it afterwards cancels it;
  * - `data-early-click="text"` when the button fills a text field, so that text typed after the
  *   click stays;
  * - `data-early-click="open"` when it opens a menu or a window, which must not appear late over
@@ -65,16 +75,18 @@ const recorder = `(() => {
  * live click.
  */
 export function EarlyClicks() {
-  const early = useRef<EarlyClick[]>([]);
-  useLayoutEffect(() => {
-    early.current.push(...(window.openGenEarlyClicks?.take() ?? []));
-  }, []);
   useEffect(() => {
     // The rest of the page comes first: it stores text that was typed early (`useEarlyTyping`) and
     // starts to listen for events.
     setTimeout(() => {
-      for (const { button, wasOn } of early.current.splice(0))
-        if (wasOn || !button.matches(on)) flushSync(() => button.click());
+      for (const { button, wasOn, detail } of window.openGenEarlyClicks?.take() ?? [])
+        if (wasOn || !button.matches(on))
+          // `button.click()` would look like a key press, which has no `detail`.
+          flushSync(() =>
+            button.dispatchEvent(
+              new MouseEvent('click', { bubbles: true, cancelable: true, detail }),
+            ),
+          );
     });
   }, []);
   return <script dangerouslySetInnerHTML={{ __html: recorder }} />;
