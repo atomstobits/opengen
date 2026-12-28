@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import {
+  CODE_VIDEO_MIN_RENDER_SECONDS,
   routeResolutionsForOperation,
   type Catalog,
   type Operation,
   type Route,
 } from '@media-router/contracts';
+import { codeVideoWriters, GPU_HOUR_USD_MICROS } from '../code-video';
 import { catalog as defaultCatalog } from '../data';
+import { boundedManagedRouteQuote } from '../managed-pricing';
 import { atlasCloudSeedanceTokenRateNano } from '../token-pricing';
 import { atlasCloudStartingPrices } from './atlascloud-starting-prices';
 import {
@@ -14,6 +17,13 @@ import {
   falPriceForSize,
   type FalPricePage,
 } from './fal-price-sentence';
+import {
+  guideGpuPrice,
+  makerTokenPrices,
+  replicateHunyuan3dRequests,
+  runway3dRequests,
+  type PricedRequest,
+} from './option-prices';
 
 /**
  * Strict allowlist of public, credential-free HTTPS provider pricing documentation hosts.
@@ -30,8 +40,10 @@ export const PRICING_AUDIT_ALLOWED_HOSTS = Object.freeze([
   'aistudio.google.com',
   'kling.ai',
   'dev.meta.ai',
+  'platform.claude.com',
   'platform.minimax.io',
   'developers.openai.com',
+  'opengen.dev',
   'api.dev.pika.art',
   'dev.pika.art',
   'replicate.com',
@@ -160,6 +172,7 @@ export interface FalExtractedPricing {
 
 export interface ReplicateExtractedTier {
   criteria: Record<string, string>;
+  description: string;
   metric: string;
   priceUsd: number;
   priceMicros: number;
@@ -1307,7 +1320,13 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
               const priceUsd = Number(priceStr);
               if (!Number.isFinite(priceUsd) || priceUsd <= 0) continue;
               const priceMicros = usdToMicros(priceUsd);
-              tiers.push({ criteria: criteriaMap, metric, priceUsd, priceMicros });
+              tiers.push({
+                criteria: criteriaMap,
+                description: String(t.description ?? ''),
+                metric,
+                priceUsd,
+                priceMicros,
+              });
               const isInputMetric = Boolean(metric && /input/i.test(metric));
               if (
                 Object.keys(criteriaMap).length === 0 &&
@@ -2215,6 +2234,8 @@ export interface BytePlusExtractedPricing {
   imageOutputRatesMicros: Record<string, Record<string, number>>;
   imageInputSurchargeMicros: Record<string, number>;
   audioPerMinuteUsd: Record<string, number>;
+  /** Every price that the table of 3D models lists for a model. */
+  modelPrices3d: Record<string, Array<{ usd: number; usdPer1kTokens: number | null }>>;
 }
 
 function parseBytePlusMarkdownCell(raw: string): string {
@@ -2252,6 +2273,7 @@ export function extractBytePlusPricing(htmlOrMarkdown: string): BytePlusExtracte
   const imageOutputRatesMicros: Record<string, Record<string, number>> = {};
   const imageInputSurchargeMicros: Record<string, number> = {};
   const audioPerMinuteUsd: Record<string, number> = {};
+  const modelPrices3d: BytePlusExtractedPricing['modelPrices3d'] = {};
 
   let md = htmlOrMarkdown;
   const mdMatch = htmlOrMarkdown.match(/"MDContent":"((?:\\.|[^"\\])*)"/);
@@ -2268,6 +2290,7 @@ export function extractBytePlusPricing(htmlOrMarkdown: string): BytePlusExtracte
       imageOutputRatesMicros,
       imageInputSurchargeMicros,
       audioPerMinuteUsd,
+      modelPrices3d,
     };
   }
 
@@ -2480,11 +2503,37 @@ export function extractBytePlusPricing(htmlOrMarkdown: string): BytePlusExtracte
     }
   }
 
+  // 4. 3D generation models -> strict | Provider | Model ID | Generation mode | Price | Calculation formula |
+  const section3d = md.match(/##\s+3D generation models[\s\S]*?(?=\n##\s+(?!#)|$)/i)?.[0] ?? '';
+  let columns3d: { model: number; price: number; formula: number } | null = null;
+  let model3d = '';
+  for (const line of section3d.split('\n')) {
+    const cells = splitBytePlusMarkdownRow(line);
+    if (cells.includes('Model ID')) {
+      columns3d = {
+        model: cells.indexOf('Model ID'),
+        price: cells.indexOf('Price'),
+        formula: cells.indexOf('Calculation formula'),
+      };
+      continue;
+    }
+    if (!columns3d) continue;
+    // A row without a model is another price of the model above it.
+    model3d = cells[columns3d.model]?.toLowerCase() || model3d;
+    const usd = parseFirstUsdFromCell(cells[columns3d.price] ?? '');
+    if (usd === null) continue;
+    (modelPrices3d[model3d] ??= []).push({
+      usd,
+      usdPer1kTokens: parseFirstUsdFromCell(cells[columns3d.formula] ?? ''),
+    });
+  }
+
   return {
     videoTokenComponents,
     imageOutputRatesMicros,
     imageInputSurchargeMicros,
     audioPerMinuteUsd,
+    modelPrices3d,
   };
 }
 
@@ -3773,6 +3822,94 @@ function verifySummaryNumbersAgainstLive(
   return { checked, findings };
 }
 
+/**
+ * Compares three things with the prices on a provider's page: what OpenGen would charge for each
+ * request, the default prices in the catalog, and the dollar amounts in the text customers read.
+ * `alsoListed` holds amounts that text may name although they are not the price of a request.
+ */
+function comparePricedRequests(
+  route: Route,
+  providerId: string,
+  sourceUrl: string,
+  requests: readonly PricedRequest[],
+  alsoListed: readonly number[] = [],
+): { checked: number; findings: PricingAuditFinding[] } {
+  const findings: PricingAuditFinding[] = [];
+  const different: PricedRequest[] = [];
+  let checked = 0;
+
+  for (const request of requests) {
+    const { operation, options, input, usdMicros } = request;
+    // A price that differs is not reported again for each combination it is part of.
+    const isKnown = different.some(
+      (other) =>
+        other.operation === operation && other.options.every((option) => options.includes(option)),
+    );
+    if (isKnown) continue;
+    const charge = boundedManagedRouteQuote(route, { modelId: route.modelId, operation, input });
+    checked += 1;
+    if (charge && approxEqualMicros(charge.estimatedCostMicros, usdMicros)) continue;
+    different.push(request);
+    const catalogValue = charge ? formatMicrosUsd(charge.estimatedCostMicros) : 'no price';
+    const what = [operation, ...options].join(', ');
+    findings.push({
+      providerId,
+      routeId: route.id,
+      modelId: route.modelId,
+      operation,
+      ...(charge
+        ? { kind: 'rate-drift', severity: 'drift' }
+        : { kind: 'parse-error', severity: 'error' }),
+      ...(options.length > 0 ? { tier: options.join(', ') } : {}),
+      catalogValue,
+      liveValue: formatMicrosUsd(usdMicros),
+      sourceUrl,
+      message: `OpenGen would charge ${catalogValue} for ${what}. The provider's page adds up to ${formatMicrosUsd(usdMicros)}.`,
+    });
+  }
+
+  for (const operation of new Set(requests.map((request) => request.operation))) {
+    const defaults = requests.filter(
+      ({ operation: other, options, input }) =>
+        other === operation && (options.length === 0 || input.resolution),
+    );
+    const rates = compareResolutionRateMaps(
+      route,
+      providerId,
+      sourceUrl,
+      Object.fromEntries(
+        defaults.map(({ input, usdMicros }) => [
+          normalizeTierKey(input.resolution ?? ''),
+          usdMicros,
+        ]),
+      ),
+      { operation },
+    );
+    checked += rates.checked;
+    for (const finding of rates.findings) {
+      const isKnown = findings.some(
+        ({ catalogValue, liveValue }) =>
+          catalogValue === finding.catalogValue && liveValue === finding.liveValue,
+      );
+      if (!isKnown) findings.push(finding);
+    }
+  }
+
+  if (findings.length === 0) {
+    const listed = requests.flatMap(({ operation, options, usdMicros }) => {
+      const base = requests.find((other) => other.operation === operation && !other.options.length);
+      const extra = base && options.length > 0 ? [usdMicros - base.usdMicros] : [];
+      return [usdMicros, ...extra].map((micros) => micros / 1_000_000);
+    });
+    const text = verifySummaryNumbersAgainstLive(route, providerId, sourceUrl, [
+      ...new Set([...alsoListed, ...listed]),
+    ]);
+    checked += text.checked;
+    findings.push(...text.findings);
+  }
+  return { checked, findings };
+}
+
 function isVideoInputTokenComponent(component: string): boolean {
   return component === 'video:with-video' || component.endsWith(':with-video');
 }
@@ -4510,6 +4647,11 @@ export async function auditCatalogPricing(
       for (const ep of replicateModelUrlsForRoute(route)) {
         enqueue('replicate', ep.url, 'text/html,application/xhtml+xml');
       }
+    } else if (providerId === 'opengen') {
+      const maker = codeVideoWriters.find((writer) => writer.id === route.modelId)?.source;
+      for (const url of [route.pricingSource.url, ...(maker ? [maker] : [])]) {
+        enqueue('opengen', url, 'text/markdown, text/html;q=0.9');
+      }
     }
   }
 
@@ -4657,6 +4799,26 @@ export async function auditCatalogPricing(
       });
     };
 
+    /** Compares a page with the catalog. A page that cannot be read or understood is an error. */
+    const comparePage = (
+      url: string,
+      compare: (body: string) => { checked: number; findings: PricingAuditFinding[] },
+    ) => {
+      checkedUrls.push(url);
+      const doc = sourceBodies.get(url);
+      if (!doc || doc.error) {
+        recordError(url, 'fetch-error', doc?.error ?? `Failed to fetch ${url}`);
+        return;
+      }
+      try {
+        const result = compare(doc.body);
+        checkedRates += result.checked;
+        findings.push(...result.findings);
+      } catch (error) {
+        recordError(url, 'parse-error', error instanceof Error ? error.message : String(error));
+      }
+    };
+
     if (providerId === 'alibaba') {
       const url = 'https://www.alibabacloud.com/help/en/model-studio/model-pricing.md';
       checkedUrls.push(url);
@@ -4783,6 +4945,32 @@ export async function auditCatalogPricing(
             const cmp = compareResolutionRateMaps(route, providerId, url, {
               '': usdToMicros(perMin / 60),
             });
+            checkedRates += cmp.checked;
+            findings.push(...cmp.findings);
+          }
+        } else if (route.operations.includes('image-to-3d')) {
+          const prices = byteplusParsed.modelPrices3d[route.upstreamModelId.toLowerCase()] ?? [];
+          if (prices.length !== 1) {
+            recordError(
+              url,
+              'parse-error',
+              `Expected one price for ${route.upstreamModelId} in BytePlus ModelArk pricing, found ${prices.length}.`,
+            );
+          } else {
+            const { usd, usdPer1kTokens } = prices[0]!;
+            const cmp = comparePricedRequests(
+              route,
+              providerId,
+              url,
+              (['text-to-3d', 'image-to-3d'] as const).map((operation) => ({
+                operation,
+                options: [],
+                input: {},
+                usdMicros: usdToMicros(usd),
+              })),
+              // The text also names the token price, and the three times larger hold for HighPack.
+              [...(usdPer1kTokens === null ? [] : [usdPer1kTokens]), usd * 3],
+            );
             checkedRates += cmp.checked;
             findings.push(...cmp.findings);
           }
@@ -6206,6 +6394,16 @@ export async function auditCatalogPricing(
           }
         }
       }
+    } else if (providerId === 'runway' && route.operations.includes('image-to-3d')) {
+      const url = 'https://docs.dev.runwayml.com/guides/pricing/';
+      comparePage(url, (body) =>
+        comparePricedRequests(
+          route,
+          providerId,
+          url,
+          runway3dRequests(body, route.upstreamModelId),
+        ),
+      );
     } else if (providerId === 'runway') {
       const url = 'https://docs.dev.runwayml.com/guides/pricing/';
       checkedUrls.push(url);
@@ -6363,6 +6561,74 @@ export async function auditCatalogPricing(
           }
         }
       }
+    } else if (providerId === 'opengen') {
+      const writer = codeVideoWriters.find((item) => item.id === route.modelId);
+      if (writer) {
+        // The price of a token is the maker's list price, so that page decides.
+        const { input, cacheRead, cacheWrite, output } = writer.rates;
+        const ours = { input, 'cache read': cacheRead, 'cache write': cacheWrite, output };
+        comparePage(writer.source, (body) =>
+          compareComponentTokenRates(
+            route,
+            providerId,
+            writer.source,
+            Object.entries(ours).map(([component, usdMicros]) => ({
+              component,
+              label: component,
+              usdPerMillion: usdMicros / 1_000_000,
+            })),
+            makerTokenPrices(body, [writer.name, writer.upstream]),
+          ),
+        );
+      }
+      // The price of GPU time is our own: the guide must name the one that we charge.
+      const guide = route.pricingSource.url;
+      comparePage(guide, (body) => {
+        const { usdPerHour, leastSeconds } = guideGpuPrice(body);
+        const terms = [
+          [
+            'GPU hour',
+            formatMicrosUsd(GPU_HOUR_USD_MICROS),
+            formatMicrosUsd(usdToMicros(usdPerHour)),
+          ],
+          [
+            'shortest charge',
+            `${CODE_VIDEO_MIN_RENDER_SECONDS} seconds`,
+            `${leastSeconds} seconds`,
+          ],
+        ] as const;
+        return {
+          checked: terms.length,
+          findings: terms
+            .filter(([, ours, live]) => ours !== live)
+            .map(([tier, catalogValue, liveValue]) => ({
+              providerId,
+              routeId: route.id,
+              modelId: route.modelId,
+              kind: 'rate-drift',
+              severity: 'drift',
+              tier,
+              catalogValue,
+              liveValue,
+              sourceUrl: guide,
+              message: `OpenGen charges ${catalogValue} (${tier}), and the guide on our website says ${liveValue}.`,
+            })),
+        };
+      });
+    } else if (
+      providerId === 'replicate' &&
+      route.operations.includes('image-to-3d') &&
+      route.modelId === 'tencent/hunyuan-3d-3.6'
+    ) {
+      const { url } = replicateModelUrlsForRoute(route)[0]!;
+      comparePage(url, (body) =>
+        comparePricedRequests(
+          route,
+          providerId,
+          url,
+          replicateHunyuan3dRequests(extractReplicateModelPricing(body).tiers),
+        ),
+      );
     } else if (providerId === 'replicate') {
       for (const ep of replicateModelUrlsForRoute(route)) {
         if (!checkedUrls.includes(ep.url)) checkedUrls.push(ep.url);

@@ -1,0 +1,245 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { catalog } from '@media-router/catalog';
+import type { Route } from '@media-router/contracts';
+import { auditCatalogPricing } from '../packages/catalog/src/maintenance/pricing-audit.js';
+
+const { pages } = JSON.parse(
+  readFileSync(
+    new URL('./fixtures/pricing-audit/option-and-token-pages.json', import.meta.url),
+    'utf8',
+  ),
+) as { pages: Record<string, string> };
+
+const RUNWAY = 'https://docs.dev.runwayml.com/guides/pricing/';
+const REPLICATE = 'https://replicate.com/tencent/hunyuan-3d-3.6';
+const BYTEPLUS = 'https://docs.byteplus.com/en/docs/modelark/model-pricing';
+const ANTHROPIC = 'https://platform.claude.com/docs/en/about-claude/pricing';
+const OPENAI = 'https://developers.openai.com/api/docs/pricing';
+const GUIDE = 'https://opengen.dev/docs/guides/code-to-video';
+
+const findRoute = (id: string) => catalog.routes.find((route) => route.id === id)!;
+const trellis = findRoute('runway-undisclosed/microsoft-trellis-2');
+const tripo = findRoute('runway-undisclosed/tripo-tripo-h3.1');
+const hunyuanPro = findRoute('runway-undisclosed/tencent-hunyuan-3d-3.1-pro');
+const hunyuan = findRoute('replicate-undisclosed/tencent-hunyuan-3d-3.6');
+const rodin = findRoute('byteplus-modelark-ap-southeast-1/hyper3d-rodin-2');
+const opus = findRoute('opengen-render/anthropic-claude-opus-5.6');
+const astra = findRoute('opengen-render/openai-gpt-6.3-astra');
+const olderAstra = findRoute('opengen-render/openai-gpt-6.2-astra');
+const blender = findRoute('opengen-render/opengen-blender-render');
+
+const audit = (routes: Route[], changed: Record<string, string> = {}) =>
+  auditCatalogPricing({
+    catalog: { ...catalog, routes },
+    fetchImpl: async (input) => {
+      const body = changed[String(input)] ?? pages[String(input)];
+      return body === undefined
+        ? new Response('not saved', { status: 404 })
+        : new Response(body, { status: 200 });
+    },
+  });
+
+/** The findings for one route after a change to a page, as [what, our price, their price]. */
+const after = async (route: Route, url: string, from: string, to: string) => {
+  expect(pages[url]!.split(from)).toHaveLength(2);
+  const { findings } = await audit([route], { [url]: pages[url]!.replace(from, () => to) });
+  return findings.map(({ severity, operation, tier, catalogValue, liveValue, message }) => ({
+    severity,
+    what: [operation, tier].filter(Boolean).join(' '),
+    prices: [catalogValue, liveValue],
+    message,
+  }));
+};
+const drift = (what: string, ours: string, theirs: string) =>
+  expect.objectContaining({ severity: 'drift', what, prices: [ours, theirs] });
+const error = (message: string | RegExp) =>
+  expect.objectContaining({ severity: 'error', message: expect.stringMatching(message) });
+
+describe('prices with options and token prices in the daily price check', () => {
+  it('verifies every route whose prices match the saved pages', async () => {
+    const routes = [
+      ...[trellis, tripo, hunyuanPro, hunyuan, rodin],
+      ...[opus, astra, olderAstra, blender],
+    ];
+    const report = await audit(routes);
+    expect(report.findings).toEqual([]);
+    expect(report.summary).toMatchObject({ verifiedRoutes: routes.length, errorRoutes: 0 });
+  });
+
+  it('reports a changed price of one size', async () => {
+    expect(await after(trellis, RUNWAY, '35 at `1536`', '40 at `1536`')).toEqual([
+      drift('image-to-3d 1536', '$0.35', '$0.40'),
+    ]);
+  });
+
+  it('reports a changed extra where it applies, and not again for every combination', async () => {
+    const geometry = 'Detailed geometry: `geometryQuality: "detailed"` | 20';
+    expect(await after(tripo, RUNWAY, geometry, geometry.replace('20', '25'))).toEqual([
+      drift('text-to-3d detailed geometry', '$0.40', '$0.45'),
+      drift('image-to-3d detailed geometry', '$0.50', '$0.55'),
+    ]);
+    const views = 'More than one reference image | 15';
+    expect(await after(hunyuanPro, RUNWAY, views, views.replace('15', '20'))).toEqual([
+      drift('image-to-3d several images', '$0.53', '$0.58'),
+    ]);
+  });
+
+  it('reports a changed base price once for each operation', async () => {
+    expect(await after(tripo, RUNWAY, '| 10 for text input', '| 12 for text input')).toEqual([
+      drift('text-to-3d', '$0.20', '$0.22'),
+    ]);
+    expect(await after(hunyuanPro, RUNWAY, '| 38, plus', '| 40, plus')).toEqual([
+      drift('text-to-3d', '$0.38', '$0.40'),
+      drift('image-to-3d', '$0.38', '$0.40'),
+    ]);
+  });
+
+  it('fails when Runway lists a charge that OpenGen does not know', async () => {
+    const row = '| Detailed geometry: `geometryQuality: "detailed"` | 20 |';
+    expect(await after(tripo, RUNWAY, row, `${row}\n| Quad mesh: \`quad: true\` | 5 |`)).toEqual([
+      error(/Quad mesh/),
+    ]);
+  });
+
+  it.each([
+    ['the model', trellis, '`trellis_2`', '`trellis_3`', /do not list trellis_2/],
+    [
+      'the prices of a model',
+      tripo,
+      '10 for text input or 20 for image input',
+      'see below',
+      /tripo3d_h3_1 has a new form/,
+    ],
+    [
+      'the table with the options',
+      hunyuanPro,
+      '## Hunyuan 3D 3.1 Pro options',
+      '## Options',
+      /"Hunyuan 3D 3\.1 Pro options" has no price/,
+    ],
+    [
+      'the price of a credit',
+      trellis,
+      'One credit costs $0.01',
+      'Credits differ by plan',
+      /no longer says what a credit costs/,
+    ],
+  ])('fails when Runway no longer shows %s', async (_, route, from, to, message) => {
+    expect(await after(route, RUNWAY, from, to)).toEqual([error(message)]);
+  });
+
+  it('compares both versions of Hunyuan 3D 3.6 on Replicate, and the price of an extra', async () => {
+    expect(await after(hunyuan, REPLICATE, '"price": "$0.30"', '"price": "$0.35"')).toEqual([
+      drift('text-to-3d without textures', '$0.30', '$0.35'),
+      drift('image-to-3d without textures', '$0.30', '$0.35'),
+    ]);
+    const changed = pages[REPLICATE]!.replaceAll('$0.20', '$0.25');
+    const { findings } = await audit([hunyuan], { [REPLICATE]: changed });
+    expect(findings.map(({ operation, tier }) => `${operation} ${tier}`)).toEqual([
+      'text-to-3d PBR',
+      'text-to-3d custom face count',
+      'image-to-3d PBR',
+      'image-to-3d custom face count',
+    ]);
+  });
+
+  it('fails when the words on Replicate name another price than its price list', async () => {
+    const words = 'plus $0.20 each for PBR materials';
+    expect(await after(hunyuan, REPLICATE, words, words.replace('0.20', '0.40'))).toEqual([
+      error(/\$0\.40/),
+    ]);
+  });
+
+  it('compares the price of a model on BytePlus, and the token price it is billed by', async () => {
+    expect(await after(rodin, BYTEPLUS, '$0.399', '$0.42')).toEqual([
+      drift('text-to-3d', '$0.399', '$0.42'),
+      drift('image-to-3d', '$0.399', '$0.42'),
+    ]);
+    expect(await after(rodin, BYTEPLUS, '$0.0133 per K tokens', '$0.015 per K tokens')).toEqual([
+      expect.objectContaining({ severity: 'drift', message: expect.stringContaining('$0.0133') }),
+    ]);
+  });
+
+  it('fails when BytePlus has a second price for the model, or none', async () => {
+    const row = '|Hitem3D |';
+    const second = '|||PBR material model |<br>$0.600<br> |45K tokens per call |\n';
+    expect(await after(rodin, BYTEPLUS, row, second + row)).toEqual([error(/hyper3d-gen2-260112/)]);
+    expect(await after(rodin, BYTEPLUS, 'hyper3d-gen2-260112', 'hyper3d-gen3')).toEqual([
+      error(/hyper3d-gen2-260112/),
+    ]);
+  });
+
+  it('reports a wrong price in the catalog, in the rates and in the text', async () => {
+    const published = hunyuanPro.publishedPricing!;
+    const rates = hunyuanPro.rates.map((rate) => ({ ...rate, usdMicros: 360_000 }));
+    expect((await audit([{ ...hunyuanPro, rates }])).findings).toEqual([
+      expect.objectContaining({ severity: 'drift', catalogValue: '$0.36', liveValue: '$0.38' }),
+    ]);
+    const summary = published.summary.replace('$0.83', '$0.93');
+    expect(
+      (await audit([{ ...hunyuanPro, publishedPricing: { ...published, summary } }])).findings,
+    ).toEqual([expect.objectContaining({ severity: 'drift', catalogValue: '$0.93' })]);
+  });
+
+  it.each([
+    ['input', '| Claude Opus 5.6 | $4 /', '$4', '$3', '$4/1M', '$3/1M'],
+    [
+      'cache write',
+      '| $5 / MTok | $8 / MTok | $0.20 / MTok<sup>2</sup> | $20 / MTok |\n| Claude Opus 5.5',
+      '$5',
+      '$6',
+      '$5/1M',
+      '$6/1M',
+    ],
+    ['output', '| $20 / MTok |\n| Claude Opus 5.5', '$20', '$25', '$20/1M', '$25/1M'],
+  ])(
+    "compares Claude's price for %s with Anthropic's page",
+    async (tier, text, from, to, ours, theirs) => {
+      expect(await after(opus, ANTHROPIC, text, text.replace(from, to))).toEqual([
+        drift(tier, ours, theirs),
+      ]);
+    },
+  );
+
+  it("compares the standard prices of the Astra models with OpenAI's page", async () => {
+    const row = '| gpt-6.3-astra | $8.00 | $40.00 | $0.40 |';
+    expect(await after(astra, OPENAI, row, row.replace('0.40', '0.80'))).toEqual([
+      drift('cache read', '$0.4/1M', '$0.8/1M'),
+    ]);
+    const changed = pages[OPENAI]!.replace(row, row.replace('8.00', '9.00'));
+    expect((await audit([olderAstra], { [OPENAI]: changed })).findings).toEqual([]);
+  });
+
+  it('fails when a maker no longer lists the model or one of its prices', async () => {
+    expect(
+      await after(opus, ANTHROPIC, '| Claude Opus 5.6 | $4 ', '| Claude Opus 6 | $4 '),
+    ).toEqual([error(/Claude Opus 5\.6/)]);
+    expect(await after(opus, ANTHROPIC, '5m cache writes', '10m cache writes')).toEqual([
+      error(/Claude Opus 5\.6/),
+    ]);
+  });
+
+  it('compares the price of GPU time with the guide that customers read', async () => {
+    expect(await after(blender, GUIDE, '$4.00 an hour', '$4.50 an hour')).toEqual([
+      drift('GPU hour', '$4.00', '$4.50'),
+    ]);
+    expect(await after(opus, GUIDE, 'minimum of 60 seconds', 'minimum of 30 seconds')).toEqual([
+      drift('shortest charge', '60 seconds', '30 seconds'),
+    ]);
+    expect(await after(blender, GUIDE, 'GPU time costs', 'A GPU is')).toEqual([error(/GPU/)]);
+  });
+
+  it('says which page could not be read, and still compares the other one', async () => {
+    const report = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [opus, blender] },
+      fetchImpl: async (input) =>
+        String(input) === GUIDE
+          ? new Response(pages[GUIDE])
+          : new Response('gone', { status: 404 }),
+    });
+    expect(report.findings).toEqual([
+      expect.objectContaining({ kind: 'fetch-error', routeId: opus.id, sourceUrl: ANTHROPIC }),
+    ]);
+  });
+});
