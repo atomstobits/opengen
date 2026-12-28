@@ -6,7 +6,7 @@ import {
 } from '../apps/web/app/example-library';
 import { afterAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -255,6 +255,22 @@ describe('103-model starter examples coverage & asset verification', () => {
           /^\d{4}-\d{2}-\d{2}$/,
         );
       }
+    }
+  });
+
+  it('has a small version of every picture, for cards', () => {
+    const publicRoot = resolve(ossDir, 'apps/web/public');
+    const pictures = Object.entries(playgroundExamples).filter(
+      ([, example]) => example?.result && (example.result.kind ?? 'image') === 'image',
+    );
+    expect(pictures.length).toBeGreaterThan(0);
+    for (const [key, example] of pictures) {
+      const { src, thumbnail } = example!.result!;
+      expect(thumbnail, `Missing small picture for ${key}`).toBe(
+        src.replace(/\.webp$/, '-thumb.webp'),
+      );
+      const bytes = (path: string) => statSync(resolve(publicRoot, path.slice(1))).size;
+      expect(bytes(thumbnail!), `${thumbnail} is not small`).toBeLessThan(bytes(src) * 0.6);
     }
   });
 

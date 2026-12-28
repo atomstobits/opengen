@@ -1,6 +1,14 @@
 'use client';
 
-import { useState, useId, useRef, useEffect, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useState,
+  useId,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { ModelIcon } from './brand-icons';
 import { Icon } from './ui';
 import styles from './home-price-comparison.module.css';
@@ -29,7 +37,16 @@ export function ModelSelect<T extends { id: string; name: string }>({
   const [active, setActive] = useState<number | null>(null);
   const expanded = active !== null;
   const selected = options.findIndex((item) => item.id === model.id);
+  // Until React has attached its handlers, the browser itself opens the still empty list on a
+  // click. That remembers an early click, and closes it again on Escape or a click elsewhere.
+  const [ready, setReady] = useState(false);
 
+  useLayoutEffect(() => {
+    if (list.current!.matches(':popover-open')) setActive(selected);
+    setReady(true);
+    // Only the first render can follow an early click.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     if (!expanded) return;
     const menu = list.current!,
@@ -128,6 +145,7 @@ export function ModelSelect<T extends { id: string; name: string }>({
         aria-expanded={expanded}
         aria-controls={id}
         aria-activedescendant={expanded ? id + '-' + active : undefined}
+        popoverTarget={ready ? undefined : id}
         onKeyDown={keyDown}
         onClick={() => setActive(expanded ? null : selected)}
       >
@@ -138,7 +156,7 @@ export function ModelSelect<T extends { id: string; name: string }>({
       <div
         ref={list}
         id={id}
-        popover="manual"
+        popover={ready ? 'manual' : 'auto'}
         role="listbox"
         aria-label={listLabel}
         className={styles.menu}
