@@ -14,14 +14,22 @@ import {
   setupInstruction,
   supportsWorkspace,
   type SetupChoice,
+  type SetupMode,
 } from './agent-setup-content';
+import { PostCopySignupBanner } from './post-copy-signup-banner';
 import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
 import styles from './agent-setup-dialog.module.css';
 
 const steps = ['prompt', 'manual', 'verify', 'api'] as const;
 const copyError = 'Copy unavailable. Select and copy the text below.';
 
-export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: boolean }) {
+export default function AgentSetupInstructions({
+  copyBlocked,
+  defaultMode,
+}: {
+  copyBlocked: boolean;
+  defaultMode?: SetupMode;
+}) {
   const origin = usePublicOrigin();
   const { session, checked, checkingAuthority } = useHeaderSession();
   const sessionUnresolved = !checked || checkingAuthority;
@@ -38,7 +46,11 @@ export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: b
     promotionOffer,
     labels: { signup: signupLabel, generationSignup: generationSignupLabel },
   });
-  const [choice, setChoice] = useState(initialChoice);
+  const [choice, setChoice] = useState<SetupChoice>(() => ({
+    ...initialChoice,
+    ...(defaultMode ? { mode: defaultMode } : {}),
+  }));
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [message, setMessage] = useState(
     copyBlocked ? copyError : 'Choose a path, then copy the instructions below.',
   );
@@ -103,6 +115,7 @@ export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: b
       selectForCopy();
       return;
     }
+    setCopiedPrompt(true);
     setMessage(
       action
         ? 'Copied. Review before use.'
@@ -142,7 +155,7 @@ export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: b
           aria-pressed={workspace}
           onClick={() => choose({ mode: 'workspace' })}
         >
-          Connect workspace<small>Private · Browser sign-in</small>
+          Connect workspace<small>1-click OAuth · Claude Mobile &amp; Desktop · ChatGPT</small>
         </button>
       </div>
       {!api && (
@@ -199,6 +212,14 @@ export default function AgentSetupInstructions({ copyBlocked }: { copyBlocked: b
       <p className={styles.hint}>{next}</p>
       {loopback && (
         <p className={styles.hint}>Local gateway. A hosted agent needs a public HTTPS address.</p>
+      )}
+      {!workspace && (
+        <PostCopySignupBanner
+          surface="agent_dialog"
+          compact
+          visible={copiedPrompt}
+          onDismiss={() => setCopiedPrompt(false)}
+        />
       )}
       {workspace && !sessionUnresolved && (
         <div className={styles.ctaBar} data-testid="agent-setup-workspace-cta">

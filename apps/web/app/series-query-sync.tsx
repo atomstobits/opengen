@@ -3,6 +3,8 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { canonicalModelId, operationOrder } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
+import { useAgentSetup } from './agent-setup';
+import { McpIcon } from './brand-icons';
 import { buildLoginHref, useHeaderSession } from './header-session';
 import { buildSeriesHeroSignupState } from './series-signup-cta';
 import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
@@ -83,6 +85,7 @@ export function useSelectedOperationParam(initialOperation?: Operation): Operati
 export function SeriesSignup() {
   const headerSession = useHeaderSession();
   const initialSignup = usePublicSignup();
+  const setup = useAgentSetup();
   const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
   const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
   const checkingAuthority = Boolean(headerSession?.checkingAuthority);
@@ -116,9 +119,20 @@ export function SeriesSignup() {
           >
             {cta.label} <Icon name="arrow" size={16} />
           </a>
+          <button
+            type="button"
+            className="button button-outline series-connect-cta"
+            aria-haspopup="dialog"
+            data-testid="series-hero-connect-mcp"
+            onClick={(event) => setup.open(event.currentTarget, false, 'workspace')}
+          >
+            <McpIcon size={15} />
+            Connect Claude / ChatGPT
+          </button>
           {cta.showSignupNote && <SignupNote offer={cta.offer} />}
         </>
       )}
+      {setup.dialog}
     </div>
   );
 }

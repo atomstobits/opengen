@@ -35,12 +35,20 @@ export async function copySetup(text: string) {
   }
 }
 
-type Launch = { opener: HTMLElement | null; copyBlocked: boolean };
+type Launch = {
+  opener: HTMLElement | null;
+  copyBlocked: boolean;
+  defaultMode?: 'price' | 'workspace';
+};
 
 export function useAgentSetup() {
   const [launch, setLaunch] = useState<Launch | null>(null);
-  function open(opener: HTMLElement | null, copyBlocked = false) {
-    setLaunch({ opener, copyBlocked });
+  function open(
+    opener: HTMLElement | null,
+    copyBlocked = false,
+    defaultMode?: 'price' | 'workspace',
+  ) {
+    setLaunch({ opener, copyBlocked, defaultMode });
   }
   const dialog =
     launch &&
@@ -89,7 +97,7 @@ function SetupDialog({ launch, close }: { launch: Launch; close: () => void }) {
           </button>
         </header>
         <Suspense fallback={<p role="status">Loading instructions…</p>}>
-          <Instructions copyBlocked={launch.copyBlocked} />
+          <Instructions copyBlocked={launch.copyBlocked} defaultMode={launch.defaultMode} />
         </Suspense>
       </div>
     </dialog>
@@ -99,14 +107,25 @@ function SetupDialog({ launch, close }: { launch: Launch; close: () => void }) {
 type OpenSetup = (opener: HTMLElement, copyBlocked: boolean) => void;
 const CopyContext = createContext<{
   copied: boolean;
+  postCopyVisible: boolean;
+  dismissPostCopy: () => void;
   copy: (opener: HTMLButtonElement, openSetup: OpenSetup) => Promise<void>;
 } | null>(null);
+
+export function useHomeAgentCopyState() {
+  const ctx = useContext(CopyContext);
+  return {
+    postCopyVisible: ctx?.postCopyVisible ?? false,
+    dismissPostCopy: ctx?.dismissPostCopy ?? (() => {}),
+  };
+}
 
 // The floating bar mounts only after scrolling. Keep the timer and announcement
 // on the page, so both buttons reflect the same clipboard write.
 export function HomeAgentCopy({ children }: { children: ReactNode }) {
   const origin = usePublicOrigin();
   const [copied, setCopied] = useState(false);
+  const [postCopyVisible, setPostCopyVisible] = useState(false);
   const revision = useRef(0);
   const reset = useRef<number | undefined>(undefined);
   useEffect(
@@ -124,6 +143,7 @@ export function HomeAgentCopy({ children }: { children: ReactNode }) {
     window.clearTimeout(reset.current);
     setCopied(ok);
     if (ok) {
+      setPostCopyVisible(true);
       reset.current = window.setTimeout(() => setCopied(false), 3000);
     } else if (
       opener.isConnected &&
@@ -134,7 +154,14 @@ export function HomeAgentCopy({ children }: { children: ReactNode }) {
   }
 
   return (
-    <CopyContext.Provider value={{ copied, copy }}>
+    <CopyContext.Provider
+      value={{
+        copied,
+        postCopyVisible,
+        dismissPostCopy: () => setPostCopyVisible(false),
+        copy,
+      }}
+    >
       {children}
       <span className="sr-only" role="status" aria-atomic="true">
         {copied ? 'Prompt copied. Paste it into your agent.' : ''}
@@ -143,7 +170,7 @@ export function HomeAgentCopy({ children }: { children: ReactNode }) {
   );
 }
 
-const featured = ['claude-code', 'codex', 'muse', 'chatgpt', 'cursor', 'grok-bot'];
+const featured = ['claude', 'chatgpt', 'claude-code', 'codex', 'cursor', 'muse'];
 
 export function ConnectAgentButton({ onConnect }: { onConnect: OpenSetup }) {
   const feedback = useContext(CopyContext);
@@ -158,8 +185,8 @@ export function ConnectAgentButton({ onConnect }: { onConnect: OpenSetup }) {
       disabled={!ready}
       data-copied={feedback.copied || undefined}
       aria-label="Connect agent"
-      aria-description="Copy setup prompt"
-      title="Copy setup prompt"
+      aria-description="Copy setup prompt for Claude (Mobile & Desktop), ChatGPT, and MCP clients"
+      title="Copy setup prompt for Claude (Mobile & Desktop), ChatGPT, and MCP clients"
       onClick={(event) => void feedback.copy(event.currentTarget, onConnect)}
     >
       <span className="home-agent-icons" aria-hidden="true">
@@ -174,7 +201,7 @@ export function ConnectAgentButton({ onConnect }: { onConnect: OpenSetup }) {
       </span>
       <span className="home-agent-label" aria-hidden="true">
         <span>
-          Connect agent<small>Copy setup prompt</small>
+          Connect agent<small>Claude (Mobile &amp; Desktop) · ChatGPT</small>
         </span>
         {feedback.copied && (
           <span className="home-copy-result">

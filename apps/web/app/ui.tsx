@@ -29,7 +29,8 @@ import {
 import { discountColor, discountLabel, heroDiscountLabel } from './price-discount';
 import { RouteTryMenu } from './route-try-menu';
 import { ProviderIcon, McpIcon, ModelIcon } from './brand-icons';
-import { ConnectAgentButton, useAgentSetup } from './agent-setup';
+import { ConnectAgentButton, useAgentSetup, useHomeAgentCopyState } from './agent-setup';
+import { PostCopySignupBanner } from './post-copy-signup-banner';
 import { publicSetupPrompt } from './agent-setup-prompt';
 import { usePublicOrigin } from './public-origin';
 import {
@@ -1319,10 +1320,12 @@ function HomeSignup({
   const candidate = pending ? initialSignup?.offer : promotionBanner;
   const offer = hasGenerationOffer(candidate) ? candidate : null;
   if (webEditionClient.edition !== 'ee' || oidcDisabled) {
+    const href = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
     return (
       <a
         className="button button-dark hero-primary-cta"
-        href={oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' })}
+        href={href}
+        rel={href.startsWith('/auth/login') ? 'nofollow' : undefined}
       >
         Get free API key <Icon name="arrow" size={16} />
       </a>
@@ -1388,6 +1391,7 @@ export function HomeHero({
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
   const setupPrompt = publicSetupPrompt(publicOrigin);
   const setup = useAgentSetup();
+  const homeCopy = useHomeAgentCopyState();
   const [sequenceIndex, setSequenceIndex] = useState(0);
   const progressFillRef = useRef<HTMLDivElement>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -1427,14 +1431,24 @@ export function HomeHero({
           MCP &amp; API. <span className="hero-hl hero-hl--payg">Pay as you go.</span>
         </h1>
         <p>
-          One API key for Seedance, Kling, GPT Image, Nano Banana and more.{' '}
-          <span>Free to start, no subscription.</span>
+          One API &amp; MCP for Seedance, Kling, GPT Image, Nano Banana and more — works on Claude
+          (Mobile &amp; Desktop) &amp; ChatGPT.{' '}
+          <span>0% direct markup, free to start, no subscription.</span>
         </p>
         {showSignupIngress && (
-          <div className="hero-cta-row">
-            <ConnectAgentButton onConnect={setup.open} />
-            <HomeSignup oidcDisabled={oidcDisabled} />
-          </div>
+          <>
+            <div className="hero-cta-row">
+              <ConnectAgentButton onConnect={setup.open} />
+              <HomeSignup oidcDisabled={oidcDisabled} />
+            </div>
+            <PostCopySignupBanner
+              surface="home_hero"
+              compact
+              visible={homeCopy.postCopyVisible}
+              onDismiss={homeCopy.dismissPostCopy}
+              className="hero-post-copy"
+            />
+          </>
         )}
         <div className="hero-setup-links">
           <a href="#compare">

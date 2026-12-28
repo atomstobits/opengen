@@ -65,6 +65,7 @@ import {
   parsePlaygroundFreeOffer,
   type ResolvedPlaygroundFreeOffer,
 } from './playground-free-offer';
+import { buildFreeGenerationUpgradeBridge } from './playground-free-upgrade';
 import { PlaygroundModelSelector } from './playground-selectors';
 import { PlaygroundOperationSelector } from './playground-operations';
 import {
@@ -1969,6 +1970,20 @@ export function Playground({
   const billingHref = webEditionClient.features.billing
     ? `/billing?topup=1&returnTo=${encodeURIComponent(billingReturnTo)}`
     : undefined;
+  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const remainingFreeUnits =
+    promotionBanner &&
+    !promotionBanner.requiresSignUp &&
+    typeof promotionBanner.freeRemainingUnits === 'number'
+      ? promotionBanner.freeRemainingUnits
+      : undefined;
+  const freeUpgrade = buildFreeGenerationUpgradeBridge({
+    job,
+    billingEnabled: webEditionClient.features.billing,
+    availableMicros: verifiedAvailableMicros,
+    remainingFreeUnits,
+    billingHref,
+  });
   const creditNotice = insufficientBalance
     ? ({ kind: 'insufficient-balance', billingHref } as const)
     : verifiedAvailableMicros === 0 && draft.billing !== 'byok'
@@ -3465,6 +3480,7 @@ export function Playground({
                         activeModelId={model.id}
                         activeOperation={draft.operation}
                         beforePreviewUrl={beforePreviewUrl}
+                        freeUpgrade={freeUpgrade}
                         resultKey={
                           context.scopes.includes('generate') ? (resultKey ?? undefined) : undefined
                         }

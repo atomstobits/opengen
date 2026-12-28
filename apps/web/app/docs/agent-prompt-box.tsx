@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePublicOrigin } from '../public-origin';
+import { PostCopySignupBanner } from '../post-copy-signup-banner';
 import { CopyButton, Icon } from '../ui';
 import styles from './agent-prompt-box.module.css';
 
@@ -126,6 +127,7 @@ export function AgentPromptBox({
   const resolvedMarkdown =
     pageMarkdown !== undefined ? resolveOriginPlaceholders(pageMarkdown, origin) : undefined;
   const [promptCopied, setPromptCopied] = useState(false);
+  const [postCopyVisible, setPostCopyVisible] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const latestPromptRef = useRef(resolvedPrompt);
@@ -155,6 +157,7 @@ export function AgentPromptBox({
       await navigator.clipboard.writeText(copiedPrompt);
       if (!mountedRef.current || latestPromptRef.current !== copiedPrompt) return;
       setPromptCopied(true);
+      setPostCopyVisible(true);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => {
         if (mountedRef.current) setPromptCopied(false);
@@ -187,6 +190,7 @@ export function AgentPromptBox({
             text={resolvedPrompt}
             label="Copy prompt"
             copiedExternal={promptCopied}
+            onCopied={() => setPostCopyVisible(true)}
             className={styles.primaryAction}
           />
           <div className={styles.utilities}>
@@ -204,6 +208,12 @@ export function AgentPromptBox({
             </a>
           </div>
         </div>
+        <PostCopySignupBanner
+          surface="docs_prompt"
+          compact
+          visible={postCopyVisible}
+          onDismiss={() => setPostCopyVisible(false)}
+        />
       </div>
     </section>
   );

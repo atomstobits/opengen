@@ -492,7 +492,26 @@ describe('what an assistant says after a result', () => {
       expect(nextAction).toContain('the official Kling AI route');
       expect(nextAction).toMatch(/it was free/);
       expect(nextAction).toContain(oneLeft.note);
+      expect(nextAction).toContain('create_topup_link');
+      expect(nextAction).toContain('$10+');
+      expect(nextAction).toContain('Seedance 2.5');
     }
+  });
+
+  it('bridges free starter results to topUpTool only when paid credit is $0', async () => {
+    server = await start({ job: result, own: usedUp, availableMicros: 0 });
+    const unfundedReply = await generate(server);
+    expect(unfundedReply.structuredContent.topUpTool).toBe('create_topup_link');
+    expect(unfundedReply.structuredContent.minTopUpUsd).toBe(10);
+    expect(unfundedReply.structuredContent.nextAction).toContain('create_topup_link');
+    expect(unfundedReply.structuredContent.nextAction).toContain('$10+');
+    await server.app.close();
+
+    server = await start({ job: result, own: usedUp, availableMicros: 5_000_000 });
+    const fundedReply = await generate(server);
+    expect(fundedReply.structuredContent.topUpTool).toBeUndefined();
+    expect(fundedReply.structuredContent.nextAction).not.toContain('create_topup_link');
+    expect(fundedReply.structuredContent.nextAction).toMatch(/it was free/);
   });
 
   it('leaves the number out when it is unknown', async () => {

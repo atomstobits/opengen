@@ -9,6 +9,7 @@ import { formatUsdPrice } from '../format-usd';
 import { buildLoginHref, useHeaderSession } from '../header-session';
 import { hasWorkspaceAuthority } from '../dashboard/activity-view';
 import { writePlaygroundPrefill } from '../playground-prefill';
+import { PostCopySignupBanner } from '../post-copy-signup-banner';
 import { reverseVideoSharePath } from '../share-links';
 import { CopyButton, Footer, Icon, SiteHeader } from '../ui';
 import type { SkillShowcaseExample as Example } from '../edition-contract';
@@ -147,6 +148,7 @@ export function SkillsHome({
   }, [loadedExample]);
 
   const [feedback, setFeedback] = useState<'idle' | 'success' | 'manual'>('idle');
+  const [copiedPromptOnce, setCopiedPromptOnce] = useState(false);
   const [error, setError] = useState('');
   const [showText, setShowText] = useState(false);
   const [tools, setTools] = useState(false);
@@ -303,6 +305,7 @@ export function SkillsHome({
       if (id !== turn.current) return;
       window.clearTimeout(timer.current);
       setFeedback('success');
+      setCopiedPromptOnce(true);
       trackClientEvent('skills_prompt_copied', { access });
       timer.current = window.setTimeout(() => setFeedback('idle'), 3500);
     } catch {
@@ -463,10 +466,10 @@ export function SkillsHome({
         onClick={(e) => beginLogin(e, placement)}
       >
         <span>
-          {placement === 'handoff' ? 'Sign up to connect' : 'Sign up to remix'}{' '}
+          {placement === 'handoff' ? 'Sign up free to connect' : 'Sign up free to remix'}{' '}
           <Icon name="arrow" size={16} />
         </span>
-        <small>Inspect free · No card needed</small>
+        <small>Inspect free · Claude (Mobile &amp; Desktop) &amp; ChatGPT · No card</small>
       </a>
     ) : (
       <a href="#handoff" className={s.join}>
@@ -1044,6 +1047,13 @@ export function SkillsHome({
                 <Icon name={feedback === 'success' ? 'check' : 'copy'} size={17} />
                 {feedback === 'success' ? 'Copied · Paste into your agent' : label}
               </button>
+              <PostCopySignupBanner
+                surface="skills_prompt"
+                compact
+                visible={copiedPromptOnce}
+                onDismiss={() => setCopiedPromptOnce(false)}
+                returnTo={composerPath(exampleId, pagePath).replace('#composer', '#handoff')}
+              />
               <span className="sr-only" role="status">
                 {feedback === 'success' ? 'Prompt copied. Paste it into your agent.' : ''}
               </span>
@@ -1063,8 +1073,8 @@ export function SkillsHome({
             <div className={s.mobileBridgeCopy}>
               <strong>Browsing on mobile?</strong>
               <span>
-                Generate 2 free preview frames right in your browser, or send this page to your
-                desktop to connect Claude, Cursor or Codex.
+                Connect Claude Mobile or ChatGPT Mobile with 1-click OAuth, generate 2 free preview
+                frames right here, or send this page to your desktop for Cursor or Codex.
               </span>
             </div>
             <div className={s.mobileBridgeActions}>
