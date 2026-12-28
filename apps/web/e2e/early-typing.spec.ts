@@ -624,6 +624,19 @@ test('the later of an early region and an early provider wins', async ({ page })
   expect(await savedDraft(page)).not.toContain('ap-northeast-1"]');
 });
 
+test('the later choice also wins when somebody went on to another field', async ({ page }) => {
+  await withSession(page, signedIn);
+  await typeBeforeScripts(page, playground, prompt(page), async () => {
+    await choice(page, 'Provider route').selectOption(wanIn('us-east-1'));
+    await choice(page, 'Endpoint region').selectOption('ap-northeast-1');
+    await prompt(page).click();
+    await page.keyboard.type('A paper sailboat');
+  });
+  await expect(connected(page)).toBeVisible();
+  await expect(prompt(page)).toHaveValue('A paper sailboat');
+  await expectChoices(page, { 'Provider route': 'auto', 'Endpoint region': 'ap-northeast-1' });
+});
+
 test('an early provider leaves the sample of the Playground in place', async ({ page }) => {
   await withSession(page, signedIn);
   const provider = 'fal-undisclosed/kling-kling-image-4.0';
@@ -893,20 +906,24 @@ for (const { last, kept } of [
   { last: 'tick', kept: true },
   { last: 'link', kept: false },
 ])
-  test(`an early tick belongs to the early link before it: ${last} last`, async ({ page }) => {
-    await withSession(page, signedOut);
-    const link = page.getByLabel('Source video URL or social post link', { exact: true });
-    const address = 'https://www.youtube.com/watch?v=early-tick';
-    const steps = [() => link.fill(address), () => reuse(page, 'visuals').check()];
-    if (last === 'link') steps.reverse();
-    const resume = await holdScripts(page);
-    try {
-      await page.goto('/skills', { waitUntil: 'commit' });
-      for (const step of steps) await step();
-    } finally {
-      resume();
-    }
-    await expect.poll(() => agentPrompt(page), { timeout: 10_000 }).toContain(address);
-    // Another video starts without permission to reuse its parts, as it does later on.
-    await expect(reuse(page, 'visuals')).toBeChecked({ checked: kept });
-  });
+  for (const then of ['', ', and then another field'])
+    test(`an early tick belongs to the early link before it: ${last} last${then}`, async ({
+      page,
+    }) => {
+      await withSession(page, signedOut);
+      const link = page.getByLabel('Source video URL or social post link', { exact: true });
+      const address = 'https://www.youtube.com/watch?v=early-tick';
+      const steps = [() => link.fill(address), () => reuse(page, 'visuals').check()];
+      if (last === 'link') steps.reverse();
+      if (then) steps.push(() => page.getByLabel('Creative direction', { exact: true }).click());
+      const resume = await holdScripts(page);
+      try {
+        await page.goto('/skills', { waitUntil: 'commit' });
+        for (const step of steps) await step();
+      } finally {
+        resume();
+      }
+      await expect.poll(() => agentPrompt(page), { timeout: 10_000 }).toContain(address);
+      // Another video starts without permission to reuse its parts, as it does later on.
+      await expect(reuse(page, 'visuals')).toBeChecked({ checked: kept });
+    });

@@ -40,10 +40,12 @@ function remember(field: Field) {
 
 if (typeof document !== 'undefined') {
   // This runs before React takes over the page, so each field still knows what the server sent.
-  const focused = document.activeElement;
-  for (const field of document.querySelectorAll<Field>(selector))
-    if (field !== focused && current(field) !== sent(field)) remember(field);
-  if (focused?.matches(selector)) remember(focused as Field);
+  // The order matters, for example when a new link takes back a choice that belongs to the old one.
+  const edited = (field: Field) => window.openGenEarlyClicks?.edited(field) ?? 0;
+  Array.from(document.querySelectorAll<Field>(selector))
+    .filter((field) => field === document.activeElement || current(field) !== sent(field))
+    .sort((a, b) => edited(a) - edited(b))
+    .forEach(remember);
   // A key or a click can move the caret without changing the text. `selectionchange` would also
   // report the moves that React makes. The window hears of an event before React, which takes over a
   // field that is in use before it passes the event on.
