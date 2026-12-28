@@ -82,6 +82,8 @@ export interface WorldSessionPlayerProps {
   onControlStateChange?: (snapshot: WorldSessionControlSnapshot) => void;
   /** Optional ref mirror for dynamic-import wrappers that cannot forward React refs. */
   handleRef?: MutableRefObject<WorldSessionPlayerHandle | null>;
+  /** Notifies the host when `handleRef.current` becomes available or clears on unmount. */
+  onHandleReady?: (ready: boolean) => void;
 }
 
 /** Data channel label expected by fal Worlds WMA runners (`channels.control.address === 'fal'`). */
@@ -1001,6 +1003,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       onSessionStateChange,
       onControlStateChange,
       handleRef,
+      onHandleReady,
     },
     ref,
   ) {
@@ -2584,10 +2587,12 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
         startSession: handleStartSession,
         stopSession,
       };
+      onHandleReady?.(true);
       return () => {
         handleRef.current = null;
+        onHandleReady?.(false);
       };
-    }, [handleRef, handleStartSession, stopSession]);
+    }, [handleRef, onHandleReady, handleStartSession, stopSession]);
 
     useEffect(() => {
       onControlStateChange?.({

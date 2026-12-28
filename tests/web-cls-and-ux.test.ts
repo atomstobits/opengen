@@ -494,6 +494,9 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(playgroundTsx).toContain("from './playground-result-helpers'");
     expect(playgroundTsx).toContain("from './world-session-helpers'");
     expect(playgroundTsx).toContain('handleRef={worldPlayerRef}');
+    expect(playgroundTsx).toContain('onHandleReady={setWorldPlayerReady}');
+    expect(playgroundTsx).toContain('worldPlayerReady &&');
+    expect(playgroundTsx).toContain('data-testid="world-player-loading"');
 
     // Mobile example row preloads the first visible thumbnail with high priority on narrow viewports only.
     expect(exampleRowTsx).toContain('media: narrowScreen');
