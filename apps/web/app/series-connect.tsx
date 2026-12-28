@@ -7,6 +7,7 @@ import type { ModelConnectDocLink, ModelConnectGuide } from '@media-router/docs'
 import { McpIcon, ModelIcon, ProviderIcon } from './brand-icons';
 import { AgentPromptBox, resolveOriginPlaceholders } from './docs/agent-prompt-box';
 import { CodeTabs } from './docs/code-tabs';
+import { useEarlyTyping } from './early-typing';
 import { buildLoginHref, useHeaderSession } from './header-session';
 import { ModelSelect } from './price-controls';
 import { generationRequests } from '@media-router/docs/generation-request';
@@ -45,6 +46,8 @@ function GenerationRequests({
   const { request, prompt, limit, pending, edited, error } = draft;
   const [preview, setPreview] = useState<'prompt' | 'curl'>();
   const panel = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  useEarlyTyping(editor, draft.change);
   // One ID per draft for both copy paths. Never bake an ID into cached HTML.
   const [key, setKey] = useState('');
   useEffect(() => {
@@ -101,6 +104,8 @@ function GenerationRequests({
           <textarea
             className="og-private-content ph-no-capture"
             data-og-private="true"
+            ref={editor}
+            data-early-typing
             id={inputId}
             rows={3}
             value={prompt}

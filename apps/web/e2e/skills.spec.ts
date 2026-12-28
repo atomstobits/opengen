@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { hydrated } from './hydration-helpers';
 
 test.describe('Blender Video', () => {
   test('turns a wish into a prompt for the chosen agent', async ({ page }) => {
@@ -30,7 +31,10 @@ test.describe('Blender Video', () => {
 
     const prompt = page.getByLabel('Prompt for your agent');
     await expect(prompt).toHaveValue(/Ask me what the video should show/);
-    await page.getByLabel('What should the video show?').fill('A paper boat on a blue sea');
+    const wish = page.getByLabel('What should the video show?');
+    await wish.fill('A paper boat on a blue sea');
+    // The page keeps early text, but not an early click on a button.
+    await hydrated(wish);
     await page.getByRole('group', { name: 'Length' }).getByRole('button', { name: '10 s' }).click();
     await page.getByRole('group', { name: 'Shape' }).getByRole('button', { name: '9:16' }).click();
     await expect(prompt).toHaveValue(/The video: A paper boat on a blue sea/);
