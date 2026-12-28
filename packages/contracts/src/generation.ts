@@ -1960,11 +1960,30 @@ export function parseGenerationRequest(value: unknown): GenerationRequest {
   if (issues.length) throw new GenerationValidationError(issues);
   return normalized;
 }
+export function formatGenerationIssue(issue: GenerationIssue): string {
+  const details: string[] = [];
+  if (issue.limit !== undefined && String(issue.limit).trim() !== '') {
+    const label =
+      issue.code === 'too_many_references' || typeof issue.limit === 'number' ? 'limit' : 'allowed';
+    details.push(`${label}: ${String(issue.limit)}`);
+  }
+  if (issue.received !== undefined && String(issue.received).trim() !== '') {
+    details.push(`received: ${String(issue.received)}`);
+  }
+  if (details.length === 0) return `${issue.field}: ${issue.message}`;
+  const base = `${issue.field}: ${issue.message}`.replace(/\.$/, '');
+  return `${base} (${details.join('; ')})`;
+}
+
+export function formatGenerationValidationMessage(issues: readonly GenerationIssue[]): string {
+  return issues.map(formatGenerationIssue).join('; ');
+}
+
 export class GenerationValidationError extends Error {
   readonly statusCode = 400;
   readonly code = 'invalid_generation';
   constructor(readonly issues: GenerationIssue[]) {
-    super(issues.map((issue) => `${issue.field}: ${issue.message}`).join('; '));
+    super(formatGenerationValidationMessage(issues));
     this.name = 'GenerationValidationError';
   }
 }

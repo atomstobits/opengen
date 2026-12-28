@@ -44,14 +44,12 @@ import {
   useHeaderSession,
 } from './header-session';
 import { PlaygroundAuthority } from './playground-authority';
-import { PlaygroundHistory } from './playground-history';
 import {
-  PlaygroundResult,
   canRefreshJobMedia,
   jobHasExpiredOutputs,
   jobHasExpiringOutputs,
   usableLink,
-} from './playground-result';
+} from './playground-result-helpers';
 import { buildExtractedFrameDraft, normalizePayMode } from './playground-reuse';
 import { CanonicalControls, writtenFields } from './playground-controls';
 import { useEarlyTyping } from './early-typing';
@@ -71,9 +69,10 @@ import { PlaygroundModelSelector } from './playground-selectors';
 import { PlaygroundOperationSelector } from './playground-operations';
 import {
   ExampleGallery,
+  ExampleGallerySkeleton,
   PlaygroundExampleDialog,
   PromptDialog,
-  useOperationExamples,
+  useOperationExamplesState,
 } from './playground-gallery';
 import { ExampleRow } from './example-row';
 import { isNarrowScreen, mobilePane } from './mobile-pane';
@@ -87,15 +86,33 @@ import {
   buildWorldPricingDraft,
   canStartWorldSession,
   isUnclaimedWorldSession,
-  WorldSessionPlayer,
   type WorldSessionControlSnapshot,
   type WorldSessionPlayerHandle,
-} from './world-session-player';
+} from './world-session-helpers';
 import { McpIcon } from './brand-icons';
 
 const PlaygroundCodeTabs = dynamic(
   () => import('./playground-code-tabs').then((mod) => mod.PlaygroundCodeTabs),
   { ssr: false },
+);
+const PlaygroundHistory = dynamic(
+  () => import('./playground-history').then((mod) => mod.PlaygroundHistory),
+  { ssr: false },
+);
+const PlaygroundResult = dynamic(
+  () => import('./playground-result').then((mod) => mod.PlaygroundResult),
+  { ssr: false },
+);
+const WorldSessionPlayer = dynamic(
+  () => import('./world-session-player').then((mod) => mod.WorldSessionPlayer),
+  {
+    ssr: false,
+    loading: () => (
+      <p className="detail-note" role="status" data-testid="world-player-loading">
+        Loading interactive world player…
+      </p>
+    ),
+  },
 );
 import studio from './playground-studio.module.css';
 import type { UploadedReference } from './reference-upload';
@@ -739,6 +756,7 @@ export function Playground({
   initialSample,
   initialExampleId,
   extraExamples,
+  extraExampleKeys,
   startWithExample,
   gatewayOrigin,
   transferredDraft,
@@ -754,6 +772,7 @@ export function Playground({
   initialRegion?: string;
   initialExampleId?: string;
   extraExamples?: readonly GalleryExample[];
+  extraExampleKeys?: readonly string[];
   initialWorldSessionId?: string;
   initialSample?: PlaygroundPromptPrefill;
   startWithExample?: boolean;
@@ -2457,7 +2476,10 @@ export function Playground({
       ? modelStarterExample.input.prompt
       : null;
 
-  const activeExamples = useOperationExamples(extraExamples, draft.operation);
+  const { examples: activeExamples, pending: examplesPending } = useOperationExamplesState(
+    extraExamples,
+    draft.operation,
+  );
   const gallery = useMemo(
     () => collectExamples(catalog, activeExamples),
     [catalog, activeExamples],
@@ -2465,16 +2487,27 @@ export function Playground({
   const examples = matchingExamples(gallery, model.id, draft.operation);
   const [exampleId, setExampleId] = useState(initialExampleId);
   const exactExample = examples.find((item) => item.id === exampleId) ?? examples[0];
+  const pendingExactExample = Boolean(
+    examplesPending &&
+    !exactExample &&
+    extraExampleKeys?.includes(`${model.id}:${draft.operation}`),
+  );
   const [previewId, setPreviewId] = useState<string>();
   const [ideasOpen, setIdeasOpen] = useState(false);
   const isWorldSession = draft.operation === 'world-session' || Boolean(initialWorldSessionId);
   const worldPlayerRef = useRef<WorldSessionPlayerHandle | null>(null);
+  const [worldPlayerReady, setWorldPlayerReady] = useState(false);
   const [worldState, setWorldState] = useState<WorldSessionControlSnapshot | null>(null);
   useEffect(() => {
-    if (!isWorldSession) setWorldState(null);
+    if (!isWorldSession) {
+      setWorldState(null);
+      setWorldPlayerReady(false);
+    }
   }, [isWorldSession, model.id, initialWorldSessionId]);
   const showHistory = canReadWorkspace && resultTab === 'history';
-  const side = Boolean(isWorldSession || showResult || showHistory || exactExample);
+  const side = Boolean(
+    isWorldSession || showResult || showHistory || exactExample || pendingExactExample,
+  );
   const narrow = mobilePane({
     chosen: chosenPane,
     hasOutput: isWorldSession || showResult,
@@ -2517,20 +2550,25 @@ export function Playground({
         prompt: draft.input.prompt,
       })
     : { allowed: false, reason: null };
+  const worldPlayerLoading = Boolean(isWorldSession && (!worldPlayerReady || !worldState));
   const worldCanStart = Boolean(
     isWorldSession &&
+    worldPlayerReady &&
+    worldState &&
     !authorityPending &&
     !jsonDirty &&
     controlsValid &&
     !missingByokConnection &&
     loadedKey === contextKey &&
-    (worldState ? worldState.canStart : worldFallbackGate.allowed),
+    worldState.canStart,
   );
   const worldSubmissionLabel = worldIsLive
     ? 'Session live'
-    : worldUnclaimedCreating
-      ? 'Connect & Start World Session'
-      : 'Start World Session';
+    : worldPlayerLoading && !signInNotice
+      ? 'Loading player…'
+      : worldUnclaimedCreating
+        ? 'Connect & Start World Session'
+        : 'Start World Session';
   const worldBusyLabel =
     worldPhase === 'loading-session'
       ? 'Loading session…'
@@ -2562,11 +2600,13 @@ export function Playground({
         ? 'World session is live — use Stop Session in the right pane to end and settle.'
         : worldBusy
           ? worldBusyLabel
-          : worldUnclaimedCreating
-            ? 'Unclaimed session loaded — click Connect & Start World Session when ready.'
-            : !worldCanStart
-              ? (worldState?.startReason ?? worldFallbackGate.reason ?? readiness)
-              : 'Sessions never auto-start. Review the maximum hold below and click Start World Session when ready.';
+          : worldPlayerLoading
+            ? 'Loading interactive world player…'
+            : worldUnclaimedCreating
+              ? 'Unclaimed session loaded — click Connect & Start World Session when ready.'
+              : !worldCanStart
+                ? (worldState?.startReason ?? worldFallbackGate.reason ?? readiness)
+                : 'Sessions never auto-start. Review the maximum hold below and click Start World Session when ready.';
   const worldMobileStatus = signInNotice
     ? mobileStatus
     : worldError
@@ -2575,17 +2615,20 @@ export function Playground({
         ? 'Session live'
         : worldBusy
           ? worldBusyLabel
-          : worldUnclaimedCreating
-            ? 'Ready to connect'
-            : !worldCanStart
-              ? 'Input or access required'
-              : 'Ready to start session';
+          : worldPlayerLoading
+            ? 'Loading world player…'
+            : worldUnclaimedCreating
+              ? 'Ready to connect'
+              : !worldCanStart
+                ? 'Input or access required'
+                : 'Ready to start session';
   const triggerWorldStart = () => {
+    if (!worldPlayerRef.current) return;
     setHasInteracted(true);
     setResultTab('output');
     setMobilePane('result');
     setResultFocusNonce((nonce) => nonce + 1);
-    void worldPlayerRef.current?.startSession();
+    void worldPlayerRef.current.startSession();
   };
 
   const handleWorkspaceKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -3537,7 +3580,8 @@ export function Playground({
                   <div className={styles.resultBody}>
                     <div hidden={showHistory}>
                       <WorldSessionPlayer
-                        ref={worldPlayerRef}
+                        handleRef={worldPlayerRef}
+                        onHandleReady={setWorldPlayerReady}
                         catalog={catalog}
                         model={model}
                         routes={routes}
@@ -3586,6 +3630,8 @@ export function Playground({
                   disabled={!allowPrompt}
                   apply={applyPrompt}
                 />
+              ) : pendingExactExample && !showResult && !showHistory ? (
+                <ExampleGallerySkeleton model={model} />
               ) : (
                 <div className="job-panel">
                   <div className={styles.paneHeader}>

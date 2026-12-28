@@ -772,6 +772,13 @@ describe('bytedance/seedream-5.5 aspect ratios, custom 4K pixel sizing, and MCP 
         error: {
           code: string;
           message: string;
+          hint?: string;
+          allowedValues?: {
+            resolution?: string[];
+            aspectRatio?: string[];
+            duration?: string;
+            quality?: string[];
+          };
           issues: Array<{ code: string; field: string; limit?: string; received?: string }>;
         };
       }
@@ -779,6 +786,11 @@ describe('bytedance/seedream-5.5 aspect ratios, custom 4K pixel sizing, and MCP 
     expect(errObj.code).toBe('invalid_generation');
     expect(errObj.message).not.toContain('input.input.');
     expect(errObj.message).not.toContain('..');
+    expect(errObj.message).toContain('allowed: 1K,1.5K,2K');
+    expect(errObj.message).toContain('received: 4K');
+    expect(errObj.hint).toContain('Allowed values');
+    expect(errObj.hint).toContain('resolution: 1K, 1.5K, 2K');
+    expect(errObj.allowedValues?.resolution).toEqual(['1K', '1.5K', '2K']);
     expect(errObj.issues).toContainEqual(
       expect.objectContaining({
         code: 'unsupported_resolution',
@@ -787,6 +799,52 @@ describe('bytedance/seedream-5.5 aspect ratios, custom 4K pixel sizing, and MCP 
         received: '4K',
       }),
     );
+
+    // 2b. MiniMax H3 image-to-video unsupported aspectRatio returns allowed values in message, hint, and allowedValues
+    const badH3Payload = {
+      modelId: 'minimax/h3',
+      operation: 'image-to-video',
+      input: {
+        prompt: 'Camera orbits smoothly around a red bicycle',
+        firstFrame: { url: 'https://example.com/frame.png' },
+        aspectRatio: '16:9',
+        resolution: '720p',
+      },
+    };
+    const restBadH3 = await app.inject({
+      method: 'POST',
+      url: '/v1/pricing/estimate',
+      payload: badH3Payload,
+    });
+    expect(restBadH3.statusCode).toBe(400);
+    const mcpBadH3 = await client.callTool({
+      name: 'estimate_cost',
+      arguments: badH3Payload,
+    });
+    expect(mcpBadH3.isError).toBe(true);
+    expect(mcpBadH3.structuredContent).toEqual(restBadH3.json());
+    const h3Err = (
+      mcpBadH3.structuredContent as {
+        error: {
+          code: string;
+          message: string;
+          hint?: string;
+          allowedValues?: {
+            resolution?: string[];
+            aspectRatio?: string[];
+            duration?: string;
+          };
+        };
+      }
+    ).error;
+    expect(h3Err.code).toBe('invalid_generation');
+    expect(h3Err.message).toContain('allowed:');
+    expect(h3Err.message).toContain('received: 720p');
+    expect(h3Err.message).toContain('received: 16:9');
+    expect(h3Err.hint).toContain('Allowed values');
+    expect(h3Err.allowedValues?.resolution?.length).toBeGreaterThan(0);
+    expect(h3Err.allowedValues?.aspectRatio).toEqual(['source']);
+    expect(h3Err.allowedValues?.duration).toBeDefined();
 
     // 3. Unknown key inside input returns structured unsupported_argument matching REST
     const unknownKeyPayload = {

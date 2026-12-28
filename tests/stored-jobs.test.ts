@@ -138,7 +138,7 @@ describe.skipIf(!databaseUrl)('A job stored by a version that took more', () => 
       structuredError: {
         code: 'invalid_input',
         recovery: 'edit_request',
-        message: 'input.references: Too many image references.',
+        message: 'input.references: Too many image references (limit: 10; received: 14)',
       },
     });
     expect(await engine.getBalance(workspaceId)).toEqual(before);

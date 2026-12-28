@@ -24,7 +24,14 @@ export function Waveform({ peaks }: { peaks?: string }) {
   );
 }
 
-export function ExampleThumbnail({ example }: { example: GalleryExample }) {
+export function ExampleThumbnail({
+  example,
+  priority = false,
+}: {
+  example: GalleryExample;
+  priority?: boolean;
+}) {
+  const fetchPriority = priority ? 'high' : undefined;
   if (example.kind === 'audio')
     return (
       <div className={styles.wave}>
@@ -39,7 +46,15 @@ export function ExampleThumbnail({ example }: { example: GalleryExample }) {
         </div>
       );
     }
-    return <img src={example.thumbnail} loading="lazy" decoding="async" alt="" />;
+    return (
+      <img
+        src={example.thumbnail}
+        loading="lazy"
+        fetchPriority={fetchPriority}
+        decoding="async"
+        alt=""
+      />
+    );
   }
   if (example.kind === 'video' && !example.thumbnail) {
     const srcWithFrame = example.src.includes('#') ? example.src : `${example.src}#t=0.1`;
@@ -50,6 +65,7 @@ export function ExampleThumbnail({ example }: { example: GalleryExample }) {
       className={example.operation === 'background-remove' ? styles.alpha : undefined}
       src={example.thumbnail ?? example.src}
       loading="lazy"
+      fetchPriority={fetchPriority}
       decoding="async"
       alt=""
     />
