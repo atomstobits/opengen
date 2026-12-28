@@ -31,7 +31,6 @@ export function ExampleThumbnail({
   example: GalleryExample;
   priority?: boolean;
 }) {
-  const loading = priority ? 'eager' : 'lazy';
   const fetchPriority = priority ? 'high' : undefined;
   if (example.kind === 'audio')
     return (
@@ -50,7 +49,7 @@ export function ExampleThumbnail({
     return (
       <img
         src={example.thumbnail}
-        loading={loading}
+        loading="lazy"
         fetchPriority={fetchPriority}
         decoding="async"
         alt=""
@@ -65,7 +64,7 @@ export function ExampleThumbnail({
     <img
       className={example.operation === 'background-remove' ? styles.alpha : undefined}
       src={example.thumbnail ?? example.src}
-      loading={loading}
+      loading="lazy"
       fetchPriority={fetchPriority}
       decoding="async"
       alt=""

@@ -498,11 +498,12 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(playgroundTsx).toContain('worldPlayerReady &&');
     expect(playgroundTsx).toContain('data-testid="world-player-loading"');
 
-    // Mobile example row preloads the first visible thumbnail with high priority on narrow viewports only.
+    // Mobile example row preloads the first visible thumbnail with high priority on narrow viewports only
+    // while keeping loading="lazy" so hidden desktop rows never download duplicate thumbnails.
     expect(exampleRowTsx).toContain('media: narrowScreen');
     expect(exampleRowTsx).toContain("fetchPriority: 'high'");
     expect(exampleRowTsx).toContain('priority={index === 0}');
-    expect(thumbTsx).toContain("const loading = priority ? 'eager' : 'lazy'");
+    expect(thumbTsx).toContain('loading="lazy"');
     expect(thumbTsx).toContain("const fetchPriority = priority ? 'high' : undefined");
   });
 });
