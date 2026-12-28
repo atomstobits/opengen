@@ -29,6 +29,8 @@ import {
 import { moneyMicros } from './dashboard/activity-view';
 import { formatDeploymentLabel, formatRouteLabel } from './route-identity';
 import { pageError, RequestError } from './sign-in-expired';
+import { trackClientEvent } from './edition-analytics';
+import type { FreeGenerationUpgradeBridgeState } from './playground-free-upgrade';
 import { Icon, OutputCredentials } from './ui';
 import baseStyles from './private-playground.module.css';
 import studioStyles from './playground-result.module.css';
@@ -697,6 +699,7 @@ export function PlaygroundResult({
   onReuseHistoryJob,
   initialHistoryItems,
   initialHistoryNextCursor,
+  freeUpgrade,
 }: {
   job?: Job | null;
   draft?: GenerateInput;
@@ -741,6 +744,7 @@ export function PlaygroundResult({
   onReuseHistoryJob?: (job: Job) => void;
   initialHistoryItems?: Job[];
   initialHistoryNextCursor?: string | null;
+  freeUpgrade?: FreeGenerationUpgradeBridgeState;
 }) {
   const [internalTab, setInternalTab] = useState<'output' | 'history'>('output');
   const activeTab = resultTab ?? internalTab;
@@ -1340,6 +1344,48 @@ export function PlaygroundResult({
                 <p className="error-notice" role="alert">
                   <RequestError text={actionError} />
                 </p>
+              )}
+
+              {freeUpgrade?.visible && (
+                <aside
+                  className={studioStyles.freeUpgradeCard}
+                  data-testid="playground-free-upgrade-bridge"
+                  aria-label="Unlock flagship models with prepaid credit"
+                >
+                  <div className={studioStyles.freeUpgradeCopy}>
+                    <span className={studioStyles.freeUpgradeBadge}>{freeUpgrade.badge}</span>
+                    <strong className={studioStyles.freeUpgradeTitle}>
+                      {freeUpgrade.headline}
+                    </strong>
+                    <p className={studioStyles.freeUpgradeDetail}>{freeUpgrade.detail}</p>
+                  </div>
+                  <div className={studioStyles.freeUpgradeActions}>
+                    <a
+                      className={studioStyles.freeUpgradePrimary}
+                      href={freeUpgrade.primaryHref}
+                      onClick={() =>
+                        trackClientEvent('playground_free_upgrade_clicked', {
+                          cta: 'add_credit',
+                          model_id: job.input.modelId,
+                        })
+                      }
+                    >
+                      {freeUpgrade.primaryLabel} →
+                    </a>
+                    <a
+                      className={studioStyles.freeUpgradeSecondary}
+                      href={freeUpgrade.secondaryHref}
+                      onClick={() =>
+                        trackClientEvent('playground_free_upgrade_clicked', {
+                          cta: 'compare_models',
+                          model_id: job.input.modelId,
+                        })
+                      }
+                    >
+                      {freeUpgrade.secondaryLabel}
+                    </a>
+                  </div>
+                </aside>
               )}
 
               <OutputCredentials asset={activeOutput} />

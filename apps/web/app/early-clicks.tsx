@@ -5,8 +5,13 @@ import { flushSync } from 'react-dom';
 
 declare global {
   interface Window {
-    /** Set by the script below, until the early clicks are repeated. */
-    openGenEarlyClicks?: { take(): EarlyClick[] };
+    /** Set by the script below. */
+    openGenEarlyClicks?: {
+      /** The early clicks, which count as repeated from then on. */
+      take(): EarlyClick[];
+      /** A number that is higher the later somebody changed the field, or 0. */
+      edited(field: Element): number;
+    };
   }
 }
 
@@ -20,6 +25,8 @@ const on =
 // until `take`. So each of them counts once and in its order, also while React takes over.
 const recorder = `(() => {
   const clicks = new Map();
+  const edits = new WeakMap();
+  let edit = 0;
   const forget = (test) => {
     for (const [button, early] of clicks) if (test(early)) clicks.delete(button);
   };
@@ -38,6 +45,7 @@ const recorder = `(() => {
     });
   };
   const input = ({ target }) => {
+    edits.set(target, ++edit);
     const number = ['number', 'range'].includes(target.type);
     forget(({ kind, field }) => kind || (number && field.contains(target)));
   };
@@ -46,11 +54,12 @@ const recorder = `(() => {
   window.openGenEarlyClicks = {
     take() {
       removeEventListener('click', click, true);
-      removeEventListener('input', input, true);
       const early = [...clicks].map(([button, { wasOn, detail }]) => ({ button, wasOn, detail }));
       clicks.clear();
       return early;
     },
+    // The code that stores early typing can load after the clicks are repeated.
+    edited: (field) => edits.get(field) ?? 0,
   };
 })()`;
 

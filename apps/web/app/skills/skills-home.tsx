@@ -10,6 +10,7 @@ import { formatUsdPrice } from '../format-usd';
 import { buildLoginHref, useHeaderSession } from '../header-session';
 import { hasWorkspaceAuthority } from '../dashboard/activity-view';
 import { writePlaygroundPrefill } from '../playground-prefill';
+import { PostCopySignupBanner } from '../post-copy-signup-banner';
 import { reverseVideoSharePath } from '../share-links';
 import { CopyButton, Footer, Icon, SiteHeader } from '../ui';
 import type { SkillShowcaseExample as Example } from '../edition-contract';
@@ -148,6 +149,7 @@ export function SkillsHome({
   }, [loadedExample]);
 
   const [feedback, setFeedback] = useState<'idle' | 'success' | 'manual'>('idle');
+  const [copiedPromptOnce, setCopiedPromptOnce] = useState(false);
   const [error, setError] = useState('');
   const [showText, setShowText] = useState(false);
   const [tools, setTools] = useState(false);
@@ -233,9 +235,11 @@ export function SkillsHome({
     };
   }, []);
 
-  useEarlyTyping(main, (text, field) =>
-    change(field === direction.current ? { brief: text } : { sourceMode: 'url', sourceUrl: text }),
-  );
+  useEarlyTyping(main, (text, field) => {
+    if (field.name === 'reuseVisuals') return change({ reuseVisuals: !!text });
+    if (field.name === 'reuseAudio') return change({ reuseAudio: !!text });
+    change(field === direction.current ? { brief: text } : { sourceMode: 'url', sourceUrl: text });
+  });
 
   const go = (toBrief = false) =>
     requestAnimationFrame(() => {
@@ -309,6 +313,7 @@ export function SkillsHome({
       if (id !== turn.current) return;
       window.clearTimeout(timer.current);
       setFeedback('success');
+      setCopiedPromptOnce(true);
       trackClientEvent('skills_prompt_copied', { access });
       timer.current = window.setTimeout(() => setFeedback('idle'), 3500);
     } catch {
@@ -469,10 +474,10 @@ export function SkillsHome({
         onClick={(e) => beginLogin(e, placement)}
       >
         <span>
-          {placement === 'handoff' ? 'Sign up to connect' : 'Sign up to remix'}{' '}
+          {placement === 'handoff' ? 'Sign up free to connect' : 'Sign up free to remix'}{' '}
           <Icon name="arrow" size={16} />
         </span>
-        <small>Inspect free · No card needed</small>
+        <small>Inspect free · Claude (Mobile &amp; Desktop) · ChatGPT web · No card</small>
       </a>
     ) : (
       <a href="#handoff" className={s.join}>
@@ -805,6 +810,9 @@ export function SkillsHome({
                 <label>
                   <input
                     type="checkbox"
+                    name="reuseVisuals"
+                    data-early-typing
+                    autoComplete="off"
                     checked={!!draft.reuseVisuals}
                     onChange={(e) => change({ reuseVisuals: e.target.checked })}
                   />
@@ -813,6 +821,9 @@ export function SkillsHome({
                 <label>
                   <input
                     type="checkbox"
+                    name="reuseAudio"
+                    data-early-typing
+                    autoComplete="off"
                     checked={!!draft.reuseAudio}
                     onChange={(e) => change({ reuseAudio: e.target.checked })}
                   />
@@ -1058,6 +1069,14 @@ export function SkillsHome({
                 <Icon name={feedback === 'success' ? 'check' : 'copy'} size={17} />
                 {feedback === 'success' ? 'Copied · Paste into your agent' : label}
               </button>
+              <PostCopySignupBanner
+                surface="skills_prompt"
+                compact
+                visible={copiedPromptOnce}
+                onDismiss={() => setCopiedPromptOnce(false)}
+                signupHref={loginHref}
+                onPrimaryClick={(e) => beginLogin(e, 'handoff')}
+              />
               <span className="sr-only" role="status">
                 {feedback === 'success' ? 'Prompt copied. Paste it into your agent.' : ''}
               </span>
@@ -1077,8 +1096,9 @@ export function SkillsHome({
             <div className={s.mobileBridgeCopy}>
               <strong>Browsing on mobile?</strong>
               <span>
-                Generate 2 free preview frames right in your browser, or send this page to your
-                desktop to connect Claude, Cursor or Codex.
+                Try 2 free preview frames right here, connect Claude via claude.ai (works on Claude
+                Mobile &amp; Desktop), or send this page to desktop for ChatGPT web, Cursor, or
+                Codex.
               </span>
             </div>
             <div className={s.mobileBridgeActions}>

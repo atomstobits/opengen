@@ -20,6 +20,7 @@ import { trackClientEvent } from '../edition-analytics';
 import type { PublicSignup, WebPromotionBannerSummary } from '../edition-contract';
 import { buildLoginHref, useHeaderSession } from '../header-session';
 import { playgroundHref } from '../links';
+import { PostCopySignupBanner } from '../post-copy-signup-banner';
 import { usePublicOrigin } from '../public-origin';
 import {
   generationSignupLabel,
@@ -31,7 +32,7 @@ import {
 import { Icon } from '../ui';
 import styles from './docs-conversion-bridge.module.css';
 
-const FEATURED_AGENTS = ['claude-code', 'codex', 'muse', 'chatgpt', 'cursor', 'grok-bot'] as const;
+const FEATURED_AGENTS = ['claude', 'chatgpt', 'claude-code', 'codex', 'cursor', 'muse'] as const;
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export type DocsConversionSurface = 'top_strip' | 'floating_bar';
@@ -174,6 +175,8 @@ export function buildDocsConversionLinks({
 
 interface DocsConversionContextValue {
   copied: boolean;
+  postCopySurface: DocsConversionSurface | null;
+  dismissPostCopy: () => void;
   copyPrompt: (
     opener: HTMLButtonElement,
     variant: string,
@@ -189,6 +192,7 @@ export function DocsConversionProvider({ children }: { children: ReactNode }) {
   const origin = usePublicOrigin();
   const setup = useAgentSetup();
   const [copied, setCopied] = useState(false);
+  const [postCopySurface, setPostCopySurface] = useState<DocsConversionSurface | null>(null);
   const revision = useRef(0);
   const resetTimer = useRef<number | undefined>(undefined);
 
@@ -212,6 +216,7 @@ export function DocsConversionProvider({ children }: { children: ReactNode }) {
     window.clearTimeout(resetTimer.current);
     setCopied(ok);
     if (ok) {
+      setPostCopySurface(surface);
       trackClientEvent('docs_bridge_copy_clicked', {
         variant,
         tab: 'connect_agent',
@@ -229,7 +234,15 @@ export function DocsConversionProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <DocsConversionContext.Provider value={{ copied, copyPrompt, openSetup: setup.open }}>
+    <DocsConversionContext.Provider
+      value={{
+        copied,
+        postCopySurface,
+        dismissPostCopy: () => setPostCopySurface(null),
+        copyPrompt,
+        openSetup: setup.open,
+      }}
+    >
       {children}
       <span className="sr-only" role="status" aria-atomic="true">
         {copied ? 'Prompt copied. Paste it into your agent.' : ''}
@@ -244,11 +257,13 @@ function DocsConnectAgentButton({
   surface,
   signedIn,
   compact = false,
+  onLocalCopied,
 }: {
   variant: string;
   surface: DocsConversionSurface;
   signedIn: boolean;
   compact?: boolean;
+  onLocalCopied?: () => void;
 }) {
   const ctx = useContext(DocsConversionContext);
   const origin = usePublicOrigin();
@@ -277,6 +292,7 @@ function DocsConnectAgentButton({
     window.clearTimeout(localTimer.current);
     setLocalCopied(ok);
     if (ok) {
+      onLocalCopied?.();
       trackClientEvent('docs_bridge_copy_clicked', {
         variant,
         tab: 'connect_agent',
@@ -319,7 +335,7 @@ function DocsConnectAgentButton({
         <span className={styles.connectLabel} aria-hidden="true">
           <span className={styles.idleLabel}>
             <strong>Connect agent</strong>
-            <small>Copy setup prompt</small>
+            <small>Claude (Mobile &amp; Desktop) · ChatGPT web</small>
           </span>
           {copied && (
             <span className={styles.copyResult}>
@@ -442,6 +458,8 @@ function DocsFloatingBar({
   stripRef: React.RefObject<HTMLElement | null>;
   hasConnectBridge: boolean;
 }) {
+  const ctx = useContext(DocsConversionContext);
+  const [localPostCopy, setLocalPostCopy] = useState(false);
   const [pastStrip, setPastStrip] = useState(false);
   const [bridgeVisible, setBridgeVisible] = useState(false);
 
@@ -474,28 +492,43 @@ function DocsFloatingBar({
 
   if (!pastStrip || bridgeVisible) return null;
 
+  const showFloatingPostCopy = ctx ? ctx.postCopySurface === 'floating_bar' : localPostCopy;
+
   return (
-    <div
-      className={styles.floatingBar}
-      data-docs-floating-bar="true"
-      data-testid="docs-floating-bar"
-      role="group"
-      aria-label="Get started with OpenGen"
-    >
-      <DocsConnectAgentButton
-        variant={variant}
-        surface="floating_bar"
-        signedIn={signedIn}
-        compact
-      />
-      <DocsPrimaryCta
-        primary={primary}
-        variant={variant}
-        surface="floating_bar"
-        signedIn={signedIn}
-        compact
-      />
-    </div>
+    <>
+      {showFloatingPostCopy && (
+        <div className={styles.floatingPostCopy}>
+          <PostCopySignupBanner
+            surface="docs_strip"
+            compact
+            visible
+            onDismiss={ctx ? ctx.dismissPostCopy : () => setLocalPostCopy(false)}
+          />
+        </div>
+      )}
+      <div
+        className={styles.floatingBar}
+        data-docs-floating-bar="true"
+        data-testid="docs-floating-bar"
+        role="group"
+        aria-label="Get started with OpenGen"
+      >
+        <DocsConnectAgentButton
+          variant={variant}
+          surface="floating_bar"
+          signedIn={signedIn}
+          compact
+          onLocalCopied={() => setLocalPostCopy(true)}
+        />
+        <DocsPrimaryCta
+          primary={primary}
+          variant={variant}
+          surface="floating_bar"
+          signedIn={signedIn}
+          compact
+        />
+      </div>
+    </>
   );
 }
 
@@ -515,6 +548,7 @@ export function DocsConversionStrip({
   const stripRef = useRef<HTMLElement | null>(null);
   const ctx = useContext(DocsConversionContext);
   const fallbackSetup = useAgentSetup();
+  const [localPostCopy, setLocalPostCopy] = useState(false);
   const { session, checkingAuthority } = useHeaderSession();
   const signedIn = Boolean(session?.authenticated && !checkingAuthority);
   const oidcDisabled = Boolean(session && !session.oidcEnabled);
@@ -568,7 +602,12 @@ export function DocsConversionStrip({
         aria-label="Quick start with OpenGen"
       >
         <div className={styles.ctaRow}>
-          <DocsConnectAgentButton variant={variant} surface="top_strip" signedIn={signedIn} />
+          <DocsConnectAgentButton
+            variant={variant}
+            surface="top_strip"
+            signedIn={signedIn}
+            onLocalCopied={() => setLocalPostCopy(true)}
+          />
           <DocsPrimaryCta
             primary={model.primary}
             variant={variant}
@@ -576,6 +615,12 @@ export function DocsConversionStrip({
             signedIn={signedIn}
           />
         </div>
+        <PostCopySignupBanner
+          surface="docs_strip"
+          compact
+          visible={ctx ? ctx.postCopySurface === 'top_strip' : localPostCopy}
+          onDismiss={ctx ? ctx.dismissPostCopy : () => setLocalPostCopy(false)}
+        />
         <div className={styles.utilityRow}>
           {model.secondary.map((link) => (
             <a

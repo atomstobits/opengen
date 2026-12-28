@@ -1132,6 +1132,10 @@ body:has([data-signup='true']) .header-auth-signup {
 .hero-cta-row .generation-signup-note .generation-signup-details {
   pointer-events: auto;
 }
+.hero-post-copy {
+  max-width: 636px;
+  margin: 12px auto 0;
+}
 .hero-setup-links a:first-child {
   color: var(--panel-stat);
 }
@@ -3456,12 +3460,22 @@ select option {
   min-height: 44px;
   margin: 0 0 18px;
 }
-.series-signup-cta {
+.series-signup-cta,
+.series-connect-cta {
   min-height: 44px;
   padding: 0 18px;
   border-radius: 8px;
   font-size: 15px;
   gap: 8px;
+}
+.series-connect-cta {
+  background: var(--surface);
+  border-color: var(--control-line);
+  color: var(--ink);
+}
+.series-connect-cta:hover {
+  background: var(--raised);
+  border-color: var(--control-line-hover);
 }
 .series-hero-cta .generation-signup-note {
   justify-content: flex-start;
@@ -3524,7 +3538,8 @@ select option {
     margin-bottom: 14px;
     gap: 6px 12px;
   }
-  .series-signup-cta {
+  .series-signup-cta,
+  .series-connect-cta {
     min-height: 42px;
     padding: 0 15px;
     font-size: 14px;

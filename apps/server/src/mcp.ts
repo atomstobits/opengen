@@ -1441,17 +1441,18 @@ function previewCharge(job: PreviewJobLike) {
   return known(job.reservedMicros) ? { upToMicros: job.reservedMicros } : undefined;
 }
 
-function jobResult(
-  jobId: string,
-  response: CallToolResult,
+function collectVerifiedJobOutputs(
+  job: PreviewJobLike,
   storageOrigins: string[],
   firstParty?: { publicOrigin: string; secret: string },
-  options: { attachUi?: boolean; publicOrigin?: string } = {},
-): CallToolResult {
-  if (response.isError) return response;
-  const job = response.structuredContent as PreviewJobLike | undefined;
-  if (typeof job?.id !== 'string' || job.id.toLowerCase() !== jobId.toLowerCase()) return response;
-  const attachUi = options.attachUi ?? true;
+): Array<{
+  url: string;
+  downloadUrl?: string;
+  mediaType: string;
+  expiresAt: string;
+  byteLength?: number;
+}> {
+  if (typeof job.id !== 'string') return [];
   const rawOutputs = Array.isArray(job.outputs) ? job.outputs : [];
   const outputs: Array<{
     url: string;
@@ -1461,16 +1462,6 @@ function jobResult(
     byteLength?: number;
   }> = [];
   const delivered = job.deliveryStatus === 'available' || job.deliveryStatus === 'partial';
-  const status = delivered
-    ? job.deliveryStatus!
-    : job.status === 'queued' ||
-        job.status === 'submitting' ||
-        job.status === 'running' ||
-        job.status === 'submission-unknown' ||
-        job.status === 'cancelled' ||
-        job.status === 'failed'
-      ? job.status
-      : (job.deliveryStatus ?? job.status ?? 'unavailable');
   for (const output of delivered ? rawOutputs : []) {
     if (
       ![
@@ -1533,6 +1524,32 @@ function jobResult(
       // An invalid capability is never promoted to a link or preview.
     }
   }
+  return outputs;
+}
+
+function jobResult(
+  jobId: string,
+  response: CallToolResult,
+  storageOrigins: string[],
+  firstParty?: { publicOrigin: string; secret: string },
+  options: { attachUi?: boolean; publicOrigin?: string } = {},
+): CallToolResult {
+  if (response.isError) return response;
+  const job = response.structuredContent as PreviewJobLike | undefined;
+  if (typeof job?.id !== 'string' || job.id.toLowerCase() !== jobId.toLowerCase()) return response;
+  const attachUi = options.attachUi ?? true;
+  const delivered = job.deliveryStatus === 'available' || job.deliveryStatus === 'partial';
+  const status = delivered
+    ? job.deliveryStatus!
+    : job.status === 'queued' ||
+        job.status === 'submitting' ||
+        job.status === 'running' ||
+        job.status === 'submission-unknown' ||
+        job.status === 'cancelled' ||
+        job.status === 'failed'
+      ? job.status
+      : (job.deliveryStatus ?? job.status ?? 'unavailable');
+  const outputs = collectVerifiedJobOutputs(job, storageOrigins, firstParty);
   const modelId = resolvePreviewModelId(job);
   const model = modelId
     ? catalog.models.find((item) => item.id === canonicalModelId(modelId))
@@ -2561,29 +2578,6 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       const workspaceFreeOffer = async () =>
         findWorkspaceFreeOffer(context.extensions, await advisedWorkspace());
 
-      /** Adds what the assistant must tell the person about how a job ended. */
-      const withOutcomeAdvice = async (response: CallToolResult): Promise<CallToolResult> => {
-        const job = response.structuredContent as Partial<Job> | undefined;
-        if (response.isError || !job) return response;
-        if (hasUnknownOutcome(job)) return result({ ...job, nextAction: unknownOutcomeAdvice });
-        if (!wasFree(job)) return response;
-        const own = await withinTime(
-          workspaceFreeOffer(),
-          FREE_OFFER_NOTE_WITHIN_MS,
-          () => undefined,
-        );
-        const left =
-          own?.routeId === job.routeId && own?.freeOffer?.remainingFreeUnits !== null
-            ? own?.note
-            : undefined;
-        return result({
-          ...job,
-          nextAction: [`Tell the user that ${madeBy(job)}, and that it was free.`, left]
-            .filter(Boolean)
-            .join(' '),
-        });
-      };
-
       const invoke = async (
         operationId: string,
         input: unknown,
@@ -2684,6 +2678,89 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             isError: true,
           };
         }
+      };
+
+      /** Adds what the assistant must tell the person about how a job ended. */
+      const withOutcomeAdvice = async (response: CallToolResult): Promise<CallToolResult> => {
+        const job = response.structuredContent as Partial<Job> | undefined;
+        if (response.isError || !job) return response;
+        if (hasUnknownOutcome(job)) return result({ ...job, nextAction: unknownOutcomeAdvice });
+        if (!wasFree(job)) return response;
+        const own = await withinTime(
+          workspaceFreeOffer(),
+          FREE_OFFER_NOTE_WITHIN_MS,
+          () => undefined,
+        );
+        const matchesOfferRoute = Boolean(own?.routeId && own.routeId === job.routeId);
+        const left =
+          matchesOfferRoute && own?.freeOffer?.remainingFreeUnits !== null ? own?.note : undefined;
+        let topUpBridge: string | undefined;
+        let topUpExtras: Record<string, unknown> = {};
+        if (matchesOfferRoute) {
+          const [credit, balanceResp] = await Promise.all([
+            withinTime<Record<string, unknown>>(
+              creditAdvice(),
+              FREE_OFFER_NOTE_WITHIN_MS,
+              () => ({}),
+            ),
+            withinTime<CallToolResult | undefined>(
+              invoke('balance.get', {}).catch(() => undefined),
+              FREE_OFFER_NOTE_WITHIN_MS,
+              () => undefined,
+            ),
+          ]);
+          const availableMicros = !balanceResp?.isError
+            ? (balanceResp?.structuredContent as { availableMicros?: unknown } | undefined)
+                ?.availableMicros
+            : undefined;
+          const topUpTool = typeof credit.topUpTool === 'string' ? credit.topUpTool : undefined;
+          const billingUrl = typeof credit.billingUrl === 'string' ? credit.billingUrl : undefined;
+          const minTopUpUsd =
+            typeof credit.minTopUpUsd === 'number' && Number.isFinite(credit.minTopUpUsd)
+              ? credit.minTopUpUsd
+              : undefined;
+          if (availableMicros === 0 && (topUpTool || billingUrl)) {
+            const minLabel = minTopUpUsd !== undefined ? `$${minTopUpUsd}+` : 'prepaid credit';
+            topUpBridge = topUpTool
+              ? `To unlock flagship video and image models like Seedance 2.5, Kling 4.0, Nano Banana 3, and GPT Image 2 (0% direct markup, no subscription), offer to add ${minLabel} by calling ${topUpTool} for a 1-click checkout link.`
+              : `To unlock flagship video and image models like Seedance 2.5, Kling 4.0, Nano Banana 3, and GPT Image 2 (0% direct markup, no subscription), offer to add ${minLabel} at ${billingUrl}.`;
+            topUpExtras = {
+              ...(topUpTool ? { topUpTool } : {}),
+              ...(minTopUpUsd !== undefined ? { minTopUpUsd } : {}),
+              ...(!topUpTool && billingUrl ? { billingUrl } : {}),
+            };
+          }
+        }
+        const nextAction = [
+          `Tell the user that ${madeBy(job)}, and that it was free.`,
+          left,
+          topUpBridge,
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const verifiedOutputs = collectVerifiedJobOutputs(
+          job as PreviewJobLike,
+          storageOrigins,
+          firstParty,
+        );
+        const outputLines = verifiedOutputs.slice(0, 8).map((item, index) => {
+          const downloadPart = item.downloadUrl ? ` · download: ${item.downloadUrl}` : '';
+          const expiresPart = item.expiresAt ? ` (expires ${item.expiresAt})` : '';
+          return `- Output ${index + 1} (${item.mediaType}): ${item.url}${downloadPart}${expiresPart}`;
+        });
+        const summaryLines = [
+          `Generation ${job.id ?? 'job'} succeeded (free): ${madeBy(job)}.`,
+          ...outputLines,
+          nextAction,
+        ];
+        return compactResult(
+          {
+            ...job,
+            ...topUpExtras,
+            nextAction,
+          },
+          summaryLines.join('\n'),
+        );
       };
 
       /** A script check as its author needs it: what to repair, and the pictures to look at. */

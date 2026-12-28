@@ -64,6 +64,7 @@ import {
   parsePlaygroundFreeOffer,
   type ResolvedPlaygroundFreeOffer,
 } from './playground-free-offer';
+import { buildFreeGenerationUpgradeBridge } from './playground-free-upgrade';
 import { PlaygroundModelSelector } from './playground-selectors';
 import { PlaygroundOperationSelector } from './playground-operations';
 import {
@@ -214,6 +215,7 @@ type EnteredValues = Pick<GenerateInput, 'maxCostMicros'> & {
   /** The provider route and the region, after a choice of either. */
   selection?: { routeId: string | undefined; region: string | undefined };
   preference?: NonNullable<GenerateInput['routing']>['preference'];
+  fallback?: boolean;
 };
 
 /** The free text, settings and spending cap that somebody entered since the page opened. */
@@ -243,12 +245,14 @@ function enteredValues(draft: GenerateInput, opened: GenerateInput): EnteredValu
     entered.selection = { routeId: draft.routeId, region };
   if (draft.routing?.preference !== opened.routing?.preference)
     entered.preference = draft.routing?.preference;
+  if (draft.routing?.fallback !== opened.routing?.fallback)
+    entered.fallback = draft.routing?.fallback;
   return entered;
 }
 
 function withEntered(
   draft: GenerateInput,
-  { input: settings, selection, preference, ...cap }: EnteredValues,
+  { input: settings, selection, preference, fallback, ...cap }: EnteredValues,
 ): GenerateInput {
   const input = { ...draft.input, ...settings };
   if (settings.size) {
@@ -261,6 +265,9 @@ function withEntered(
     input: Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)),
   };
   if (preference) next.routing = { ...next.routing, preference };
+  // A provider route that was chosen, now or in the draft, never gives way to another provider.
+  if (fallback !== undefined && !(selection ?? next).routeId)
+    next.routing = { ...next.routing, fallback };
   if (!selection) return next;
   // Other limits of the draft stay, for example on where a provider may process the request.
   const { routeId: _route, routing, ...rest } = next;
@@ -1188,8 +1195,6 @@ export function Playground({
     const { maxCostMicros: _, ...rest } = draftRef.current;
     update(usd ? { ...rest, maxCostMicros: Math.round(Number(usd) * 1_000_000) } : rest);
   }
-  const capField = useRef<HTMLInputElement>(null);
-  useEarlyTyping(capField, setCap);
   /** Keeps what somebody entered while the draft was loading, and offers the text it replaces. */
   function keepEntered(loaded: GenerateInput, entered: EnteredValues): GenerateInput {
     const kept = withEntered(loaded, entered);
@@ -2120,6 +2125,20 @@ export function Playground({
   const billingHref = webEditionClient.features.billing
     ? `/billing?topup=1&returnTo=${encodeURIComponent(billingReturnTo)}`
     : undefined;
+  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const remainingFreeUnits =
+    promotionBanner &&
+    !promotionBanner.requiresSignUp &&
+    typeof promotionBanner.freeRemainingUnits === 'number'
+      ? promotionBanner.freeRemainingUnits
+      : undefined;
+  const freeUpgrade = buildFreeGenerationUpgradeBridge({
+    job,
+    billingEnabled: webEditionClient.features.billing,
+    availableMicros: verifiedAvailableMicros,
+    remainingFreeUnits,
+    billingHref,
+  });
   const creditNotice = insufficientBalance
     ? ({ kind: 'insufficient-balance', billingHref } as const)
     : verifiedAvailableMicros === 0 && draft.billing !== 'byok'
@@ -2275,10 +2294,19 @@ export function Playground({
     if (clearWatermark)
       setNotice('Watermark setting cleared. This provider controls watermarking on this route.');
   }
-  const routeControls = useRef<HTMLDivElement>(null);
-  useEarlyTyping(routeControls, (value, { name }) => {
+  function selectFallback(fallback: boolean) {
+    const current = draftRef.current;
+    if (current.routeId) return;
+    update({ ...current, routing: { ...current.routing, fallback } });
+  }
+  const inputForm = useRef<HTMLDivElement>(null);
+  // The other fields in the form belong to components that have taken them over by now.
+  useEarlyTyping(inputForm, (value, { name }) => {
+    if (name === 'cap') return setCap(value);
+    if (name === 'fallback') return selectFallback(!!value);
     if (name === 'region') return selectRegion(value);
     if (name === 'preference') return selectPreference(value);
+    if (name !== 'provider') return;
     // The server lists every provider, also those outside a region that was chosen just before.
     const region = singleRegion(draftRef.current);
     const route = operationRoutes.find(({ id }) => id === value);
@@ -3063,7 +3091,12 @@ export function Playground({
               preview={openPreview}
               seeAll={() => setIdeasOpen(true)}
             />
-            <div className="playground-form" id="playground-input-form" tabIndex={-1}>
+            <div
+              ref={inputForm}
+              className="playground-form"
+              id="playground-input-form"
+              tabIndex={-1}
+            >
               <h2 className={styles.srOnly}>Input</h2>
               <div className={studio.formTools}>{formTools}</div>
 
@@ -3256,7 +3289,7 @@ export function Playground({
                             <label>
                               Maximum spend, USD
                               <input
-                                ref={capField}
+                                name="cap"
                                 type="number"
                                 data-early-typing
                                 autoComplete="off"
@@ -3304,15 +3337,13 @@ export function Playground({
                       )}
                       <label className="fallback-setting">
                         <input
+                          name="fallback"
                           type="checkbox"
+                          data-early-typing
+                          autoComplete="off"
                           checked={draft.routing?.fallback ?? false}
                           disabled={!!draft.routeId}
-                          onChange={(event) =>
-                            update({
-                              ...draft,
-                              routing: { ...draft.routing, fallback: event.target.checked },
-                            })
-                          }
+                          onChange={(event) => selectFallback(event.target.checked)}
                         />
                         <span>
                           Try another eligible provider after a confirmed, unbilled rejection
@@ -3368,7 +3399,7 @@ export function Playground({
                 </div>
               )}
 
-              <div ref={routeControls} className={styles.routeControls}>
+              <div className={styles.routeControls}>
                 {disclosedRegions.length > 0 && (
                   <label className={styles.inlineSelect}>
                     <span>Region</span>
@@ -3647,6 +3678,7 @@ export function Playground({
                         activeModelId={model.id}
                         activeOperation={draft.operation}
                         beforePreviewUrl={beforePreviewUrl}
+                        freeUpgrade={freeUpgrade}
                         resultKey={
                           context.scopes.includes('generate') ? (resultKey ?? undefined) : undefined
                         }
