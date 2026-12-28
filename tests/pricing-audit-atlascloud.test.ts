@@ -74,6 +74,48 @@ describe('Atlas Cloud prices in the daily price check', () => {
     expect(findings[0]!.message).not.toContain('text-to-video');
   });
 
+  it('still fails when a detailed price on the page contradicts the catalog', async () => {
+    // One price per image where OpenGen has a price per second.
+    const page = models.map((entry) =>
+      entry.id === 'minimax/h3-max/text-to-video'
+        ? { ...entry, pricing: { resolutions: [{ resolution: '480p', image: '0.048' }] } }
+        : entry,
+    );
+    const report = await audit([findRoute('atlascloud-undisclosed/minimax-h3-max')], page);
+    expect(report.summary).toMatchObject({ errorRoutes: 1, unchangedRoutes: 0 });
+    expect(report.findings).toEqual([
+      expect.objectContaining({
+        severity: 'error',
+        message: expect.stringContaining('incompatible billing unit "image"'),
+      }),
+    ]);
+  });
+
+  it('still fails when our own price text lacks a charge', async () => {
+    const image = findRoute('atlascloud-undisclosed/minimax-h3-image');
+    const page = Object.values(image.upstreamEndpoints!).map((id) => {
+      const [, our_price, billing_unit, official_price] = atlasCloudStartingPrices[id]![0].match(
+        /^\$([\d.]+)(\S+), list \$([\d.]+), 10% off$/,
+      )!;
+      return {
+        id,
+        discount: '0.9',
+        price_rows: [{ row_id: 'base', billing_unit, our_price, official_price }],
+      };
+    });
+    expect((await audit([image], page)).summary).toMatchObject({ unchangedRoutes: 1 });
+    const { findings } = await audit(
+      [{ ...image, publishedPricing: { ...image.publishedPricing!, summary: 'Per image.' } }],
+      page,
+    );
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        severity: 'error',
+        message: expect.stringMatching(/^Catalog publishedPricing\.summary missing extra-MP/),
+      }),
+    );
+  });
+
   it('fails for an endpoint whose starting price nobody has recorded', async () => {
     const page = models.map((entry) => ({ ...entry, id: entry.id.replace('2.0/', '9.0/') }));
     const route = {

@@ -1,0 +1,122 @@
+.row {
+  display: none;
+}
+@media (max-width: 960px) {
+  .row {
+    --card-width: 142px;
+    --picture-height: 80px;
+    display: flex;
+    gap: 18px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    /* Room for the focus ring, which the scroll area would cut off. */
+    padding: 4px 12px 12px;
+    scroll-padding-inline: 12px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+  .row::-webkit-scrollbar {
+    display: none;
+  }
+  .group {
+    flex: none;
+  }
+  .group h3 {
+    margin: 0 0 6px;
+    color: var(--subtle);
+    font: 600 12.5px/18px var(--sans);
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+  .group ul {
+    display: flex;
+    gap: 9px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .group li {
+    margin: 0;
+    scroll-snap-align: start;
+  }
+  .card,
+  .all {
+    cursor: pointer;
+    font-family: var(--sans);
+  }
+  .card {
+    display: block;
+    width: var(--card-width);
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: var(--ink);
+    text-align: left;
+  }
+  .picture {
+    position: relative;
+    display: block;
+    height: var(--picture-height);
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface-code);
+  }
+  .card:hover .picture,
+  .all:hover {
+    border-color: var(--control-line-hover);
+  }
+  .picture > img,
+  .picture > video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .badge {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    padding: 4px 6px;
+    border-radius: 5px;
+    background: #03160ee0;
+    color: var(--ink);
+    font: 600 12.5px/1 var(--sans);
+  }
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 6px;
+    font-size: 12.5px;
+    font-weight: 550;
+    line-height: 17px;
+  }
+  .name > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .all {
+    width: 92px;
+    height: var(--picture-height);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--canvas);
+    color: var(--panel-stat);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .card:focus-visible,
+  .all:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+@media (min-width: 601px) and (max-width: 960px) {
+  .row {
+    --card-width: 164px;
+    --picture-height: 92px;
+  }
+}

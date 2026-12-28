@@ -1,10 +1,11 @@
-import { renderLlmsFull } from '@media-router/docs';
+import { DOC_PAGES, renderLlmsFull } from '@media-router/docs';
 import {
   renderApiReferenceMarkdown,
   renderClientsIndexMarkdown,
   renderSkillDetailMarkdown,
   renderSkillsHubMarkdown,
 } from '../agentic-markdown';
+import { withModelShutdowns } from '../docs/model-shutdowns';
 import { siteOrigin } from '../origin';
 import { listPublishedMcpSkills } from '../skills/skill-catalog-ui';
 
@@ -12,7 +13,7 @@ import { skillSnapshot } from '../skills/published-examples';
 export async function GET() {
   const snapshot = await skillSnapshot();
   const origin = siteOrigin();
-  const docsCorpus = renderLlmsFull(origin).trimEnd();
+  const docsCorpus = renderLlmsFull(origin, DOC_PAGES.map(withModelShutdowns)).trimEnd();
   const apiSummary = renderApiReferenceMarkdown(origin).trim();
   const clientsSummary = renderClientsIndexMarkdown(origin).trim();
   const skillsSummary = [

@@ -54,6 +54,9 @@ import {
   PUT as v1Put,
 } from '../apps/web/app/v1/[...path]/route';
 import { isolatedEngineDatabase } from './helpers/isolated-engine';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen('openai/gpt-image-2');
 
 const activeApps: Awaited<ReturnType<typeof buildApp>>[] = [];
 const activeEngines: ReturnType<typeof createEngine>[] = [];

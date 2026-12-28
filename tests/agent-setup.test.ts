@@ -165,7 +165,9 @@ describe('agent setup', () => {
     expect(guide).not.toMatch(/make my first image|maxCostMicros": 0|at \$0|free/i);
     const image = imagePart(guide);
     const request = jsonAfter(guide, '## Make one image');
-    expect(parseGenerationRequest(request)).toMatchObject({ modelId: 'openai/gpt-image-2' });
+    expect(parseGenerationRequest(request)).toMatchObject({
+      modelId: 'openai/gpt-image-2.5-flare',
+    });
     expect(request).not.toHaveProperty('maxCostMicros');
     const prices = estimateGenerationPricing(request).candidates;
     expect(prices.some(({ estimatedCostMicros }) => estimatedCostMicros)).toBe(true);

@@ -319,7 +319,9 @@ describe.skipIf(!databaseUrl)('Private comparison admission and recovery', () =>
         idempotencyKey: randomUUID(),
       }),
     ).rejects.toMatchObject({ code: 'incompatible_comparison' });
-    const unknownPrice = catalog.routes.find((route) => route.modelId === 'openai/gpt-image-2')!;
+    const unknownPrice = catalog.routes.find(
+      (route) => route.modelId === 'openai/gpt-image-2.5-flare',
+    )!;
     await expect(
       engine.submitComparison(principal, {
         prompt: privatePrompt,

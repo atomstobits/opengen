@@ -54,64 +54,51 @@ test('previewing and copying a prompt leave the draft intact until Use prompt', 
   await expect(prompt).toHaveValue('Draft for a ceramics poster');
 });
 
-for (const width of [1440, 390]) {
-  test(
-    'only the visible video example autoplays, including in a dialog at ' + width + 'px',
-    async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ reducedMotion: 'no-preference' });
-      await page.goto('/playground?model=bytedance%2Fseedance-2.5-flash&operation=text-to-video');
-      const gallery = page.getByTestId('playground-gallery');
-      const stage =
-        width > 960
-          ? gallery.locator('video[controls]')
-          : page.getByRole('button', { name: 'View example', exact: true }).locator('video');
-      const playing = () =>
-        page.evaluate(
-          () =>
-            Array.from(document.querySelectorAll('video')).filter(
-              (v) => !v.paused && v.currentTime > 0,
-            ).length,
-        );
-      await expect(stage).toBeVisible();
-      await expect(stage).toHaveJSProperty('muted', true);
-      await expect(stage).toHaveJSProperty('playsInline', true);
-      await expect(stage).toHaveJSProperty('loop', true);
-      await expect
-        .poll(() => stage.evaluate((v: HTMLVideoElement) => v.currentTime))
-        .toBeGreaterThan(0);
-      await expect.poll(playing).toBe(1);
-      await page
-        .getByRole('button', { name: width > 960 ? 'Expand example' : 'View example', exact: true })
-        .click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog.locator('video')).toHaveJSProperty('muted', true);
-      await expect(dialog.locator('video')).toHaveJSProperty('paused', false);
-      await expect(stage).toHaveJSProperty('paused', true);
-      await expect(dialog.getByRole('button', { name: 'Copy prompt' })).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(stage).toHaveJSProperty('paused', false);
-      const prompt = page.locator('textarea[name="prompt"]');
-      await prompt.fill('My original scene');
-      await gallery
-        .getByRole('button', { name: /Preview example from/ })
-        .first()
-        .click();
-      await expect(dialog.locator('video')).toHaveJSProperty('paused', false);
-      await expect.poll(playing).toBe(1);
-      const idea = await dialog.locator('p').innerText();
-      await expect(prompt).toHaveValue('My original scene');
-      await dialog.getByRole('button', { name: 'Use prompt' }).click();
-      await expectPlaygroundModel(page, 'bytedance/seedance-2.5-flash');
-      await expect(prompt).toHaveValue(idea);
-      await page.getByRole('button', { name: 'Undo', exact: true }).click();
-      await expect(prompt).toHaveValue('My original scene');
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        width,
-      );
-    },
-  );
-}
+test('only the visible video example autoplays, including in a dialog', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/playground?model=bytedance%2Fseedance-2.5-flash&operation=text-to-video');
+  const gallery = page.getByTestId('playground-gallery');
+  const stage = gallery.locator('video[controls]');
+  const playing = () =>
+    page.evaluate(
+      () =>
+        Array.from(document.querySelectorAll('video')).filter((v) => !v.paused && v.currentTime > 0)
+          .length,
+    );
+  await expect(stage).toBeVisible();
+  await expect(stage).toHaveJSProperty('muted', true);
+  await expect(stage).toHaveJSProperty('playsInline', true);
+  await expect(stage).toHaveJSProperty('loop', true);
+  await expect
+    .poll(() => stage.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(0);
+  await expect.poll(playing).toBe(1);
+  await page.getByRole('button', { name: 'Expand example', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('video')).toHaveJSProperty('muted', true);
+  await expect(dialog.locator('video')).toHaveJSProperty('paused', false);
+  await expect(stage).toHaveJSProperty('paused', true);
+  await expect(dialog.getByRole('button', { name: 'Copy prompt' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(stage).toHaveJSProperty('paused', false);
+  const prompt = page.locator('textarea[name="prompt"]');
+  await prompt.fill('My original scene');
+  await gallery
+    .getByRole('button', { name: /Preview example from/ })
+    .first()
+    .click();
+  await expect(dialog.locator('video')).toHaveJSProperty('paused', false);
+  await expect.poll(playing).toBe(1);
+  const idea = await dialog.locator('p').innerText();
+  await expect(prompt).toHaveValue('My original scene');
+  await dialog.getByRole('button', { name: 'Use prompt' }).click();
+  await expectPlaygroundModel(page, 'bytedance/seedance-2.5-flash');
+  await expect(prompt).toHaveValue(idea);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(prompt).toHaveValue('My original scene');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+});
 
 test('desktop controls follow the expanded gallery and keep focused settings above pricing', async ({
   page,
@@ -236,15 +223,20 @@ test('phone picker switches modalities and hides galleries for operations withou
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/playground');
-  const open = page.getByRole('button', { name: 'View example', exact: true });
-  await open.click();
+  // A tap before the page's code runs is lost.
+  await expect(page.getByTestId('playground-signin-cta')).toBeVisible();
+  const examples = page.getByTestId('playground-example-row');
+  await examples.getByRole('button').first().click();
   await expect(page.getByRole('dialog').getByRole('img')).toBeVisible();
   await page.keyboard.press('Escape');
-  await selectPlaygroundModel(page, 'elevenlabs/flash-v2.5');
+  await selectPlaygroundModel(page, 'qwen/qwen3-tts');
   await expectPlaygroundOperation(page, 'text-to-speech');
+  // The hosted edition has speech examples. Neither edition has one for voice design.
+  await page.locator('[data-operation="voice-design"]').click();
+  await expectPlaygroundOperation(page, 'voice-design');
+  await expect(page.locator('[data-operation-help="voice-design"]')).toBeVisible();
   await expect(page.getByTestId('playground-gallery')).toHaveCount(0);
-  await expect(open).toHaveCount(0);
-  await expect(page.locator('[data-operation-help="text-to-speech"]')).toBeVisible();
+  await expect(examples).toHaveCount(0);
   await expect(page.getByTestId('playground-signin-cta')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
@@ -303,7 +295,7 @@ test('a model page example transfers only its matching prompt and rejects unrela
   await expectPlaygroundModel(page, 'google/nano-banana-3');
   await expectPlaygroundOperation(page, 'text-to-image');
   await expect(page.locator('textarea[name="prompt"]')).toHaveValue(text);
-  target.searchParams.set('model', 'openai/gpt-image-2');
+  target.searchParams.set('model', 'openai/gpt-image-2.5-flare');
   expect((await page.request.get(target.href)).status()).toBe(404);
   await page.goto('/elevenlabs/flash-v2.5');
   await expect(page.locator('#estimate')).toBeVisible();
@@ -325,26 +317,26 @@ test('signed-in gallery links preserve the scoped draft and respect explicit rou
   await page.route('**/api/balance', (route) =>
     route.fulfill({ json: { availableMicros: 5000000, reservedMicros: 0 } }),
   );
-  const modelId = 'openai/gpt-image-2';
-  const operation = 'image-edit';
+  const modelId = 'google/nano-banana-3';
+  const operation = 'text-to-image';
   const key = recoveryKey(recoveryContext(session, modelId, operation)!, 'draft');
   const saved = {
     modelId,
     operation,
-    routeId: 'replicate-undisclosed/openai-gpt-image-2',
+    routeId: 'replicate-undisclosed/google-nano-banana-3',
     billing: 'managed',
     maxCostMicros: 125000,
     input: {
       prompt: 'Original',
-      quality: 'high',
+      resolution: '2K',
+      aspectRatio: '16:9',
       count: 1,
-      references: [{ type: 'image', asset: { assetKey: 'inputs/test/portrait.png' } }],
     },
   };
-  await page.goto('/openai/gpt-image-2#examples');
+  await page.goto('/google/nano-banana-3#examples');
   const card = page
     .locator('#examples article')
-    .filter({ has: page.getByRole('button', { name: /Change the season in a billboard scene/ }) });
+    .filter({ has: page.getByRole('button', { name: /astrolabe/i }) });
   const href = await card.getByRole('link', { name: 'Try in Playground' }).getAttribute('href');
   await page.evaluate(
     ({ key, saved }) =>
@@ -354,10 +346,11 @@ test('signed-in gallery links preserve the scoped draft and respect explicit rou
   await page.goto(href!);
   const readDraft = () =>
     page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? 'null')?.value, key);
-  const prompt = 'Make it look like a winter evening with snowfall.';
-  await expect(page.locator('textarea[name="prompt"]')).toHaveValue(prompt);
+  const promptField = page.locator('textarea[name="prompt"]');
+  await expect(promptField).toHaveValue(/engraved solid brass pocket astrolabe/);
+  const prompt = await promptField.inputValue();
   await expect.poll(readDraft).toEqual({ ...saved, input: { ...saved.input, prompt } });
-  const routeId = 'openai-undisclosed/openai-gpt-image-2';
+  const routeId = 'fal-undisclosed/google-nano-banana-3';
   await page.goto(href + '&route=' + encodeURIComponent(routeId));
   await expect.poll(readDraft).toMatchObject({
     routeId,

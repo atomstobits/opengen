@@ -498,6 +498,7 @@ export const HomePriceComparison = memo(function HomePriceComparison({
       </div>
       <div className={styles.footer}>
         <span>
+          {model.lifecycleLabel && `${model.lifecycleLabel} · `}
           {listOnly
             ? 'Published pricing only'
             : perSecond

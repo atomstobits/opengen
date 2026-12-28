@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { catalog, planGeneration } from '@media-router/catalog';
 import {
   comparisonDirectory,
@@ -9,6 +9,9 @@ import { withExpectedCosts } from '@media-router/catalog/expected-costs';
 import { searchModels } from '../apps/web/app/comparison-search';
 import { homePriceInput, priceSampleId } from '../apps/web/app/home-price-input';
 import { resolveDisplayedRouteRate } from '../apps/web/app/route-pricing-comparison';
+
+// Some models priced here close in 2027. tests/model-shutdown-lists.test.ts has the days after.
+vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-28T00:00:00Z') });
 
 const models = homePriceModels();
 

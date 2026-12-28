@@ -1,4 +1,5 @@
 import { catalog, getSeriesDetail, modelProviders, modelSeries } from '@media-router/catalog';
+import { isRetired } from '@media-router/contracts/route-helpers';
 import type { Catalog, Model, ModelProvider, ModelSeries } from '@media-router/contracts';
 import { latestSeriesSourceCheckDate } from './series-pricing-summary';
 
@@ -26,12 +27,13 @@ const OFFICIAL_PROVIDER_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
 
 function defaultSeriesDiscoveryMeta(series: ModelSeries): SeriesDiscoveryMeta | null {
   const detail = getSeriesDetail(series.id);
-  if (!detail || detail.models.length === 0) return null;
-  const modality = detail.models[0]!.modality;
+  const models = detail?.models.filter((model) => !isRetired(model)) ?? [];
+  if (!detail || models.length === 0) return null;
+  const modality = models[0]!.modality;
   const activeRoutes = detail.routes.filter((route) => route.status !== 'retired');
-  const reviewDate = latestSeriesSourceCheckDate(detail.models, activeRoutes) ?? '';
+  const reviewDate = latestSeriesSourceCheckDate(models, activeRoutes) ?? '';
   const latestModelDate =
-    detail.models
+    models
       .map((model) => model.source.checkedAt)
       .filter((date) => ISO_DATE_RE.test(date))
       .sort()

@@ -22,6 +22,9 @@ import { runCommand as runCliCommand } from '../apps/cli/src/index';
 import { serializeCommandError } from '../apps/cli/src/recovery';
 import { proxyUpstreamTimeoutMs } from '../apps/web/app/proxy';
 import { privateStorageFixture } from './helpers/private-storage';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 const SAMPLE_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',

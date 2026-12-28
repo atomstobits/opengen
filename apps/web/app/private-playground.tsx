@@ -1,6 +1,5 @@
 'use client';
 
-import { AudioCapabilities } from './audio-capabilities';
 import dynamic from 'next/dynamic';
 import {
   useCallback,
@@ -74,8 +73,8 @@ import {
   PromptDialog,
   useOperationExamples,
 } from './playground-gallery';
-import { ExampleThumbnail } from './gallery-media';
-import { PlaygroundVideo } from './playground-video';
+import { ExampleRow } from './example-row';
+import { isNarrowScreen, mobilePane } from './mobile-pane';
 import {
   collectExamples,
   matchingExamples,
@@ -761,7 +760,7 @@ export function Playground({
     (model.id === 'kling/kling-image-4.0' && draft.operation === 'text-to-image');
   const welcomeDraft = useRef(seededDefaultPrompt && !sessionResolved ? draft : null);
   const [hasInteracted, setHasInteracted] = useState(false);
-  const [mobilePane, setMobilePane] = useState<'input' | 'result' | 'history'>('input');
+  const [chosenPane, setMobilePane] = useState<'input' | 'result' | 'history'>('input');
   const [byokConnections, setByokConnections] = useState<{
     boundary: string;
     loaded: boolean;
@@ -783,6 +782,8 @@ export function Playground({
   const [json, setJson] = useState('');
   const [jsonDirty, setJsonDirty] = useState(false);
   const [controlsValid, setControlsValid] = useState(true);
+  const controlsValidNow = useRef(true);
+  controlsValidNow.current = controlsValid;
   const [controlsRevision, setControlsRevision] = useState(0);
   const regionOf = (route?: Route) =>
     catalog.deployments.find((deployment) => deployment.id === route?.deploymentId)?.endpointRegion;
@@ -956,6 +957,7 @@ export function Playground({
         );
         pendingRouteSwitch.current = null;
         setJob(null);
+        setMobilePane('input');
         setJson('');
         setJsonDirty(false);
         setError('');
@@ -1501,6 +1503,24 @@ export function Playground({
     input?.scrollIntoView({ block: 'start' });
   }, [promptFocusNonce]);
 
+  const [inputReveal, setInputReveal] = useState<{ focus: boolean }>();
+  useEffect(() => {
+    // After the commit: a form that is still hidden behind the result can't get focus or scroll.
+    if (!inputReveal) return;
+    const input = document.getElementById('playground-input');
+    if (inputReveal.focus) input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: 'start' });
+  }, [inputReveal]);
+
+  const [resultFocusNonce, setResultFocusNonce] = useState(0);
+  useEffect(() => {
+    // Wide screens show the result beside the form, so nothing has to move there.
+    if (resultFocusNonce === 0 || !isNarrowScreen()) return;
+    const result = document.getElementById('playground-result');
+    result?.focus({ preventScroll: true });
+    result?.scrollIntoView({ block: 'start' });
+  }, [resultFocusNonce]);
+
   useEffect(() => {
     if (!transferredDraft || authorityPending || !context) return;
     onDraftTransferConsumed?.();
@@ -1526,6 +1546,8 @@ export function Playground({
     if (transferredDraft.focusPrompt) {
       setMobilePane('input');
       setPromptFocusNonce((nonce) => nonce + 1);
+    } else if (isNarrowScreen()) {
+      setInputReveal({ focus: true });
     }
   }, [transferredDraft, resultKey, authorityPending]);
 
@@ -1685,6 +1707,11 @@ export function Playground({
         if (snapshot.version === live.current.version) {
           setNewAttempt(null);
           setNotice(recover ? 'Recovered the existing request.' : '');
+          // A half-typed size changes no request yet, but its visitor is still at the form.
+          if (controlsValidNow.current || !controlsValid) {
+            setMobilePane('result');
+            setResultFocusNonce((nonce) => nonce + 1);
+          }
         }
       }
     } catch (cause) {
@@ -1730,9 +1757,7 @@ export function Playground({
     setNewAttempt(null);
     update(next);
     setNotice(note);
-    const input = document.getElementById('playground-input');
-    input?.focus({ preventScroll: true });
-    input?.scrollIntoView({ block: 'start' });
+    setInputReveal({ focus: true });
   }
 
   function copyResultSettings(current: Job, startNew: boolean) {
@@ -2192,6 +2217,8 @@ export function Playground({
     setNewAttempt(null);
     update(fresh);
     setNotice('Inputs reset to model defaults.');
+    // On narrow screens Reset stands at the end of the form, far below this notice.
+    if (isNarrowScreen()) setInputReveal({ focus: true });
   };
 
   const canReadWorkspace = !authorityPending && !!context?.scopes.includes('read');
@@ -2259,6 +2286,11 @@ export function Playground({
   }, [isWorldSession, model.id, initialWorldSessionId]);
   const showHistory = canReadWorkspace && resultTab === 'history';
   const side = Boolean(isWorldSession || showResult || showHistory || exactExample);
+  const narrow = mobilePane({
+    chosen: chosenPane,
+    hasOutput: isWorldSession || showResult,
+    hasHistory: showHistory,
+  });
 
   const worldEffectiveModel = isWorldSession && worldState ? worldState.effectiveModel : model;
   const worldEffectiveRoutes =
@@ -2363,6 +2395,7 @@ export function Playground({
     setHasInteracted(true);
     setResultTab('output');
     setMobilePane('result');
+    setResultFocusNonce((nonce) => nonce + 1);
     void worldPlayerRef.current?.startSession();
   };
 
@@ -2474,9 +2507,6 @@ export function Playground({
             <Icon name="spark" size={14} /> Prompt ideas
           </button>
         )}
-        {ideasOpen && (
-          <PromptDialog items={ideas} close={() => setIdeasOpen(false)} preview={openPreview} />
-        )}
         {(starterPrompts.length > 0 || (!exactExample && starterPromptFromExample)) && (
           <div className={styles.starterBar} role="group" aria-label="Starter prompts">
             <span className={styles.starterLabel}>Try:</span>
@@ -2532,6 +2562,45 @@ export function Playground({
       </div>
     ) : undefined;
 
+  const formTools = (
+    <div className={styles.paneControls}>
+      <div className={styles.modeToggle} aria-label="Input mode">
+        {(['form', 'json'] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            className={mode === value ? 'ph-no-deadclick' : undefined}
+            aria-pressed={mode === value}
+            disabled={value === 'json' && !controlsValid}
+            onClick={() => {
+              if (value === 'json' && !jsonDirty)
+                setJson(JSON.stringify(validRequest ?? draft, null, 2));
+              setMode(value);
+              // On narrow screens these buttons stand below an editor that changes its height.
+              if (value !== mode && isNarrowScreen())
+                requestAnimationFrame(() => {
+                  // Not the text field itself: that would open the on-screen keyboard.
+                  const form = document.getElementById('playground-input-form');
+                  form?.focus({ preventScroll: true });
+                  form?.scrollIntoView();
+                });
+            }}
+          >
+            {value === 'form' ? 'Form' : 'JSON'}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className={styles.resetBtn}
+        onClick={resetDraft}
+        title="Reset inputs to model defaults"
+      >
+        Reset
+      </button>
+    </div>
+  );
+
   const selectors = (
     <div className={studio.selectors} id="playground-input" tabIndex={-1}>
       {onSelectModel ? (
@@ -2543,7 +2612,6 @@ export function Playground({
       ) : (
         <span className={styles.modelNameStatic}>{model.name}</span>
       )}
-      <AudioCapabilities model={model} />
       <PlaygroundOperationSelector
         model={model}
         catalog={catalog}
@@ -2580,6 +2648,9 @@ export function Playground({
         style={authorityPending ? { visibility: 'hidden' } : undefined}
         onKeyDown={handleWorkspaceKeyDown}
       >
+        {ideasOpen && (
+          <PromptDialog items={ideas} close={() => setIdeasOpen(false)} preview={openPreview} />
+        )}
         {preview && (
           <PlaygroundExampleDialog
             example={preview}
@@ -2612,6 +2683,8 @@ export function Playground({
             {canReadWorkspace && (
               <button
                 type="button"
+                className={studio.historyButton}
+                title="History"
                 onClick={() => {
                   setWorkspaceTab('playground');
                   setResultTab('history');
@@ -2623,7 +2696,8 @@ export function Playground({
                   );
                 }}
               >
-                History
+                <Icon name="clock" size={16} />
+                <span>History</span>
               </button>
             )}
           </div>
@@ -2683,27 +2757,31 @@ export function Playground({
             />
           </div>
         )}
-        {workspaceTab === 'playground' && side && (
+        {workspaceTab === 'playground' && narrow.tabs && (
           <div className={studio.mobilePaneTabs} role="group" aria-label="Studio pane">
             <button
               type="button"
-              className={mobilePane === 'input' ? 'ph-no-deadclick' : undefined}
-              aria-pressed={mobilePane === 'input'}
-              onClick={() => setMobilePane('input')}
+              className={narrow.pane === 'input' ? 'ph-no-deadclick' : undefined}
+              aria-pressed={narrow.pane === 'input'}
+              onClick={() => {
+                setMobilePane('input');
+                // The browser would hold the page at the result that stood here.
+                if (narrow.pane !== 'input' && window.scrollY > 0) setInputReveal({ focus: false });
+              }}
             >
               Input
             </button>
-            {(isWorldSession || showResult || Boolean(exactExample)) && (
+            {(isWorldSession || showResult) && (
               <button
                 type="button"
-                className={mobilePane === 'result' ? 'ph-no-deadclick' : undefined}
-                aria-pressed={mobilePane === 'result'}
+                className={narrow.pane === 'result' ? 'ph-no-deadclick' : undefined}
+                aria-pressed={narrow.pane === 'result'}
                 onClick={() => {
                   setResultTab('output');
                   setMobilePane('result');
                 }}
               >
-                {isWorldSession ? 'World' : showResult ? 'Result' : 'Examples'}
+                {isWorldSession ? 'World' : 'Result'}
                 {(job || (isWorldSession && worldIsLive)) && (
                   <span
                     className={studio.mobileStatusDot}
@@ -2716,8 +2794,8 @@ export function Playground({
             {canReadWorkspace && (
               <button
                 type="button"
-                className={mobilePane === 'history' ? 'ph-no-deadclick' : undefined}
-                aria-pressed={mobilePane === 'history'}
+                className={narrow.pane === 'history' ? 'ph-no-deadclick' : undefined}
+                aria-pressed={narrow.pane === 'history'}
                 onClick={() => {
                   setResultTab('history');
                   setMobilePane('history');
@@ -2733,67 +2811,21 @@ export function Playground({
           role="tabpanel"
           aria-labelledby={`${workspaceTabBaseId}-tab-playground`}
           className={`playground-view ${studio.layout} ${side ? '' : studio.solo}`}
-          data-mobile-pane={side ? mobilePane : 'input'}
+          data-mobile-pane={narrow.pane}
           hidden={workspaceTab !== 'playground'}
         >
           <div className={studio.editor}>
             {workspaceTab === 'playground' && selectors}
-            {exactExample && !showResult && !showHistory && (
-              <button
-                className={studio.mobileExample}
-                type="button"
-                aria-label="View example"
-                aria-haspopup="dialog"
-                onClick={() => openPreview(exactExample)}
-              >
-                {exactExample.kind === 'video' ? (
-                  <PlaygroundVideo
-                    key={exactExample.src}
-                    src={exactExample.src}
-                    poster={exactExample.thumbnail}
-                    suspended={suspendPreview}
-                  />
-                ) : (
-                  <ExampleThumbnail example={exactExample} />
-                )}
-                <span>
-                  {examples.length > 1 ? examples.length + ' examples' : 'Example'} · {model.name}
-                </span>
-                <Icon name="external" size={16} />
-              </button>
-            )}
-            <div className="playground-form" id="playground-input-form">
-              <div className={studio.formTools}>
-                <h2 className={styles.srOnly}>Input</h2>
-                <div className={styles.paneControls}>
-                  <div className={styles.modeToggle} aria-label="Input mode">
-                    {(['form', 'json'] as const).map((value) => (
-                      <button
-                        key={value}
-                        type="button"
-                        className={mode === value ? 'ph-no-deadclick' : undefined}
-                        aria-pressed={mode === value}
-                        disabled={value === 'json' && !controlsValid}
-                        onClick={() => {
-                          if (value === 'json' && !jsonDirty)
-                            setJson(JSON.stringify(validRequest ?? draft, null, 2));
-                          setMode(value);
-                        }}
-                      >
-                        {value === 'form' ? 'Form' : 'JSON'}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    className={styles.resetBtn}
-                    onClick={resetDraft}
-                    title="Reset inputs to model defaults"
-                  >
-                    Reset
-                  </button>
-                </div>
-              </div>
+            <ExampleRow
+              model={model}
+              examples={examples}
+              ideas={ideas}
+              preview={openPreview}
+              seeAll={() => setIdeasOpen(true)}
+            />
+            <div className="playground-form" id="playground-input-form" tabIndex={-1}>
+              <h2 className={styles.srOnly}>Input</h2>
+              <div className={studio.formTools}>{formTools}</div>
 
               {lineage
                 .filter((parent) =>
@@ -3260,6 +3292,7 @@ export function Playground({
                   can recover safely.
                 </p>
               )}
+              <div className={studio.formToolsEnd}>{formTools}</div>
             </div>
 
             <div className={styles.stickyFooter} ref={observePricingHeight}>

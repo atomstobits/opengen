@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { catalog, generationProfiles } from '@media-router/catalog';
+import { catalog, generationProfiles, listedModels } from '@media-router/catalog';
 import { operationRequest, operationTargets, type Operation } from '@media-router/contracts';
 import { OpenGen } from '@media-router/sdk';
 import { buildApp } from '../apps/server/src/app';
@@ -52,7 +52,7 @@ describe('canonical generation discovery transport parity', () => {
     expect(compactRes.statusCode).toBe(200);
     expect(Buffer.byteLength(compactRes.body, 'utf8')).toBeLessThan(65_000);
     const compactModels = compactRes.json().data;
-    expect(compactModels).toHaveLength(catalog.models.length);
+    expect(compactModels).toHaveLength(listedModels().length);
     for (const model of compactModels) {
       expect(model.generationProfiles).toBeUndefined();
     }
@@ -63,7 +63,7 @@ describe('canonical generation discovery transport parity', () => {
     const expandedRes = await app.inject({ url: '/v1/models?expand=schemas' });
     expect(expandedRes.statusCode).toBe(200);
     const models = expandedRes.json().data;
-    expect(models).toHaveLength(catalog.models.length);
+    expect(models).toHaveLength(listedModels().length);
     for (const model of models) {
       expect(model.generationProfiles).toEqual(generationProfiles(model.id));
       for (const profile of model.generationProfiles) {

@@ -2,7 +2,7 @@
 
 import { useContext, useEffect, useState } from 'react';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
-import { operationLabel, sortOperations } from '@media-router/contracts/route-helpers';
+import { isRetired, operationLabel, sortOperations } from '@media-router/contracts/route-helpers';
 import type { Catalog, Model, Operation } from '@media-router/contracts';
 import { PlaygroundLink, useSeriesQuote } from './series-quote';
 import styles from './series-quote.module.css';
@@ -17,7 +17,8 @@ import {
   useRouteMetrics,
   type LatencyPercentile,
 } from './ui';
-import { AudioCapabilities } from './audio-capabilities';
+import { AudioCapabilities, LifecycleNotice } from './audio-capabilities';
+import type { ReplacementLink } from './model-replacements';
 import { playgroundHref } from './links';
 
 export type VariantCapabilitySummary = {
@@ -68,11 +69,13 @@ export function SeriesProviders({
   models,
   capabilitiesByModel,
   agentPromptByModel,
+  replacementsByModel,
 }: {
   catalog: Catalog;
   models: Model[];
   capabilitiesByModel?: Record<string, VariantCapabilitySummary>;
   agentPromptByModel: Record<string, string>;
+  replacementsByModel: Record<string, ReplacementLink[]>;
 }) {
   const selectedVariant = useContext(SelectedVariantContext);
   const {
@@ -113,10 +116,12 @@ export function SeriesProviders({
   const samples = visibleMetrics(filter);
   const canRank = samples.some((m) => m[`${percentile}CompletionMs`] != null);
   const order = sort === 'latency' && !canRank ? 'official' : sort;
+  // The top of the page has the notice then, and there is nothing left to compare.
+  const allRetired = models.every(isRetired);
   return (
     <section className="series-providers" id="providers" aria-labelledby="providers-title">
       <div className="series-section-heading">
-        <h2 id="providers-title">Provider pricing</h2>
+        <h2 id="providers-title">{allRetired ? 'Model details' : 'Provider pricing'}</h2>
         <div className={styles.filters}>
           {operations.length > 1 && (
             <select
@@ -158,24 +163,29 @@ export function SeriesProviders({
               ))}
             </select>
           )}
-          <select
-            aria-label="Provider order"
-            value={order}
-            onChange={(e) => setSort(e.target.value as typeof sort)}
-          >
-            <option value="official">Official first</option>
-            <option value="name">Name A–Z</option>
-            {canRank && <option value="latency">Fastest {percentile.toUpperCase()}</option>}
-          </select>
+          {!allRetired && (
+            <select
+              aria-label="Provider order"
+              value={order}
+              onChange={(e) => setSort(e.target.value as typeof sort)}
+            >
+              <option value="official">Official first</option>
+              <option value="name">Name A–Z</option>
+              {canRank && <option value="latency">Fastest {percentile.toUpperCase()}</option>}
+            </select>
+          )}
         </div>
       </div>
-      <p className="series-section-intro">
-        Prices in USD. Savings compare published rates for the same variant, operation, and
-        settings. Extra inputs can change the final cost.
-      </p>
+      {!allRetired && (
+        <p className="series-section-intro">
+          Prices in USD. Savings compare published rates for the same variant, operation, and
+          settings. Extra inputs can change the final cost.
+        </p>
+      )}
       <div className="variant-sections">
         {variants.map(({ model, routes }) => {
           const agentPrompt = agentPromptByModel[model.id];
+          const retired = isRetired(model);
           const sample = quote?.model.id === model.id ? quote : starts.get(model.id);
           const available =
             filter === 'all' || routes.some((route) => route.operations.includes(filter));
@@ -216,9 +226,11 @@ export function SeriesProviders({
                       <ModelIcon modelId={model.id} size={22} inline />
                       {label}
                     </h3>
-                    <span>
-                      {providerCount} {providerCount === 1 ? 'provider' : 'providers'}
-                    </span>
+                    {!retired && (
+                      <span>
+                        {providerCount} {providerCount === 1 ? 'provider' : 'providers'}
+                      </span>
+                    )}
                   </div>
                   <div className="variant-api-id">
                     <code>{model.id}</code>
@@ -226,14 +238,16 @@ export function SeriesProviders({
                   </div>
                 </div>
                 <div className="variant-section-actions">
-                  <a
-                    className={styles.secondary}
-                    href="#connect"
-                    onClick={() => choose(model.id, operation)}
-                  >
-                    <McpIcon size={15} />
-                    MCP &amp; API
-                  </a>
+                  {!retired && (
+                    <a
+                      className={styles.secondary}
+                      href="#connect"
+                      onClick={() => choose(model.id, operation)}
+                    >
+                      <McpIcon size={15} />
+                      MCP &amp; API
+                    </a>
+                  )}
                   {routes.length > 0 &&
                     available &&
                     (sample && operation === sample.model.operation ? (
@@ -250,13 +264,16 @@ export function SeriesProviders({
                 </div>
               </div>
               <p className="variant-description">{model.description}</p>
+              {!allRetired && (
+                <LifecycleNotice model={model} replacements={replacementsByModel[model.id] ?? []} />
+              )}
               <AudioCapabilities
                 model={model}
                 operations={routes
                   .filter((r) => r.status !== 'retired')
                   .flatMap((r) => r.operations)}
               />
-              {available ? (
+              {retired ? null : available ? (
                 <ProviderTable
                   key={filter}
                   model={model}
@@ -289,7 +306,9 @@ export function SeriesProviders({
                     <span className="selected-variant-label">SELECTED</span>
                   )}
                 </div>
-                <CopyForAgentButton variant="table" modelId={model.id} prompt={agentPrompt} />
+                {!retired && (
+                  <CopyForAgentButton variant="table" modelId={model.id} prompt={agentPrompt} />
+                )}
                 <span className={model.openness === 'open-weights' ? 'weight-tag' : 'hosting-tag'}>
                   {model.openness === 'open-weights' ? 'Open weights' : 'Hosted model'}
                 </span>
@@ -314,9 +333,11 @@ export function SeriesProviders({
                     Research-only
                   </span>
                 )}
-                <span>
-                  {routes.length} {routes.length === 1 ? 'provider route' : 'provider routes'}
-                </span>
+                {!retired && (
+                  <span>
+                    {routes.length} {routes.length === 1 ? 'provider route' : 'provider routes'}
+                  </span>
+                )}
                 <a href={model.source.url} target="_blank" rel="noreferrer">
                   Original variant ↗
                 </a>
@@ -452,11 +473,13 @@ export function SeriesProviders({
           );
         })}
       </div>
-      <p className="series-observation-note">
-        Endpoint region does not establish inference residency. Success rate describes generation
-        outcomes, not uptime. Measurements reflect this installation’s observed jobs across
-        settings. A dash beside a supported resolution indicates unavailable unit pricing.
-      </p>
+      {!allRetired && (
+        <p className="series-observation-note">
+          Endpoint region does not establish inference residency. Success rate describes generation
+          outcomes, not uptime. Measurements reflect this installation’s observed jobs across
+          settings. A dash beside a supported resolution indicates unavailable unit pricing.
+        </p>
+      )}
     </section>
   );
 }

@@ -28,6 +28,9 @@ import {
   consumePlaygroundPrefill,
   prefillInput,
 } from '../apps/web/app/playground-prefill';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 describe('series quick estimates', () => {
   const h3 = seriesPriceModels(getSeries('minimax/h3')!.modelIds);

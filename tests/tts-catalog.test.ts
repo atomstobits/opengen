@@ -19,6 +19,9 @@ import {
   getGenerationSchema,
   parseGenerationRequest,
 } from '@media-router/contracts/generation';
+import { keepOpen } from './helpers/keep-open';
+
+keepOpen();
 
 const NEW_TTS_MODELS = [
   'alibaba/cosyvoice-v3-flash',

@@ -648,7 +648,7 @@ test.describe('Reverse Video', () => {
           unknownEstimateCount: 0,
           estimates: [
             {
-              modelId: 'openai/gpt-image-2',
+              modelId: 'openai/gpt-image-2.5-flare',
               operation: 'text-to-image',
               selected: { estimatedCostMicros: 20_000 },
             },
@@ -1112,10 +1112,10 @@ test.describe('Reverse Video', () => {
     await expect(dialog.getByRole('button', { name: 'Pause both', exact: true })).toBeVisible();
     await expect
       .poll(() =>
-        page.evaluate(() =>
-          ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(
-            beforePlayCalls,
-          ),
+        page.evaluate(
+          (offset) =>
+            ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(offset),
+          beforePlayCalls,
         ),
       )
       .toEqual(['play', 'play']);
@@ -1127,10 +1127,10 @@ test.describe('Reverse Video', () => {
     await expect(playButton).toBeVisible();
     await expect
       .poll(() =>
-        page.evaluate(() =>
-          ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(
-            beforePauseCalls,
-          ),
+        page.evaluate(
+          (offset) =>
+            ((window as Window & { __videoCalls?: string[] }).__videoCalls ?? []).slice(offset),
+          beforePauseCalls,
         ),
       )
       .toEqual(['pause', 'pause']);

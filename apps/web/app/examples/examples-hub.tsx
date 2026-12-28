@@ -15,6 +15,7 @@ export interface CuratedExampleCardItem {
   readonly kind: GalleryExample['kind'];
   readonly modelId: string;
   readonly modelName: string;
+  readonly lifecycleLabel?: string;
   readonly seriesId: string | null;
   readonly seriesName: string | null;
   readonly operation: Operation;
@@ -250,6 +251,7 @@ export function ExamplesHub({ items }: { items: readonly CuratedExampleCardItem[
                         <span>{item.modelName}</span>
                       </span>
                     )}
+                    {item.lifecycleLabel && <span>{item.lifecycleLabel}</span>}
                     <span className={styles.cardSettings}>{item.settings}</span>
                   </div>
                   <h2 className={styles.cardTitle}>

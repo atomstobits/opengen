@@ -579,3 +579,13 @@ test('Genie 4 names the connection speed it needs before the start', async ({ pa
   await expect(page.getByTestId('world-session-disclosure')).toBeVisible();
   await expect(page.getByTestId('world-session-speed-note')).toHaveCount(0);
 });
+
+test('Start on a phone opens the world at its top', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const { player } = await openPreparedSession(page, ['open'], { unprepared: true });
+  await expect(page.locator('#playground-result')).toBeFocused();
+  await expect(player).toBeInViewport();
+  const top = async () => (await page.locator('#playground-result').boundingBox())!.y;
+  await expect.poll(top).toBeGreaterThanOrEqual(0);
+  await expect.poll(top).toBeLessThan(200);
+});

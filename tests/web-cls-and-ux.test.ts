@@ -291,7 +291,7 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     const controlsTsx = readFileSync(join(webAppDir, 'playground-controls.tsx'), 'utf8');
     const uploadTsx = readFileSync(join(webAppDir, 'reference-upload.tsx'), 'utf8');
 
-    expect(videoTsx).toContain("className={interactive ? 'ph-no-deadclick' : undefined}");
+    expect(videoTsx).toContain('className="ph-no-deadclick"');
     expect(videoTsx).toContain("data-playing={playing ? 'true' : 'false'}");
     expect(videoTsx).toContain('event.clientY - rect.top > rect.height - 52');
     expect(videoTsx).toContain('pausedAtPointerDown.current = undefined;');

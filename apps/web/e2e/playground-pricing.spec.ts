@@ -9,7 +9,7 @@ import {
 } from './playground-selector-helpers';
 
 const wanRouteId = 'alibaba/ap-southeast-1/wan-3.0';
-const imageModelId = 'openai/gpt-image-2';
+const imageModelId = 'openai/gpt-image-2.5-flare';
 const wanModelId = 'alibaba/wan-3.0';
 const cookbookInput =
   'https://raw.githubusercontent.com/openai/openai-cookbook/d310dfa05d20fb653caa9c1c4b89ac1a4aeeeae4/images/output_images/billboard_gpt-image-2.png';
@@ -139,6 +139,13 @@ for (const viewport of [
     await page.keyboard.press('Enter');
     const result = page.locator('#playground-result');
     if (viewport.name === 'phone') {
+      // Generate opens the result. Back at the form, the bar still links to it.
+      await expect(result).toBeFocused();
+      await expect(result).toBeInViewport();
+      await page
+        .getByRole('group', { name: 'Studio pane' })
+        .getByRole('button', { name: 'Input', exact: true })
+        .click();
       const resultLink = page.getByRole('link', { name: 'Result · succeeded' });
       await expect(resultLink).toBeInViewport();
       await resultLink.click();
@@ -159,7 +166,7 @@ for (const viewport of [
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
   });
 
-  test(`${viewport.name}: GPT Image 2 edit displays published tariffs and surfaces submission errors`, async ({
+  test(`${viewport.name}: GPT Image 2.5 Flare edit displays published tariffs and surfaces submission errors`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -167,9 +174,8 @@ for (const viewport of [
     await page.goto(playgroundHref(imageModelId, undefined, 'image-edit'));
     await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
     await expectPlaygroundOperation(page, 'image-edit');
-    const pricing = page.getByRole('region', { name: 'GPT Image 2 pricing' });
+    const pricing = page.getByRole('region', { name: 'GPT Image 2.5 Flare pricing' });
     const generate = page.getByRole('button', { name: 'Generate', exact: true });
-    await expect(pricing).toContainText('≈$0.03–$0.05 USD / output image · 1K');
     await expect(page.getByRole('combobox', { name: 'Endpoint region' })).toHaveCount(0);
     await expect(page.getByLabel('Provider route', { exact: true }).locator('option')).toHaveText([
       'Smart routing',
@@ -178,42 +184,38 @@ for (const viewport of [
       'Pika',
       'Replicate',
       'Runway',
-      'Atlas Cloud · GPT Image 2',
-      'Atlas Cloud · GPT Image 2 (Developer)',
+      'Atlas Cloud · GPT Image 2.5 Flare',
+      'Atlas Cloud · GPT Image 2.5 Flare (Developer)',
     ]);
     await expect(
       page.getByRole('combobox', { name: 'Smart routing priority', exact: true }).locator('option'),
     ).toHaveText(['Lowest price', 'Fastest', 'Most reliable']);
     await pricing.locator('summary', { hasText: 'View 7 regional route prices' }).click();
-    await expect(pricing).toContainText('≈$0.05 USD / output image · 1K');
+    await expect(pricing).toContainText('≈$0.01 USD / output image · 1K');
+    await expect(pricing).toContainText('$0.05 USD / output image · 1K');
     await expect(pricing).not.toContainText(/not disclosed/i);
     await expect(
       pricing.locator('li', { hasText: 'OpenAI' }).getByRole('link', { name: 'Price source ↗' }),
-    ).toHaveAttribute('href', /image-generation-models/);
-    const example = page
-      .locator('details')
-      .filter({ hasText: 'Change the season in a billboard scene' });
+    ).toHaveAttribute('href', /models\/gpt-image-2\.5-flare$/);
+    await pricing.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath(`gpt-edit-pricing-${viewport.name}.png`) });
+
+    // An editing example brings its reference picture along.
+    await page.goto(playgroundHref('google/nano-banana-3', undefined, 'image-edit'));
+    await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+    const example = page.locator('details').filter({ hasText: 'Billboard winter twilight edit' });
     await example.locator('summary').click();
-    await expect(example.getByText('Published result', { exact: true })).toBeVisible();
-    const images = example.getByRole('img');
-    await expect(images).toHaveCount(2);
-    await expect(images.nth(0)).toHaveAttribute(
+    await expect(example.getByRole('img')).toHaveAttribute(
       'src',
       '/playground-examples/billboard-sunset.webp',
     );
-    await expect(images.nth(1)).toHaveAttribute(
-      'src',
-      '/playground-examples/billboard-winter.webp',
-    );
     await page.getByRole('button', { name: 'Load all example inputs' }).click();
     await expect(page.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveValue(
-      'Make it look like a winter evening with snowfall.',
+      /crisp winter twilight with soft snowfall/,
     );
     await expect(page.getByRole('textbox', { name: 'Reference 1 URL', exact: false })).toHaveValue(
       cookbookInput,
     );
-    await pricing.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: info.outputPath(`gpt-edit-pricing-${viewport.name}.png`) });
     gateway.failGenerate();
     await generate.click();
     await expect(
@@ -387,18 +389,18 @@ for (const viewport of [
   { name: 'desktop', width: 1440, height: 1000 },
   { name: 'phone', width: 390, height: 844 },
 ]) {
-  test(`${viewport.name}: GPT Image 2 places Prompt above Cost & Readiness with starter chips and honest flagship examples`, async ({
+  test(`${viewport.name}: GPT Image 2.5 Flare places Prompt above Cost & Readiness with starter chips and honest flagship examples`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     const gateway = await stubGateway(page);
-    await page.goto('/playground?model=openai%2Fgpt-image-2');
+    await page.goto('/playground?model=openai%2Fgpt-image-2.5-flare');
     await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
     await expectPlaygroundModel(page, imageModelId);
     await expectPlaygroundOperation(page, 'text-to-image');
 
     const prompt = page.getByRole('textbox', { name: 'Prompt', exact: true });
-    const pricing = page.getByRole('region', { name: 'GPT Image 2 pricing' });
+    const pricing = page.getByRole('region', { name: 'GPT Image 2.5 Flare pricing' });
     const generate = page.getByRole('button', { name: 'Generate', exact: true });
     await expect(generate).toBeDisabled();
 
@@ -416,13 +418,13 @@ for (const viewport of [
 
     const imageExample = page
       .locator('details')
-      .filter({ hasText: 'Architectural stoneware studio still life' });
+      .filter({ hasText: 'Architectural elevation blueprint card' });
     await imageExample.locator('summary').click();
     await expect(imageExample.locator('summary')).toContainText('Starter example');
     await expect(imageExample.getByRole('img')).toHaveCount(0);
     await expect(imageExample.locator('video')).toHaveCount(0);
     await imageExample.getByRole('button', { name: 'Use this prompt' }).click();
-    await expect(prompt).toHaveValue(/travertine plinth/i);
+    await expect(prompt).toHaveValue(/axonometric illustration/i);
     await expect(generate).toBeEnabled();
     expect(gateway.submissions).toEqual([]);
 
@@ -491,9 +493,9 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
     }),
   );
 
-  await page.goto('/playground?model=openai%2Fgpt-image-2');
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-flare');
   const isOss = process.env.OPENGEN_EDITION === 'oss';
-  const expectedBillingHref = `/billing?topup=1&returnTo=${encodeURIComponent('/playground?model=openai%2Fgpt-image-2&operation=text-to-image')}`;
+  const expectedBillingHref = `/billing?topup=1&returnTo=${encodeURIComponent('/playground?model=openai%2Fgpt-image-2.5-flare&operation=text-to-image')}`;
   const creditCallout = page.getByTestId('playground-credit-callout');
   await expect(creditCallout).toBeVisible();
   await expect(creditCallout).toContainText('$0.00 available credit');
@@ -600,7 +602,7 @@ test('402 insufficient_balance with freeOffer renders a clickable switch button 
     }),
   );
 
-  await page.goto('/playground?model=openai%2Fgpt-image-2&operation=text-to-image');
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-flare&operation=text-to-image');
   await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
   const promptField = page.getByRole('textbox', { name: 'Prompt', exact: true });
   await promptField.fill('Ceramic studio mug lit by morning sun.');
@@ -751,7 +753,7 @@ test('Control+Enter submits when signed in and preserves draft to sign-in when s
   page,
 }) => {
   const gateway = await stubGateway(page);
-  await page.goto('/playground?model=openai%2Fgpt-image-2');
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-flare');
   await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
   const prompt = page.getByRole('textbox', { name: 'Prompt', exact: true });
   await prompt.fill('Shortcut submission stoneware bowl.');
@@ -773,14 +775,14 @@ test('Control+Enter submits when signed in and preserves draft to sign-in when s
     });
   });
 
-  await page.goto('/playground?model=openai%2Fgpt-image-2&operation=text-to-image');
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-flare&operation=text-to-image');
   await expect(page.getByTestId('playground-signin-cta')).toBeVisible();
   const signedOutPrompt = page.getByRole('textbox', { name: 'Prompt', exact: true });
   await signedOutPrompt.fill('Signed-out shortcut stoneware draft.');
   await signedOutPrompt.press('Control+Enter');
   await expect(page.getByRole('heading', { name: 'Login handoff' })).toBeVisible();
   expect(navigatedLoginUrl).toContain(
-    '/auth/login?returnTo=%2Fplayground%3Fmodel%3Dopenai%252Fgpt-image-2%26operation%3Dtext-to-image',
+    '/auth/login?returnTo=%2Fplayground%3Fmodel%3Dopenai%252Fgpt-image-2.5-flare%26operation%3Dtext-to-image',
   );
   expect(
     await page.evaluate(() => sessionStorage.getItem('opengen.playground.v1:signin-handoff')),

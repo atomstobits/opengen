@@ -46,8 +46,17 @@ export function useOperationExamples(
 type Ideas = ReturnType<typeof promptIdeas>;
 type Preview = (example: GalleryExample) => void;
 
-function PromptIdeas({ items, preview }: { items: Ideas; preview: Preview }) {
-  const [all, setAll] = useState(false);
+function PromptIdeas({
+  items,
+  preview,
+  complete = false,
+}: {
+  items: Ideas;
+  preview: Preview;
+  /** Always show the whole list. */
+  complete?: boolean;
+}) {
+  const [all, setAll] = useState(complete);
   if (!items.length) return null;
   return (
     <div className={styles.ideas}>
@@ -56,7 +65,7 @@ function PromptIdeas({ items, preview }: { items: Ideas; preview: Preview }) {
           {items[0]?.example.operation === 'text-to-speech' ? 'More scripts' : 'More prompts'}
         </strong>
         <small>Other models</small>
-        {items.length > 4 && (
+        {!complete && items.length > 4 && (
           <button type="button" onClick={() => setAll(!all)} aria-expanded={all}>
             {all ? 'Show fewer' : 'See all ' + items.length}
           </button>
@@ -304,7 +313,7 @@ export function PromptDialog({
       </header>
       <div className={styles.body}>
         <p>Open an example to preview the result and copy or use its prompt.</p>
-        <PromptIdeas items={items} preview={preview} />
+        <PromptIdeas items={items} preview={preview} complete />
       </div>
     </dialog>
   );

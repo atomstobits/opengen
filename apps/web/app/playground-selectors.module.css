@@ -514,6 +514,9 @@
   color: var(--subtle);
   overflow-wrap: anywhere;
 }
+.modelRowText .lifecycle {
+  color: #ffe7ba;
+}
 .modelPopover .modelList {
   max-height: min(42dvh, 380px);
 }

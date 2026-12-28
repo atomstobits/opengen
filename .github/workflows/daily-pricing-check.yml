@@ -74,9 +74,15 @@ jobs:
             echo ""
             echo "Workflow run: $RUN_URL"
           } > "$body_file"
+          # The issue is often open already, so the comment itself has to name a new removal date.
+          comment="Daily pricing audit detected drift again. Updated issue body from $RUN_URL."
+          removals=$(sed -n '/^## Removal dates to update$/,/^## Price differences$/{/^- /p;}' "$RUNNER_TEMP/pricing-audit.md")
+          if [ -n "$removals" ]; then
+            comment=$(printf '%s\n\nRemoval dates to update:\n\n%s' "$comment" "$removals")
+          fi
           if [ -n "$existing" ]; then
             gh issue edit "$existing" --repo "$REPO" --body-file "$body_file"
-            gh issue comment "$existing" --repo "$REPO" --body "Daily pricing audit detected drift again. Updated issue body from $RUN_URL."
+            gh issue comment "$existing" --repo "$REPO" --body "$comment"
           else
             gh issue create --repo "$REPO" --title "Daily pricing audit detected provider rate drift" --label pricing-drift --body-file "$body_file"
           fi

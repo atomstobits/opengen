@@ -218,9 +218,12 @@ describe('model search prices', () => {
   );
 
   it('does not pass off a low-quality price as the ordinary one', async () => {
-    const { text } = await search(app, { query: 'openai/gpt-image-2', operation: 'text-to-image' });
+    const { text } = await search(app, {
+      query: 'openai/gpt-image-2.5-flare',
+      operation: 'text-to-image',
+    });
     expect(text).toMatch(
-      /`openai\/gpt-image-2` .*From about \$[\d.]+ per image at 1K, low quality/,
+      /`openai\/gpt-image-2\.5-flare` .*From about \$[\d.]+ per image at 1K, low quality/,
     );
   });
 

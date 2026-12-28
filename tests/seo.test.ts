@@ -11,14 +11,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement, type ComponentType } from 'react';
 import type { Metadata } from 'next';
 import {
-  MIN_SERIES_DESCRIPTION_LENGTH,
   catalog,
-  modelProviders,
   getModel,
   getModelProvider,
   getModelRoutes,
   getRoute,
   getSeries,
+  isListedSeries,
+  listedModels,
+  listedSeries,
+  MIN_SERIES_DESCRIPTION_LENGTH,
+  modelProviders,
   modelSeries,
   previewModelSeries,
   validateCatalog,
@@ -219,6 +222,8 @@ describe('public canonical identity', () => {
 
     for (let i = 0; i < modelSeries.length; i += 1) {
       const series = modelSeries[i]!;
+      // tests/model-shutdown-lists.test.ts has the text for a series that is over.
+      if (!isListedSeries(series)) continue;
       const meta = seriesMeta[i]!;
       const title = String(meta.title);
       expect(title).toBe(seriesPageTitle(series));
@@ -623,11 +628,11 @@ describe('truthful server-rendered evidence', () => {
       numberOfItems: number;
       itemListElement: { name: string; url: string }[];
     };
-    expect(list.numberOfItems).toBe(catalog.models.length);
+    expect(list.numberOfItems).toBe(listedModels().length);
     expect(list.itemListElement.map((item) => item.name)).toEqual(
-      catalog.models.map((model) => model.name),
+      listedModels().map((model) => model.name),
     );
-    expect(new Set(list.itemListElement.map((item) => item.url)).size).toBe(catalog.models.length);
+    expect(new Set(list.itemListElement.map((item) => item.url)).size).toBe(listedModels().length);
     expect(list.itemListElement.find((item) => item.name === 'MiniMax H3 Max')?.url).toBe(
       'https://opengen.dev/minimax/h3#variant-minimax-h3-max',
     );
@@ -773,12 +778,11 @@ describe('truthful server-rendered evidence', () => {
     expect(overview).toContain('documented provider routes');
 
     const seriesElement = await pages.ModelSeriesPage({
-      params: Promise.resolve({ provider: 'openai', series: 'gpt-image-2' }),
+      params: Promise.resolve({ provider: 'openai', series: 'gpt-image-2.6' }),
     });
     const seriesHtml = renderToStaticMarkup(seriesElement);
     expect(seriesHtml).toContain('More models from OpenAI');
-    expect(seriesHtml).toContain('href="/openai/gpt-image-2.6"');
-    expect(seriesHtml).toContain('href="/openai/gpt-4o-mini-tts"');
+    expect(seriesHtml).toContain('href="/openai/gpt-image-2.5"');
     expect(seriesHtml).toContain('Compare other image models');
     expect(seriesHtml).toMatch(
       /href="\/playground\?[^"]+"[^>]*rel="nofollow"|rel="nofollow"[^>]*href="\/playground\?/,
@@ -819,7 +823,7 @@ describe('truthful server-rendered evidence', () => {
   });
 
   it('answers "How much does X cost?" with the starting price in HTML, Markdown and structured data', async () => {
-    for (const series of modelSeries) {
+    for (const series of listedSeries()) {
       const summary = buildSeriesPricingSummary(series);
       const [answer, ...comparison] = summary.proseSentences;
       // Code to video has no price per second. Its answer gives the price of a usual video.
@@ -974,12 +978,12 @@ describe('crawler discovery', () => {
     expect(serializedSliced.length).toBeLessThan(JSON.stringify(catalog).length * 0.25);
 
     const precomputed = buildPrecomputedModelsCatalog(catalog);
-    expect(precomputed.entries).toHaveLength(catalog.models.length);
+    expect(precomputed.entries).toHaveLength(listedModels().length);
     expect(JSON.stringify(precomputed).length).toBeLessThan(JSON.stringify(catalog).length * 0.35);
 
-    const ttsSeries = getSeries('openai/gpt-4o-mini-tts');
+    const ttsSeries = getSeries('elevenlabs/flash-v2.5');
     if (ttsSeries) {
-      expect(seriesMetadata(ttsSeries).description).toContain('via OpenAI.');
+      expect(seriesMetadata(ttsSeries).description).toContain('via ElevenLabs.');
       expect(seriesMetadata(ttsSeries).description).not.toContain('across ');
     }
 

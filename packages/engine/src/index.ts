@@ -5043,7 +5043,10 @@ export class Engine {
     )
       throw new EngineError(
         'incompatible_comparison',
-        'Choose two different exact text-to-image routes.',
+        routeIds
+          .map((id) => resolveCatalogRoute(this.catalog, id)?.route)
+          .map((route) => route && closedRouteNotice(route.modelId, this.catalog, route.id))
+          .find(Boolean) ?? 'Choose two different exact text-to-image routes.',
         422,
       );
 

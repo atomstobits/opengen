@@ -6,8 +6,10 @@ import {
   getModelProvider,
   getModelRoutes,
   getSeriesForModel,
+  listedModels,
   seriesHref,
 } from '@media-router/catalog';
+import { isRetired, lifecycleLabel } from '@media-router/contracts/route-helpers';
 import type { Model } from '@media-router/contracts';
 import { CopyForAgentButton } from '../agent-copy-button';
 import { ProviderIcon } from '../brand-icons';
@@ -68,6 +70,18 @@ function getBaseEntries(): BaseSearchEntry[] {
   return cachedBaseEntries;
 }
 
+/** The entries are kept while the tab is open, so a model that has closed since then is left out here. */
+export function matchingModels(query: string, modality: ModalityFilter): SearchEntry[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return getBaseEntries()
+    .filter((entry) => {
+      if (isRetired(entry.model)) return false;
+      if (modality !== 'all' && entry.model.modality !== modality) return false;
+      return tokens.every((token) => entry.haystack.includes(token));
+    })
+    .map((entry) => ({ ...entry, priceLabel: modelPriceLabel(entry.model) }));
+}
+
 const MODALITY_TABS: { id: ModalityFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'video', label: 'Video' },
@@ -101,26 +115,10 @@ export function DashboardModelSearch() {
   const inputId = useId();
   const listboxId = useId();
 
-  const matches = useMemo<SearchEntry[]>(() => {
-    if (!open) return [];
-    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return getBaseEntries()
-      .filter((entry) => {
-        if (modality !== 'all' && entry.model.modality !== modality) return false;
-        return tokens.every((token) => entry.haystack.includes(token));
-      })
-      .map((entry) => ({
-        model: entry.model,
-        providerId: entry.providerId,
-        providerName: entry.providerName,
-        seriesName: entry.seriesName,
-        seriesPath: entry.seriesPath,
-        playgroundHref: entry.playgroundHref,
-        priceLabel: modelPriceLabel(entry.model),
-        routeCount: entry.routeCount,
-        haystack: entry.haystack,
-      }));
-  }, [open, modality, query]);
+  const matches = useMemo<SearchEntry[]>(
+    () => (open ? matchingModels(query, modality) : []),
+    [open, modality, query],
+  );
 
   useEffect(() => {
     setActiveIndex(0);
@@ -178,7 +176,7 @@ export function DashboardModelSearch() {
             aria-activedescendant={activeOptionId}
             className={styles.searchInput}
             value={query}
-            placeholder={`Search ${catalog.models.length} models by name, provider, or task…`}
+            placeholder={`Search ${listedModels().length} models by name, provider, or task…`}
             onFocus={() => setOpen(true)}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -287,6 +285,9 @@ export function DashboardModelSearch() {
                           {entry.providerName} · <code>{entry.model.id}</code>
                         </span>
                       </small>
+                      {entry.model.lifecycle && (
+                        <small>{lifecycleLabel(entry.model.lifecycle)}</small>
+                      )}
                     </span>
                     <span className={styles.searchResultMeta}>
                       {entry.priceLabel && (
@@ -333,7 +334,7 @@ export function DashboardModelSearch() {
               className={styles.panelAction}
               onClick={() => setOpen(false)}
             >
-              Browse all {catalog.models.length} models <Icon name="arrow" size={13} />
+              Browse all {listedModels().length} models <Icon name="arrow" size={13} />
             </AppLink>
           </div>
         </div>

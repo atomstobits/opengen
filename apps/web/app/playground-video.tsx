@@ -9,8 +9,8 @@ import {
   type PointerEvent,
 } from 'react';
 
-// The desktop stage and compact mobile preview share a source. Only start
-// playback on the visible surface, and preserve a user's pause across dialogs.
+// A stage and its dialog share a source. Only start playback on the visible
+// surface, and preserve a user's pause across dialogs.
 export function PlaygroundVideo({
   src,
   poster,
@@ -19,7 +19,7 @@ export function PlaygroundVideo({
 }: {
   src: string;
   poster?: string;
-  label?: string;
+  label: string;
   suspended?: boolean;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
@@ -27,7 +27,6 @@ export function PlaygroundVideo({
   const pausedAtPointerDown = useRef<boolean | undefined>(undefined);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(true);
-  const interactive = !!label;
 
   useEffect(() => {
     pausedAtPointerDown.current = undefined;
@@ -78,47 +77,38 @@ export function PlaygroundVideo({
     };
   }, [suspended]);
 
-  const handlePointerDown = useCallback(
-    (event: PointerEvent<HTMLVideoElement>) => {
-      if (!interactive) return;
-      pausedAtPointerDown.current = event.currentTarget.paused;
-    },
-    [interactive],
-  );
+  const handlePointerDown = useCallback((event: PointerEvent<HTMLVideoElement>) => {
+    pausedAtPointerDown.current = event.currentTarget.paused;
+  }, []);
 
-  const handleClick = useCallback(
-    (event: MouseEvent<HTMLVideoElement>) => {
-      if (!interactive) return;
-      const video = event.currentTarget;
-      const rect = video.getBoundingClientRect();
-      // Ignore clicks in the native bottom controls bar.
-      if (rect.height > 0 && event.clientY - rect.top > rect.height - 52) return;
-      const pausedBefore = pausedAtPointerDown.current;
-      pausedAtPointerDown.current = undefined;
-      if (pausedBefore === undefined) return;
-      // Defer one frame so browsers that natively toggle <video controls> on click
-      // flip `video.paused` first and never get double-toggled.
-      window.requestAnimationFrame(() => {
-        if (!video.isConnected || video.paused !== pausedBefore) return;
-        if (video.paused) {
-          void video.play().catch(() => {});
-        } else {
-          video.pause();
-        }
-      });
-    },
-    [interactive],
-  );
+  const handleClick = useCallback((event: MouseEvent<HTMLVideoElement>) => {
+    const video = event.currentTarget;
+    const rect = video.getBoundingClientRect();
+    // Ignore clicks in the native bottom controls bar.
+    if (rect.height > 0 && event.clientY - rect.top > rect.height - 52) return;
+    const pausedBefore = pausedAtPointerDown.current;
+    pausedAtPointerDown.current = undefined;
+    if (pausedBefore === undefined) return;
+    // Defer one frame so browsers that natively toggle <video controls> on click
+    // flip `video.paused` first and never get double-toggled.
+    window.requestAnimationFrame(() => {
+      if (!video.isConnected || video.paused !== pausedBefore) return;
+      if (video.paused) {
+        void video.play().catch(() => {});
+      } else {
+        video.pause();
+      }
+    });
+  }, []);
 
   return (
     <video
       ref={ref}
       src={src}
       poster={poster}
-      className={interactive ? 'ph-no-deadclick' : undefined}
-      controls={interactive}
+      className="ph-no-deadclick"
+      controls
       aria-label={label}
-      aria-hidden={interactive ? undefined : true}
       data-playing={playing ? 'true' : 'false'}
       data-muted={muted ? 'true' : 'false'}
       muted
