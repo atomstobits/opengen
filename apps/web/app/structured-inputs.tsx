@@ -8,6 +8,7 @@ import type {
   Keyframe,
 } from '@media-router/contracts';
 import { AudioRecorderControl } from './audio-recorder-control';
+import { useEarlyTyping } from './early-typing';
 import { promptContainsReferenceToken } from './playground-fields';
 import {
   ReferenceUpload,
@@ -168,6 +169,13 @@ export function MediaAssetSlot({
   const mode = value && 'assetKey' in value ? 'owned' : 'url';
   const hasValue = Boolean(value?.url || value?.assetKey);
   const id = useId();
+  const assetRow = useRef<HTMLDivElement>(null);
+  useEarlyTyping(assetRow, () => {
+    // Both fields hold their early text again by now.
+    const source = assetRow.current!.querySelector('select')!.value;
+    const address = assetRow.current!.querySelector('input')!.value;
+    onChange(source === 'owned' ? { assetKey: address } : { url: address });
+  });
   const identity = assetDisplayIdentity(value, filenames);
   const previewSrc = previewUrlForAsset(value, assetPreviews);
   const resolvedMediaType = value?.assetKey
@@ -282,8 +290,10 @@ export function MediaAssetSlot({
         )}
       </div>
 
-      <div className={styles.assetRow}>
+      <div ref={assetRow} className={styles.assetRow}>
         <select
+          data-early-typing
+          autoComplete="off"
           className={styles.assetMode}
           aria-label={`${label} source`}
           value={mode}
@@ -297,6 +307,7 @@ export function MediaAssetSlot({
         </select>
         <input
           id={id}
+          data-early-typing
           className={styles.assetInput}
           aria-label={`${label} ${mode === 'owned' ? 'owned input key' : 'URL'}`}
           type={mode === 'url' ? 'url' : 'text'}
@@ -370,10 +381,25 @@ export function SizeInput({
   const [widthText, setWidthText] = useState(value?.width ? String(value.width) : '');
   const [heightText, setHeightText] = useState(value?.height ? String(value.height) : '');
 
-  useEffect(() => {
+  const [shown, setShown] = useState(value);
+  if (value?.width !== shown?.width || value?.height !== shown?.height) {
+    setShown(value);
     setWidthText(value?.width ? String(value.width) : '');
     setHeightText(value?.height ? String(value.height) : '');
-  }, [value?.width, value?.height]);
+  }
+
+  const sizeRow = useRef<HTMLDivElement>(null);
+  useEarlyTyping(sizeRow, () => {
+    // Both fields hold their early text again by now.
+    const [width = '', height = ''] = Array.from(
+      sizeRow.current!.querySelectorAll('input'),
+      (field) => field.value,
+    );
+    setWidthText(width);
+    setHeightText(height);
+    if (Number(width) > 0 && Number(height) > 0)
+      onChange({ width: Math.round(Number(width)), height: Math.round(Number(height)) });
+  });
 
   const widthId = useId();
   const heightId = useId();
@@ -459,6 +485,7 @@ export function SizeInput({
               <button
                 type="button"
                 className={styles.infoBtn}
+                data-early-click
                 aria-label="About Exact output size"
                 title={description}
                 aria-expanded={infoOpen}
@@ -485,12 +512,14 @@ export function SizeInput({
         </p>
       )}
 
-      <div className={styles.sizeRow}>
+      <div className={styles.sizeRow} ref={sizeRow}>
         <label className={styles.sizeField} htmlFor={widthId}>
           <span className={styles.meta}>Width (px)</span>
           <input
             id={widthId}
             type="number"
+            data-early-typing
+            autoComplete="off"
             aria-label="Width (px)"
             min={64}
             max={16384}
@@ -527,6 +556,8 @@ export function SizeInput({
           <input
             id={heightId}
             type="number"
+            data-early-typing
+            autoComplete="off"
             aria-label="Height (px)"
             min={64}
             max={16384}
@@ -590,7 +621,7 @@ export function SizeInput({
         )}
       </div>
 
-      <div className={styles.chipRow} role="group" aria-label="Size presets">
+      <div className={styles.chipRow} role="group" aria-label="Size presets" data-early-click>
         {SIZE_PRESETS.map((preset) => {
           const active = value?.width === preset.width && value?.height === preset.height;
           return (
@@ -725,6 +756,7 @@ export function ShotsEditor({
               <button
                 type="button"
                 className={styles.infoBtn}
+                data-early-click
                 aria-label="About Shots"
                 title={description}
                 aria-expanded={infoOpen}
@@ -1022,6 +1054,7 @@ export function ElementsEditor({
               <button
                 type="button"
                 className={styles.infoBtn}
+                data-early-click
                 aria-label="About Elements"
                 title={description}
                 aria-expanded={infoOpen}
@@ -1369,6 +1402,7 @@ export function KeyframesEditor({
               <button
                 type="button"
                 className={styles.infoBtn}
+                data-early-click
                 aria-label="About Keyframes"
                 title={description}
                 aria-expanded={infoOpen}

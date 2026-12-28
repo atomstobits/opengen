@@ -1,18 +1,34 @@
 import { createHash } from 'node:crypto';
 import {
+  CODE_VIDEO_MIN_RENDER_SECONDS,
   routeResolutionsForOperation,
   type Catalog,
   type Operation,
   type Route,
 } from '@media-router/contracts';
+import { codeVideoWriters, GPU_HOUR_USD_MICROS } from '../code-video';
 import { catalog as defaultCatalog } from '../data';
+import { boundedManagedRouteQuote } from '../managed-pricing';
 import { atlasCloudSeedanceTokenRateNano } from '../token-pricing';
+import { atlasCloudStartingPrices } from './atlascloud-starting-prices';
 import {
   compareListedPrices,
   extractFalModelPrices,
   falPriceForSize,
   type FalPricePage,
 } from './fal-price-sentence';
+import { formatMicrosUsd } from './format-usd';
+import {
+  bytePlus3dPrices,
+  guideGpuPrice,
+  makerTokenPrices,
+  replicateHunyuan3dPrices,
+  runway3dPrices,
+  type OptionPrices,
+  type PricedRequest,
+} from './option-prices';
+
+export { formatMicrosUsd };
 
 /**
  * Strict allowlist of public, credential-free HTTPS provider pricing documentation hosts.
@@ -29,8 +45,10 @@ export const PRICING_AUDIT_ALLOWED_HOSTS = Object.freeze([
   'aistudio.google.com',
   'kling.ai',
   'dev.meta.ai',
+  'platform.claude.com',
   'platform.minimax.io',
   'developers.openai.com',
+  'opengen.dev',
   'api.dev.pika.art',
   'dev.pika.art',
   'replicate.com',
@@ -93,7 +111,12 @@ export interface RouteAuditResult {
   modelId: string;
   providerId: string;
   deploymentId: string;
-  status: 'verified' | 'drift' | 'warning' | 'error';
+  /**
+   * `unchanged`: the provider publishes a starting price only, and it has not changed since we
+   * recorded it. Our full prices were last confirmed on `pricesConfirmedOn`.
+   */
+  status: 'verified' | 'unchanged' | 'drift' | 'warning' | 'error';
+  pricesConfirmedOn?: string;
   checkedUrls: string[];
   checkedRates: number;
   findings: PricingAuditFinding[];
@@ -106,6 +129,7 @@ export interface PricingAuditReport {
   summary: {
     totalRoutes: number;
     verifiedRoutes: number;
+    unchangedRoutes: number;
     driftedRoutes: number;
     warningRoutes: number;
     errorRoutes: number;
@@ -160,6 +184,8 @@ export interface ReplicateExtractedTier {
 
 export interface ReplicateExtractedPricing {
   tiers: ReplicateExtractedTier[];
+  /** The entries of the price list as they are on the page. `tiers` leaves out what it cannot use. */
+  rawTiers: unknown[];
   flatPriceMicros: number | null;
   flatMetric: string | null;
   deprecated: boolean;
@@ -199,8 +225,11 @@ export interface AtlasCloudExtractedModel {
   flatPriceUnit: AtlasCloudNormalizedUnit | null;
   gptImageSampleRowsMicros: Record<string, number>;
   hasRuntimeOnlyRows: boolean;
-  /** The page gives this model one rounded starting price, and no price per resolution or token. */
-  startingPriceOnly: boolean;
+  /**
+   * Set when the page gives this model one rounded starting price, and no price per resolution or
+   * token: that price, the list price and the discount, as text.
+   */
+  startingPrice: string | null;
 }
 
 export function assertAllowedPricingUrl(rawUrl: string): URL {
@@ -224,16 +253,6 @@ export function assertAllowedPricingUrl(rawUrl: string): URL {
 
 export function usdToMicros(usd: number): number {
   return Math.round(usd * 1_000_000);
-}
-
-export function formatMicrosUsd(micros: number): string {
-  const dollars = micros / 1_000_000;
-  if (dollars >= 0.01) {
-    const fixed = dollars.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
-    const [, dec = ''] = fixed.split('.');
-    return `$${dec.length < 2 ? dollars.toFixed(2) : fixed}`;
-  }
-  return `$${dollars.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`;
 }
 
 export function normalizeTierKey(raw: string): string {
@@ -1245,6 +1264,7 @@ function extractFalWorldPricing(text: string): FalExtractedPricing {
  */
 export function extractReplicateModelPricing(html: string): ReplicateExtractedPricing {
   const tiers: ReplicateExtractedTier[] = [];
+  const rawTiers: unknown[] = [];
   let flatPriceMicros: number | null = null;
   let flatMetric: string | null = null;
   let deprecated = false;
@@ -1271,6 +1291,7 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
       if (rec.deprecated === true) deprecated = true;
       const currentTiers = rec.current_tiers;
       if (Array.isArray(currentTiers)) {
+        rawTiers.push(...currentTiers);
         for (const tierObj of currentTiers) {
           if (!tierObj || typeof tierObj !== 'object') continue;
           const t = tierObj as Record<string, unknown>;
@@ -1317,7 +1338,21 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
     }
   }
 
-  return { tiers, flatPriceMicros, flatMetric, deprecated };
+  return { tiers, rawTiers, flatPriceMicros, flatMetric, deprecated };
+}
+
+/** For example `$0.125/s, list $0.167, 25% off`. */
+function describeAtlasCloudStartingPrice(
+  startingUsd: number | null,
+  unit: string,
+  listUsd: number | null,
+  discount: number | null,
+): string {
+  const usd = (amount: number | null) => (amount === null ? 'unknown' : `$${amount}`);
+  const percentOff = discount === null ? null : Math.round((1 - discount) * 10_000) / 100;
+  const off =
+    percentOff === null ? 'discount unknown' : percentOff ? `${percentOff}% off` : 'no discount';
+  return `${usd(startingUsd)}${unit}, list ${usd(listUsd)}, ${off}`;
 }
 
 /**
@@ -1835,7 +1870,15 @@ export function extractAtlasCloudCatalogPricing(
       flatPriceUnit,
       gptImageSampleRowsMicros,
       hasRuntimeOnlyRows,
-      startingPriceOnly: validPriceRows.length === 1 && validPriceRows[0]!.row_id === 'base',
+      startingPrice:
+        validPriceRows.length === 1 && validPriceRows[0]!.row_id === 'base'
+          ? describeAtlasCloudStartingPrice(
+              parseFinitePrimitiveNumber(validPriceRows[0]!.our_price),
+              asString(validPriceRows[0]!.billing_unit),
+              parseFinitePrimitiveNumber(validPriceRows[0]!.official_price),
+              discount,
+            )
+          : null,
     });
   }
 
@@ -2209,6 +2252,17 @@ function parseFirstUsdFromCell(cell: string): number | null {
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
+/** The Markdown inside a page of BytePlus's documentation, or the text itself if it is Markdown. */
+function bytePlusMarkdown(htmlOrMarkdown: string): string {
+  const content = htmlOrMarkdown.match(/"MDContent":"((?:\\.|[^"\\])*)"/)?.[1];
+  if (!content) return htmlOrMarkdown;
+  try {
+    return JSON.parse(`"${content}"`) as string;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Extracts column-labeled ModelArk video token, image tier/input-surcharge, and audio rates from
  * BytePlus ModelArk's embedded `MDContent` Markdown tables (or raw Markdown).
@@ -2221,15 +2275,7 @@ export function extractBytePlusPricing(htmlOrMarkdown: string): BytePlusExtracte
   const imageInputSurchargeMicros: Record<string, number> = {};
   const audioPerMinuteUsd: Record<string, number> = {};
 
-  let md = htmlOrMarkdown;
-  const mdMatch = htmlOrMarkdown.match(/"MDContent":"((?:\\.|[^"\\])*)"/);
-  if (mdMatch?.[1]) {
-    try {
-      md = JSON.parse(`"${mdMatch[1]}"`) as string;
-    } catch {
-      md = '';
-    }
-  }
+  const md = bytePlusMarkdown(htmlOrMarkdown);
   if (!md) {
     return {
       videoTokenComponents,
@@ -3581,7 +3627,8 @@ function compareResolutionRateMaps(
   options?: {
     operation?: Operation;
     ratesToCheck?: ReadonlyArray<TargetRateEntry>;
-    toleranceMicros?: number;
+    /** The difference to allow where the page has one price for all tiers. */
+    flatToleranceMicros?: number;
   },
 ): { checked: number; findings: PricingAuditFinding[] } {
   const findings: PricingAuditFinding[] = [];
@@ -3601,11 +3648,12 @@ function compareResolutionRateMaps(
     // When a rate specifies a quality (e.g. `1k/medium`), match that exact quality key, a resolution-independent
     // quality key (`*/medium`), or a flat `*` rate — never silently fall back to an unqualified tier rate.
     const qualityOnlyKey = rate.quality ? `*/${rate.quality.toLowerCase()}` : null;
-    const liveMicros = qualityKey
-      ? (liveRates[qualityKey] ??
-        (qualityOnlyKey ? liveRates[qualityOnlyKey] : undefined) ??
-        liveRates['*'])
-      : (liveRates[tier] ?? liveRates['*']);
+    const liveKey = [qualityKey ?? tier, qualityOnlyKey, '*'].find(
+      (key) => key !== null && liveRates[key] !== undefined,
+    );
+    const liveMicros = liveKey == null ? undefined : liveRates[liveKey];
+    const toleranceMicros =
+      liveKey === '' || liveKey === '*' ? options?.flatToleranceMicros : undefined;
 
     if (liveMicros === undefined) {
       findings.push({
@@ -3625,7 +3673,7 @@ function compareResolutionRateMaps(
     }
 
     checked += 1;
-    if (!approxEqualMicros(rate.usdMicros, liveMicros, options?.toleranceMicros)) {
+    if (!approxEqualMicros(rate.usdMicros, liveMicros, toleranceMicros)) {
       findings.push({
         providerId,
         routeId: route.id,
@@ -3733,6 +3781,98 @@ function verifySummaryNumbersAgainstLive(
           : '(none parsed)',
         sourceUrl,
         message: `Published catalog figure $${usd} was not found in live pricing evidence.`,
+      });
+    }
+  }
+  return { checked, findings };
+}
+
+/**
+ * Compares three things with the prices on a provider's page: what OpenGen would charge for each
+ * request, the default prices in the catalog, and the text that customers read.
+ */
+function comparePricedRequests(
+  route: Route,
+  providerId: string,
+  sourceUrl: string,
+  { requests, summary }: OptionPrices,
+): { checked: number; findings: PricingAuditFinding[] } {
+  const findings: PricingAuditFinding[] = [];
+  const different: PricedRequest[] = [];
+  let checked = 0;
+
+  for (const request of requests) {
+    const { operation, options, input, usdMicros } = request;
+    // A price that differs is not reported again for each combination it is part of.
+    const isKnown = different.some(
+      (other) =>
+        other.operation === operation && other.options.every((option) => options.includes(option)),
+    );
+    if (isKnown) continue;
+    const charge = boundedManagedRouteQuote(route, { modelId: route.modelId, operation, input });
+    checked += 1;
+    if (charge && approxEqualMicros(charge.estimatedCostMicros, usdMicros)) continue;
+    different.push(request);
+    const catalogValue = charge ? formatMicrosUsd(charge.estimatedCostMicros) : 'no price';
+    const what = [operation, ...options].join(', ');
+    findings.push({
+      providerId,
+      routeId: route.id,
+      modelId: route.modelId,
+      operation,
+      ...(charge
+        ? { kind: 'rate-drift', severity: 'drift' }
+        : { kind: 'parse-error', severity: 'error' }),
+      ...(options.length > 0 ? { tier: options.join(', ') } : {}),
+      catalogValue,
+      liveValue: formatMicrosUsd(usdMicros),
+      sourceUrl,
+      message: `OpenGen would charge ${catalogValue} for ${what}. The provider's page adds up to ${formatMicrosUsd(usdMicros)}.`,
+    });
+  }
+
+  for (const operation of new Set(requests.map((request) => request.operation))) {
+    const defaults = requests.filter(
+      ({ operation: other, options, input }) =>
+        other === operation && (options.length === 0 || input.resolution),
+    );
+    const rates = compareResolutionRateMaps(
+      route,
+      providerId,
+      sourceUrl,
+      Object.fromEntries(
+        defaults.map(({ input, usdMicros }) => [
+          normalizeTierKey(input.resolution ?? ''),
+          usdMicros,
+        ]),
+      ),
+      { operation },
+    );
+    checked += rates.checked;
+    for (const finding of rates.findings) {
+      const isKnown = findings.some(
+        ({ catalogValue, liveValue }) =>
+          catalogValue === finding.catalogValue && liveValue === finding.liveValue,
+      );
+      if (!isKnown) findings.push(finding);
+    }
+  }
+
+  if (findings.length === 0) {
+    checked += 1;
+    const catalogValue = route.publishedPricing?.summary ?? '';
+    if (catalogValue !== summary) {
+      findings.push({
+        providerId,
+        routeId: route.id,
+        modelId: route.modelId,
+        kind: 'rate-drift',
+        severity: 'drift',
+        tier: 'text about the price',
+        catalogValue,
+        liveValue: summary,
+        sourceUrl,
+        message: `The text about the price is "${catalogValue}". With the provider's prices it is "${summary}".`,
       });
     }
   }
@@ -4476,6 +4616,11 @@ export async function auditCatalogPricing(
       for (const ep of replicateModelUrlsForRoute(route)) {
         enqueue('replicate', ep.url, 'text/html,application/xhtml+xml');
       }
+    } else if (providerId === 'opengen') {
+      const maker = codeVideoWriters.find((writer) => writer.id === route.modelId)?.source;
+      for (const url of [route.pricingSource.url, ...(maker ? [maker] : [])]) {
+        enqueue('opengen', url, 'text/markdown, text/html;q=0.9');
+      }
     }
   }
 
@@ -4603,6 +4748,7 @@ export async function auditCatalogPricing(
     const notes: string[] = [];
     const checkedUrls: string[] = [];
     let checkedRates = 0;
+    let pricesConfirmedOn: string | null = null;
 
     const recordError = (
       url: string,
@@ -4620,6 +4766,26 @@ export async function auditCatalogPricing(
         sourceUrl: url,
         message,
       });
+    };
+
+    /** Compares a page with the catalog. A page that cannot be read or understood is an error. */
+    const comparePage = (
+      url: string,
+      compare: (body: string) => { checked: number; findings: PricingAuditFinding[] },
+    ) => {
+      checkedUrls.push(url);
+      const doc = sourceBodies.get(url);
+      if (!doc || doc.error) {
+        recordError(url, 'fetch-error', doc?.error ?? `Failed to fetch ${url}`);
+        return;
+      }
+      try {
+        const result = compare(doc.body);
+        checkedRates += result.checked;
+        findings.push(...result.findings);
+      } catch (error) {
+        recordError(url, 'parse-error', error instanceof Error ? error.message : String(error));
+      }
     };
 
     if (providerId === 'alibaba') {
@@ -4712,6 +4878,16 @@ export async function auditCatalogPricing(
           }
         }
       }
+    } else if (providerId === 'byteplus' && route.operations.includes('image-to-3d')) {
+      const url = 'https://docs.byteplus.com/en/docs/modelark/model-pricing';
+      comparePage(url, (body) =>
+        comparePricedRequests(
+          route,
+          providerId,
+          url,
+          bytePlus3dPrices(bytePlusMarkdown(body), route.upstreamModelId),
+        ),
+      );
     } else if (providerId === 'byteplus') {
       if (route.deploymentId.startsWith('byteplus-voice-')) {
         const url = 'https://docs.byteplus.com/en/docs/byteplusvoice/TTS_Billing';
@@ -5431,18 +5607,21 @@ export async function auditCatalogPricing(
                   message: `Atlas Cloud ${epId} with-reference-video summary token rate drifted.`,
                 });
               }
+              // The page has one rate with video. The rate of a resolution differs from it as much
+              // as the rates without video differ from each other.
+              const nanoOf = (tier: '480p' | '720p' | '1080p' | '4k', withVideo: boolean) =>
+                atlasCloudSeedanceTokenRateNano(route.modelId, route.deploymentId, tier, withVideo);
+              const baseNano = nanoOf('720p', false);
               for (const rawRes of route.resolutions) {
                 const tier = rawRes.toLowerCase() as '480p' | '720p' | '1080p' | '4k';
-                const withVidNano = atlasCloudSeedanceTokenRateNano(
-                  route.modelId,
-                  route.deploymentId,
-                  tier,
-                  true,
-                );
-                if (withVidNano === null) continue;
+                const withVidNano = nanoOf(tier, true);
+                const noVidNano = nanoOf(tier, false);
+                if (withVidNano === null || noVidNano === null || baseNano === null) continue;
                 const runtimePer1MUsd = Number(withVidNano) / 1_000;
+                const livePer1MUsd =
+                  (liveEp.withVideoTokenRatePerMillionUsd * Number(noVidNano)) / Number(baseNano);
                 checkedRates += 1;
-                if (Math.abs(runtimePer1MUsd - liveEp.withVideoTokenRatePerMillionUsd) > 0.005) {
+                if (Math.abs(runtimePer1MUsd - livePer1MUsd) > 0.005) {
                   findings.push({
                     providerId,
                     routeId: route.id,
@@ -5452,9 +5631,9 @@ export async function auditCatalogPricing(
                     severity: 'drift',
                     tier: `${tier} video-tokens-with-video`,
                     catalogValue: `$${runtimePer1MUsd.toFixed(4)}/1M`,
-                    liveValue: `$${liveEp.withVideoTokenRatePerMillionUsd}/1M`,
+                    liveValue: `$${livePer1MUsd.toFixed(4)}/1M`,
                     sourceUrl: url,
-                    message: `Atlas Cloud ${epId} ${tier} managed with-reference-video token tariff drifted from $${runtimePer1MUsd.toFixed(4)}/1M to $${liveEp.withVideoTokenRatePerMillionUsd}/1M.`,
+                    message: `Atlas Cloud ${epId} ${tier} managed with-reference-video token tariff drifted from $${runtimePer1MUsd.toFixed(4)}/1M to $${livePer1MUsd.toFixed(4)}/1M.`,
                   });
                 }
               }
@@ -5850,27 +6029,67 @@ export async function auditCatalogPricing(
           const cmp = compareResolutionRateMaps(route, providerId, url, compatibleLive, {
             operation: op as Operation,
             ratesToCheck: ratesForMapCompare,
-            ...(live.startingPriceOnly
-              ? { toleranceMicros: ATLAS_CLOUD_STARTING_PRICE_ROUNDING_MICROS }
+            ...(live.startingPrice !== null
+              ? { flatToleranceMicros: ATLAS_CLOUD_STARTING_PRICE_ROUNDING_MICROS }
               : {}),
           });
           checkedRates += cmp.checked;
           findings.push(...cmp.findings);
         }
       }
-      // One cause, so one finding for the route, not one for each resolution and operation.
-      const upstreamIds = Object.values(route.upstreamEndpoints ?? {});
-      const startingPricesOnly = (
-        upstreamIds.length > 0 ? upstreamIds : [route.upstreamModelId]
-      ).every((id) => !id || atlasCloudParsed?.get(id)?.startingPriceOnly);
-      if (startingPricesOnly && findings.some((finding) => finding.kind === 'parse-error')) {
-        const readable = findings.filter((finding) => finding.kind !== 'parse-error');
-        findings.splice(0, findings.length, ...readable);
-        recordError(
-          url,
-          'parse-error',
-          "Atlas Cloud's page gives one starting price per model, so the prices per resolution, option or token cannot be checked there.",
+      const endpointIds = Object.values(route.upstreamEndpoints ?? {}).filter(Boolean);
+      const endpoints = [
+        ...new Set(endpointIds.length > 0 ? endpointIds : [route.upstreamModelId]),
+      ].map((id) => ({ id, shown: atlasCloudParsed?.get(id)?.startingPrice ?? null }));
+      if (endpoints.every(({ shown }) => shown !== null)) {
+        // The page cannot confirm the prices per resolution, option or token, so a price that the
+        // code above missed there is no error. Everything else it found stays: a wrong unit, a price
+        // that differs, a charge missing from our own text. Then compare what the page does show
+        // with the last time.
+        const isMissingOnPage = ({ kind, message }: PricingAuditFinding) =>
+          kind === 'parse-error' &&
+          /^(?:Missing live pricing evidence|Atlas Cloud .*\bmissing\b)/.test(message);
+        const unread = findings.some(isMissingOnPage);
+        findings.splice(
+          0,
+          findings.length,
+          ...findings.filter((finding) => !isMissingOnPage(finding)),
         );
+
+        const changes = new Map<string, { recorded: string; shown: string; ids: string[] }>();
+        for (const { id, shown } of endpoints) {
+          const recorded = atlasCloudStartingPrices[id]?.[0];
+          if (recorded === undefined) {
+            recordError(
+              url,
+              'parse-error',
+              `Nobody has recorded what Atlas Cloud's page shows for "${id}" (now: ${shown}). See atlascloud-starting-prices.ts.`,
+            );
+          } else if (recorded !== shown) {
+            const key = `${recorded} ${shown}`;
+            const ids = [...(changes.get(key)?.ids ?? []), id];
+            changes.set(key, { recorded, shown: shown!, ids });
+          }
+        }
+        for (const { recorded, shown, ids } of changes.values()) {
+          findings.push({
+            providerId,
+            routeId: route.id,
+            modelId: route.modelId,
+            kind: 'rate-drift',
+            severity: 'drift',
+            tier: 'starting price',
+            catalogValue: recorded,
+            liveValue: shown,
+            sourceUrl: url,
+            message: `Atlas Cloud's page has changed for ${ids.join(', ')}. Compare our full prices with the model's own page, then update atlascloud-starting-prices.ts.`,
+          });
+        }
+        if (unread && findings.length === 0) {
+          pricesConfirmedOn = endpoints
+            .map(({ id }) => atlasCloudStartingPrices[id]![1])
+            .reduce((oldest, day) => (day < oldest ? day : oldest));
+        }
       }
     } else if (providerId === 'pika') {
       const url = 'https://api.dev.pika.art/catalog/apis';
@@ -6131,6 +6350,11 @@ export async function auditCatalogPricing(
           }
         }
       }
+    } else if (providerId === 'runway' && route.operations.includes('image-to-3d')) {
+      const url = 'https://docs.dev.runwayml.com/guides/pricing/';
+      comparePage(url, (body) =>
+        comparePricedRequests(route, providerId, url, runway3dPrices(body, route.upstreamModelId)),
+      );
     } else if (providerId === 'runway') {
       const url = 'https://docs.dev.runwayml.com/guides/pricing/';
       checkedUrls.push(url);
@@ -6288,6 +6512,74 @@ export async function auditCatalogPricing(
           }
         }
       }
+    } else if (providerId === 'opengen') {
+      const writer = codeVideoWriters.find((item) => item.id === route.modelId);
+      if (writer) {
+        // The price of a token is the maker's list price, so that page decides.
+        const { input, cacheRead, cacheWrite, output } = writer.rates;
+        const ours = { input, 'cache read': cacheRead, 'cache write': cacheWrite, output };
+        comparePage(writer.source, (body) =>
+          compareComponentTokenRates(
+            route,
+            providerId,
+            writer.source,
+            Object.entries(ours).map(([component, usdMicros]) => ({
+              component,
+              label: component,
+              usdPerMillion: usdMicros / 1_000_000,
+            })),
+            makerTokenPrices(body, [writer.name, writer.upstream]),
+          ),
+        );
+      }
+      // The price of GPU time is our own: the guide must name the one that we charge.
+      const guide = route.pricingSource.url;
+      comparePage(guide, (body) => {
+        const { usdPerHour, leastSeconds } = guideGpuPrice(body);
+        const terms = [
+          [
+            'GPU hour',
+            formatMicrosUsd(GPU_HOUR_USD_MICROS),
+            formatMicrosUsd(usdToMicros(usdPerHour)),
+          ],
+          [
+            'shortest charge',
+            `${CODE_VIDEO_MIN_RENDER_SECONDS} seconds`,
+            `${leastSeconds} seconds`,
+          ],
+        ] as const;
+        return {
+          checked: terms.length,
+          findings: terms
+            .filter(([, ours, live]) => ours !== live)
+            .map(([tier, catalogValue, liveValue]) => ({
+              providerId,
+              routeId: route.id,
+              modelId: route.modelId,
+              kind: 'rate-drift',
+              severity: 'drift',
+              tier,
+              catalogValue,
+              liveValue,
+              sourceUrl: guide,
+              message: `OpenGen charges ${catalogValue} (${tier}), and the guide on our website says ${liveValue}.`,
+            })),
+        };
+      });
+    } else if (
+      providerId === 'replicate' &&
+      route.operations.includes('image-to-3d') &&
+      route.modelId === 'tencent/hunyuan-3d-3.6'
+    ) {
+      const { url } = replicateModelUrlsForRoute(route)[0]!;
+      comparePage(url, (body) =>
+        comparePricedRequests(
+          route,
+          providerId,
+          url,
+          replicateHunyuan3dPrices(extractReplicateModelPricing(body).rawTiers),
+        ),
+      );
     } else if (providerId === 'replicate') {
       for (const ep of replicateModelUrlsForRoute(route)) {
         if (!checkedUrls.includes(ep.url)) checkedUrls.push(ep.url);
@@ -6995,7 +7287,7 @@ export async function auditCatalogPricing(
     }
 
     // Safety invariant: a route with zero checked rates and no existing findings must never pass as verified.
-    if (checkedRates === 0 && findings.length === 0) {
+    if (checkedRates === 0 && findings.length === 0 && pricesConfirmedOn === null) {
       recordError(
         checkedUrls[0] ?? route.pricingSource.url,
         'parse-error',
@@ -7037,7 +7329,9 @@ export async function auditCatalogPricing(
         ? 'drift'
         : hasWarning
           ? 'warning'
-          : 'verified';
+          : pricesConfirmedOn !== null
+            ? 'unchanged'
+            : 'verified';
 
     routeResults.push({
       routeId: route.id,
@@ -7045,6 +7339,7 @@ export async function auditCatalogPricing(
       providerId,
       deploymentId: route.deploymentId,
       status,
+      ...(pricesConfirmedOn !== null ? { pricesConfirmedOn } : {}),
       checkedUrls,
       checkedRates,
       findings,
@@ -7054,6 +7349,7 @@ export async function auditCatalogPricing(
   }
 
   const verifiedRoutes = routeResults.filter((r) => r.status === 'verified').length;
+  const unchangedRoutes = routeResults.filter((r) => r.status === 'unchanged').length;
   const driftedRoutes = routeResults.filter((r) => r.status === 'drift').length;
   const warningRoutes = routeResults.filter((r) => r.status === 'warning').length;
   const errorRoutes = routeResults.filter((r) => r.status === 'error').length;
@@ -7064,6 +7360,7 @@ export async function auditCatalogPricing(
     summary: {
       totalRoutes: routeResults.length,
       verifiedRoutes,
+      unchangedRoutes,
       driftedRoutes,
       warningRoutes,
       errorRoutes,
@@ -7086,11 +7383,11 @@ export function formatPricingAuditMarkdown(report: PricingAuditReport): string {
     '',
     `- **Routes audited:** ${summary.totalRoutes} across ${summary.providersChecked.length} providers (${summary.providersChecked.join(', ')})`,
     `- **URLs fetched:** ${summary.urlsFetched} (${summary.fetchErrors} fetch errors)`,
-    `- **Verified clean:** ${summary.verifiedRoutes} | **Drift:** ${summary.driftedRoutes} | **Warnings:** ${summary.warningRoutes} | **Errors:** ${summary.errorRoutes}`,
+    `- **Verified clean:** ${summary.verifiedRoutes} | **Unchanged:** ${summary.unchangedRoutes} | **Drift:** ${summary.driftedRoutes} | **Warnings:** ${summary.warningRoutes} | **Errors:** ${summary.errorRoutes}`,
     '',
   ];
 
-  if (report.findings.length === 0) {
+  if (report.findings.length === 0 && summary.unchangedRoutes === 0) {
     lines.push(
       'All audited catalog routes match live primary-source provider pricing with zero detected drift.',
     );
@@ -7124,6 +7421,27 @@ export function formatPricingAuditMarkdown(report: PricingAuditReport): string {
   lines.push('## Price differences', '');
   lines.push(...(drift.length > 0 ? findingsTable(drift) : ['No price differences found.']), '');
   if (notices.length > 0) lines.push('## Provider notices', '', ...findingsTable(notices), '');
+
+  const unchanged = new Map<string, { providerId: string; since: string; routes: number }>();
+  for (const { status, providerId, pricesConfirmedOn: since } of report.routes) {
+    if (status !== 'unchanged' || !since) continue;
+    const key = `${providerId} ${since}`;
+    unchanged.set(key, { providerId, since, routes: (unchanged.get(key)?.routes ?? 0) + 1 });
+  }
+  if (unchanged.size > 0) {
+    lines.push(
+      '## Starting prices without a change',
+      '',
+      'The provider publishes one starting price per model. That price, the list price and the discount have not changed since we recorded them. The date is the last day on which our full prices were confirmed. A later change to a single resolution or option would not show here.',
+      '',
+      '| Provider | Routes | Full prices confirmed |',
+      '| --- | --- | --- |',
+      ...[...unchanged.values()].map(
+        (row) => `| ${row.providerId} | ${row.routes} | ${row.since} |`,
+      ),
+      '',
+    );
+  }
 
   // One line for each page: when a provider rewrites it, every route that uses it fails at once.
   const unread = new Map<string, PricingAuditFinding[]>();

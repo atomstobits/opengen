@@ -1115,8 +1115,8 @@ describe('crawler discovery', () => {
         expect(prev.updated >= entry.updated).toBe(true);
       }
     }
-    // The newest review: 3.1 Pro by its fal price, and 3.6 once fal's 3.1 routes have closed.
-    expect(parsedEntries[0]!.id).toMatch(/^https:\/\/opengen\.dev\/examples\/hunyuan-3d-3-/);
+    // Many prices were last checked on the same day, so the first of them by address leads.
+    expect(parsedEntries[0]!.id).toBe('https://opengen.dev/alibaba/happy-horse-1.1');
 
     // Escapes XML entities, strips invalid XML 1.0 control chars, and merges extra feed items cleanly.
     expect(escapeXml(`A & B <tag> "q" 'a'\u0000`)).toBe(
@@ -1171,6 +1171,23 @@ describe('crawler discovery', () => {
         categories: ['video', 'preview'],
       }),
     ]);
+  });
+
+  it('keeps a newer model on the homepage when only an older model had its prices checked', () => {
+    const [older, newer] = ['alibaba/happy-wan', 'bytedance/seedance-2.6'].map((id) =>
+      modelSeries.find((series) => series.id === id)!,
+    );
+    const pick = selectHomepageFeaturedSeries([older!, newer!], {
+      count: 1,
+      getMetadata: (series) => ({
+        modality: 'video',
+        reviewDate: series === older ? '2026-12-28' : '2026-12-22',
+        latestModelDate: series === older ? '2026-12-01' : '2026-12-18',
+        providerCount: 1,
+        routeCount: 1,
+      }),
+    });
+    expect(pick).toEqual([newer]);
   });
 
   it('dynamically selects newest featured homepage series across all 5 modalities and derives provider chips', async () => {
@@ -1240,8 +1257,8 @@ describe('crawler discovery', () => {
     );
     const latest = selectLatestModelSeries(modelSeries, { limit: 3 });
     expect(latest).toHaveLength(3);
-    // 3.1 leads by the date of its fal prices, and 3.6 takes over when fal's 3.1 routes close.
-    expect(['tencent/hunyuan-3d-3.1', 'tencent/hunyuan-3d-3.6']).toContain(latest[0]!.id);
+    // Atlas Cloud's prices share a date, so the newest of its models leads.
+    expect(latest[0]!.id).toBe('elevenlabs/eleven-v4');
 
     const syntheticNewSeries = {
       id: 'acme/future-image-5',

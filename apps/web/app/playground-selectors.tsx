@@ -202,6 +202,7 @@ function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
         type="button"
         role="combobox"
         aria-label="Choose generation model"
+        data-early-click="open"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listboxId}

@@ -228,10 +228,19 @@ function signProxyClientIpProof(params: {
 }
 
 const KNOWN_AUTH_CRAWLER_UA_PATTERN =
-  /\b(?:googlebot|google-inspectiontool|bingbot|applebot|duckduckbot|baiduspider|yandexbot|slurp|petalbot|bytespider|ahrefsbot|semrushbot|mj12bot|dotbot|barkrowler|dataforseobot|gptbot|oai-searchbot|claudebot|claude-web|anthropic-ai|perplexitybot|amazonbot|meta-externalagent|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|telegrambot|pinterestbot|ccbot|screaming frog|sitebulb|seznambot|sogou|exabot|rogerbot|blexbot)\b/i;
+  /\b(?:googlebot|google-inspectiontool|google-extended|bingbot|applebot|applebot-extended|duckduckbot|duckassistbot|baiduspider|yandexbot|slurp|petalbot|bytespider|ahrefsbot|semrushbot|mj12bot|dotbot|barkrowler|dataforseobot|gptbot|oai-searchbot|chatgpt-user|claudebot|claude-web|claude-user|anthropic-ai|perplexitybot|perplexity-user|mistralai-user|amazonbot|meta-externalagent|meta-externalfetcher|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|telegrambot|pinterestbot|ccbot|screaming frog|sitebulb|seznambot|sogou|exabot|rogerbot|blexbot|prongbot|crawler|spider|scraper|bot)\b|\b[a-z0-9_-]+bot\/\d/i;
+const SPOOFED_ANCIENT_CHROMIUM_UA_PATTERN = /\b(?:Chrome|Chromium)\/(\d+)\./i;
+const MIN_HUMAN_CHROMIUM_MAJOR = 80;
 
 export function isKnownAuthCrawlerUserAgent(userAgent: string | null | undefined): boolean {
-  return typeof userAgent === 'string' && KNOWN_AUTH_CRAWLER_UA_PATTERN.test(userAgent);
+  if (typeof userAgent !== 'string' || !userAgent) return false;
+  if (KNOWN_AUTH_CRAWLER_UA_PATTERN.test(userAgent)) return true;
+  const chromiumMatch = SPOOFED_ANCIENT_CHROMIUM_UA_PATTERN.exec(userAgent);
+  if (chromiumMatch) {
+    const major = Number(chromiumMatch[1]);
+    if (Number.isFinite(major) && major < MIN_HUMAN_CHROMIUM_MAJOR) return true;
+  }
+  return false;
 }
 
 const unavailable = () =>
@@ -481,7 +490,16 @@ export function createForwarder(
               'mcp-method',
               'mcp-name',
               ...(loginNotice || loginStart || billingHandoff ? ['sec-purpose', 'purpose'] : []),
-              ...(loginNotice || billingHandoff ? ['user-agent'] : []),
+              ...(loginNotice || billingHandoff
+                ? [
+                    'user-agent',
+                    'accept-language',
+                    'sec-fetch-mode',
+                    'sec-fetch-dest',
+                    'sec-fetch-user',
+                  ]
+                : []),
+              ...(loginNotice || loginStart || loginCallback || billingHandoff ? ['sec-gpc'] : []),
               ...(loginStart ? ['sec-fetch-site', 'referer'] : []),
             ])) {
         const value = request.headers.get(name);

@@ -139,7 +139,7 @@ export function PriceLab({
             </svg>
             Compare prices
           </h2>
-          <div className={styles.modes} role="group" aria-label="Media type">
+          <div className={styles.modes} role="group" aria-label="Media type" data-early-click>
             {modes.map(([op, label, icon, id]) => {
               const first =
                 models.find((m) => m.id === id) ?? models.find((m) => m.operation === op);
@@ -233,7 +233,12 @@ export function PriceLab({
             </div>
           </div>
           <div className={styles.request}>
-            <div className={styles.panels} role="group" aria-label="Request preview">
+            <div
+              className={styles.panels}
+              role="group"
+              aria-label="Request preview"
+              data-early-click
+            >
               {panels.map((name, i) => (
                 <button
                   key={name}

@@ -617,9 +617,9 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       upstreamId: 'pred-final-1',
     });
     expect(videoFinalPoll.status).toBe('succeeded');
-    expect(videoFinalPoll.billedCostMicros).toBe(Number((600_000n * 7_800n + 999n) / 1_000n));
+    expect(videoFinalPoll.billedCostMicros).toBe(Number((600_000n * 8_580n + 999n) / 1_000n));
     expect(videoFinalPoll.costEvidence?.evidence.lines).toEqual([
-      { quantity: 600_000, unitRateMicros: 7_800, ratePerUnits: 1_000 },
+      { quantity: 600_000, unitRateMicros: 8_580, ratePerUnits: 1_000 },
     ]);
 
     const unknownDraftPoll = await adapter.poll({
@@ -1276,18 +1276,20 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
   });
 
   it('derives Gemini Omni video-edit pricing from source dimensions, rejects resolution overrides, and keeps duration padding out of settlement', () => {
-    for (const [routeId, modelId, rate4k, rate720] of [
+    for (const [routeId, modelId, rate4k, rate720, sourceRate] of [
       [
         'atlascloud-undisclosed/google-gemini-omni-1.1-flash',
         'google/gemini-omni-1.1-flash',
         279_000,
         99_000,
+        7_830,
       ],
       [
         'atlascloud-undisclosed/google-gemini-omni-1.2-flash',
         'google/gemini-omni-1.2-flash',
         170_842,
         59_635,
+        6_960,
       ],
     ] as const) {
       const route = findRoute(routeId);
@@ -1310,10 +1312,10 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
         },
       };
       expect(boundedManagedRouteQuote(route, omitted, hints4k)?.estimatedCostMicros).toBe(
-        6 * rate4k,
+        6 * (rate4k + sourceRate),
       );
       expect(listedPriceFallbackQuote(route, omitted, deployment, hints4k)?.amountMicros).toBe(
-        5 * rate4k,
+        5 * (rate4k + sourceRate),
       );
       // 720p source clip settles at unpadded 5s * 720p rate; unmeasured source fails closed at settlement
       const hints720 = {
@@ -1323,7 +1325,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
         },
       };
       expect(listedPriceFallbackQuote(route, omitted, deployment, hints720)?.amountMicros).toBe(
-        5 * rate720,
+        5 * (rate720 + sourceRate),
       );
       expect(listedPriceFallbackQuote(route, omitted, deployment)).toBeNull();
       // Explicit resolution override is rejected by contract, adapter preflight, and managed pricing
@@ -1344,7 +1346,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       );
     }
 
-    // FLUX 3 Video Edit: 5s measured source reserves 6s ($0.18), settles unpadded 5s ($0.15), and fails closed if unmeasured
+    // FLUX 3 Video Edit: 5s measured source reserves 6s ($0.198), settles unpadded 5s ($0.165), and fails closed if unmeasured
     const fluxRoute = findRoute('atlascloud-undisclosed/bfl-flux-3-video');
     const fluxDep = deploymentsById.get(fluxRoute.deploymentId)!;
     const fluxEdit = parseGenerationRequest({
@@ -1358,12 +1360,12 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       boundedManagedRouteQuote(fluxRoute, fluxEdit, {
         inputMedia: { sourceVideoDurationSeconds: 5 },
       })?.estimatedCostMicros,
-    ).toBe(180_000);
+    ).toBe(198_000);
     expect(
       listedPriceFallbackQuote(fluxRoute, fluxEdit, fluxDep, {
         inputMedia: { sourceVideoDurationSeconds: 5 },
       })?.amountMicros,
-    ).toBe(150_000);
+    ).toBe(165_000);
     expect(listedPriceFallbackQuote(fluxRoute, fluxEdit, fluxDep)).toBeNull();
 
     // Grok Imagine Video Extend: 5s output + 5s measured source reserves 6s input ($0.451), settles 5s input ($0.44)
@@ -1934,8 +1936,8 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       operation: 'image-edit',
       unit: 'image',
       quantity: 1,
-      unitRateMicros: 49_770,
-      amountMicros: 49_770,
+      unitRateMicros: 49_778,
+      amountMicros: 49_778,
     });
     const klingRoute = findRoute('atlascloud-undisclosed/kling-kling-4.0');
     const klingEditTariff = opaquePublishedTariffQuote(
@@ -1956,8 +1958,8 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     expect(klingEditTariff).toMatchObject({
       unit: 'output-second',
       quantity: 1,
-      unitRateMicros: 819_540,
-      amountMicros: 819_540,
+      unitRateMicros: 708_760,
+      amountMicros: 708_760,
     });
     // Missing source video duration fails closed (never charges hold ceiling on fee-bearing settlement)
     expect(
@@ -2736,7 +2738,7 @@ describe.runIf(Boolean(databaseUrl))(
           finalJob.id,
           (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
         );
-        expect(settledFinal.settledMicros).toBe(1_950_000);
+        expect(settledFinal.settledMicros).toBe(2_145_000);
 
         // 3. GPT Image 2.5 Developer 2K 4:3 (2880x2160 = 6.22 MP) reserves $0.08 (80,000) and settles $0.08 (80,000)
         const gptDevJob = await engine.submit({
@@ -2996,24 +2998,31 @@ describe.runIf(Boolean(databaseUrl))(
             fragmentedMp4,
             { mediaType: 'video/mp4' },
           );
-          await expect(
-            seedAudioEngine.submit({
-              workspaceId: audioWs,
-              idempotencyKey: `ac-unmeasured-pinned-${randomUUID()}`,
-              input: {
-                modelId: 'xai/grok-imagine-video',
-                operation: 'video-extend',
-                routeId: 'atlascloud-undisclosed/xai-grok-imagine-video',
-                routing: { fallback: false },
-                billing: 'managed',
+          for (const modelId of [
+            'xai/grok-imagine-video',
+            'google/gemini-omni-1.1-flash',
+            'google/gemini-omni-1.2-flash',
+          ]) {
+            await expect(
+              seedAudioEngine.submit({
+                workspaceId: audioWs,
+                idempotencyKey: `ac-unmeasured-pinned-${randomUUID()}`,
                 input: {
-                  prompt: 'Extend fragmented clip',
-                  duration: 5,
-                  sourceVideo: { assetKey: unmeasuredUpload.assetKey },
+                  modelId,
+                  operation: 'video-extend',
+                  routeId: `atlascloud-undisclosed/${modelId.replace('/', '-')}`,
+                  routing: { fallback: false },
+                  billing: 'managed',
+                  input: {
+                    prompt: 'Extend fragmented clip',
+                    duration: 5,
+                    sourceVideo: { assetKey: unmeasuredUpload.assetKey },
+                  },
                 },
-              },
-            }),
-          ).rejects.toMatchObject({ code: 'unmeasurable_input_video', statusCode: 422 });
+              }),
+              modelId,
+            ).rejects.toMatchObject({ code: 'unmeasurable_input_video', statusCode: 422 });
+          }
           await expect(
             seedAudioEngine.submit({
               workspaceId: audioWs,
@@ -3290,18 +3299,19 @@ describe.runIf(Boolean(databaseUrl))(
               },
             },
           });
-          expect(nb3FeeJob.reservedMicros).toBe(52_259);
+          // The hold has at most one token per byte of the prompt, the bill has a typical number.
+          expect(nb3FeeJob.reservedMicros).toBe(52_385);
           const settledNb3Fee = await workUntilJob(
             feeEngine,
             feeWs,
             nb3FeeJob.id,
             (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
           );
-          expect(settledNb3Fee.settledMicros).toBe(52_259);
+          expect(settledNb3Fee.settledMicros).toBe(52_273);
           expect(settledNb3Fee.billing).toMatchObject({
             costStatus: 'published-tariff',
-            providerCostMicros: 49_770,
-            collectedFeeMicros: 2_489,
+            providerCostMicros: 49_783,
+            collectedFeeMicros: 2_490,
           });
 
           const audioFeeJob = await feeEngine.submit({
@@ -3495,7 +3505,7 @@ describe.runIf(Boolean(databaseUrl))(
           expect(await feeEngine.getBalance(feeWs)).toEqual({
             availableMicros:
               5_000_000 -
-              52_259 -
+              52_273 -
               14_280 -
               settledGpt25Fee.settledMicros! -
               settledMmImgFee.settledMicros! -

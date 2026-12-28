@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   CODE_VIDEO_MAX_SECONDS,
   blenderVideoPrompt,
@@ -9,6 +9,7 @@ import {
 import { AgentIcon, McpIcon } from '../brand-icons';
 import { codeVideoExamples } from '../code-video-examples';
 import { connectActions } from '../docs/clients/connect-actions';
+import { useEarlyTyping } from '../early-typing';
 import { AppLink, CopyButton, Footer, Icon, SiteHeader } from '../ui';
 import { agents } from './agent-access';
 import type { McpSkillCatalogCard } from './skill-catalog-ui';
@@ -40,6 +41,8 @@ export function BlenderVideoSkill({
   origin: string;
 }) {
   const [brief, setBrief] = useState('');
+  const wish = useRef<HTMLTextAreaElement>(null);
+  useEarlyTyping(wish, setBrief);
   const [duration, setDuration] = useState(5);
   const [aspectRatio, setAspectRatio] = useState<(typeof codeVideoRatios)[number]>('16:9');
   const [client, setClient] = useState<(typeof agents)[number][0]>('claude');
@@ -106,6 +109,8 @@ export function BlenderVideoSkill({
                 <label htmlFor="blender-brief">What should the video show?</label>
               </h3>
               <textarea
+                ref={wish}
+                data-early-typing
                 id="blender-brief"
                 className={own.brief}
                 rows={5}
@@ -113,7 +118,7 @@ export function BlenderVideoSkill({
                 placeholder="What you see, what moves, and the exact words and numbers"
                 onChange={(event) => setBrief(event.target.value)}
               />
-              <div className={s.ideas}>
+              <div className={s.ideas} data-early-click="text">
                 <span>Try</span>
                 {ideas.map(([title, text]) => (
                   <button key={title} type="button" onClick={() => setBrief(text)}>
@@ -124,7 +129,12 @@ export function BlenderVideoSkill({
               <p className={own.label} id="blender-length">
                 Length
               </p>
-              <div className={s.switch} role="group" aria-labelledby="blender-length">
+              <div
+                className={s.switch}
+                role="group"
+                aria-labelledby="blender-length"
+                data-early-click
+              >
                 {lengths.map((value) => (
                   <button
                     key={value}
@@ -139,7 +149,12 @@ export function BlenderVideoSkill({
               <p className={own.label} id="blender-shape">
                 Shape
               </p>
-              <div className={s.switch} role="group" aria-labelledby="blender-shape">
+              <div
+                className={s.switch}
+                role="group"
+                aria-labelledby="blender-shape"
+                data-early-click
+              >
                 {codeVideoRatios.map((value) => (
                   <button
                     key={value}
@@ -163,7 +178,12 @@ export function BlenderVideoSkill({
                     All agents →
                   </AppLink>
                 </div>
-                <div className={s.clients} role="group" aria-label="Choose an agent">
+                <div
+                  className={s.clients}
+                  role="group"
+                  aria-label="Choose an agent"
+                  data-early-click
+                >
                   {agents.map(([slug, title]) => (
                     <button
                       key={slug}

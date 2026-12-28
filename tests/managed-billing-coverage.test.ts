@@ -507,7 +507,12 @@ describe('managed billing platform invariant across all executable routes, REST,
                     'video-extend',
                   ].includes(operation)) ||
                 (billsInputVideoSecondsOnAtlas.has(route.modelId) && hasVideoMediaInput) ||
-                (route.modelId === 'xai/grok-imagine-video' && operation === 'video-extend')));
+                (operation === 'video-extend' &&
+                  [
+                    'xai/grok-imagine-video',
+                    'google/gemini-omni-1.1-flash',
+                    'google/gemini-omni-1.2-flash',
+                  ].includes(route.modelId))));
           if (atlasSeedanceTokenOnlyFallback) {
             expect(
               listedPriceFallbackQuote(route, parsed, deployment),

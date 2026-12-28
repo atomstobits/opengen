@@ -4386,7 +4386,10 @@ export class Engine {
         route.modelId === 'alibaba/wan-3.0-prime' ||
         route.modelId === 'minimax/h3' ||
         route.modelId === 'minimax/h3-max' ||
-        (route.modelId === 'xai/grok-imagine-video' && prepared.operation === 'video-extend')
+        (prepared.operation === 'video-extend' &&
+          (route.modelId === 'xai/grok-imagine-video' ||
+            route.modelId === 'google/gemini-omni-1.1-flash' ||
+            route.modelId === 'google/gemini-omni-1.2-flash'))
       );
     };
     const hasUnmeasuredInputVideo = frozenPreparation.manifest.some(

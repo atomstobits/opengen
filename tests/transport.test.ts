@@ -728,14 +728,20 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
       }),
     ).toBe('198.51.100.77');
 
-    // /auth/login forwards prefetch headers (sec-purpose / purpose) so the backend can reject
-    // speculative prefetches without mutating cookies, while withholding sec-fetch-site / referer.
+    // /auth/login forwards prefetch, navigation-signal, and GPC headers so the backend can reject
+    // speculative prefetches, respect Sec-GPC, and classify automated scrapers, while withholding
+    // sec-fetch-site / referer.
     await forward(
       new Request('https://opengen.example/auth/login?returnTo=%2Fapp%2Fkeys', {
         method: 'GET',
         headers: {
           cookie: 'og_login_intent=signed',
+          'accept-language': 'en-US,en;q=0.9',
           'sec-fetch-site': 'same-origin',
+          'sec-fetch-mode': 'navigate',
+          'sec-fetch-dest': 'document',
+          'sec-fetch-user': '?1',
+          'sec-gpc': '1',
           'sec-purpose': 'prefetch',
           purpose: 'prefetch',
           referer: 'https://opengen.example/playground',
@@ -746,6 +752,11 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
     expect(calls[1]!.url).toBe(`${backend}/auth/login?returnTo=%2Fapp%2Fkeys`);
     expect(calls[1]!.headers.get('sec-purpose')).toBe('prefetch');
     expect(calls[1]!.headers.get('purpose')).toBe('prefetch');
+    expect(calls[1]!.headers.get('accept-language')).toBe('en-US,en;q=0.9');
+    expect(calls[1]!.headers.get('sec-fetch-mode')).toBe('navigate');
+    expect(calls[1]!.headers.get('sec-fetch-dest')).toBe('document');
+    expect(calls[1]!.headers.get('sec-fetch-user')).toBe('?1');
+    expect(calls[1]!.headers.get('sec-gpc')).toBe('1');
     expect(calls[1]!.headers.has('sec-fetch-site')).toBe(false);
     expect(calls[1]!.headers.has('referer')).toBe(false);
 
@@ -753,7 +764,12 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
     await forward(
       new Request('https://opengen.example/v1/session', {
         headers: {
+          'accept-language': 'en-US,en;q=0.9',
           'sec-fetch-site': 'same-origin',
+          'sec-fetch-mode': 'cors',
+          'sec-fetch-dest': 'empty',
+          'sec-fetch-user': '?1',
+          'sec-gpc': '1',
           'sec-purpose': 'prefetch',
           purpose: 'prefetch',
           referer: 'https://opengen.example/auth/login',
@@ -761,7 +777,12 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
       }),
       '/v1/session',
     );
+    expect(calls[2]!.headers.has('accept-language')).toBe(false);
     expect(calls[2]!.headers.has('sec-fetch-site')).toBe(false);
+    expect(calls[2]!.headers.has('sec-fetch-mode')).toBe(false);
+    expect(calls[2]!.headers.has('sec-fetch-dest')).toBe(false);
+    expect(calls[2]!.headers.has('sec-fetch-user')).toBe(false);
+    expect(calls[2]!.headers.has('sec-gpc')).toBe(false);
     expect(calls[2]!.headers.has('sec-purpose')).toBe(false);
     expect(calls[2]!.headers.has('purpose')).toBe(false);
     expect(calls[2]!.headers.has('referer')).toBe(false);
@@ -798,6 +819,19 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
         '/auth/login',
         'Mozilla/5.0 (compatible; SemrushBot/7~bl; +http://www.semrush.com/bot.html)',
       ],
+      ['/auth/login?returnTo=%2Fapp%2Fkeys', 'ProngBot/1'],
+      [
+        '/auth/login?returnTo=%2Fplayground',
+        'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; Perplexity-User/1.0',
+      ],
+      [
+        '/auth/login?returnTo=%2Fbilling',
+        'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0',
+      ],
+      [
+        '/auth/login',
+        'Mozilla/5.0 (X11; U; Linux i686; en-US) AppleWebKit/534.16 (KHTML, like Gecko) Ubuntu/10.10 Chromium/10.0.642.0 Chrome/10.0.642.0 Safari/534.16',
+      ],
     ] as const) {
       const res = await forward(
         new Request(`https://opengen.example${path}`, {
@@ -812,18 +846,26 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
     }
     expect(backendCalls).toHaveLength(0);
 
-    // Normal browser user agents still forward to /auth/login cleanly.
-    const humanRes = await forward(
-      new Request('https://opengen.example/auth/login?returnTo=%2Fbilling', {
-        method: 'GET',
-        headers: {
-          'user-agent':
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
-        },
-      }),
-      '/auth/login?returnTo=%2Fbilling',
-    );
-    expect(humanRes.status).toBe(200);
-    expect(backendCalls).toEqual([`${backend}/auth/login?returnTo=%2Fbilling`]);
+    // Normal browser user agents (including phone brands whose names end in "bot", like Cubot, and
+    // headless browser automation used by Playwright E2E) still forward to /auth/login cleanly.
+    for (const ua of [
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+      'Mozilla/5.0 (Linux; Android 14; CUBOT P80) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36',
+      'Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/135.0.0.0 Safari/537.36',
+    ]) {
+      const humanRes = await forward(
+        new Request('https://opengen.example/auth/login?returnTo=%2Fbilling', {
+          method: 'GET',
+          headers: { 'user-agent': ua },
+        }),
+        '/auth/login?returnTo=%2Fbilling',
+      );
+      expect(humanRes.status, ua).toBe(200);
+    }
+    expect(backendCalls).toEqual([
+      `${backend}/auth/login?returnTo=%2Fbilling`,
+      `${backend}/auth/login?returnTo=%2Fbilling`,
+      `${backend}/auth/login?returnTo=%2Fbilling`,
+    ]);
   });
 });

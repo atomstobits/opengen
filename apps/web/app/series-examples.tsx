@@ -117,6 +117,7 @@ function ExampleCard({
         <button
           type="button"
           className={styles.cover}
+          data-early-click="open"
           aria-haspopup="dialog"
           aria-label={action + ' · ' + example.title}
           onClick={open}
@@ -211,6 +212,7 @@ export function SeriesExamples({
               role="switch"
               aria-checked={autoplay}
               className={styles.motion}
+              data-early-click
               onClick={toggle}
             >
               Autoplay <span aria-hidden="true" />

@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { webEditionClient } from '@opengen/web-edition/client';
 import { AgentIcon, McpIcon } from '../brand-icons';
 import { connectActions, mcpAddress } from '../docs/clients/connect-actions';
+import { useEarlyTyping } from '../early-typing';
 import { trackClientEvent } from '../edition-analytics';
 import { formatUsdPrice } from '../format-usd';
 import { buildLoginHref, useHeaderSession } from '../header-session';
@@ -155,6 +156,7 @@ export function SkillsHome({
 
   const [hydrated, setHydrated] = useState(false);
   const timer = useRef<number | undefined>(undefined);
+  const main = useRef<HTMLElement>(null);
   const quickSource = useRef<HTMLInputElement>(null);
   const [linkError, setLinkError] = useState(false);
   const [notice, setNotice] = useState('');
@@ -232,6 +234,10 @@ export function SkillsHome({
       turn.current++;
     };
   }, []);
+
+  useEarlyTyping(main, (text, field) =>
+    change(field === direction.current ? { brief: text } : { sourceMode: 'url', sourceUrl: text }),
+  );
 
   const go = (toBrief = false) =>
     requestAnimationFrame(() => {
@@ -548,7 +554,7 @@ export function SkillsHome({
           signup ? { href: loginHref, onClick: (e) => beginLogin(e, 'header') } : undefined
         }
       />
-      <main className={s.page}>
+      <main className={s.page} ref={main}>
         <section className={s.hero} aria-labelledby="headline">
           <div className={s.intro}>
             <div className={s.kicker}>
@@ -601,6 +607,7 @@ export function SkillsHome({
                   placeholder="Paste a social link"
                   autoComplete="off"
                   ref={quickSource}
+                  data-early-typing
                   value={draft.sourceMode === 'url' ? draft.sourceUrl : ''}
                   aria-invalid={linkError}
                   aria-describedby={linkError ? 'quick-error' : 'quick-sources'}
@@ -687,7 +694,7 @@ export function SkillsHome({
                   </a>
                 ) : null}
               </div>
-              <div className={s.switch} role="group" aria-label="Video input">
+              <div className={s.switch} role="group" aria-label="Video input" data-early-click>
                 {options.map(([value, title]) => (
                   <button
                     key={value}
@@ -704,6 +711,7 @@ export function SkillsHome({
                   <input
                     type="url"
                     ref={source}
+                    data-early-typing
                     aria-label="Source video URL or social post link"
                     autoComplete="off"
                     placeholder="Social post or video URL"
@@ -767,7 +775,7 @@ export function SkillsHome({
               <h3>
                 <b>2</b>Describe the result
               </h3>
-              <div className={s.switch} role="group" aria-label="Creative mode">
+              <div className={s.switch} role="group" aria-label="Creative mode" data-early-click>
                 {(['remix', 'replicate'] as const).map((v) => (
                   <button
                     type="button"
@@ -781,6 +789,7 @@ export function SkillsHome({
               </div>
               <textarea
                 ref={direction}
+                data-early-typing
                 aria-label="Creative direction"
                 value={draft.brief}
                 rows={4}
@@ -813,7 +822,7 @@ export function SkillsHome({
                   Reuse all audio
                 </label>
               </fieldset>
-              <div className={s.ideas}>
+              <div className={s.ideas} data-early-click="text">
                 <span>Ideas</span>
                 {REVERSE_VIDEO_PRESETS.map((p) => (
                   <button
@@ -905,7 +914,12 @@ export function SkillsHome({
                             All clients ↗
                           </a>
                         </div>
-                        <div className={s.clients} role="group" aria-label="Choose an agent">
+                        <div
+                          className={s.clients}
+                          role="group"
+                          aria-label="Choose an agent"
+                          data-early-click
+                        >
                           {agents.map(([slug, title]) => (
                             <button
                               type="button"

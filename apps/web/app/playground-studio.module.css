@@ -204,7 +204,10 @@
   overflow: hidden;
   border: 1px solid var(--line);
 }
-.stage > img,
+.stage > picture {
+  display: contents;
+}
+.stage > picture > img,
 .stage > video {
   width: 100%;
   height: 100%;
@@ -363,6 +366,14 @@
   gap: 12px;
   color: var(--subtle);
   font-size: 13px;
+}
+.kept {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+}
+.undo.kept button {
+  padding: 6px 0;
 }
 .modal {
   color: var(--ink);

@@ -21,6 +21,7 @@ The Playground uses OpenAI Cookbook material pinned to revision `d310dfa05d20fb6
 
 - [billboard-sunset.webp](../apps/web/public/playground-examples/billboard-sunset.webp) is a resized preview of the reference used by the image-edit and Wan first-frame examples. Its SHA-256 is `484d592f47766503c57b5a6f9a59465378876a4a5d8dca44ca92eb40594c8582`.
 - [billboard-winter.webp](../apps/web/public/playground-examples/billboard-winter.webp) is a resized preview of the Cookbook's published image-edit result. Its SHA-256 is `af35f1f3641d2002de9d91b9fb884a9f3bae352e864fe95c3479124b4efaf406`.
+- [billboard-winter-thumb.webp](../apps/web/public/playground-examples/billboard-winter-thumb.webp) is a smaller copy of that result for cards. Its SHA-256 is `433e051b4c4ce63996bf795e4ecef10fa5e5bad7ac034d31145119d102f20e1b`.
 - The MIT notice has SHA-256 `13df7812ca53ecaae1cb4a868844bb598373047ae1d580e4debfbef1dd5b6915` and matches the pinned upstream license.
 
 The Wan example contains an original OpenGen prompt and prepares a two-second 480p image-to-video draft from that licensed reference. Its disclosure shows the input image. The image-edit example separately attributes its prompt, reference and published result to the Cookbook. Generation and private delivery are verified through the dated provider evidence, and the final owner-supplied hero clip remains a separate release asset.

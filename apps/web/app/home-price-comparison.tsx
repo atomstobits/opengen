@@ -143,11 +143,16 @@ export const HomePriceComparison = memo(function HomePriceComparison({
           </svg>
           Compare prices
         </h2>
-        <button type="button" className={styles.mobileCost} onClick={() => show('Price sources')}>
+        <button
+          type="button"
+          className={styles.mobileCost}
+          data-early-click="open"
+          onClick={() => show('Price sources')}
+        >
           {perSecond ? 'Rate / second' : 'Est. cost in USD'}
         </button>
         <ComparisonSearchBox directory={directory} selectedId={model.id} onSelect={change} />
-        <div className={styles.tabs} role="group" aria-label="Model type">
+        <div className={styles.tabs} role="group" aria-label="Model type" data-early-click>
           {(
             [
               'text-to-video',
@@ -342,7 +347,7 @@ export const HomePriceComparison = memo(function HomePriceComparison({
             <div className={styles.labels}>
               <span>Provider</span>
               <span>List / {unit}</span>
-              <button onClick={() => show('Price sources')}>
+              <button data-early-click="open" onClick={() => show('Price sources')}>
                 {perSecond ? 'Billing' : 'Est. cost'} ⓘ
               </button>
             </div>
@@ -359,6 +364,7 @@ export const HomePriceComparison = memo(function HomePriceComparison({
                   key={r.id}
                   type="button"
                   aria-pressed={r.estimate !== null && r.id === rate.id}
+                  data-early-click={r.estimate === null ? 'open' : ''}
                   className={styles.row}
                   aria-label={
                     r.estimate === null ? 'About ' + r.label + ' list pricing' : 'Select ' + r.label
@@ -485,11 +491,11 @@ export const HomePriceComparison = memo(function HomePriceComparison({
             </a>
           )}
           <div className={styles.actions}>
-            <button onClick={() => show('MCP prompt')}>
+            <button data-early-click="open" onClick={() => show('MCP prompt')}>
               <McpIcon size={16} />
               MCP prompt
             </button>
-            <button onClick={() => show('API request')}>
+            <button data-early-click="open" onClick={() => show('API request')}>
               <Icon name="code" size={16} />
               API request
             </button>
@@ -510,7 +516,7 @@ export const HomePriceComparison = memo(function HomePriceComparison({
           <a href={model.href}>
             Detailed pricing <Icon name="external" size={14} />
           </a>
-          <button onClick={() => show('Price sources')}>
+          <button data-early-click="open" onClick={() => show('Price sources')}>
             Sources <Icon name="chevron" size={14} />
           </button>
         </div>

@@ -183,7 +183,7 @@ describe('OpenAI GPT Image 2 and 2.5 bounded max-token quotes and exact usage se
   it.each([
     ['openai/gpt-image-2', '1K', 'low', 1, 'Boat', 30_340],
     ['openai/gpt-image-2', '1K', 'medium', 1, 'Boat', 75_340],
-    ['openai/gpt-image-2', '2K', 'high', 2, 'Boat', 840_340],
+    ['openai/gpt-image-2', '2K', 'high', 2, 'Boat', 900_340],
     ['openai/gpt-image-2.5-flare', '1K', 'medium', 1, 'Boat', 105_340],
     ['openai/gpt-image-2.5-sunburst', '4K', 'max', 1, 'Boat', 1_920_340],
   ] as const)(

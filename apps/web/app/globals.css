@@ -667,6 +667,14 @@ body:has([data-signup='true']) .header-auth-signup {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
+.header-menu-free-link {
+  color: var(--panel-stat);
+  text-decoration: none;
+}
+.header-menu-free-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
 .header-menu-row-sub {
   margin-top: 4px;
   font-size: 11.5px;

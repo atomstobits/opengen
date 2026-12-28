@@ -417,7 +417,12 @@ function PublicComparisonPreview({
             Compare output quality and per-image pricing across any two text-to-image routes before
             committing to one. Your prompt and selected routes carry straight through sign-in.
           </p>
-          <div className={styles.presetRow} role="group" aria-label="Comparison presets">
+          <div
+            className={styles.presetRow}
+            role="group"
+            aria-label="Comparison presets"
+            data-early-click
+          >
             <button
               type="button"
               className={styles.presetChip}

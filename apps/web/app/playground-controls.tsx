@@ -18,6 +18,7 @@ import type {
   Route,
 } from '@media-router/contracts';
 import { getGenerationDefinition, promptCharacterCount } from '@media-router/contracts/generation';
+import { useEarlyTyping } from './early-typing';
 import { usePlaygroundAuthority } from './playground-authority';
 import {
   ReferenceUpload,
@@ -370,6 +371,7 @@ function ReferencesEditor({
             <button
               type="button"
               className={styles.infoBtn}
+              data-early-click
               aria-label={'About ' + label}
               title={description}
               aria-expanded={infoOpen}
@@ -587,6 +589,12 @@ function ReferencesEditor({
   );
 }
 
+/** The arguments people write as free text. */
+export const writtenFields = ['prompt', 'script', 'negativePrompt', 'systemPrompt'] as const;
+
+const isNumeric = ({ name, schema }: PlaygroundField) =>
+  schema.type === 'number' || schema.type === 'integer' || name === 'duration';
+
 /** All model/operation arguments use the same parent-owned canonical input as JSON and submission. */
 export function CanonicalControls({
   modelId,
@@ -669,6 +677,7 @@ export function CanonicalControls({
 
   const latestInput = useRef(value);
   latestInput.current = value;
+  const controls = useRef<HTMLDivElement>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
   const promptSelection = useRef<{ start: number; end: number } | null>(null);
   const lastLocalPrompt = useRef(value.prompt);
@@ -744,6 +753,20 @@ export function CanonicalControls({
     latestInput.current = changed;
     onChange(changed);
   }
+
+  useEarlyTyping(controls, (text, field) => {
+    const item = fields.find(({ name }) => name === field.name);
+    if (!item) return;
+    if (item.name === 'prompt') lastLocalPrompt.current = text;
+    // An early exact size is in place by now. It comes after the resolution in the form.
+    if ((item.name === 'resolution' || item.name === 'aspectRatio') && latestInput.current.size)
+      return;
+    set(
+      item.name,
+      item.choices?.find((choice) => String(choice) === text) ??
+        (isNumeric(item) && text && text !== 'auto' ? Number(text) : text || undefined),
+    );
+  });
 
   function insertReferenceToken(token: string) {
     const { text, caret } = insertPromptToken(
@@ -834,6 +857,7 @@ export function CanonicalControls({
                 <button
                   type="button"
                   className={styles.infoBtn}
+                  data-early-click
                   aria-label={`About ${fieldLabel}`}
                   title={field.description}
                   aria-expanded={openTooltip === name}
@@ -946,7 +970,7 @@ export function CanonicalControls({
 
     const defaultLabel =
       field.schema.default !== undefined ? String(field.schema.default) : undefined;
-    const multiline = ['prompt', 'script', 'negativePrompt', 'systemPrompt'].includes(name);
+    const multiline = writtenFields.some((field) => field === name);
     const placeholder =
       field.placeholder ??
       (name === 'prompt'
@@ -958,8 +982,8 @@ export function CanonicalControls({
             : defaultLabel
               ? `Default (${defaultLabel})`
               : 'Default');
-    const numeric =
-      field.schema.type === 'number' || field.schema.type === 'integer' || name === 'duration';
+    const numeric = isNumeric(field);
+    const early = { 'data-early-typing': true, autoComplete: 'off', name };
     const choices = field.choices;
     const missingChoice =
       current !== undefined && choices && !choices.includes(current as string | number | boolean);
@@ -1002,6 +1026,7 @@ export function CanonicalControls({
               <button
                 type="button"
                 className={styles.infoBtn}
+                data-early-click
                 aria-label={`About ${fieldLabel}`}
                 title={field.description}
                 aria-expanded={openTooltip === name}
@@ -1077,7 +1102,7 @@ export function CanonicalControls({
               })()}
             </div>
           ) : (
-            <div className={styles.chipRow} role="group" aria-labelledby={labelId}>
+            <div className={styles.chipRow} role="group" aria-labelledby={labelId} data-early-click>
               {(
                 [
                   {
@@ -1127,6 +1152,7 @@ export function CanonicalControls({
                 ) : (
                   <select
                     id={id}
+                    {...early}
                     aria-label={fieldLabel}
                     value={currentStr}
                     onChange={(event) => set(name, event.target.value || undefined)}
@@ -1220,6 +1246,7 @@ export function CanonicalControls({
                 <div className={styles.sliderRow}>
                   <input
                     type="range"
+                    {...early}
                     className={`${styles.rangeSlider} ph-no-deadclick`}
                     aria-label={`${fieldLabel} slider`}
                     min={min}
@@ -1232,6 +1259,7 @@ export function CanonicalControls({
                   <input
                     id={id}
                     type="number"
+                    {...early}
                     className={styles.sliderNumber}
                     aria-label={fieldLabel}
                     min={min}
@@ -1258,7 +1286,7 @@ export function CanonicalControls({
                   sessionDurationPills.length > 0 ||
                   speedPills.length > 0 ||
                   (name === 'duration' && field.durationConstraint?.supportsAuto)) && (
-                  <div className={styles.chipRow}>
+                  <div className={styles.chipRow} data-early-click>
                     {durationPills.map((pill) => {
                       const supportedRoutes =
                         field.durationConstraint?.supportedRouteIdsByValue[pill]?.length;
@@ -1322,6 +1350,7 @@ export function CanonicalControls({
               id={id}
               aria-label={fieldLabel}
               type="number"
+              {...early}
               min={-1}
               step={1}
               placeholder={placeholder}
@@ -1351,6 +1380,7 @@ export function CanonicalControls({
           <div className={styles.selectStack}>
             <select
               id={id}
+              {...early}
               aria-label={fieldLabel}
               required={field.required}
               value={current === undefined ? '' : String(current)}
@@ -1402,6 +1432,8 @@ export function CanonicalControls({
           <>
             <textarea
               ref={name === 'prompt' ? promptRef : undefined}
+              data-early-typing
+              autoComplete="off"
               name={name}
               id={id}
               className="og-private-content"
@@ -1463,6 +1495,7 @@ export function CanonicalControls({
             aria-label={fieldLabel}
             required={field.required}
             type={numeric && current !== 'auto' ? 'number' : 'text'}
+            {...(numeric && early)}
             value={(current as string | number) ?? ''}
             placeholder={placeholder}
             min={field.minimum}
@@ -1536,7 +1569,7 @@ export function CanonicalControls({
   }
 
   return (
-    <div className={styles.controls}>
+    <div className={styles.controls} ref={controls}>
       <div className={styles.grid}>{primaryFields.map(renderField)}</div>
       {advancedFields.length > 0 && (
         <details className={styles.advanced}>

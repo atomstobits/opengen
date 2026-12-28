@@ -423,6 +423,7 @@ export function DocsConnectBridge({
             className={styles.clientTabs}
             role="tablist"
             aria-label="Choose agent prompt or MCP client"
+            data-early-click
           >
             <button
               id={`${baseId}-tab-${AGENT_PROMPT_SLUG}`}

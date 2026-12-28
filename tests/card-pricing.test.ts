@@ -472,8 +472,8 @@ describe('model card pricing and % off summaries', () => {
     const klingHtml = renderToStaticMarkup(
       createElement(SeriesCards, { series: [getSeries('kling/kling-4.0')!], compact: true }),
     );
-    expect(klingHtml).toContain('$0.07');
-    expect(klingHtml).toContain('Up to 42% off');
+    expect(klingHtml).toContain('$0.09');
+    expect(klingHtml).toContain('Up to 25% off');
 
     const emptyHtml = renderToStaticMarkup(
       createElement(CardPricing, { summary: { lowest: null, savings: null } }),

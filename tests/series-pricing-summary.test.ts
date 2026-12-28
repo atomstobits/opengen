@@ -241,14 +241,14 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       'MiniMax H3 API & MCP Pricing: $0.01/s, Up to 76% Off | OpenGen',
     );
 
-    // Atlas Cloud leads Kling 4.0 Flash at $0.06594/s ($0.07/s displayed) with up to 42% off on Kling 4.0.
+    // Atlas Cloud leads Kling 4.0 Flash at $0.085722/s ($0.09/s displayed), always with sound.
     const kling = getSeries('kling/kling-4.0')!;
     const klingSummary = buildSeriesPricingSummary(kling);
     expect(klingSummary.rows.filter((r) => r.isLowestForVariant).map((r) => r.providerId)).toEqual([
       'atlascloud',
     ]);
     expect(seriesMetadata(kling).title).toBe(
-      'Kling 4.0 API & MCP Pricing: $0.07/s, Up to 42% Off | OpenGen',
+      'Kling 4.0 API & MCP Pricing: $0.09/s, Up to 25% Off | OpenGen',
     );
 
     // Single-provider multi-region image series avoids duplicate provider wording and omits % off.

@@ -731,7 +731,7 @@ export function exampleMetadata(
   const fullTitle = `${example.title} — ${modelName} Prompt Example | OpenGen`;
   const title = fullTitle.length <= 70 ? fullTitle : `${example.title} — ${modelName} | OpenGen`;
   const description = buildExampleMetaDescription(example, modelName, opLabel);
-  const previewSrc = example.thumbnail ?? (example.kind === 'image' ? example.src : undefined);
+  const previewSrc = example.kind === 'image' ? example.src : example.thumbnail;
   const hasMarkdownTwin = options?.hasMarkdownTwin ?? true;
   return pageMetadata({
     title,

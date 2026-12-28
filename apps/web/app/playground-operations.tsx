@@ -397,6 +397,7 @@ export function PlaygroundOperationSelector(props: Props) {
             title={operationLabels[op]}
             aria-pressed={op === value}
             data-operation={op}
+            data-early-click
             onClick={() => {
               if (op !== value) onChange(op);
             }}
@@ -407,6 +408,7 @@ export function PlaygroundOperationSelector(props: Props) {
           <button
             type="button"
             data-operation-help={op}
+            data-early-click="open"
             title={'Inputs and output for ' + operationLabels[op]}
             aria-label={'Inputs and output for ' + operationLabels[op]}
             aria-haspopup="dialog"

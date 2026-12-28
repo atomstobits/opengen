@@ -7,6 +7,7 @@ import type { ModelConnectDocLink, ModelConnectGuide } from '@media-router/docs'
 import { McpIcon, ModelIcon, ProviderIcon } from './brand-icons';
 import { AgentPromptBox, resolveOriginPlaceholders } from './docs/agent-prompt-box';
 import { CodeTabs } from './docs/code-tabs';
+import { useEarlyTyping } from './early-typing';
 import { buildLoginHref, useHeaderSession } from './header-session';
 import { ModelSelect } from './price-controls';
 import { PostCopySignupBanner } from './post-copy-signup-banner';
@@ -47,6 +48,8 @@ function GenerationRequests({
   const [preview, setPreview] = useState<'prompt' | 'curl'>();
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  useEarlyTyping(editor, draft.change);
   // One ID per draft for both copy paths. Never bake an ID into cached HTML.
   const [key, setKey] = useState('');
   useEffect(() => {
@@ -103,6 +106,8 @@ function GenerationRequests({
           <textarea
             className="og-private-content ph-no-capture"
             data-og-private="true"
+            ref={editor}
+            data-early-typing
             id={inputId}
             rows={3}
             value={prompt}
@@ -283,6 +288,7 @@ function SetupRow({
           aria-label={(open ? 'Hide ' : 'Preview ') + title}
           aria-expanded={open}
           aria-controls={id}
+          data-early-click
           onClick={() => onOpenChange(!open)}
         >
           <Icon name={open ? 'close' : 'plus'} size={20} />
@@ -359,6 +365,7 @@ function GuideLinks({
       <button
         type="button"
         className={styles.guideToggle}
+        data-early-click
         aria-expanded={open}
         aria-controls={id}
         onClick={() => onOpenChange(!open)}

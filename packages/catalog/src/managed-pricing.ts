@@ -12,8 +12,10 @@ import { getGenerationDefinition } from '@media-router/contracts/generation';
 import { codeVideoQuote } from './code-video';
 import {
   boundedVideoInputSeconds,
+  maxTextTokens,
   resolveAtlasCloudGptImageSize,
   resolveAtlasCloudMiniMaxImageSize,
+  typicalTextTokens,
   type BoundedTokenEstimate,
   type InputMediaHints,
   type ManagedQuoteOptions,
@@ -2528,6 +2530,37 @@ export function resolveAtlasCloudSeedreamTier(
   );
 }
 
+/** $1.125 per 1M tokens. */
+const NANO_BANANA_3_ATLAS_PROMPT_MICROS_PER_1K_TOKENS = 1_125;
+
+/** What Atlas Cloud charges for each input image, on top of the price per second. */
+function atlasCloudVideoImageMicros(route: Route, operation: GenerateInput['operation']): number {
+  const isDev = route.deploymentId === 'atlascloud-developer-undisclosed';
+  switch (route.modelId) {
+    case 'xai/grok-imagine-video-1.5':
+    case 'xai/grok-imagine-video-1.5-lite':
+      return isDev ? 3_500 : 11_000;
+    case 'google/gemini-omni-1.2-flash':
+      return 1_344;
+    case 'google/gemini-omni-1.1-flash':
+      return operation === 'image-to-video' ? 0 : 1_512;
+    default:
+      return 0;
+  }
+}
+
+/** True when the first or last frame costs extra, so the price per second is not the whole price. */
+export function atlasCloudFramesCostExtra(
+  route: Route,
+  operation: GenerateInput['operation'],
+): boolean {
+  return (
+    route.adapter === 'atlascloud' &&
+    operation === 'image-to-video' &&
+    atlasCloudVideoImageMicros(route, operation) > 0
+  );
+}
+
 function atlasCloudManagedQuote(
   route: Route,
   input: GenerateInput,
@@ -2541,6 +2574,7 @@ function atlasCloudManagedQuote(
   const isDev = route.deploymentId === 'atlascloud-developer-undisclosed';
   const isUltra = route.deploymentId === 'atlascloud-ultra-undisclosed';
   const isSettlement = options?.settlementMode === 'settlement';
+  const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
 
   // Reservation mode uses padded/ceiling bounds (`+1s` headroom, max duration when unmeasured);
   // settlement mode uses unpadded tariff-rounded measured seconds and fails closed (`null`) if
@@ -2595,7 +2629,7 @@ function atlasCloudManagedQuote(
     return { totalSeconds: exact.totalSeconds, hasVideoInput: exact.hasVideoInput };
   };
 
-  // 1. Kling 4.0 & Kling 4.0 Flash (t2v, i2v, r2v, video-edit)
+  // 1. Kling 4.0 & Kling 4.0 Flash (t2v, i2v, r2v, video-edit; reference images unbilled)
   if (route.modelId === 'kling/kling-4.0' || route.modelId === 'kling/kling-4.0-flash') {
     if (
       !['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit'].includes(
@@ -2605,12 +2639,20 @@ function atlasCloudManagedQuote(
       return null;
     const isFlash = route.modelId === 'kling/kling-4.0-flash';
     const maxDur = isFlash ? 20 : 30;
-    const rate = findRate(route, args.resolution, 'output-second', input.operation);
     const dur = resolveAtlasOutputDuration(input, 3, maxDur, input.operation === 'video-edit');
-    if (!rate || !dur) return null;
     const videoIn = resolveAtlasInputVideoSeconds(maxDur);
-    if (!videoIn) return null;
-    const total = safeIntegerMicros((dur.seconds + videoIn.totalSeconds) * rate.usdMicros * count);
+    if (!dur || !videoIn) return null;
+    // Any video input has the rate of an edit. It covers one second of input and one of output, so
+    // half of it is due for each second, and at least the whole rate for the output.
+    const rate = findRate(
+      route,
+      args.resolution,
+      'output-second',
+      videoIn.hasVideoInput ? 'video-edit' : input.operation,
+    );
+    if (!rate) return null;
+    const billedSeconds = Math.max(dur.seconds, (dur.seconds + videoIn.totalSeconds) / 2);
+    const total = safeIntegerMicros(billedSeconds * rate.usdMicros * count);
     return makeEstimate(
       route,
       input,
@@ -2652,12 +2694,15 @@ function atlasCloudManagedQuote(
     if (!rate || !dur) return null;
     const videoIn = resolveAtlasInputVideoSeconds(45);
     if (!videoIn) return null;
-    const total = safeIntegerMicros((dur.seconds + videoIn.totalSeconds) * rate.usdMicros * count);
+    const isPrime = route.modelId === 'alibaba/happy-wan-prime';
+    const total = safeIntegerMicros(
+      (dur.seconds + videoIn.totalSeconds * (isPrime ? 0.6 : 1)) * rate.usdMicros * count,
+    );
     return makeEstimate(
       route,
       input,
       total,
-      `Bounded Atlas Cloud ${route.modelId === 'alibaba/happy-wan-prime' ? 'HappyWan Prime' : 'HappyWan'} reservation (${dur.seconds}s output${videoIn.hasVideoInput ? ` + ${videoIn.totalSeconds}s input video` : ''} at ${args.resolution}).`,
+      `Bounded Atlas Cloud ${isPrime ? 'HappyWan Prime' : 'HappyWan'} reservation (${dur.seconds}s output${videoIn.hasVideoInput ? ` + ${videoIn.totalSeconds}s input video` : ''} at ${args.resolution}).`,
     );
   }
 
@@ -2689,13 +2734,18 @@ function atlasCloudManagedQuote(
     if (!rate || !dur) return null;
     const videoIn = resolveAtlasInputVideoSeconds(15);
     if (!videoIn) return null;
-    const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
-    const extraImages = Math.max(0, refImages - 5);
-    const extraImageMicros = isDev ? 12_000 : isMax ? 38_000 : 40_000;
+    const extraImages = Math.max(0, refImages - (isMax ? 2 : 5));
+    const extraImageMicros = isDev ? 12_000 : isMax ? 70_300 : 40_000;
+    const videoInRate = !isMax
+      ? rate.usdMicros
+      : args.resolution?.toLowerCase() === '480p'
+        ? 52_535
+        : 135_850;
     const promptExpEnabled = ![undefined, false, 'none', 'disabled'].includes(args.promptExpansion);
     const promptExpMicros = promptExpEnabled ? (isDev ? 35_100 : isMax ? 111_150 : 117_000) : 0;
     const total = safeIntegerMicros(
-      ((dur.seconds + videoIn.totalSeconds) * rate.usdMicros +
+      (dur.seconds * rate.usdMicros +
+        videoIn.totalSeconds * videoInRate +
         extraImages * extraImageMicros +
         promptExpMicros) *
         count,
@@ -2765,18 +2815,30 @@ function atlasCloudManagedQuote(
       input.operation === 'video-edit',
     );
     if (!rate || !dur) return null;
-    const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
+    const inputImages = countImageReferences(input);
     const refVideos = (args.references ?? []).filter((r) => r.type === 'video').length;
-    const imgSurcharge = is12 ? 1_344 : 1_512;
-    const vidSurcharge = is12 ? 20_880 : 23_490;
+    // A reference video costs the same as three seconds of source video, however long it is.
+    const videoInRate = is12 ? 6_960 : 7_830;
+    let sourceSeconds = 0;
+    if (input.operation === 'video-edit') {
+      sourceSeconds = dur.seconds;
+    } else if (input.operation === 'video-extend') {
+      // Atlas Cloud bills the whole source video. We hold 30 seconds when its length is unknown.
+      const videoIn = resolveAtlasInputVideoSeconds(30);
+      if (!videoIn) return null;
+      sourceSeconds = videoIn.totalSeconds;
+    }
     const total = safeIntegerMicros(
-      (dur.seconds * rate.usdMicros + refImages * imgSurcharge + refVideos * vidSurcharge) * count,
+      (dur.seconds * rate.usdMicros +
+        inputImages * atlasCloudVideoImageMicros(route, input.operation) +
+        (sourceSeconds + refVideos * 3) * videoInRate) *
+        count,
     );
     return makeEstimate(
       route,
       input,
       total,
-      `Published Atlas Cloud Gemini Omni ${is12 ? '1.2' : '1.1'} Flash tariff (${dur.seconds}s at ${res ?? '720p'}${refImages > 0 ? ` + ${refImages} ref image(s)` : ''}${refVideos > 0 ? ` + ${refVideos} ref video(s)` : ''}).`,
+      `Published Atlas Cloud Gemini Omni ${is12 ? '1.2' : '1.1'} Flash tariff (${dur.seconds}s at ${res ?? '720p'}${inputImages > 0 ? ` + ${inputImages} input image(s)` : ''}${refVideos > 0 ? ` + ${refVideos} ref video(s)` : ''}${sourceSeconds > 0 ? ` + ${sourceSeconds}s source video` : ''}).`,
     );
   }
 
@@ -2794,8 +2856,8 @@ function atlasCloudManagedQuote(
       return makeEstimate(
         route,
         input,
-        safeIntegerMicros(30_000 * dur.seconds * count),
-        `Bounded Atlas Cloud FLUX 3 Video Edit reservation ($0.03/s × ${dur.seconds}s).`,
+        safeIntegerMicros(33_000 * dur.seconds * count),
+        `Bounded Atlas Cloud FLUX 3 Video Edit reservation ($0.033/s × ${dur.seconds}s).`,
       );
     }
     if (!['text-to-video', 'image-to-video', 'video-extend'].includes(input.operation)) return null;
@@ -2819,11 +2881,16 @@ function atlasCloudManagedQuote(
     const rate = findRate(route, args.resolution, 'output-second', input.operation);
     const dur = resolveAtlasOutputDuration(input, 1, 15, false);
     if (!rate || !dur) return null;
+    const inputImages = countImageReferences(input);
     return makeEstimate(
       route,
       input,
-      safeIntegerMicros(rate.usdMicros * dur.seconds * count),
-      `Published Atlas Cloud ${route.providerModelName ?? route.modelId} tariff (${dur.seconds}s at ${args.resolution}).`,
+      safeIntegerMicros(
+        (rate.usdMicros * dur.seconds +
+          inputImages * atlasCloudVideoImageMicros(route, input.operation)) *
+          count,
+      ),
+      `Published Atlas Cloud ${route.providerModelName ?? route.modelId} tariff (${dur.seconds}s at ${args.resolution}${inputImages > 0 ? ` + ${inputImages} input image(s)` : ''}).`,
     );
   }
   if (route.modelId === 'xai/grok-imagine-video') {
@@ -2919,13 +2986,12 @@ function atlasCloudManagedQuote(
     );
   }
 
-  // 11. Kling Image 4.0 (base output tier + $0.0027 per reference image)
+  // 11. Kling Image 4.0 (base output tier + $0.0027 per reference image, once per request)
   if (route.modelId === 'kling/kling-image-4.0') {
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
     const rate = findRate(route, args.resolution ?? '2K', 'image', 'text-to-image');
     if (!rate) return null;
-    const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
-    const total = safeIntegerMicros((rate.usdMicros + refImages * 2_700) * count);
+    const total = safeIntegerMicros(rate.usdMicros * count + refImages * 2_700);
     return makeEstimate(
       route,
       input,
@@ -2976,15 +3042,38 @@ function atlasCloudManagedQuote(
             : 1_344
           : 0;
     const refDocRate = route.modelId === 'google/nano-banana-3' ? 12_600 : 0;
-    const total = safeIntegerMicros(
-      (rate.usdMicros + groundingMicros + refImages * refImgRate + refDocs * refDocRate) * count,
-    );
-    return makeEstimate(
+    const isNb3 = route.modelId === 'google/nano-banana-3';
+    const maskMicros = isNb3 && args.mask ? refImgRate : 0;
+    const thinkingMicros = !isNb3
+      ? 0
+      : args.thinkingLevel === 'minimal'
+        ? -5_625
+        : args.thinkingLevel === 'high'
+          ? 5_625
+          : 0;
+    const withPrompt = (tokens: number) =>
+      safeIntegerMicros(
+        (rate.usdMicros +
+          thinkingMicros +
+          groundingMicros +
+          refImages * refImgRate +
+          maskMicros +
+          refDocs * refDocRate +
+          (isNb3
+            ? Math.ceil((tokens * NANO_BANANA_3_ATLAS_PROMPT_MICROS_PER_1K_TOKENS) / 1_000)
+            : 0)) *
+          count,
+      );
+    const total = withPrompt(typicalTextTokens(args.prompt));
+    const reservationMicros = withPrompt(maxTextTokens(args.prompt));
+    if (reservationMicros === null) return null;
+    const estimate = makeEstimate(
       route,
       input,
       total,
       `Published Atlas Cloud ${route.providerModelName ?? route.modelId} ${tier} tariff (${count} output image${count === 1 ? '' : 's'}${args.grounding ? ' + web search' : ''}${refImages > 0 && refImgRate > 0 ? ` + ${refImages} ref image(s)` : ''}${refDocs > 0 ? ` + ${refDocs} ref doc(s)` : ''}).`,
     );
+    return estimate && isNb3 ? { ...estimate, reservationMicros } : estimate;
   }
 
   // 13. BFL FLUX 3 Image
@@ -3022,9 +3111,8 @@ function atlasCloudManagedQuote(
         : tier === '2K'
           ? 66_000
           : 44_000;
-    const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
     const refSurcharge = refImages * (isDev ? 3_500 : 11_000);
-    const total = safeIntegerMicros((base + refSurcharge) * count);
+    const total = safeIntegerMicros(base * count + refSurcharge);
     return makeEstimate(
       route,
       input,
@@ -3058,12 +3146,16 @@ function atlasCloudManagedQuote(
       }
       billableCount = delivered;
     }
-    const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
+    // The rate for an edit includes one reference image.
+    const extraRefMicros =
+      route.modelId === 'bytedance/seedream-5.5'
+        ? 5_600
+        : route.modelId === 'bytedance/seedream-5.0-pro'
+          ? 2_400
+          : 0;
     const extraRefs =
-      route.modelId === 'bytedance/seedream-5.0-pro' && input.operation === 'image-edit'
-        ? Math.max(0, refImages - 1)
-        : 0;
-    const total = safeIntegerMicros(rate.usdMicros * billableCount + extraRefs * 2_400);
+      extraRefMicros > 0 && input.operation === 'image-edit' ? Math.max(0, refImages - 1) : 0;
+    const total = safeIntegerMicros(rate.usdMicros * billableCount + extraRefs * extraRefMicros);
     return makeEstimate(
       route,
       input,
@@ -3094,19 +3186,19 @@ function atlasCloudManagedQuote(
     const tier = sizeToPixelTier(
       args,
       [
-        ['1K', 1024 * 1024],
+        ['1K', 2048 * 1024],
         ['2K', 2048 * 2048],
       ],
       '1K',
     );
     if (!tier) return null;
-    const rate = findRate(route, tier, 'image');
+    const rate = findRate(route, tier, 'image', input.operation);
     if (!rate) return null;
     return makeEstimate(
       route,
       input,
-      safeIntegerMicros(rate.usdMicros * count),
-      `Published Atlas Cloud Qwen Image 3.0 Pro ${tier} tariff (${count} output image${count === 1 ? '' : 's'}).`,
+      safeIntegerMicros(rate.usdMicros * count + refImages * 3_000),
+      `Published Atlas Cloud Qwen Image 3.0 Pro ${tier} tariff (${count} output image${count === 1 ? '' : 's'}${refImages > 0 ? ` + ${refImages} ref image(s)` : ''}).`,
     );
   }
 
