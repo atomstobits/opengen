@@ -1173,6 +1173,23 @@ describe('crawler discovery', () => {
     ]);
   });
 
+  it('keeps a newer model on the homepage when only an older model had its prices checked', () => {
+    const [older, newer] = ['alibaba/happy-wan', 'bytedance/seedance-2.6'].map((id) =>
+      modelSeries.find((series) => series.id === id)!,
+    );
+    const pick = selectHomepageFeaturedSeries([older!, newer!], {
+      count: 1,
+      getMetadata: (series) => ({
+        modality: 'video',
+        reviewDate: series === older ? '2026-12-28' : '2026-12-22',
+        latestModelDate: series === older ? '2026-12-01' : '2026-12-18',
+        providerCount: 1,
+        routeCount: 1,
+      }),
+    });
+    expect(pick).toEqual([newer]);
+  });
+
   it('dynamically selects newest featured homepage series across all 5 modalities and derives provider chips', async () => {
     const featured = selectHomepageFeaturedSeries(modelSeries);
     expect(featured).toHaveLength(6);
@@ -1185,7 +1202,7 @@ describe('crawler discovery', () => {
     expect(modalities.filter((m) => m === '3d')).toHaveLength(1);
     expect(modalities.filter((m) => m === 'world')).toHaveLength(1);
     // The cards compare prices per unit. Code to video has none, however new its models are.
-    expect(featured[0]!.id).toBe('alibaba/happy-wan');
+    expect(featured[0]!.id).toBe('bytedance/seedance-2.6');
     expect(featured[1]!.id).toBe('google/nano-banana-3');
     expect(featured[2]!.id).toBe('elevenlabs/eleven-v4');
 

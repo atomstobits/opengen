@@ -92,8 +92,9 @@ export function selectLatestModelSeries(
 
 /**
  * Deterministically selects featured homepage series covering video, image, audio, 3D, and world
- * ordered by catalog review recency and model launch date, preferring distinct creators
- * within each modality so newly launched flagship series surface automatically on `/`.
+ * ordered by model launch date, preferring distinct creators within each modality so newly
+ * launched flagship series surface automatically on `/`. The day of the last price check only
+ * breaks ties: checking the prices of older models must not push a newer one off the page.
  * The cards compare prices per unit, so a series that is priced by its usage has no place here.
  */
 export function selectHomepageFeaturedSeries(
@@ -116,7 +117,10 @@ export function selectHomepageFeaturedSeries(
     buckets.get(meta.modality)?.push({ series, meta });
   }
   for (const bucket of buckets.values()) {
-    bucket.sort(compareRankedSeries);
+    bucket.sort(
+      (a, b) =>
+        b.meta.latestModelDate.localeCompare(a.meta.latestModelDate) || compareRankedSeries(a, b),
+    );
   }
 
   const selected: ModelSeries[] = [];
