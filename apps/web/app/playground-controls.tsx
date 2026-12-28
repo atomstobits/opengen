@@ -592,6 +592,9 @@ function ReferencesEditor({
 /** The arguments people write as free text. */
 export const writtenFields = ['prompt', 'script', 'negativePrompt', 'systemPrompt'] as const;
 
+const isNumeric = ({ name, schema }: PlaygroundField) =>
+  schema.type === 'number' || schema.type === 'integer' || name === 'duration';
+
 /** All model/operation arguments use the same parent-owned canonical input as JSON and submission. */
 export function CanonicalControls({
   modelId,
@@ -752,10 +755,10 @@ export function CanonicalControls({
   }
 
   useEarlyTyping(controls, (text, field) => {
-    const name = writtenFields.find((item) => item === field.name);
-    if (!name) return;
-    if (name === 'prompt') lastLocalPrompt.current = text;
-    set(name, text || undefined);
+    const item = fields.find(({ name }) => name === field.name);
+    if (!item) return;
+    if (item.name === 'prompt') lastLocalPrompt.current = text;
+    set(item.name, isNumeric(item) && text && text !== 'auto' ? Number(text) : text || undefined);
   });
 
   function insertReferenceToken(token: string) {
@@ -972,8 +975,8 @@ export function CanonicalControls({
             : defaultLabel
               ? `Default (${defaultLabel})`
               : 'Default');
-    const numeric =
-      field.schema.type === 'number' || field.schema.type === 'integer' || name === 'duration';
+    const numeric = isNumeric(field);
+    const earlyNumber = { 'data-early-typing': true, autoComplete: 'off', name };
     const choices = field.choices;
     const missingChoice =
       current !== undefined && choices && !choices.includes(current as string | number | boolean);
@@ -1235,6 +1238,7 @@ export function CanonicalControls({
                 <div className={styles.sliderRow}>
                   <input
                     type="range"
+                    {...earlyNumber}
                     className={`${styles.rangeSlider} ph-no-deadclick`}
                     aria-label={`${fieldLabel} slider`}
                     min={min}
@@ -1247,6 +1251,7 @@ export function CanonicalControls({
                   <input
                     id={id}
                     type="number"
+                    {...earlyNumber}
                     className={styles.sliderNumber}
                     aria-label={fieldLabel}
                     min={min}
@@ -1337,6 +1342,7 @@ export function CanonicalControls({
               id={id}
               aria-label={fieldLabel}
               type="number"
+              {...earlyNumber}
               min={-1}
               step={1}
               placeholder={placeholder}
@@ -1480,6 +1486,7 @@ export function CanonicalControls({
             aria-label={fieldLabel}
             required={field.required}
             type={numeric && current !== 'auto' ? 'number' : 'text'}
+            {...(numeric && earlyNumber)}
             value={(current as string | number) ?? ''}
             placeholder={placeholder}
             min={field.minimum}

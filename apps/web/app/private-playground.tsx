@@ -54,6 +54,7 @@ import {
 } from './playground-result';
 import { buildExtractedFrameDraft, normalizePayMode } from './playground-reuse';
 import { CanonicalControls, writtenFields } from './playground-controls';
+import { useEarlyTyping } from './early-typing';
 import { getAssetOperationShortcuts } from './playground-fields';
 import { getPlaygroundExample, playgroundExamples, PlaygroundExample } from './playground-example';
 import { PlaygroundPricing, routeIdentity, usd } from './playground-pricing';
@@ -189,10 +190,33 @@ function writtenText(draft: GenerateInput, other: GenerateInput): WrittenText {
       .map((name) => [name, draft.input[name]]),
   );
 }
-const withText = (draft: GenerateInput, text: WrittenText | null): GenerateInput => ({
-  ...draft,
-  input: { ...draft.input, ...text },
-});
+
+type EnteredValues = Pick<GenerateInput, 'input' | 'maxCostMicros'>;
+
+/** The free text, numbers and spending cap that somebody entered since the page opened. */
+function enteredValues(draft: GenerateInput, opened: GenerateInput): EnteredValues {
+  // Another operation starts with other numbers.
+  const numbers =
+    draft.operation === opened.operation
+      ? Object.entries(draft.input).filter(
+          ([name, value]) =>
+            (typeof value === 'number' || name === 'size') &&
+            value !== opened.input[name as keyof GenerateInput['input']],
+        )
+      : [];
+  return {
+    input: { ...Object.fromEntries(numbers), ...writtenText(draft, opened) },
+    ...(draft.maxCostMicros === undefined ? {} : { maxCostMicros: draft.maxCostMicros }),
+  };
+}
+function withEntered(draft: GenerateInput, entered: EnteredValues): GenerateInput {
+  const input = { ...draft.input, ...entered.input };
+  if (entered.input.size) {
+    delete input.resolution;
+    delete input.aspectRatio;
+  }
+  return { ...draft, ...entered, input };
+}
 
 const SIGNIN_HANDOFF_KEY = 'opengen.playground.v1:signin-handoff';
 const SIGNIN_HANDOFF_TTL_MS = 30 * 60 * 1000;
@@ -768,8 +792,8 @@ export function Playground({
     () => readCachedBrowserSession() ?? { authenticated: false },
   );
   const [sessionResolved, setSessionResolved] = useState(() => Boolean(readCachedBrowserSession()));
-  // The draft as the page opened, until the first account is known. Text written before that
-  // belongs to this account. It never reaches a later one.
+  // The draft as the page opened, until the first account is known. What somebody enters before
+  // that belongs to this account. It never reaches a later one.
   const openedDraft = useRef(sessionResolved ? null : draft);
   const earlyDraft = useRef<GenerateInput | null>(null);
   const [replacedText, setReplacedText] = useState<{
@@ -973,20 +997,26 @@ export function Playground({
         advanceResultEpoch();
         // Somebody may be typing while the page finds the account, so the form stays in place then.
         if (!opened) setControlsRevision((revision) => revision + 1);
-        setDraft((current) =>
-          seed === current && next.authenticated
-            ? seed
-            : withText(
-                initialPlaygroundRequest(
+        setDraft((current) => {
+          const seedStays =
+            next.authenticated &&
+            seed?.operation === current.operation &&
+            seed.routeId === current.routeId &&
+            singleRegion(seed) === singleRegion(current) &&
+            seed.input.prompt === current.input.prompt;
+          return withEntered(
+            seedStays
+              ? seed
+              : initialPlaygroundRequest(
                   model,
                   routes,
                   current.routeId,
                   current.operation,
                   singleRegion(current),
                 ),
-                opened && writtenText(current, opened),
-              ),
-        );
+            opened ? enteredValues(current, opened) : { input: {} },
+          );
+        });
         pendingRouteSwitch.current = null;
         setJob(null);
         setMobilePane('input');
@@ -1089,16 +1119,23 @@ export function Playground({
     setInsufficientBalance(false);
     setInsufficientBalanceOffer(null);
   }
-  /** Keeps what somebody wrote while the draft was loading, and offers the text it replaces. */
-  function keepWrittenText(loaded: GenerateInput, text: WrittenText): GenerateInput {
-    const replaced = writtenText(loaded, withText(loaded, text));
+  function setCap(usd: string) {
+    const { maxCostMicros: _, ...rest } = draftRef.current;
+    update(usd ? { ...rest, maxCostMicros: Math.round(Number(usd) * 1_000_000) } : rest);
+  }
+  const capField = useRef<HTMLInputElement>(null);
+  useEarlyTyping(capField, setCap);
+  /** Keeps what somebody entered while the draft was loading, and offers the text it replaces. */
+  function keepEntered(loaded: GenerateInput, entered: EnteredValues): GenerateInput {
+    const kept = withEntered(loaded, entered);
+    const replaced = writtenText(loaded, kept);
     if (Object.keys(replaced).length > 0)
       setReplacedText({
         revision: controlsRevision,
         operation: loaded.operation,
         text: replaced,
       });
-    return withText(loaded, text);
+    return kept;
   }
   function buildRequest() {
     if (jsonDirty) throw new Error('Apply or discard your JSON edits before continuing.');
@@ -1328,7 +1365,7 @@ export function Playground({
     }
     setLineage(context ? (readRecovery(sessionStorage, context, 'lineage', isLineage) ?? []) : []);
     if (next) {
-      if (opened) next = keepWrittenText(next, writtenText(activeDraft, opened));
+      if (opened) next = keepEntered(next, enteredValues(activeDraft, opened));
       draftRef.current = next;
       setDraft(next);
       setJson(JSON.stringify(next, null, 2));
@@ -1372,7 +1409,7 @@ export function Playground({
       ...current,
       input: { ...current.input, ...prefillInput(prefill) },
     };
-    if (opened) updated = keepWrittenText(updated, writtenText(current, opened));
+    if (opened) updated = keepEntered(updated, enteredValues(current, opened));
     signedOutEdited.current = true;
     draftRef.current = updated;
     setDraft(updated);
@@ -1943,6 +1980,7 @@ export function Playground({
   );
   const showBillingSelector =
     hasByokForModel || canGenerateWithoutByokInventory || draft.billing === 'byok';
+  const showCap = !draft.routeId || draft.maxCostMicros !== undefined;
 
   const verifiedAvailableMicros =
     !authorityPending &&
@@ -2546,7 +2584,7 @@ export function Playground({
           type="button"
           disabled={!allowPrompt}
           onClick={() => {
-            update(withText(draft, replacedText.text));
+            update(withEntered(draft, { input: replacedText.text }));
             setReplacedText(null);
           }}
         >
@@ -3078,10 +3116,11 @@ export function Playground({
                             : 'Most reliable selects the highest measured success rate (requires ≥10 classified outcomes for this exact configuration).'}
                         </p>
                       )}
-                      {showBillingSelector &&
-                      (!draft.routeId || draft.maxCostMicros !== undefined) ? (
-                        <>
-                          <div className="field-grid">
+                      {/* One place for both fields, so that the cap keeps its focus and a half-typed
+                          number when “Pay with” joins it. */}
+                      {(showBillingSelector || showCap) && (
+                        <div className={showBillingSelector && showCap ? 'field-grid' : undefined}>
+                          {showBillingSelector && (
                             <label>
                               Pay with
                               <select
@@ -3097,10 +3136,15 @@ export function Playground({
                                 <option value="byok">My provider account</option>
                               </select>
                             </label>
+                          )}
+                          {showCap && (
                             <label>
                               Maximum spend, USD
                               <input
+                                ref={capField}
                                 type="number"
+                                data-early-typing
+                                autoComplete="off"
                                 min="0.000001"
                                 step="0.01"
                                 placeholder="No cap"
@@ -3109,80 +3153,19 @@ export function Playground({
                                     ? ''
                                     : draft.maxCostMicros / 1_000_000
                                 }
-                                onChange={(event) => {
-                                  const { maxCostMicros: _, ...rest } = draft;
-                                  update({
-                                    ...rest,
-                                    ...(event.target.value
-                                      ? {
-                                          maxCostMicros: Math.round(
-                                            Number(event.target.value) * 1_000_000,
-                                          ),
-                                        }
-                                      : {}),
-                                  });
-                                }}
+                                onChange={(event) => setCap(event.target.value)}
                               />
                             </label>
-                          </div>
-                          <p className="fallback-note">
-                            {draft.routeId
-                              ? 'Your spending cap applies to this pinned route.'
-                              : 'Optional ceiling for smart routing and fallback. Workspace and key caps still apply.'}
-                          </p>
-                        </>
-                      ) : !draft.routeId || draft.maxCostMicros !== undefined ? (
-                        <>
-                          <label>
-                            Maximum spend, USD
-                            <input
-                              type="number"
-                              min="0.000001"
-                              step="0.01"
-                              placeholder="No cap"
-                              value={
-                                draft.maxCostMicros === undefined
-                                  ? ''
-                                  : draft.maxCostMicros / 1_000_000
-                              }
-                              onChange={(event) => {
-                                const { maxCostMicros: _, ...rest } = draft;
-                                update({
-                                  ...rest,
-                                  ...(event.target.value
-                                    ? {
-                                        maxCostMicros: Math.round(
-                                          Number(event.target.value) * 1_000_000,
-                                        ),
-                                      }
-                                    : {}),
-                                });
-                              }}
-                            />
-                          </label>
-                          <p className="fallback-note">
-                            {draft.routeId
-                              ? 'Your spending cap applies to this pinned route.'
-                              : 'Optional ceiling for smart routing and fallback. Workspace and key caps still apply.'}
-                          </p>
-                        </>
-                      ) : showBillingSelector ? (
-                        <label>
-                          Pay with
-                          <select
-                            value={draft.billing ?? 'managed'}
-                            onChange={(event) =>
-                              update({
-                                ...draft,
-                                billing: event.target.value === 'byok' ? 'byok' : 'managed',
-                              })
-                            }
-                          >
-                            <option value="managed">OpenGen workspace credit</option>
-                            <option value="byok">My provider account</option>
-                          </select>
-                        </label>
-                      ) : null}
+                          )}
+                        </div>
+                      )}
+                      {showCap && (
+                        <p className="fallback-note">
+                          {draft.routeId
+                            ? 'Your spending cap applies to this pinned route.'
+                            : 'Optional ceiling for smart routing and fallback. Workspace and key caps still apply.'}
+                        </p>
+                      )}
                       {missingByokConnection ? (
                         <p className={styles.incompatibility} role="alert">
                           {pinnedRoute

@@ -8,6 +8,7 @@ import type {
   Keyframe,
 } from '@media-router/contracts';
 import { AudioRecorderControl } from './audio-recorder-control';
+import { useEarlyTyping } from './early-typing';
 import { promptContainsReferenceToken } from './playground-fields';
 import {
   ReferenceUpload,
@@ -370,10 +371,25 @@ export function SizeInput({
   const [widthText, setWidthText] = useState(value?.width ? String(value.width) : '');
   const [heightText, setHeightText] = useState(value?.height ? String(value.height) : '');
 
-  useEffect(() => {
+  const [shown, setShown] = useState(value);
+  if (value?.width !== shown?.width || value?.height !== shown?.height) {
+    setShown(value);
     setWidthText(value?.width ? String(value.width) : '');
     setHeightText(value?.height ? String(value.height) : '');
-  }, [value?.width, value?.height]);
+  }
+
+  const sizeRow = useRef<HTMLDivElement>(null);
+  useEarlyTyping(sizeRow, () => {
+    // Both fields hold their early text again by now.
+    const [width = '', height = ''] = Array.from(
+      sizeRow.current!.querySelectorAll('input'),
+      (field) => field.value,
+    );
+    setWidthText(width);
+    setHeightText(height);
+    if (Number(width) > 0 && Number(height) > 0)
+      onChange({ width: Math.round(Number(width)), height: Math.round(Number(height)) });
+  });
 
   const widthId = useId();
   const heightId = useId();
@@ -486,12 +502,14 @@ export function SizeInput({
         </p>
       )}
 
-      <div className={styles.sizeRow}>
+      <div className={styles.sizeRow} ref={sizeRow}>
         <label className={styles.sizeField} htmlFor={widthId}>
           <span className={styles.meta}>Width (px)</span>
           <input
             id={widthId}
             type="number"
+            data-early-typing
+            autoComplete="off"
             aria-label="Width (px)"
             min={64}
             max={16384}
@@ -528,6 +546,8 @@ export function SizeInput({
           <input
             id={heightId}
             type="number"
+            data-early-typing
+            autoComplete="off"
             aria-label="Height (px)"
             min={64}
             max={16384}
