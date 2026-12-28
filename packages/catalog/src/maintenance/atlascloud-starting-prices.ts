@@ -9,17 +9,19 @@
  * list price of the model.
  *
  * When the check reports a change, or you add an endpoint:
- * 1. Read the full prices on the model's own page on Atlas Cloud, and correct ours if they differ.
+ * 1. Get the full prices, and correct ours if they differ. Atlas Cloud's price calculator
+ *    (`POST /api/v1/model/calculate`) gives the exact price of a request. It makes no job and
+ *    charges nothing, but it needs an account key. Without one, read the model's own page.
  * 2. Put the text from the report and that day's date here.
  *
- * Our prices were confirmed for 24 December 2026 with the last full page:
+ * Prices of 24 December 2026 were confirmed with the last full page:
  * https://web.archive.org/web/20261224115619/https://www.atlascloud.ai/pricing/models
  * The texts are from the page of 27 December 2026. No discount had changed in between. Many
  * starting prices belong to an option that the full page did not list, or are rough estimates.
  *
- * Not confirmed: FLUX 3, Nano Banana 3 and Seedream 5.5. Their starting prices are lower than the
- * lowest price on the full page, in a way that could be a real price cut. Their texts are the
- * lowest prices of 24 December, so the check reports them until somebody confirms the full prices.
+ * Prices of 28 December 2026 were confirmed with the calculator, for every resolution and for the
+ * options that change the price. The page starts lower than what a request costs: it leaves out
+ * the 10% that Atlas Cloud adds to FLUX 3, and the cost of thinking on Nano Banana 3.
  */
 export const atlasCloudStartingPrices: Readonly<
   Record<string, readonly [shown: string, pricesConfirmedOn: string]>
@@ -43,15 +45,12 @@ export const atlasCloudStartingPrices: Readonly<
   'alibaba/wan-3.0/image-to-video': ['$0.04/s, list $0.05, 20% off', '2026-12-24'],
   'alibaba/wan-3.0/reference-to-video': ['$0.04/s, list $0.05, 20% off', '2026-12-24'],
   'alibaba/wan-3.0/text-to-video': ['$0.04/s, list $0.05, 20% off', '2026-12-24'],
-  'black-forest-labs/flux-3/edit': ['$0.02255/pic, list $0.02255, no discount', '2026-12-24'],
-  'black-forest-labs/flux-3/edit-video': ['$0.03/s, list $0.03, no discount', '2026-12-24'],
-  'black-forest-labs/flux-3/extend-video': ['$0.451/s, list $0.451, no discount', '2026-12-24'],
-  'black-forest-labs/flux-3/image-to-video': ['$0.187/s, list $0.187, no discount', '2026-12-24'],
-  'black-forest-labs/flux-3/text-to-image': [
-    '$0.02255/pic, list $0.02255, no discount',
-    '2026-12-24',
-  ],
-  'black-forest-labs/flux-3/text-to-video': ['$0.187/s, list $0.187, no discount', '2026-12-24'],
+  'black-forest-labs/flux-3/edit': ['$0.02/pic, list $0.02, no discount', '2026-12-28'],
+  'black-forest-labs/flux-3/edit-video': ['$0.03/s, list $0.03, no discount', '2026-12-28'],
+  'black-forest-labs/flux-3/extend-video': ['$0.41/s, list $0.41, no discount', '2026-12-28'],
+  'black-forest-labs/flux-3/image-to-video': ['$0.17/s, list $0.17, no discount', '2026-12-28'],
+  'black-forest-labs/flux-3/text-to-image': ['$0.02/pic, list $0.02, no discount', '2026-12-28'],
+  'black-forest-labs/flux-3/text-to-video': ['$0.17/s, list $0.17, no discount', '2026-12-28'],
   'bria/rmbg-2.0/remove-background': ['$0.02/pic, list $0.02, no discount', '2026-12-24'],
   'bytedance/seed-audio-1.5/text-to-audio': ['$0.192/minute, list $0.24, 20% off', '2026-12-24'],
   'bytedance/seedance-2.0-fast/image-to-video': ['$0.072/s, list $0.09, 20% off', '2026-12-24'],
@@ -101,8 +100,8 @@ export const atlasCloudStartingPrices: Readonly<
   'bytedance/seedream-v5.0-lite/edit': ['$0.032/pic, list $0.035, 10% off', '2026-12-24'],
   'bytedance/seedream-v5.0-pro/edit': ['$0.036/pic, list $0.045, 20% off', '2026-12-24'],
   'bytedance/seedream-v5.0-pro/text-to-image': ['$0.036/pic, list $0.045, 20% off', '2026-12-24'],
-  'bytedance/seedream-v5.5/edit': ['$0.0301/pic, list $0.043, 30% off', '2026-12-24'],
-  'bytedance/seedream-v5.5/text-to-image': ['$0.0245/pic, list $0.035, 30% off', '2026-12-24'],
+  'bytedance/seedream-v5.5/edit': ['$0.014/pic, list $0.02, 30% off', '2026-12-28'],
+  'bytedance/seedream-v5.5/text-to-image': ['$0.014/pic, list $0.02, 30% off', '2026-12-28'],
   'elevenlabs/v3/text-to-speech': ['$0.1/1K chars, list $0.1, no discount', '2026-12-24'],
   'elevenlabs/v4-turbo/text-to-speech': ['$0.04/1K chars, list $0.05, 20% off', '2026-12-24'],
   'elevenlabs/v4/text-to-speech': ['$0.08/1K chars, list $0.1, 20% off', '2026-12-24'],
@@ -140,9 +139,9 @@ export const atlasCloudStartingPrices: Readonly<
   'google/nano-banana-2/edit-developer': ['$0.028/pic, list $0.08, 65% off', '2026-12-24'],
   'google/nano-banana-2/text-to-image': ['$0.08/pic, list $0.08, no discount', '2026-12-24'],
   'google/nano-banana-2/text-to-image-developer': ['$0.028/pic, list $0.08, 65% off', '2026-12-24'],
-  'google/nano-banana-3/edit': ['$0.03675/pic, list $0.049, 25% off', '2026-12-24'],
-  'google/nano-banana-3/text-to-image': ['$0.03675/pic, list $0.049, 25% off', '2026-12-24'],
-  'google/nano-banana-3/upscale': ['$0.038/pic, list $0.05, 25% off', '2026-12-24'],
+  'google/nano-banana-3/edit': ['$0.026/pic, list $0.034, 25% off', '2026-12-28'],
+  'google/nano-banana-3/text-to-image': ['$0.026/pic, list $0.034, 25% off', '2026-12-28'],
+  'google/nano-banana-3/upscale': ['$0.038/pic, list $0.05, 25% off', '2026-12-28'],
   'google/nano-banana-pro/edit': ['$0.14/pic, list $0.14, no discount', '2026-12-24'],
   'google/nano-banana-pro/edit-developer': ['$0.049/pic, list $0.14, 65% off', '2026-12-24'],
   'google/nano-banana-pro/edit-ultra': ['$0.15/pic, list $0.15, no discount', '2026-12-24'],

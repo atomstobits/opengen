@@ -646,7 +646,7 @@ describe('the date a price was checked', () => {
     expect(findRoute('fal-undisclosed/meshy-meshy-7.5').pricingSource.checkedAt).toBe('2026-12-16');
     // Checked by that audit.
     expect(findRoute('fal-undisclosed/minimax-h3').pricingSource.checkedAt).toBe('2026-12-22');
-    expect(findRoute('atlascloud-undisclosed/google-nano-banana-3').pricingSource.checkedAt).toBe(
+    expect(findRoute('atlascloud-undisclosed/google-nano-banana-pro').pricingSource.checkedAt).toBe(
       '2026-12-22',
     );
   });

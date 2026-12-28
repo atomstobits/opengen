@@ -282,8 +282,8 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
       input: draft.input,
       catalog,
     });
-    expect(summary.estimatedCostMicros).toBe(20_000);
-    expect(summary.savingsPercent).toBe(33);
+    expect(summary.estimatedCostMicros).toBe(14_000);
+    expect(summary.savingsPercent).toBe(53);
     expect(summary.highestProviderName).toBe('fal');
 
     const html = renderToStaticMarkup(
@@ -301,8 +301,8 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
         error: '',
       }),
     );
-    expect(html).toContain('$0.02');
-    expect(html).toContain('33% off');
+    expect(html).toContain('$0.01');
+    expect(html).toContain('53% off');
   });
 
   it('displays Est. $X.XXXX and Save X% immediately on initialPlaygroundRequest without prompt (except TTS)', () => {
@@ -325,8 +325,8 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
       input: initialImageDraft.input,
       catalog,
     });
-    expect(imageSummary.estimatedCostMicros).toBe(20_000);
-    expect(imageSummary.savingsPercent).toBe(33);
+    expect(imageSummary.estimatedCostMicros).toBe(14_000);
+    expect(imageSummary.savingsPercent).toBe(53);
     expect(imageSummary.highestProviderName).toBe('fal');
 
     const html = renderToStaticMarkup(
@@ -344,8 +344,8 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
         error: '',
       }),
     );
-    expect(html).toContain('$0.02');
-    expect(html).toContain('33% off');
+    expect(html).toContain('$0.01');
+    expect(html).toContain('53% off');
 
     const tts = catalog.models.find((m) => m.id === 'minimax/speech-02-hd')!;
     const ttsRoutes = catalog.routes.filter(
@@ -468,9 +468,7 @@ describe('Compare Cheapest vs. Fastest route resolution', () => {
     expect(resolved.available).toBe(true);
     expect(resolved.mode).toBe('fastest');
     expect(resolved.label).toBe('Compare Cheapest vs. Fastest ↗');
-    expect(resolved.cheapestRouteId).toBe(
-      'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5',
-    );
+    expect(resolved.cheapestRouteId).toBe('atlascloud-undisclosed/bytedance-seedream-5.5');
     expect(resolved.fastestRouteId).toBe('fal-undisclosed/bytedance-seedream-5.5');
     expect(resolved.fastestP50Ms).toBe(1650);
     expect(resolved.href).toContain('/playground/compare?');
@@ -478,7 +476,7 @@ describe('Compare Cheapest vs. Fastest route resolution', () => {
     expect(resolved.href).not.toContain('Studio');
     expect(resolved.href).toContain(
       encodeURIComponent(
-        'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5,fal-undisclosed/bytedance-seedream-5.5',
+        'atlascloud-undisclosed/bytedance-seedream-5.5,fal-undisclosed/bytedance-seedream-5.5',
       ),
     );
     expect(resolved.href).toContain('settings=');

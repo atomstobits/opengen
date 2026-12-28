@@ -12,8 +12,10 @@ import { getGenerationDefinition } from '@media-router/contracts/generation';
 import { codeVideoQuote } from './code-video';
 import {
   boundedVideoInputSeconds,
+  maxTextTokens,
   resolveAtlasCloudGptImageSize,
   resolveAtlasCloudMiniMaxImageSize,
+  typicalTextTokens,
   type BoundedTokenEstimate,
   type InputMediaHints,
   type ManagedQuoteOptions,
@@ -2528,6 +2530,9 @@ export function resolveAtlasCloudSeedreamTier(
   );
 }
 
+/** $1.125 per 1M tokens. */
+const NANO_BANANA_3_ATLAS_PROMPT_MICROS_PER_1K_TOKENS = 1_125;
+
 function atlasCloudManagedQuote(
   route: Route,
   input: GenerateInput,
@@ -2794,8 +2799,8 @@ function atlasCloudManagedQuote(
       return makeEstimate(
         route,
         input,
-        safeIntegerMicros(30_000 * dur.seconds * count),
-        `Bounded Atlas Cloud FLUX 3 Video Edit reservation ($0.03/s × ${dur.seconds}s).`,
+        safeIntegerMicros(33_000 * dur.seconds * count),
+        `Bounded Atlas Cloud FLUX 3 Video Edit reservation ($0.033/s × ${dur.seconds}s).`,
       );
     }
     if (!['text-to-video', 'image-to-video', 'video-extend'].includes(input.operation)) return null;
@@ -2976,15 +2981,38 @@ function atlasCloudManagedQuote(
             : 1_344
           : 0;
     const refDocRate = route.modelId === 'google/nano-banana-3' ? 12_600 : 0;
-    const total = safeIntegerMicros(
-      (rate.usdMicros + groundingMicros + refImages * refImgRate + refDocs * refDocRate) * count,
-    );
-    return makeEstimate(
+    const isNb3 = route.modelId === 'google/nano-banana-3';
+    const maskMicros = isNb3 && args.mask ? refImgRate : 0;
+    const thinkingMicros = !isNb3
+      ? 0
+      : args.thinkingLevel === 'minimal'
+        ? -5_625
+        : args.thinkingLevel === 'high'
+          ? 5_625
+          : 0;
+    const withPrompt = (tokens: number) =>
+      safeIntegerMicros(
+        (rate.usdMicros +
+          thinkingMicros +
+          groundingMicros +
+          refImages * refImgRate +
+          maskMicros +
+          refDocs * refDocRate +
+          (isNb3
+            ? Math.ceil((tokens * NANO_BANANA_3_ATLAS_PROMPT_MICROS_PER_1K_TOKENS) / 1_000)
+            : 0)) *
+          count,
+      );
+    const total = withPrompt(typicalTextTokens(args.prompt));
+    const reservationMicros = withPrompt(maxTextTokens(args.prompt));
+    if (reservationMicros === null) return null;
+    const estimate = makeEstimate(
       route,
       input,
       total,
       `Published Atlas Cloud ${route.providerModelName ?? route.modelId} ${tier} tariff (${count} output image${count === 1 ? '' : 's'}${args.grounding ? ' + web search' : ''}${refImages > 0 && refImgRate > 0 ? ` + ${refImages} ref image(s)` : ''}${refDocs > 0 ? ` + ${refDocs} ref doc(s)` : ''}).`,
     );
+    return estimate && isNb3 ? { ...estimate, reservationMicros } : estimate;
   }
 
   // 13. BFL FLUX 3 Image
@@ -3059,11 +3087,16 @@ function atlasCloudManagedQuote(
       billableCount = delivered;
     }
     const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
+    // The rate for an edit includes one reference image.
+    const extraRefMicros =
+      route.modelId === 'bytedance/seedream-5.5'
+        ? 5_600
+        : route.modelId === 'bytedance/seedream-5.0-pro'
+          ? 2_400
+          : 0;
     const extraRefs =
-      route.modelId === 'bytedance/seedream-5.0-pro' && input.operation === 'image-edit'
-        ? Math.max(0, refImages - 1)
-        : 0;
-    const total = safeIntegerMicros(rate.usdMicros * billableCount + extraRefs * 2_400);
+      extraRefMicros > 0 && input.operation === 'image-edit' ? Math.max(0, refImages - 1) : 0;
+    const total = safeIntegerMicros(rate.usdMicros * billableCount + extraRefs * extraRefMicros);
     return makeEstimate(
       route,
       input,
