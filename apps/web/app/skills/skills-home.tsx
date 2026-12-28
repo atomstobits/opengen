@@ -154,6 +154,7 @@ export function SkillsHome({
 
   const [hydrated, setHydrated] = useState(false);
   const timer = useRef<number | undefined>(undefined);
+  const main = useRef<HTMLElement>(null);
   const quickSource = useRef<HTMLInputElement>(null);
   const [linkError, setLinkError] = useState(false);
   const [notice, setNotice] = useState('');
@@ -232,9 +233,9 @@ export function SkillsHome({
     };
   }, []);
 
-  useEarlyTyping(quickSource, (sourceUrl) => change({ sourceMode: 'url', sourceUrl }));
-  useEarlyTyping(source, (sourceUrl) => change({ sourceUrl }));
-  useEarlyTyping(direction, (brief) => change({ brief }));
+  useEarlyTyping(main, (text, field) =>
+    change(field === direction.current ? { brief: text } : { sourceMode: 'url', sourceUrl: text }),
+  );
 
   const go = (toBrief = false) =>
     requestAnimationFrame(() => {
@@ -550,7 +551,7 @@ export function SkillsHome({
           signup ? { href: loginHref, onClick: (e) => beginLogin(e, 'header') } : undefined
         }
       />
-      <main className={s.page}>
+      <main className={s.page} ref={main}>
         <section className={s.hero} aria-labelledby="headline">
           <div className={s.intro}>
             <div className={s.kicker}>

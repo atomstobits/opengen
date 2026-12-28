@@ -91,6 +91,26 @@ for (const { path, label, text, result } of [
     await expect(box).toHaveValue(text);
   });
 
+for (const last of ['Social post or video link for remix', 'Source video URL or social post link'])
+  test(`the last of two early links on the Skills page wins: “${last}”`, async ({ page }) => {
+    await withSession(page, signedOut);
+    const fields = ['Social post or video link for remix', 'Source video URL or social post link'];
+    const first = fields.find((label) => label !== last)!;
+    const link = 'https://www.youtube.com/watch?v=';
+    await typeBeforeScripts(page, '/skills', page.getByLabel(first, { exact: true }), async () => {
+      await page.keyboard.type(link + 'typed-first');
+      await page.getByLabel(last, { exact: true }).click();
+      await page.keyboard.type(link + 'typed-last');
+    });
+    await expect
+      .poll(() => page.getByLabel('Generated MCP prompt', { exact: true }).inputValue(), {
+        timeout: 10_000,
+      })
+      .toContain(link + 'typed-last');
+    for (const label of fields)
+      await expect(page.getByLabel(label, { exact: true })).toHaveValue(link + 'typed-last');
+  });
+
 test('an edit of a model page sample before hydration stays, with the caret in its place', async ({
   page,
 }) => {
