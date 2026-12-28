@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import {
+  CODE_VIDEO_MIN_RENDER_SECONDS,
   routeResolutionsForOperation,
   type Catalog,
   type Operation,
   type Route,
 } from '@media-router/contracts';
+import { codeVideoWriters, GPU_HOUR_USD_MICROS } from '../code-video';
 import { catalog as defaultCatalog } from '../data';
+import { boundedManagedRouteQuote } from '../managed-pricing';
 import { atlasCloudSeedanceTokenRateNano } from '../token-pricing';
 import { atlasCloudStartingPrices } from './atlascloud-starting-prices';
 import {
@@ -14,6 +17,18 @@ import {
   falPriceForSize,
   type FalPricePage,
 } from './fal-price-sentence';
+import { formatMicrosUsd } from './format-usd';
+import {
+  bytePlus3dPrices,
+  guideGpuPrice,
+  makerTokenPrices,
+  replicateHunyuan3dPrices,
+  runway3dPrices,
+  type OptionPrices,
+  type PricedRequest,
+} from './option-prices';
+
+export { formatMicrosUsd };
 
 /**
  * Strict allowlist of public, credential-free HTTPS provider pricing documentation hosts.
@@ -30,8 +45,10 @@ export const PRICING_AUDIT_ALLOWED_HOSTS = Object.freeze([
   'aistudio.google.com',
   'kling.ai',
   'dev.meta.ai',
+  'platform.claude.com',
   'platform.minimax.io',
   'developers.openai.com',
+  'opengen.dev',
   'api.dev.pika.art',
   'dev.pika.art',
   'replicate.com',
@@ -167,6 +184,8 @@ export interface ReplicateExtractedTier {
 
 export interface ReplicateExtractedPricing {
   tiers: ReplicateExtractedTier[];
+  /** The entries of the price list as they are on the page. `tiers` leaves out what it cannot use. */
+  rawTiers: unknown[];
   flatPriceMicros: number | null;
   flatMetric: string | null;
   deprecated: boolean;
@@ -234,16 +253,6 @@ export function assertAllowedPricingUrl(rawUrl: string): URL {
 
 export function usdToMicros(usd: number): number {
   return Math.round(usd * 1_000_000);
-}
-
-export function formatMicrosUsd(micros: number): string {
-  const dollars = micros / 1_000_000;
-  if (dollars >= 0.01) {
-    const fixed = dollars.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
-    const [, dec = ''] = fixed.split('.');
-    return `$${dec.length < 2 ? dollars.toFixed(2) : fixed}`;
-  }
-  return `$${dollars.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`;
 }
 
 export function normalizeTierKey(raw: string): string {
@@ -1255,6 +1264,7 @@ function extractFalWorldPricing(text: string): FalExtractedPricing {
  */
 export function extractReplicateModelPricing(html: string): ReplicateExtractedPricing {
   const tiers: ReplicateExtractedTier[] = [];
+  const rawTiers: unknown[] = [];
   let flatPriceMicros: number | null = null;
   let flatMetric: string | null = null;
   let deprecated = false;
@@ -1281,6 +1291,7 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
       if (rec.deprecated === true) deprecated = true;
       const currentTiers = rec.current_tiers;
       if (Array.isArray(currentTiers)) {
+        rawTiers.push(...currentTiers);
         for (const tierObj of currentTiers) {
           if (!tierObj || typeof tierObj !== 'object') continue;
           const t = tierObj as Record<string, unknown>;
@@ -1327,7 +1338,7 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
     }
   }
 
-  return { tiers, flatPriceMicros, flatMetric, deprecated };
+  return { tiers, rawTiers, flatPriceMicros, flatMetric, deprecated };
 }
 
 /** For example `$0.125/s, list $0.167, 25% off`. */
@@ -2241,6 +2252,17 @@ function parseFirstUsdFromCell(cell: string): number | null {
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
+/** The Markdown inside a page of BytePlus's documentation, or the text itself if it is Markdown. */
+function bytePlusMarkdown(htmlOrMarkdown: string): string {
+  const content = htmlOrMarkdown.match(/"MDContent":"((?:\\.|[^"\\])*)"/)?.[1];
+  if (!content) return htmlOrMarkdown;
+  try {
+    return JSON.parse(`"${content}"`) as string;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Extracts column-labeled ModelArk video token, image tier/input-surcharge, and audio rates from
  * BytePlus ModelArk's embedded `MDContent` Markdown tables (or raw Markdown).
@@ -2253,15 +2275,7 @@ export function extractBytePlusPricing(htmlOrMarkdown: string): BytePlusExtracte
   const imageInputSurchargeMicros: Record<string, number> = {};
   const audioPerMinuteUsd: Record<string, number> = {};
 
-  let md = htmlOrMarkdown;
-  const mdMatch = htmlOrMarkdown.match(/"MDContent":"((?:\\.|[^"\\])*)"/);
-  if (mdMatch?.[1]) {
-    try {
-      md = JSON.parse(`"${mdMatch[1]}"`) as string;
-    } catch {
-      md = '';
-    }
-  }
+  const md = bytePlusMarkdown(htmlOrMarkdown);
   if (!md) {
     return {
       videoTokenComponents,
@@ -3773,6 +3787,98 @@ function verifySummaryNumbersAgainstLive(
   return { checked, findings };
 }
 
+/**
+ * Compares three things with the prices on a provider's page: what OpenGen would charge for each
+ * request, the default prices in the catalog, and the text that customers read.
+ */
+function comparePricedRequests(
+  route: Route,
+  providerId: string,
+  sourceUrl: string,
+  { requests, summary }: OptionPrices,
+): { checked: number; findings: PricingAuditFinding[] } {
+  const findings: PricingAuditFinding[] = [];
+  const different: PricedRequest[] = [];
+  let checked = 0;
+
+  for (const request of requests) {
+    const { operation, options, input, usdMicros } = request;
+    // A price that differs is not reported again for each combination it is part of.
+    const isKnown = different.some(
+      (other) =>
+        other.operation === operation && other.options.every((option) => options.includes(option)),
+    );
+    if (isKnown) continue;
+    const charge = boundedManagedRouteQuote(route, { modelId: route.modelId, operation, input });
+    checked += 1;
+    if (charge && approxEqualMicros(charge.estimatedCostMicros, usdMicros)) continue;
+    different.push(request);
+    const catalogValue = charge ? formatMicrosUsd(charge.estimatedCostMicros) : 'no price';
+    const what = [operation, ...options].join(', ');
+    findings.push({
+      providerId,
+      routeId: route.id,
+      modelId: route.modelId,
+      operation,
+      ...(charge
+        ? { kind: 'rate-drift', severity: 'drift' }
+        : { kind: 'parse-error', severity: 'error' }),
+      ...(options.length > 0 ? { tier: options.join(', ') } : {}),
+      catalogValue,
+      liveValue: formatMicrosUsd(usdMicros),
+      sourceUrl,
+      message: `OpenGen would charge ${catalogValue} for ${what}. The provider's page adds up to ${formatMicrosUsd(usdMicros)}.`,
+    });
+  }
+
+  for (const operation of new Set(requests.map((request) => request.operation))) {
+    const defaults = requests.filter(
+      ({ operation: other, options, input }) =>
+        other === operation && (options.length === 0 || input.resolution),
+    );
+    const rates = compareResolutionRateMaps(
+      route,
+      providerId,
+      sourceUrl,
+      Object.fromEntries(
+        defaults.map(({ input, usdMicros }) => [
+          normalizeTierKey(input.resolution ?? ''),
+          usdMicros,
+        ]),
+      ),
+      { operation },
+    );
+    checked += rates.checked;
+    for (const finding of rates.findings) {
+      const isKnown = findings.some(
+        ({ catalogValue, liveValue }) =>
+          catalogValue === finding.catalogValue && liveValue === finding.liveValue,
+      );
+      if (!isKnown) findings.push(finding);
+    }
+  }
+
+  if (findings.length === 0) {
+    checked += 1;
+    const catalogValue = route.publishedPricing?.summary ?? '';
+    if (catalogValue !== summary) {
+      findings.push({
+        providerId,
+        routeId: route.id,
+        modelId: route.modelId,
+        kind: 'rate-drift',
+        severity: 'drift',
+        tier: 'text about the price',
+        catalogValue,
+        liveValue: summary,
+        sourceUrl,
+        message: `The text about the price is "${catalogValue}". With the provider's prices it is "${summary}".`,
+      });
+    }
+  }
+  return { checked, findings };
+}
+
 function isVideoInputTokenComponent(component: string): boolean {
   return component === 'video:with-video' || component.endsWith(':with-video');
 }
@@ -4510,6 +4616,11 @@ export async function auditCatalogPricing(
       for (const ep of replicateModelUrlsForRoute(route)) {
         enqueue('replicate', ep.url, 'text/html,application/xhtml+xml');
       }
+    } else if (providerId === 'opengen') {
+      const maker = codeVideoWriters.find((writer) => writer.id === route.modelId)?.source;
+      for (const url of [route.pricingSource.url, ...(maker ? [maker] : [])]) {
+        enqueue('opengen', url, 'text/markdown, text/html;q=0.9');
+      }
     }
   }
 
@@ -4657,6 +4768,26 @@ export async function auditCatalogPricing(
       });
     };
 
+    /** Compares a page with the catalog. A page that cannot be read or understood is an error. */
+    const comparePage = (
+      url: string,
+      compare: (body: string) => { checked: number; findings: PricingAuditFinding[] },
+    ) => {
+      checkedUrls.push(url);
+      const doc = sourceBodies.get(url);
+      if (!doc || doc.error) {
+        recordError(url, 'fetch-error', doc?.error ?? `Failed to fetch ${url}`);
+        return;
+      }
+      try {
+        const result = compare(doc.body);
+        checkedRates += result.checked;
+        findings.push(...result.findings);
+      } catch (error) {
+        recordError(url, 'parse-error', error instanceof Error ? error.message : String(error));
+      }
+    };
+
     if (providerId === 'alibaba') {
       const url = 'https://www.alibabacloud.com/help/en/model-studio/model-pricing.md';
       checkedUrls.push(url);
@@ -4747,6 +4878,16 @@ export async function auditCatalogPricing(
           }
         }
       }
+    } else if (providerId === 'byteplus' && route.operations.includes('image-to-3d')) {
+      const url = 'https://docs.byteplus.com/en/docs/modelark/model-pricing';
+      comparePage(url, (body) =>
+        comparePricedRequests(
+          route,
+          providerId,
+          url,
+          bytePlus3dPrices(bytePlusMarkdown(body), route.upstreamModelId),
+        ),
+      );
     } else if (providerId === 'byteplus') {
       if (route.deploymentId.startsWith('byteplus-voice-')) {
         const url = 'https://docs.byteplus.com/en/docs/byteplusvoice/TTS_Billing';
@@ -6206,6 +6347,11 @@ export async function auditCatalogPricing(
           }
         }
       }
+    } else if (providerId === 'runway' && route.operations.includes('image-to-3d')) {
+      const url = 'https://docs.dev.runwayml.com/guides/pricing/';
+      comparePage(url, (body) =>
+        comparePricedRequests(route, providerId, url, runway3dPrices(body, route.upstreamModelId)),
+      );
     } else if (providerId === 'runway') {
       const url = 'https://docs.dev.runwayml.com/guides/pricing/';
       checkedUrls.push(url);
@@ -6363,6 +6509,74 @@ export async function auditCatalogPricing(
           }
         }
       }
+    } else if (providerId === 'opengen') {
+      const writer = codeVideoWriters.find((item) => item.id === route.modelId);
+      if (writer) {
+        // The price of a token is the maker's list price, so that page decides.
+        const { input, cacheRead, cacheWrite, output } = writer.rates;
+        const ours = { input, 'cache read': cacheRead, 'cache write': cacheWrite, output };
+        comparePage(writer.source, (body) =>
+          compareComponentTokenRates(
+            route,
+            providerId,
+            writer.source,
+            Object.entries(ours).map(([component, usdMicros]) => ({
+              component,
+              label: component,
+              usdPerMillion: usdMicros / 1_000_000,
+            })),
+            makerTokenPrices(body, [writer.name, writer.upstream]),
+          ),
+        );
+      }
+      // The price of GPU time is our own: the guide must name the one that we charge.
+      const guide = route.pricingSource.url;
+      comparePage(guide, (body) => {
+        const { usdPerHour, leastSeconds } = guideGpuPrice(body);
+        const terms = [
+          [
+            'GPU hour',
+            formatMicrosUsd(GPU_HOUR_USD_MICROS),
+            formatMicrosUsd(usdToMicros(usdPerHour)),
+          ],
+          [
+            'shortest charge',
+            `${CODE_VIDEO_MIN_RENDER_SECONDS} seconds`,
+            `${leastSeconds} seconds`,
+          ],
+        ] as const;
+        return {
+          checked: terms.length,
+          findings: terms
+            .filter(([, ours, live]) => ours !== live)
+            .map(([tier, catalogValue, liveValue]) => ({
+              providerId,
+              routeId: route.id,
+              modelId: route.modelId,
+              kind: 'rate-drift',
+              severity: 'drift',
+              tier,
+              catalogValue,
+              liveValue,
+              sourceUrl: guide,
+              message: `OpenGen charges ${catalogValue} (${tier}), and the guide on our website says ${liveValue}.`,
+            })),
+        };
+      });
+    } else if (
+      providerId === 'replicate' &&
+      route.operations.includes('image-to-3d') &&
+      route.modelId === 'tencent/hunyuan-3d-3.6'
+    ) {
+      const { url } = replicateModelUrlsForRoute(route)[0]!;
+      comparePage(url, (body) =>
+        comparePricedRequests(
+          route,
+          providerId,
+          url,
+          replicateHunyuan3dPrices(extractReplicateModelPricing(body).rawTiers),
+        ),
+      );
     } else if (providerId === 'replicate') {
       for (const ep of replicateModelUrlsForRoute(route)) {
         if (!checkedUrls.includes(ep.url)) checkedUrls.push(ep.url);
