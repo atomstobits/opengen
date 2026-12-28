@@ -845,6 +845,14 @@ describe('bytedance/seedream-5.5 aspect ratios, custom 4K pixel sizing, and MCP 
     expect(h3Err.allowedValues?.resolution?.length).toBeGreaterThan(0);
     expect(h3Err.allowedValues?.aspectRatio).toEqual(['source']);
     expect(h3Err.allowedValues?.duration).toBeDefined();
+    // Plain-text content summarizes the validation error + hint without re-serializing the structured JSON.
+    const h3Text = String(
+      (mcpBadH3.content as Array<{ type: string; text?: string }> | undefined)?.[0]?.text ?? '',
+    );
+    expect(h3Text).not.toMatch(/^\s*\{/);
+    expect(h3Text).not.toMatch(/"allowedValues"\s*:|"issues"\s*:|"acceptedInputFields"\s*:/);
+    expect(h3Text).toContain('Allowed values');
+    expect(Buffer.byteLength(JSON.stringify(mcpBadH3))).toBeLessThan(8 * 1024);
 
     // 3. Unknown key inside input returns structured unsupported_argument matching REST
     const unknownKeyPayload = {

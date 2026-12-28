@@ -1108,6 +1108,13 @@ describe('Workstreams 2, 3 & 4 — MCP payload compaction, modelId alias, valida
       // Free image offers do not unlock funded-workspace media tasks and must be omitted.
       expect(mcpResult.structuredContent.error.message).not.toContain('Kling Image');
       expect(mcpResult.structuredContent.error.freeOffer).toBeUndefined();
+      // Plain-text summary avoids duplicating the structured error JSON on the wire.
+      const fundedText = String(mcpResult.content?.[0]?.text ?? '');
+      expect(fundedText).not.toMatch(/^\s*\{/);
+      expect(fundedText).not.toMatch(/"code"\s*:|"billingUrl"\s*:|"topUpTool"\s*:/);
+      expect(fundedText).toContain('create_topup_link');
+      expect(fundedText).not.toContain('Kling Image');
+      expect(Buffer.byteLength(mcpRes.body)).toBeLessThan(4 * 1024);
 
       const restRes = await app.inject({
         method: 'POST',
