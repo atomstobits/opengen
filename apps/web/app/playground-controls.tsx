@@ -751,8 +751,10 @@ export function CanonicalControls({
   }
 
   useEarlyTyping(controls, (text, field) => {
-    if (field.name === 'prompt') lastLocalPrompt.current = text;
-    set(field.name as ArgumentName, text || undefined);
+    const name = writtenFields.find((item) => item === field.name);
+    if (!name) return;
+    if (name === 'prompt') lastLocalPrompt.current = text;
+    set(name, text || undefined);
   });
 
   function insertReferenceToken(token: string) {
