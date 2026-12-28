@@ -191,31 +191,73 @@ function writtenText(draft: GenerateInput, other: GenerateInput): WrittenText {
   );
 }
 
-type EnteredValues = Pick<GenerateInput, 'input' | 'maxCostMicros'>;
+type EnteredValues = Pick<GenerateInput, 'maxCostMicros'> & {
+  /** A setting without a value goes back to the provider's default. */
+  input: { [Name in keyof GenerateInput['input']]: GenerateInput['input'][Name] | undefined };
+  /** The provider route and the region, after a choice of either. */
+  selection?: { routeId: string | undefined; region: string | undefined };
+  preference?: NonNullable<GenerateInput['routing']>['preference'];
+};
 
-/** The free text, numbers and spending cap that somebody entered since the page opened. */
+/** The free text, settings and spending cap that somebody entered since the page opened. */
 function enteredValues(draft: GenerateInput, opened: GenerateInput): EnteredValues {
-  // Another operation starts with other numbers.
-  const numbers =
-    draft.operation === opened.operation
-      ? Object.entries(draft.input).filter(
-          ([name, value]) =>
-            (typeof value === 'number' || name === 'size') &&
-            value !== opened.input[name as keyof GenerateInput['input']],
-        )
-      : [];
-  return {
-    input: { ...Object.fromEntries(numbers), ...writtenText(draft, opened) },
+  const entered: EnteredValues = {
+    input: writtenText(draft, opened),
     ...(draft.maxCostMicros === undefined ? {} : { maxCostMicros: draft.maxCostMicros }),
   };
+  // Another operation starts with other settings.
+  if (draft.operation !== opened.operation) return entered;
+  const written: readonly string[] = writtenFields;
+  const settings = Object.keys({ ...opened.input, ...draft.input }) as (keyof typeof draft.input)[];
+  entered.input = {
+    ...Object.fromEntries(
+      settings
+        .filter(
+          (name) =>
+            !written.includes(name) &&
+            JSON.stringify(draft.input[name]) !== JSON.stringify(opened.input[name]),
+        )
+        .map((name) => [name, draft.input[name]]),
+    ),
+    ...entered.input,
+  };
+  const region = singleRegion(draft);
+  if (draft.routeId !== opened.routeId || region !== singleRegion(opened))
+    entered.selection = { routeId: draft.routeId, region };
+  if (draft.routing?.preference !== opened.routing?.preference)
+    entered.preference = draft.routing?.preference;
+  return entered;
 }
-function withEntered(draft: GenerateInput, entered: EnteredValues): GenerateInput {
-  const input = { ...draft.input, ...entered.input };
-  if (entered.input.size) {
+
+function withEntered(
+  draft: GenerateInput,
+  { input: settings, selection, preference, ...cap }: EnteredValues,
+): GenerateInput {
+  const input = { ...draft.input, ...settings };
+  if (settings.size) {
     delete input.resolution;
     delete input.aspectRatio;
-  }
-  return { ...draft, ...entered, input };
+  } else if (settings.resolution || settings.aspectRatio) delete input.size;
+  const next = {
+    ...draft,
+    ...cap,
+    input: Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)),
+  };
+  if (preference) next.routing = { ...next.routing, preference };
+  if (!selection) return next;
+  // Other limits of the draft stay, for example on where a provider may process the request.
+  const { routeId: _route, routing, ...rest } = next;
+  const { endpointRegions: _regions, ...limits } = routing ?? {};
+  const { routeId, region } = selection;
+  return {
+    ...rest,
+    ...(routeId ? { routeId } : {}),
+    routing: {
+      ...limits,
+      ...(routeId ? { fallback: false } : {}),
+      ...(region ? { endpointRegions: [region] } : {}),
+    },
+  };
 }
 
 const SIGNIN_HANDOFF_KEY = 'opengen.playground.v1:signin-handoff';
@@ -757,13 +799,13 @@ export function Playground({
   // Consume the server-validated URL sample once, after session resolution.
   // It takes precedence over stale tab storage, including in a newly opened tab.
   const urlSample = useRef(initialSample);
-  function takeSample(current: GenerateInput) {
+  function takeSample(current: GenerateInput, linkedRouteId: string | undefined) {
     const sample = urlSample.current;
     urlSample.current = undefined;
     if (
       sample?.modelId === current.modelId &&
       sample.operation === current.operation &&
-      (!sample.settings || sample.settings.routeId === current.routeId)
+      (!sample.settings || sample.settings.routeId === linkedRouteId)
     ) {
       clearSignInHandoff();
       if (sample.settings && window.location.hash.startsWith('#guide-')) {
@@ -795,7 +837,11 @@ export function Playground({
   // The draft as the page opened, until the first account is known. What somebody enters before
   // that belongs to this account. It never reaches a later one.
   const openedDraft = useRef(sessionResolved ? null : draft);
-  const earlyDraft = useRef<GenerateInput | null>(null);
+  const early = useRef<{
+    /** The provider that the link named, also when somebody has chosen another one since. */
+    linkedRouteId: string | undefined;
+    entered: EnteredValues;
+  } | null>(null);
   const [replacedText, setReplacedText] = useState<{
     revision: number;
     operation: Operation;
@@ -983,7 +1029,9 @@ export function Playground({
       const seed = welcomeDraft.current;
       welcomeDraft.current = null;
       const opened = openedDraft.current;
-      earlyDraft.current = opened;
+      const current = draftRef.current;
+      const entered = opened ? enteredValues(current, opened) : { input: {} };
+      early.current = opened && { linkedRouteId: opened.routeId, entered };
       if (!next.unavailable) openedDraft.current = null;
       setSessionResolved(true);
       const nextBoundary = JSON.stringify([
@@ -997,26 +1045,24 @@ export function Playground({
         advanceResultEpoch();
         // Somebody may be typing while the page finds the account, so the form stays in place then.
         if (!opened) setControlsRevision((revision) => revision + 1);
-        setDraft((current) => {
-          const seedStays =
-            next.authenticated &&
-            seed?.operation === current.operation &&
-            seed.routeId === current.routeId &&
-            singleRegion(seed) === singleRegion(current) &&
-            seed.input.prompt === current.input.prompt;
-          return withEntered(
-            seedStays
-              ? seed
-              : initialPlaygroundRequest(
-                  model,
-                  routes,
-                  current.routeId,
-                  current.operation,
-                  singleRegion(current),
-                ),
-            opened ? enteredValues(current, opened) : { input: {} },
-          );
-        });
+        const seedStays =
+          next.authenticated &&
+          seed?.operation === current.operation &&
+          seed.input.prompt === current.input.prompt;
+        const fresh = withEntered(
+          seedStays
+            ? seed
+            : initialPlaygroundRequest(
+                model,
+                routes,
+                current.routeId,
+                current.operation,
+                singleRegion(current),
+              ),
+          entered,
+        );
+        draftRef.current = fresh;
+        setDraft(fresh);
         pendingRouteSwitch.current = null;
         setJob(null);
         setMobilePane('input');
@@ -1172,11 +1218,12 @@ export function Playground({
 
   useEffect(() => {
     const activeDraft = draftRef.current;
-    const opened = context && earlyDraft.current;
-    if (opened) earlyDraft.current = null;
+    const first = context && early.current;
+    if (first) early.current = null;
+    const linkedRouteId = first ? first.linkedRouteId : activeDraft.routeId;
     setError('');
     setJsonDirty(false);
-    if (!opened) setControlsValid(true);
+    if (!first) setControlsValid(true);
     setLoadedKey(null);
     const explicit =
       explicitOperation.current?.boundary === boundary &&
@@ -1199,19 +1246,14 @@ export function Playground({
           restoredNotice = freeOfferHandoff.notice;
           writeRecovery(sessionStorage, context, 'lineage', []);
         } else {
-          const sample = takeSample(activeDraft);
+          const sample = takeSample(activeDraft, linkedRouteId);
           const handoff = sample
             ? null
             : consumeSignInHandoff(model.id, activeDraft.operation, draftOwner(session));
           const prefill =
             sample ??
             (!handoff
-              ? consumePlaygroundPrefill(
-                  model.id,
-                  activeDraft.operation,
-                  undefined,
-                  activeDraft.routeId,
-                )
+              ? consumePlaygroundPrefill(model.id, activeDraft.operation, undefined, linkedRouteId)
               : null);
           // A gallery link edits only the prompt. Restore the scoped draft before
           // applying it, then resolve any explicit route or region below. Complete
@@ -1365,7 +1407,7 @@ export function Playground({
     }
     setLineage(context ? (readRecovery(sessionStorage, context, 'lineage', isLineage) ?? []) : []);
     if (next) {
-      if (opened) next = keepEntered(next, enteredValues(activeDraft, opened));
+      if (first) next = keepEntered(next, first.entered);
       draftRef.current = next;
       setDraft(next);
       setJson(JSON.stringify(next, null, 2));
@@ -1398,18 +1440,19 @@ export function Playground({
   useEffect(() => {
     if (!sessionResolved || session.authenticated || authorityPending) return;
     const current = draftRef.current;
-    const opened = earlyDraft.current;
-    earlyDraft.current = null;
+    const first = early.current;
+    early.current = null;
     if (current.modelId !== model.id) return;
+    const linkedRouteId = first ? first.linkedRouteId : current.routeId;
     const prefill =
-      takeSample(current) ??
-      consumePlaygroundPrefill(model.id, current.operation, undefined, current.routeId);
+      takeSample(current, linkedRouteId) ??
+      consumePlaygroundPrefill(model.id, current.operation, undefined, linkedRouteId);
     if (!prefill) return;
     let updated: GenerateInput = {
       ...current,
       input: { ...current.input, ...prefillInput(prefill) },
     };
-    if (opened) updated = keepEntered(updated, enteredValues(current, opened));
+    if (first) updated = keepEntered(updated, first.entered);
     signedOutEdited.current = true;
     draftRef.current = updated;
     setDraft(updated);
@@ -2176,24 +2219,53 @@ export function Playground({
     ...(draft.routing?.fallback ? ['Fallback'] : []),
   ].join(' · ');
 
+  function selectRegion(region: string) {
+    const { routeId: _, ...rest } = draftRef.current;
+    const { endpointRegions: __, ...routing } = rest.routing ?? {};
+    update({
+      ...rest,
+      routing: { ...routing, ...(region ? { endpointRegions: [region] } : {}) },
+    });
+  }
+  function selectPreference(preference: string) {
+    const current = draftRef.current;
+    update({
+      ...current,
+      routing: {
+        ...current.routing,
+        preference: preference as 'cost' | 'speed' | 'reliability',
+      },
+    });
+  }
   function selectProvider(routeId?: string) {
-    const { routeId: _, ...rest } = draft;
+    const current = draftRef.current;
+    const { routeId: _, ...rest } = current;
     const route = operationRoutes.find((candidate) => candidate.id === routeId);
     const clearWatermark =
       route &&
-      draft.input.watermark !== undefined &&
-      !routeSupportsWatermark(route, draft.operation);
-    const input = { ...draft.input };
+      current.input.watermark !== undefined &&
+      !routeSupportsWatermark(route, current.operation);
+    const input = { ...current.input };
     if (clearWatermark) delete input.watermark;
     update({
       ...rest,
       input,
       ...(routeId ? { routeId } : {}),
-      routing: { ...draft.routing, fallback: false },
+      routing: { ...current.routing, fallback: false },
     });
     if (clearWatermark)
       setNotice('Watermark setting cleared. This provider controls watermarking on this route.');
   }
+  const routeControls = useRef<HTMLDivElement>(null);
+  useEarlyTyping(routeControls, (value, { name }) => {
+    if (name === 'region') return selectRegion(value);
+    if (name === 'preference') return selectPreference(value);
+    // The server lists every provider, also those outside a region that was chosen just before.
+    const region = singleRegion(draftRef.current);
+    const route = operationRoutes.find(({ id }) => id === value);
+    if (region && route && regionOf(route) !== region) selectRegion('');
+    selectProvider(value === 'auto' ? undefined : value);
+  });
 
   const [blockedOperationChange, setBlockedOperationChange] = useState(false);
   useEffect(() => {
@@ -3253,11 +3325,14 @@ export function Playground({
                 </div>
               )}
 
-              <div className={styles.routeControls}>
+              <div ref={routeControls} className={styles.routeControls}>
                 {disclosedRegions.length > 0 && (
                   <label className={styles.inlineSelect}>
                     <span>Region</span>
                     <select
+                      name="region"
+                      data-early-typing
+                      autoComplete="off"
                       aria-label="Endpoint region"
                       value={
                         draft.routeId
@@ -3268,19 +3343,7 @@ export function Playground({
                             ? selectedRegion
                             : ''
                       }
-                      onChange={(event) => {
-                        const { routeId: _, ...rest } = draft;
-                        const { endpointRegions: __, ...routing } = draft.routing ?? {};
-                        update({
-                          ...rest,
-                          routing: {
-                            ...routing,
-                            ...(event.target.value
-                              ? { endpointRegions: [event.target.value] }
-                              : {}),
-                          },
-                        });
-                      }}
+                      onChange={(event) => selectRegion(event.target.value)}
                     >
                       <option value="">Any region</option>
                       {disclosedRegions.map((region) => (
@@ -3294,6 +3357,9 @@ export function Playground({
                 <label className={styles.inlineSelect}>
                   <span>Route</span>
                   <select
+                    name="provider"
+                    data-early-typing
+                    autoComplete="off"
                     aria-label="Provider route"
                     value={draft.routeId ?? 'auto'}
                     onChange={(event) =>
@@ -3322,17 +3388,12 @@ export function Playground({
                   <label className={styles.inlineSelect}>
                     <span>Optimize</span>
                     <select
+                      name="preference"
+                      data-early-typing
+                      autoComplete="off"
                       aria-label="Smart routing priority"
                       value={activePreference}
-                      onChange={(event) =>
-                        update({
-                          ...draft,
-                          routing: {
-                            ...draft.routing,
-                            preference: event.target.value as 'cost' | 'speed' | 'reliability',
-                          },
-                        })
-                      }
+                      onChange={(event) => selectPreference(event.target.value)}
                     >
                       <option value="cost">Lowest price</option>
                       <option value="speed">Fastest</option>

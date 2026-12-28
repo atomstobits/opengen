@@ -758,7 +758,14 @@ export function CanonicalControls({
     const item = fields.find(({ name }) => name === field.name);
     if (!item) return;
     if (item.name === 'prompt') lastLocalPrompt.current = text;
-    set(item.name, isNumeric(item) && text && text !== 'auto' ? Number(text) : text || undefined);
+    // An early exact size is in place by now. It comes after the resolution in the form.
+    if ((item.name === 'resolution' || item.name === 'aspectRatio') && latestInput.current.size)
+      return;
+    set(
+      item.name,
+      item.choices?.find((choice) => String(choice) === text) ??
+        (isNumeric(item) && text && text !== 'auto' ? Number(text) : text || undefined),
+    );
   });
 
   function insertReferenceToken(token: string) {
@@ -976,7 +983,7 @@ export function CanonicalControls({
               ? `Default (${defaultLabel})`
               : 'Default');
     const numeric = isNumeric(field);
-    const earlyNumber = { 'data-early-typing': true, autoComplete: 'off', name };
+    const early = { 'data-early-typing': true, autoComplete: 'off', name };
     const choices = field.choices;
     const missingChoice =
       current !== undefined && choices && !choices.includes(current as string | number | boolean);
@@ -1145,6 +1152,7 @@ export function CanonicalControls({
                 ) : (
                   <select
                     id={id}
+                    {...early}
                     aria-label={fieldLabel}
                     value={currentStr}
                     onChange={(event) => set(name, event.target.value || undefined)}
@@ -1238,7 +1246,7 @@ export function CanonicalControls({
                 <div className={styles.sliderRow}>
                   <input
                     type="range"
-                    {...earlyNumber}
+                    {...early}
                     className={`${styles.rangeSlider} ph-no-deadclick`}
                     aria-label={`${fieldLabel} slider`}
                     min={min}
@@ -1251,7 +1259,7 @@ export function CanonicalControls({
                   <input
                     id={id}
                     type="number"
-                    {...earlyNumber}
+                    {...early}
                     className={styles.sliderNumber}
                     aria-label={fieldLabel}
                     min={min}
@@ -1342,7 +1350,7 @@ export function CanonicalControls({
               id={id}
               aria-label={fieldLabel}
               type="number"
-              {...earlyNumber}
+              {...early}
               min={-1}
               step={1}
               placeholder={placeholder}
@@ -1372,6 +1380,7 @@ export function CanonicalControls({
           <div className={styles.selectStack}>
             <select
               id={id}
+              {...early}
               aria-label={fieldLabel}
               required={field.required}
               value={current === undefined ? '' : String(current)}
@@ -1486,7 +1495,7 @@ export function CanonicalControls({
             aria-label={fieldLabel}
             required={field.required}
             type={numeric && current !== 'auto' ? 'number' : 'text'}
-            {...(numeric && earlyNumber)}
+            {...(numeric && early)}
             value={(current as string | number) ?? ''}
             placeholder={placeholder}
             min={field.minimum}
