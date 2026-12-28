@@ -616,7 +616,10 @@ it('asks Claude Code to load the core balance, polling, and generation tools upf
   try {
     const { tools } = await server.rpc('tools/list', {});
     const upfront = tools
-      .filter((tool: { _meta?: object }) => tool._meta && 'anthropic/alwaysLoad' in tool._meta)
+      .filter(
+        (tool: { _meta?: Record<string, unknown> }) =>
+          tool._meta?.['anthropic/alwaysLoad'] === true,
+      )
       .map((tool: { name: string }) => tool.name);
     expect(upfront).toEqual(['balance', 'job_get', 'generate']);
   } finally {

@@ -594,11 +594,16 @@ export function Model3dViewer({
 
   const handleCanvasPointerDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
-      lastPointerWasDragRef.current = false;
-      if (status !== 'ready' || !event.isPrimary || event.button !== 0) {
-        pointerDownRef.current = null;
+      if (status !== 'ready') return;
+      if (!event.isPrimary || event.button !== 0) {
+        // Multi-touch (pinch-zoom) or secondary pointer input during a primary gesture must
+        // preserve the tracked pointer as a drag rather than clearing it into a false tap.
+        if (pointerDownRef.current) {
+          pointerDownRef.current.dragged = true;
+        }
         return;
       }
+      lastPointerWasDragRef.current = false;
       pointerDownRef.current = {
         x: event.clientX,
         y: event.clientY,
@@ -621,8 +626,9 @@ export function Model3dViewer({
   const handleCanvasPointerUp = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       const start = pointerDownRef.current;
+      if (!start || start.pointerId !== event.pointerId) return;
       pointerDownRef.current = null;
-      if (!start || status !== 'ready' || start.pointerId !== event.pointerId) return;
+      if (status !== 'ready') return;
       lastPointerWasDragRef.current =
         start.dragged ||
         !isCanvasTapGesture(event.clientX - start.x, event.clientY - start.y, start.button);
@@ -630,9 +636,11 @@ export function Model3dViewer({
     [status],
   );
 
-  const handleCanvasPointerCancel = useCallback(() => {
-    pointerDownRef.current = null;
-    lastPointerWasDragRef.current = false;
+  const handleCanvasPointerCancel = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerDownRef.current?.pointerId === event.pointerId) {
+      pointerDownRef.current = null;
+      lastPointerWasDragRef.current = false;
+    }
   }, []);
 
   const handleCanvasClick = useCallback(() => {
