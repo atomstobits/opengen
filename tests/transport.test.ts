@@ -832,7 +832,6 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
         '/auth/login',
         'Mozilla/5.0 (X11; U; Linux i686; en-US) AppleWebKit/534.16 (KHTML, like Gecko) Ubuntu/10.10 Chromium/10.0.642.0 Chrome/10.0.642.0 Safari/534.16',
       ],
-      ['/auth/login', 'Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/135.0.0.0 Safari/537.36'],
     ] as const) {
       const res = await forward(
         new Request(`https://opengen.example${path}`, {
@@ -847,11 +846,12 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
     }
     expect(backendCalls).toHaveLength(0);
 
-    // Normal browser user agents (including phone brands whose names end in "bot", like Cubot)
-    // still forward to /auth/login cleanly.
+    // Normal browser user agents (including phone brands whose names end in "bot", like Cubot, and
+    // headless browser automation used by Playwright E2E) still forward to /auth/login cleanly.
     for (const ua of [
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
       'Mozilla/5.0 (Linux; Android 14; CUBOT P80) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36',
+      'Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/135.0.0.0 Safari/537.36',
     ]) {
       const humanRes = await forward(
         new Request('https://opengen.example/auth/login?returnTo=%2Fbilling', {
@@ -863,6 +863,7 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
       expect(humanRes.status, ua).toBe(200);
     }
     expect(backendCalls).toEqual([
+      `${backend}/auth/login?returnTo=%2Fbilling`,
       `${backend}/auth/login?returnTo=%2Fbilling`,
       `${backend}/auth/login?returnTo=%2Fbilling`,
     ]);
