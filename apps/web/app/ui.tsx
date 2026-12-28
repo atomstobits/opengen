@@ -373,6 +373,7 @@ export interface HeaderBalanceDisplay {
     | 'header-balance-pending'
     | 'header-balance-unknown';
   readonly icon: 'wallet' | 'spark';
+  readonly actionIcon: 'plus' | 'arrow';
   readonly title: string;
   readonly ariaLabel: string;
   readonly creditText: string;
@@ -384,11 +385,20 @@ export interface HeaderBalanceDisplay {
   readonly freeRemainingUnits: number;
 }
 
+export function resolveSafeHeaderPromoHref(raw?: string | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null;
+  return trimmed;
+}
+
 export function resolveHeaderBalanceDisplay(options: {
   balance: { availableMicros: number; reservedMicros: number } | null;
   balanceStatus: 'idle' | 'loading' | 'ready' | 'unavailable';
   freeRemainingUnits?: number;
   promotionsPending?: boolean;
+  freeOfferHref?: string | null;
+  freeOfferHeadline?: string | null;
 }): HeaderBalanceDisplay {
   const { balance, balanceStatus, promotionsPending = false } = options;
   const freeRemainingUnits =
@@ -398,6 +408,12 @@ export function resolveHeaderBalanceDisplay(options: {
       ? Math.trunc(options.freeRemainingUnits)
       : 0;
   const freeUnitsLabel = `${freeRemainingUnits} free ${freeRemainingUnits === 1 ? 'generation' : 'generations'}`;
+  const freeOfferHref =
+    freeRemainingUnits > 0 ? resolveSafeHeaderPromoHref(options.freeOfferHref) : null;
+  const freeOfferHeadline =
+    freeRemainingUnits > 0 && typeof options.freeOfferHeadline === 'string'
+      ? options.freeOfferHeadline.trim()
+      : '';
 
   if (balanceStatus === 'ready' && balance) {
     const creditText = formatRemainingUsd(balance.availableMicros);
@@ -406,12 +422,18 @@ export function resolveHeaderBalanceDisplay(options: {
         ? ` · Reserved for jobs: ${formatRemainingUsd(balance.reservedMicros)}`
         : '';
     if (balance.availableMicros === 0 && freeRemainingUnits > 0) {
+      const promoLead = freeOfferHeadline || `${freeUnitsLabel} ready`;
       return {
         text: `${freeRemainingUnits} free`,
         tone: 'header-balance-promo',
         icon: 'spark',
-        title: `${freeUnitsLabel} ready · Paid credit: ${creditText}${reservedNote}. Open billing to view offers or add credit.`,
-        ariaLabel: `${freeUnitsLabel} remaining, paid credit ${creditText}. Open billing`,
+        actionIcon: freeOfferHref ? 'arrow' : 'plus',
+        title: freeOfferHref
+          ? `${promoLead} · Paid credit: ${creditText}${reservedNote}. Open Playground to use your free generations.`
+          : `${freeUnitsLabel} ready · Paid credit: ${creditText}${reservedNote}. Open billing to view offers or add credit.`,
+        ariaLabel: freeOfferHref
+          ? `${freeUnitsLabel} remaining${freeOfferHeadline ? ` (${freeOfferHeadline})` : ''}, paid credit ${creditText}. Open Playground to generate free`
+          : `${freeUnitsLabel} remaining, paid credit ${creditText}. Open billing`,
         creditText,
         creditTone: 'header-balance-unknown',
         freeRemainingUnits,
@@ -422,6 +444,7 @@ export function resolveHeaderBalanceDisplay(options: {
         text: creditText,
         tone: 'header-balance-pending',
         icon: 'wallet',
+        actionIcon: 'plus',
         title: `Remaining credit: ${creditText}${reservedNote}. Checking active offers.`,
         ariaLabel: `Remaining credit ${creditText}. Open billing`,
         creditText,
@@ -435,6 +458,7 @@ export function resolveHeaderBalanceDisplay(options: {
       text: creditText,
       tone: creditTone,
       icon: 'wallet',
+      actionIcon: 'plus',
       title: `Remaining credit: ${creditText}${reservedNote}${freeRemainingUnits > 0 ? ` · ${freeUnitsLabel} ready` : ''}. Open billing to add credit.`,
       ariaLabel: `Remaining credit ${creditText}${freeRemainingUnits > 0 ? `, ${freeUnitsLabel} remaining` : ''}. Open billing`,
       creditText,
@@ -447,6 +471,7 @@ export function resolveHeaderBalanceDisplay(options: {
       text: '…',
       tone: 'header-balance-pending',
       icon: 'wallet',
+      actionIcon: 'plus',
       title: 'Checking remaining credit',
       ariaLabel: 'Checking remaining credit. Open billing',
       creditText: '…',
@@ -458,6 +483,7 @@ export function resolveHeaderBalanceDisplay(options: {
     text: '—',
     tone: 'header-balance-unknown',
     icon: 'wallet',
+    actionIcon: 'plus',
     title: 'Remaining credit unavailable with current permissions. Open billing.',
     ariaLabel: 'Remaining credit unavailable. Open billing',
     creditText: '—',
@@ -473,6 +499,9 @@ function HeaderBalanceLink({
   onClick,
   freeRemainingUnits,
   promotionsPending,
+  freeOfferHref,
+  freeOfferHeadline,
+  nativeNavigation = false,
 }: {
   href: string;
   balance: { availableMicros: number; reservedMicros: number } | null;
@@ -480,13 +509,45 @@ function HeaderBalanceLink({
   onClick: (event: MouseEvent<HTMLAnchorElement>) => void;
   freeRemainingUnits?: number;
   promotionsPending?: boolean;
+  freeOfferHref?: string | null;
+  freeOfferHeadline?: string | null;
+  nativeNavigation?: boolean;
 }) {
   const display = resolveHeaderBalanceDisplay({
     balance,
     balanceStatus,
     freeRemainingUnits,
     promotionsPending,
+    freeOfferHref,
+    freeOfferHeadline,
   });
+  const content = (
+    <>
+      <span className="header-balance-readout">
+        <span className="header-balance-icon" aria-hidden="true">
+          <Icon name={display.icon} size={14} />
+        </span>
+        <span className="header-balance-amount">{display.text}</span>
+      </span>
+      <span className="header-balance-add" aria-hidden="true">
+        <Icon name={display.actionIcon} size={12} />
+      </span>
+    </>
+  );
+  if (nativeNavigation) {
+    return (
+      <a
+        href={href}
+        className={`header-action header-balance ${display.tone}`}
+        data-testid="header-balance"
+        title={display.title}
+        aria-label={display.ariaLabel}
+        onClick={onClick}
+      >
+        {content}
+      </a>
+    );
+  }
   return (
     <AppLink
       href={href}
@@ -496,15 +557,7 @@ function HeaderBalanceLink({
       aria-label={display.ariaLabel}
       onClick={onClick}
     >
-      <span className="header-balance-readout">
-        <span className="header-balance-icon" aria-hidden="true">
-          <Icon name={display.icon} size={14} />
-        </span>
-        <span className="header-balance-amount">{display.text}</span>
-      </span>
-      <span className="header-balance-add" aria-hidden="true">
-        <Icon name="plus" size={12} />
-      </span>
+      {content}
     </AppLink>
   );
 }
@@ -513,10 +566,14 @@ function HeaderZeroBalanceLink({
   href,
   balance,
   onClick,
+  onNavigate,
+  onPlayground = false,
 }: {
   href: string;
   balance: { availableMicros: number; reservedMicros: number };
   onClick: (event: MouseEvent<HTMLAnchorElement>) => void;
+  onNavigate: () => void;
+  onPlayground?: boolean;
 }) {
   const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
   const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
@@ -527,19 +584,34 @@ function HeaderZeroBalanceLink({
     promotionBanner.freeRemainingUnits > 0
       ? promotionBanner.freeRemainingUnits
       : 0;
+  const freeOfferHref =
+    freeRemainingUnits > 0 ? resolveSafeHeaderPromoHref(promotionBanner?.ctaHref) : null;
+  const freeOfferHeadline = freeRemainingUnits > 0 ? promotionBanner?.headline : null;
+  const nativePlaygroundSwitch = Boolean(
+    freeOfferHref && onPlayground && freeOfferHref.startsWith('/playground'),
+  );
   return (
     <HeaderBalanceLink
-      href={href}
+      href={freeOfferHref ?? href}
       balance={balance}
       balanceStatus="ready"
-      onClick={onClick}
+      onClick={freeOfferHref ? onNavigate : onClick}
       freeRemainingUnits={freeRemainingUnits}
       promotionsPending={promotionsPending}
+      freeOfferHref={freeOfferHref}
+      freeOfferHeadline={freeOfferHeadline}
+      nativeNavigation={nativePlaygroundSwitch}
     />
   );
 }
 
-function HeaderAccountMenuFreeRow() {
+function HeaderAccountMenuFreeRow({
+  onNavigate,
+  onPlayground = false,
+}: {
+  onNavigate: () => void;
+  onPlayground?: boolean;
+}) {
   const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
   const freeRemainingUnits =
     promotionBanner &&
@@ -549,10 +621,38 @@ function HeaderAccountMenuFreeRow() {
       ? Math.trunc(promotionBanner.freeRemainingUnits)
       : 0;
   if (freeRemainingUnits <= 0) return null;
+  const freeOfferHref = resolveSafeHeaderPromoHref(promotionBanner?.ctaHref);
+  const freeOfferTitle =
+    promotionBanner?.headline ?? `${freeRemainingUnits} free generations ready`;
+  const nativePlaygroundSwitch = Boolean(
+    freeOfferHref && onPlayground && freeOfferHref.startsWith('/playground'),
+  );
   return (
     <div className="header-menu-row">
       <span>Free generations</span>
-      <strong className="header-balance-promo">{freeRemainingUnits} left</strong>
+      {freeOfferHref ? (
+        nativePlaygroundSwitch ? (
+          <a
+            href={freeOfferHref}
+            className="header-menu-free-link"
+            title={freeOfferTitle}
+            onClick={onNavigate}
+          >
+            <strong>{freeRemainingUnits} left →</strong>
+          </a>
+        ) : (
+          <AppLink
+            href={freeOfferHref}
+            className="header-menu-free-link"
+            title={freeOfferTitle}
+            onClick={onNavigate}
+          >
+            <strong>{freeRemainingUnits} left →</strong>
+          </AppLink>
+        )
+      ) : (
+        <strong className="header-balance-promo">{freeRemainingUnits} left</strong>
+      )}
     </div>
   );
 }
@@ -595,6 +695,7 @@ export function SiteHeader({
   const lastAccountIdentityRef = useRef<string | null>(null);
   const mobileNavRef = useRef<HTMLDetailsElement | null>(null);
   const pathname = usePathname();
+  const onPlayground = pathname === '/playground' || Boolean(pathname?.startsWith('/playground/'));
   const headerSession = useHeaderSession();
   const session = headerSession?.session ?? null;
   const checkingAuthority = Boolean(headerSession?.checkingAuthority);
@@ -836,6 +937,11 @@ export function SiteHeader({
                       href={billingHref}
                       balance={balance}
                       onClick={handleBillingLinkClick}
+                      onPlayground={onPlayground}
+                      onNavigate={() => {
+                        setAccountOpen(false);
+                        closeMobileNav();
+                      }}
                     />
                   ) : (
                     <HeaderBalanceLink
@@ -918,7 +1024,15 @@ export function SiteHeader({
                         </div>
                       </div>
                       <div className="header-menu-section header-menu-balance">
-                        {zeroBalanceReady && <HeaderAccountMenuFreeRow />}
+                        {zeroBalanceReady && (
+                          <HeaderAccountMenuFreeRow
+                            onPlayground={onPlayground}
+                            onNavigate={() => {
+                              setAccountOpen(false);
+                              closeMobileNav();
+                            }}
+                          />
+                        )}
                         <div className="header-menu-row">
                           <span>Remaining credit</span>
                           <strong className={balanceDisplay.creditTone}>

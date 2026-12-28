@@ -364,6 +364,12 @@
     font-size: 12px;
     line-height: 1.3;
   }
+  .mobileDockCreditActions {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
   .mobileDockCredit a {
     color: var(--panel-stat);
     font-weight: 650;
