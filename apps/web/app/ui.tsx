@@ -1323,6 +1323,7 @@ function HomeSignup({
       <a
         className="button button-dark hero-primary-cta"
         href={oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' })}
+        rel={oidcDisabled ? undefined : 'nofollow'}
       >
         Get free API key <Icon name="arrow" size={16} />
       </a>

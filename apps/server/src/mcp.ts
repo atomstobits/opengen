@@ -1691,6 +1691,7 @@ async function sendMcpWebResponse(
   options: {
     sse: boolean;
     pathname: '/mcp' | '/mcp/readonly';
+    extraHeaders?: Record<string, string>;
     onComplete?: () => void;
     onAbort?: () => void;
     maxSseMs?: number;
@@ -1701,6 +1702,7 @@ async function sendMcpWebResponse(
   const sseMode = isSse || options.sse;
   const cacheControl = sseMode ? 'private, no-store, no-transform' : 'no-store';
   const corsHeaders = publicCorsHeaders(options.pathname) ?? {};
+  const extraHeaders = options.extraHeaders ?? {};
   const managedLower = new Set<string>([
     'cache-control',
     'vary',
@@ -1709,6 +1711,7 @@ async function sendMcpWebResponse(
     'transfer-encoding',
     ...(sseMode ? ['x-accel-buffering'] : []),
     ...Object.keys(corsHeaders).map((key) => key.toLowerCase()),
+    ...Object.keys(extraHeaders).map((key) => key.toLowerCase()),
   ]);
   const outHeaders: Record<string, string | string[] | number> = {};
   response.headers.forEach((value, key) => {
@@ -1725,6 +1728,9 @@ async function sendMcpWebResponse(
   outHeaders['Vary'] = 'Authorization';
   if (sseMode) outHeaders['X-Accel-Buffering'] = 'no';
   for (const [key, value] of Object.entries(corsHeaders)) {
+    outHeaders[key] = value;
+  }
+  for (const [key, value] of Object.entries(extraHeaders)) {
     outHeaders[key] = value;
   }
 
@@ -1886,10 +1892,16 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           : new Set([expectedResource]);
       const isAcceptedResource = (resource: string | undefined) =>
         !resource || acceptedResources.has(resource);
+      const canonicalLinkHeader =
+        requestPath === '/mpc' ? `<${expectedResource}>; rel="canonical"` : undefined;
+      const aliasResponseHeaders = canonicalLinkHeader ? { Link: canonicalLinkHeader } : undefined;
       const useSseProgress = requestWantsProgressSse(request.headers.accept, request.body);
       let authenticatedPrincipal: Principal | undefined;
-      const unauthorizedChallenge = () =>
-        reply
+      const unauthorizedChallenge = () => {
+        if (canonicalLinkHeader) {
+          reply.header('Link', canonicalLinkHeader);
+        }
+        return reply
           .code(401)
           .header('Cache-Control', 'no-store')
           .header('Vary', 'Authorization')
@@ -1903,8 +1915,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               request.headers.authorization === undefined
                 ? missingCredentialMessage
                 : rejectedCredentialMessage,
+            ...(requestPath === '/mpc'
+              ? {
+                  canonical_mcp_url: expectedResource,
+                  alias_notice: `/mpc is a typo-rescue alias for canonical ${expectedResource}. OAuth works on both; update your connector URL to ${expectedResource} when convenient.`,
+                }
+              : {}),
             ...context.unauthorizedLinks,
           });
+      };
       // Full /mcp always requires OAuth/Bearer when oauthEnabled is active (triggers OAuth DCR/PKCE discovery).
       // Read-only /mcp/readonly permits zero-auth public discovery (4 public tools: find_models, get_model,
       // estimate_cost, search_docs, plus public opengen:// resources), authenticates and fails closed whenever
@@ -3669,6 +3688,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             description:
               'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request: when freeOffer is returned, proactively mention the free generations available right now, and when freeOffer.arguments is returned and the user asked for a new image from words alone and named no model, call generate with them. A request the user asked to generate that estimate_cost prices at $0 can be submitted with managed billing and maxCostMicros 0. For paid requests, when availableMicros === 0 or lowBalance is true and a topUpTool is returned, ask or confirm an amount and call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
             inputSchema: {},
+            _meta: loadUpfront,
           },
           async () => {
             let balancePrincipal: Principal | undefined = authenticatedPrincipal;
@@ -5299,6 +5319,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           }
           const unknownToolError = buildUnknownToolJsonRpcError(request.body, registeredToolNames);
           if (unknownToolError) {
+            if (canonicalLinkHeader) {
+              reply.header('Link', canonicalLinkHeader);
+            }
             return reply
               .code(200)
               .header('Cache-Control', 'no-store')
@@ -5314,6 +5337,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           await sendMcpWebResponse(reply, response, {
             sse: useSseProgress,
             pathname: mcpPath,
+            extraHeaders: aliasResponseHeaders,
             onAbort: () => abortController.abort(),
             onComplete: () => {
               void transport.close().catch(() => {});
@@ -5331,6 +5355,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         await sendMcpWebResponse(reply, response, {
           sse: useSseProgress,
           pathname: mcpPath,
+          extraHeaders: aliasResponseHeaders,
           onAbort: () => abortController.abort(),
           onComplete: () => {
             void handler.close().catch(() => {});
