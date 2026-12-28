@@ -1,4 +1,8 @@
-import type { GenerateInput, Operation } from '@media-router/contracts';
+import {
+  CODE_VIDEO_INPUT_TOKEN_LIMIT,
+  type GenerateInput,
+  type Operation,
+} from '@media-router/contracts';
 import { formatMicrosUsd } from './format-usd';
 
 /**
@@ -57,9 +61,15 @@ const severalImages: Input = { references: [image, image] };
 const customFaceCount: Input = { faceCount: 100_000 };
 const noTextures: Input = { texture: false, pbr: false };
 
-/** Every table on a page, with the heading above it and its rows of cells, titles first. */
-function tablesOn(markdown: string): Array<{ heading: string; rows: string[][] }> {
-  const tables: Array<{ heading: string; rows: string[][] }> = [];
+interface Table {
+  heading: string;
+  /** Titles first, then the line below them. */
+  rows: string[][];
+}
+
+/** Every table on a page, with the heading above it. */
+function tablesOn(markdown: string): Table[] {
+  const tables: Table[] = [];
   let heading = '';
   let isInTable = false;
   for (const line of markdown.split('\n').map((text) => text.trim())) {
@@ -74,11 +84,22 @@ function tablesOn(markdown: string): Array<{ heading: string; rows: string[][] }
   return tables;
 }
 
-/** The rows of the first table below a heading, without its titles. */
-const tableBelow = (markdown: string, heading: string): string[][] =>
-  tablesOn(markdown)
-    .find((table) => table.heading === heading)
-    ?.rows.slice(2) ?? [];
+/** A cell of BytePlus's tables without its line breaks, code marks and escapes. */
+const plain = (cell: string) => cell.replace(/<br\s*\/?>|[`\\]/g, '').trim();
+
+/** The rows of some tables. Another title can mean another unit, and another column a new charge. */
+function rowsBelow(titles: string, tables: readonly Table[]): string[][] {
+  return tables.flatMap(({ rows: [head = [], , ...rows] }) => {
+    const shown = head.map(plain).join(' | ');
+    if (shown !== titles || rows.some((row) => row.length !== head.length)) {
+      throw new Error(`A price table has another unit or another column: "${shown}".`);
+    }
+    return rows;
+  });
+}
+
+const tablesUnder = (markdown: string, heading: string): Table[] =>
+  tablesOn(markdown).filter((table) => table.heading === heading);
 
 /** The credits of each option in one of Runway's tables. It must have one row for each option. */
 function runwayOptionCredits<Name extends string>(
@@ -86,7 +107,7 @@ function runwayOptionCredits<Name extends string>(
   heading: string,
   known: Record<Name, string>,
 ): Record<Name, number> {
-  const rows = tableBelow(markdown, heading);
+  const rows = rowsBelow('Option | Additional credits', tablesUnder(markdown, heading));
   const names = Object.keys(known) as Name[];
   const rowOf = (name: Name) => rows.find(([option]) => option === known[name]);
   const read = names.map(rowOf);
@@ -123,16 +144,24 @@ export function runway3dPrices(markdown: string, model: string): OptionPrices {
   const creditsOf = (requests: readonly PricedRequest[]) =>
     [...new Set(requests.map(({ usdMicros }) => usdMicros / micros(1)))].sort((a, b) => a - b);
 
-  const rows = tableBelow(markdown, '3D generation pricing').filter(
-    ([name]) => name === `\`${model}\``,
-  );
+  const rows = rowsBelow(
+    'Model | Credits per mesh',
+    tablesUnder(markdown, '3D generation pricing'),
+  ).filter(([name]) => name === `\`${model}\``);
   const cell = rows[0]?.[1];
   if (!cell || rows.length > 1) {
     throw new Error(`Runway's 3D prices do not list ${model} exactly once.`);
   }
   const unreadable = () => new Error(`Runway's price for ${model} has a new form: "${cell}".`);
+  /** For what we do not charge: the page has to go on saying that it is free. */
+  const expectSentence = (sentence: string) => {
+    if (!markdown.includes(sentence)) throw new Error(`Runway no longer says: "${sentence}"`);
+  };
 
   if (model === 'trellis_2') {
+    expectSentence(
+      "Trellis 2's `textureSize`, `decimationTarget`, and `remesh` settings do not change the price.",
+    );
     const sizes = cell.split(', ').map((size) => {
       const match = size.match(/^(\d+(?:\.\d+)?) at `(?:resolution: )?(\d+)`(?: \(default\))?$/);
       if (!match) throw unreadable();
@@ -154,6 +183,7 @@ export function runway3dPrices(markdown: string, model: string): OptionPrices {
   }
 
   if (model === 'tripo3d_h3_1') {
+    expectSentence('Additional reference views do not add charges.');
     const base = cell.match(
       /^(\d+(?:\.\d+)?) for text input or (\d+(?:\.\d+)?) for image input, plus texture and geometry options below$/,
     );
@@ -201,8 +231,12 @@ export function runway3dPrices(markdown: string, model: string): OptionPrices {
   }
 
   if (model === 'hunyuan_3d_3_1_pro') {
-    const base = cell.match(/^(\d+(?:\.\d+)?), plus \d+ for each enabled option below$/);
-    if (!base) throw unreadable();
+    // The table rounds the base price, but Runway adds the options to the exact one.
+    const rounded = cell.match(/^(\d+), plus \d+ for each enabled option below$/)?.[1];
+    const exact = markdown.match(
+      /Charges are summed and rounded up once to a whole credit: the underlying (\d+(?:\.\d+)?)-credit base rounds to \*\*(\d+) credits/,
+    );
+    if (!rounded || !exact || exact[2] !== rounded) throw unreadable();
     const options = runwayOptionCredits(markdown, 'Hunyuan 3D 3.1 Pro options', {
       pbr: 'PBR materials: `enablePbr: true`',
       images: 'More than one reference image',
@@ -212,17 +246,20 @@ export function runway3dPrices(markdown: string, model: string): OptionPrices {
       { name: 'PBR', input: { pbr: true }, usdMicros: micros(options.pbr) },
       { name: 'custom face count', input: customFaceCount, usdMicros: micros(options.faces) },
     ];
-    const usdMicros = micros(Number(base[1]));
+    const usdMicros = micros(Number(exact[1]));
     const requests = [
       ...withExtras({ operation: 'text-to-3d', options: [], input: {}, usdMicros }, extras),
       ...withExtras({ operation: 'image-to-3d', options: [], input: oneImage, usdMicros }, [
         ...extras,
         { name: 'several images', input: severalImages, usdMicros: micros(options.images) },
       ]),
-    ];
+    ].map((request) => ({
+      ...request,
+      usdMicros: micros(Math.ceil(request.usdMicros / micros(1))),
+    }));
     return {
       requests,
-      summary: `${base[1]} credits (${formatMicrosUsd(usdMicros)} base; +${options.pbr} cr each for PBR, multi-view, custom faceCount rounded up once: ${creditsOf(requests).join('/')} cr = ${priceRange(requests)}).`,
+      summary: `${rounded} credits (${formatMicrosUsd(micros(Number(rounded)))} base; +${options.pbr} cr each for PBR, multi-view, custom faceCount rounded up once: ${creditsOf(requests).join('/')} cr = ${priceRange(requests)}).`,
     };
   }
 
@@ -230,53 +267,44 @@ export function runway3dPrices(markdown: string, model: string): OptionPrices {
 }
 
 interface ReplicateTier {
-  criteria: Record<string, string>;
-  description: string;
-  metric: string;
-  priceUsd: number;
-  priceMicros: number;
+  criteria?: Array<{ title?: string; type?: string; value?: string }>;
+  description?: string;
+  prices?: Array<{ price?: string; title?: string; metric?: string; type?: string }>;
 }
 
+/** An entry of Replicate's price list in one line, with everything that decides a price. */
+const describeReplicateTier = ({ criteria, description, prices }: ReplicateTier): string =>
+  [
+    (criteria ?? []).map(({ title, type, value }) => `${title} ${type} ${value}`).join(' and '),
+    (prices ?? [])
+      .map(({ price, title, metric, type }) => `${price} ${title} [${metric}, ${type}]`)
+      .join(' + '),
+    description,
+  ].join(': ');
+
+const REPLICATE_TEXTURED =
+  /^model variant equals normal: \$(\d+(?:\.\d+)?) per output \[generic_output_count, per-unit\] \+ \$(\d+(?:\.\d+)?) per unit \[unspecified_billing_metric, per-unit\]: Per textured 3D model, plus \$\2 each for PBR materials or a custom face count$/;
+const REPLICATE_UNTEXTURED =
+  /^model variant equals geometry: \$(\d+(?:\.\d+)?) per output \[generic_output_count, per-unit\] \+ \$(\d+(?:\.\d+)?) per unit \[unspecified_billing_metric, per-unit\]: Per untextured \(white\) 3D model, plus \$\2 for a custom face count$/;
+
 /** What Hunyuan 3D 3.6 costs on Replicate: a model with or without textures, and units on top. */
-export function replicateHunyuan3dPrices(tiers: readonly ReplicateTier[]): OptionPrices {
+export function replicateHunyuan3dPrices(tiers: readonly unknown[]): OptionPrices {
   // The page holds its price list twice.
-  const prices = [...new Map(tiers.map((tier) => [JSON.stringify(tier), tier])).values()];
-  if (prices.length !== 4) {
-    throw new Error(`Replicate has ${prices.length} prices for this model, and OpenGen knows 4.`);
-  }
-  const priceOf = (variant: string, metric: string) => {
-    const criteria = JSON.stringify({ 'model variant': variant });
-    const tier = prices.find(
-      (item) => JSON.stringify(item.criteria) === criteria && item.metric === metric,
-    );
-    if (!tier) throw new Error(`Replicate's price list has no ${metric} for "${variant}" alone.`);
-    return tier;
-  };
-  // Only the words say which options cost a unit, so they have to be the ones we know.
-  const variant = (name: string, before: string, after: string) => {
-    const unit = priceOf(name, 'unspecified_billing_metric');
-    const words = unit.description.match(/^(.*)\$(\d+(?:\.\d+)?)(.*)$/);
-    if (words?.[1] !== before || Number(words[2]) !== unit.priceUsd || words[3] !== after) {
-      throw new Error(
-        `Replicate's price list has ${unit.priceUsd} USD for an option, and new words for it: "${unit.description}".`,
-      );
+  const lines = [...new Set(tiers.map((tier) => describeReplicateTier(tier as ReplicateTier)))];
+  const read = (known: RegExp) => {
+    const amounts = lines.map((line) => line.match(known)).find(Boolean);
+    if (!amounts || lines.length !== 2) {
+      throw new Error(`Replicate's price list has a new form: ${lines.join(' | ') || 'empty'}`);
     }
+    const [usdMicros, unit] = amounts.slice(1).map((usd) => Math.round(Number(usd) * 1_000_000));
     return {
-      usdMicros: priceOf(name, 'generic_output_count').priceMicros,
-      faces: { name: 'custom face count', input: customFaceCount, usdMicros: unit.priceMicros },
-      pbr: { name: 'PBR', input: { pbr: true }, usdMicros: unit.priceMicros },
+      usdMicros: usdMicros!,
+      faces: { name: 'custom face count', input: customFaceCount, usdMicros: unit! },
+      pbr: { name: 'PBR', input: { pbr: true }, usdMicros: unit! },
     };
   };
-  const textured = variant(
-    'normal',
-    'Per textured 3D model, plus ',
-    ' each for PBR materials or a custom face count',
-  );
-  const untextured = variant(
-    'geometry',
-    'Per untextured (white) 3D model, plus ',
-    ' for a custom face count',
-  );
+  const textured = read(REPLICATE_TEXTURED);
+  const untextured = read(REPLICATE_UNTEXTURED);
   const requests = (['text-to-3d', 'image-to-3d'] as const).flatMap((operation) => {
     const input = operation === 'image-to-3d' ? oneImage : {};
     return [
@@ -304,20 +332,18 @@ export function replicateHunyuan3dPrices(tiers: readonly ReplicateTier[]): Optio
 
 /** What a 3D model costs on BytePlus: one price for all options, billed by its tokens. */
 export function bytePlus3dPrices(markdown: string, model: string): OptionPrices {
-  const plain = (cell: string) => cell.replace(/<br\s*\/?>|[`\\]/g, '').trim();
-  const prices = tablesOn(markdown).flatMap(({ rows: [titles, , ...rows] }) => {
-    const names = titles!.map(plain);
-    const [id, price, formula] = ['Model ID', 'Price', 'Calculation formula'].map((title) =>
-      names.indexOf(title),
-    ) as [number, number, number];
-    if (id < 0 || price < 0 || formula < 0) return [];
-    // A row without a model is another price of the model above it.
-    let current = '';
-    return rows.flatMap((row) => {
-      const cells = row.map(plain);
-      current = cells[id] || current;
-      return current === model ? [{ price: cells[price]!, formula: cells[formula]! }] : [];
-    });
+  const tables = tablesOn(markdown).filter(({ rows }) =>
+    rows.some((row) => row.some((cell) => plain(cell) === model)),
+  );
+  // A row without a model is another price of the model above it.
+  let current = '';
+  const prices = rowsBelow(
+    'Provider | Model ID | Generation mode | Price | Calculation formula',
+    tables,
+  ).flatMap((row) => {
+    const [, id, , price, formula] = row.map(plain);
+    current = id || current;
+    return current === model ? [{ price: price!, formula: formula! }] : [];
   });
   const [found] = prices;
   if (!found || prices.length > 1) {
@@ -344,31 +370,73 @@ export function bytePlus3dPrices(markdown: string, model: string): OptionPrices 
 /** USD for a million tokens. */
 export type TokenPrices = Record<'input' | 'cache read' | 'cache write' | 'output', number>;
 
-/** How Anthropic and OpenAI name the columns with the prices we pass on. */
-const TOKEN_COLUMNS: Record<keyof TokenPrices, RegExp> = {
-  input: /^(?:base|short context) input(?: tokens)?$/i,
-  'cache read': /^(?:cache hits and refreshes|short context cached input)$/i,
-  'cache write': /^(?:5m cache writes|short context 30m write)$/i,
-  output: /^(?:output tokens|short context output)$/i,
-};
+/** The tables of Anthropic and OpenAI, and which of their columns have the prices we pass on. */
+const TOKEN_TABLES: Array<{
+  titles: string;
+  columns: Record<keyof TokenPrices, string>;
+  /** Whether the longest request that OpenGen sends still has these prices. */
+  holdsForLongRequests: (markdown: string, names: readonly string[]) => boolean;
+}> = [
+  {
+    titles:
+      'Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens',
+    columns: {
+      input: 'Base input tokens',
+      'cache read': 'Cache hits and refreshes',
+      'cache write': '5m cache writes',
+      output: 'Output tokens',
+    },
+    holdsForLongRequests: (markdown, names) => {
+      const rule = markdown
+        .split('\n')
+        .find((line) =>
+          line.includes('request is billed at the same per-token rate as a 9k-token request'),
+        );
+      const exceptions = rule?.match(/\(except ([^)]*)\)/)?.[1] ?? '';
+      return rule !== undefined && !names.some((name) => exceptions.includes(name));
+    },
+  },
+  {
+    titles:
+      'Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write',
+    columns: {
+      input: 'Short context input',
+      'cache read': 'Short context cached input',
+      'cache write': 'Short context 30m write',
+      output: 'Short context output',
+    },
+    holdsForLongRequests: (markdown) => {
+      const limit = markdown.match(
+        /use \*\*Short\*\* for requests with up to ([\d,]+) input tokens, including cached input/,
+      )?.[1];
+      return Number(limit?.replaceAll(',', '')) >= CODE_VIDEO_INPUT_TOKEN_LIMIT;
+    },
+  },
+];
 
 /**
- * The list prices of a model, from the first table that has them all. Both makers list their
+ * The list prices of a model, from the first table that has it. Both makers list their
  * standard prices first, and those for faster or slower answers below.
  */
 export function makerTokenPrices(markdown: string, names: readonly string[]): TokenPrices {
   for (const { rows } of tablesOn(markdown)) {
-    const columns = Object.entries(TOKEN_COLUMNS).map(
-      ([name, title]) => [name, rows[0]!.findIndex((cell) => title.test(cell))] as const,
-    );
+    const known = TOKEN_TABLES.find(({ titles }) => titles === rows[0]!.join(' | '));
     const found = rows.filter(([name]) => names.includes(name!));
-    if (found.length === 0 || columns.some(([, index]) => index < 0)) continue;
+    if (found.length === 0 || !known) continue;
     if (found.length > 1) throw new Error(`The page lists ${names[0]} more than once.`);
+    if (!known.holdsForLongRequests(markdown, names)) {
+      throw new Error(`The prices of ${names[0]} may not hold for long requests.`);
+    }
     return Object.fromEntries(
-      columns.map(([name, index]) => {
-        const cell = found[0]![index];
-        const usd = cell?.match(/^\$(\d+(?:\.\d+)?)(?: \/ MTok(?:<sup>\d+<\/sup>)?)?$/)?.[1];
+      Object.entries(known.columns).map(([name, title]) => {
+        const cell = found[0]![rows[0]!.indexOf(title)];
+        const [, usd, unit] =
+          cell?.match(/^\$(\d+(?:\.\d+)?)( \/ MTok(?:<sup>\d+<\/sup>)?)?$/) ?? [];
         if (!usd) throw new Error(`Could not read the ${name} price of ${names[0]}: "${cell}".`);
+        // Anthropic names the unit in each cell, OpenAI once above its tables.
+        if (!unit && !markdown.includes('Prices per 1M tokens.')) {
+          throw new Error(`The prices of ${names[0]} may have another unit than 1M tokens.`);
+        }
         return [name, Number(usd)];
       }),
     ) as TokenPrices;

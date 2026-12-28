@@ -89,10 +89,6 @@ describe('prices with options and token prices in the daily price check', () => 
     expect(await after(tripo, RUNWAY, '| 10 for text input', '| 12 for text input')).toEqual([
       drift('text-to-3d', '$0.20', '$0.22'),
     ]);
-    expect(await after(hunyuanPro, RUNWAY, '| 38, plus', '| 40, plus')).toEqual([
-      drift('text-to-3d', '$0.38', '$0.40'),
-      drift('image-to-3d', '$0.38', '$0.40'),
-    ]);
   });
 
   it('fails when Runway lists a charge that OpenGen does not know', async () => {
@@ -135,10 +131,6 @@ describe('prices with options and token prices in the daily price check', () => 
       drift('text-to-3d detailed geometry', '$0.40', '$0.405'),
       drift('image-to-3d detailed geometry', '$0.50', '$0.505'),
     ]);
-    expect(await after(hunyuanPro, RUNWAY, '| 38, plus', '| 38.5, plus')).toEqual([
-      drift('text-to-3d', '$0.38', '$0.385'),
-      drift('image-to-3d', '$0.38', '$0.385'),
-    ]);
     expect(await after(trellis, RUNWAY, '35 at `1536`', '35.5 at `1536`')).toEqual([
       drift('image-to-3d 1536', '$0.35', '$0.355'),
     ]);
@@ -164,6 +156,81 @@ describe('prices with options and token prices in the daily price check', () => 
     expect(await after(route, RUNWAY, from, to)).toEqual([
       error(/has no price for|has a new form/),
     ]);
+  });
+
+  it('adds up the credits of Hunyuan 3D 3.1 Pro as Runway does, and rounds up once', async () => {
+    // 37.5 + 15.5 is 53 credits, as before. Only our words about the extra are out of date.
+    const pbr = 'PBR materials: `enablePbr: true` | 15';
+    expect(await after(hunyuanPro, RUNWAY, pbr, `${pbr}.5`)).toEqual([
+      expect.objectContaining({ severity: 'drift', what: 'text about the price' }),
+    ]);
+    const page = pages[RUNWAY]!.replace('| 38, plus', '| 40, plus').replace('37.5-', '39.5-');
+    const { findings } = await audit([hunyuanPro], {
+      [RUNWAY]: page.replace('**38 credits ($0.38)**', '**40 credits ($0.40)**'),
+    });
+    expect(findings).toEqual([
+      expect.objectContaining({ operation: 'text-to-3d', liveValue: '$0.40' }),
+      expect.objectContaining({ operation: 'image-to-3d', liveValue: '$0.40' }),
+    ]);
+  });
+
+  it.each([
+    [hunyuanPro, '| 38, plus', '| 40, plus'],
+    [hunyuanPro, 'rounded up once to a whole credit', 'rounded up for each option'],
+    [
+      tripo,
+      'Additional reference views do not add charges.',
+      'Each reference view adds 5 credits.',
+    ],
+    [trellis, 'settings do not change the price', 'settings add 5 credits each'],
+  ])('fails when a sentence that our price relies on changes ($id)', async (route, from, to) => {
+    expect(await after(route, RUNWAY, from, to)).toEqual([error(/Runway/)]);
+  });
+
+  it('fails when a price table has another column, or a second table lists the model', async () => {
+    const withColumn = (page: string, title: string, model: string) =>
+      page
+        .split('\n')
+        .map((line) => {
+          if (line.includes(title)) return `${line} Export fee |`;
+          if (/^\|[-:| ]+\|$/.test(line)) return `${line}---|`;
+          return line.startsWith('|') ? `${line} ${line.includes(model) ? '$0.10' : ''} |` : line;
+        })
+        .join('\n');
+    for (const [route, url, title, model] of [
+      [rodin, BYTEPLUS, 'Calculation formula', 'hyper3d-gen2-260112'],
+      [trellis, RUNWAY, 'Credits per mesh', '`trellis_2`'],
+      [hunyuanPro, RUNWAY, 'Additional credits', 'PBR materials'],
+      [opus, ANTHROPIC, 'Base input tokens', 'Claude Opus 5.6'],
+    ] as const) {
+      const { findings } = await audit([route], { [url]: withColumn(pages[url]!, title, model) });
+      expect(findings).toEqual([expect.objectContaining({ severity: 'error', sourceUrl: url })]);
+    }
+    const second = '| Model | Credits per mesh |\n| - | - |\n| `trellis_2` | 60 at `1024` |\n\n';
+    const next = "Trellis 2's `textureSize`";
+    expect(await after(trellis, RUNWAY, next, second + next)).toEqual([error(/exactly once/)]);
+  });
+
+  it.each([
+    [trellis, RUNWAY, '| Model | Credits per mesh |', '| Model | Credits per 1,000 faces |'],
+    [
+      hunyuanPro,
+      RUNWAY,
+      'Pro options\n\n| Option | Additional credits |',
+      'Pro options\n\n| Option | Credits per view |',
+    ],
+    [astra, OPENAI, 'Prices per 1M tokens.', 'Prices per 100K tokens.'],
+  ])('fails when the unit next to a table changes ($id)', async (route, url, from, to) => {
+    expect(await after(route, url, from, to)).toEqual([error(/another unit/)]);
+  });
+
+  it.each([
+    [astra, OPENAI, 'up to 272,000 input tokens', 'up to 128,000 input tokens'],
+    [astra, OPENAI, 'use **Short** for', 'the rates depend on'],
+    [opus, ANTHROPIC, '(except Claude Haiku 5.5)', '(except Claude Haiku 5.5 and Claude Opus 5.6)'],
+    [opus, ANTHROPIC, 'at the same per-token rate as', 'at twice the per-token rate of'],
+  ])('fails when a long request may cost more ($id)', async (route, url, from, to) => {
+    expect(await after(route, url, from, to)).toEqual([error(/long/)]);
   });
 
   it('fails when a page lists a model twice', async () => {
@@ -229,6 +296,29 @@ describe('prices with options and token prices in the daily price check', () => 
     ]) {
       expect(await after(hunyuan, REPLICATE, words, changed)).toEqual([error(/Replicate/)]);
     }
+  });
+
+  it.each([
+    ['a qualified price', '"price": "$0.50"', '"price": "from $0.50"'],
+    ['a price per second', '"price": "$0.50"', '"price": "$0.50 per second"'],
+    ['another currency', '"price": "$0.50"', '"price": "€0.50"'],
+    [
+      'another unit',
+      '"price": "$0.50", "title": "per output"',
+      '"price": "$0.50", "title": "per view"',
+    ],
+    [
+      'another kind of condition',
+      '"type": "equals", "value": "normal"',
+      '"type": "not_equals", "value": "normal"',
+    ],
+    [
+      'a price without a number',
+      '"title": "Untextured model"',
+      '"title": "Untextured model"}, {"criteria": [], "description": "Large models", "prices": [{"metric": "generic_output_count", "price": "Contact us"}]',
+    ],
+  ])('fails when Replicate shows %s', async (_, from, to) => {
+    expect(await after(hunyuan, REPLICATE, from, to)).toEqual([error(/Replicate/)]);
   });
 
   it('fails when Replicate splits the price of a variant, or adds a price', async () => {

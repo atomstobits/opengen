@@ -177,7 +177,6 @@ export interface FalExtractedPricing {
 
 export interface ReplicateExtractedTier {
   criteria: Record<string, string>;
-  description: string;
   metric: string;
   priceUsd: number;
   priceMicros: number;
@@ -185,6 +184,8 @@ export interface ReplicateExtractedTier {
 
 export interface ReplicateExtractedPricing {
   tiers: ReplicateExtractedTier[];
+  /** The entries of the price list as they are on the page. `tiers` leaves out what it cannot use. */
+  rawTiers: unknown[];
   flatPriceMicros: number | null;
   flatMetric: string | null;
   deprecated: boolean;
@@ -1263,6 +1264,7 @@ function extractFalWorldPricing(text: string): FalExtractedPricing {
  */
 export function extractReplicateModelPricing(html: string): ReplicateExtractedPricing {
   const tiers: ReplicateExtractedTier[] = [];
+  const rawTiers: unknown[] = [];
   let flatPriceMicros: number | null = null;
   let flatMetric: string | null = null;
   let deprecated = false;
@@ -1289,6 +1291,7 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
       if (rec.deprecated === true) deprecated = true;
       const currentTiers = rec.current_tiers;
       if (Array.isArray(currentTiers)) {
+        rawTiers.push(...currentTiers);
         for (const tierObj of currentTiers) {
           if (!tierObj || typeof tierObj !== 'object') continue;
           const t = tierObj as Record<string, unknown>;
@@ -1315,13 +1318,7 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
               const priceUsd = Number(priceStr);
               if (!Number.isFinite(priceUsd) || priceUsd <= 0) continue;
               const priceMicros = usdToMicros(priceUsd);
-              tiers.push({
-                criteria: criteriaMap,
-                description: String(t.description ?? ''),
-                metric,
-                priceUsd,
-                priceMicros,
-              });
+              tiers.push({ criteria: criteriaMap, metric, priceUsd, priceMicros });
               const isInputMetric = Boolean(metric && /input/i.test(metric));
               if (
                 Object.keys(criteriaMap).length === 0 &&
@@ -1341,7 +1338,7 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
     }
   }
 
-  return { tiers, flatPriceMicros, flatMetric, deprecated };
+  return { tiers, rawTiers, flatPriceMicros, flatMetric, deprecated };
 }
 
 /** For example `$0.125/s, list $0.167, 25% off`. */
@@ -6577,7 +6574,7 @@ export async function auditCatalogPricing(
           route,
           providerId,
           url,
-          replicateHunyuan3dPrices(extractReplicateModelPricing(body).tiers),
+          replicateHunyuan3dPrices(extractReplicateModelPricing(body).rawTiers),
         ),
       );
     } else if (providerId === 'replicate') {
