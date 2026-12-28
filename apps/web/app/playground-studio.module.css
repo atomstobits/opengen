@@ -367,6 +367,14 @@
   color: var(--subtle);
   font-size: 13px;
 }
+.kept {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+}
+.undo.kept button {
+  padding: 6px 0;
+}
 .modal {
   color: var(--ink);
   background: var(--surface);
