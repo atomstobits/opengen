@@ -73,7 +73,7 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
       /workflow_run:\n {4}workflows: \['Checks', 'Engineer Harness Fork Review', 'Engineer Harness Base Edit'\]\n {4}types: \[completed\]\n/,
     );
     expect(harnessWorkflow).toMatch(
-      /permissions:\n {2}actions: read\n {2}checks: write\n {2}contents: write\n {2}issues: write\n {2}pull-requests: write\n/,
+      /permissions:\n {2}actions: read\n {2}checks: read\n {2}contents: write\n {2}issues: write\n {2}pull-requests: write\n {2}statuses: write\n/,
     );
     expect(syncSection).toMatch(
       /outputs:\n {6}status: \$\{\{ steps\.harness_sync\.outputs\.status \}\}\n {6}base_ref: \$\{\{ steps\.harness_sync\.outputs\.base_ref \}\}\n {6}land_result: \$\{\{ steps\.harness_merge\.outputs\.land_result \}\}\n/,

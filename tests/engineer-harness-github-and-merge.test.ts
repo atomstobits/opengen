@@ -32,6 +32,52 @@ afterEach(() => {
 });
 
 describe('GitHubClient snapshots, permissions, and state comments', () => {
+  // A check run made with GITHUB_TOKEN lands on any older run of the commit, and GitHub only counts
+  // the newest run of each workflow. A commit status belongs to no run, so a draft marked ready on
+  // an unchanged commit keeps its result (atomstobits/opengen-cloud#355).
+  it('reports readiness as a commit status and never as a check run', async () => {
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        requests.push({
+          url: `${init?.method} ${String(input)}`,
+          body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        });
+        return jsonResponse({}, 201);
+      }),
+    );
+    const client = new GitHubClient({ owner: 'atomstobits', repo: 'opengen', token: 'test' });
+    const plan = { name: 'engineer-harness/ready', title: 'Title', summary: 'Reason.' };
+    const runUrl = 'https://github.com/atomstobits/opengen/actions/runs/1';
+
+    await client.reportReadyStatus(
+      HEAD_SHA,
+      { ...plan, status: 'completed', conclusion: 'success' },
+      runUrl,
+    );
+    await client.reportReadyStatus(
+      HEAD_SHA,
+      { ...plan, status: 'in_progress', conclusion: null },
+      runUrl,
+    );
+    await client.reportReadyStatus(
+      HEAD_SHA,
+      { ...plan, status: 'completed', conclusion: 'action_required', summary: 'x'.repeat(300) },
+      null,
+    );
+
+    const url = `POST https://api.github.com/repos/atomstobits/opengen/statuses/${HEAD_SHA}`;
+    const context = 'engineer-harness/ready';
+    const description = 'Title: Reason.';
+    expect(requests).toEqual([
+      { url, body: { context, state: 'success', description, target_url: runUrl } },
+      { url, body: { context, state: 'pending', description, target_url: runUrl } },
+      // GitHub refuses a description of more than 140 characters.
+      { url, body: { context, state: 'failure', description: `Title: ${'x'.repeat(132)}…` } },
+    ]);
+  });
+
   it('paginates reviews, review threads, and GraphQL issue comments and batches collaborator permission lookups once per login', async () => {
     const permissionLookups: string[] = [];
     const threadCursors: unknown[] = [];
@@ -1192,7 +1238,7 @@ describe('CLI runSync, runMerge, and runReconcileMain end-to-end flows', () => {
       expectedHeadOid: string;
       auth: string;
     }> = [];
-    const createdChecks: unknown[] = [];
+    const postedStatuses: Array<{ url: string; body: unknown }> = [];
     const postedComments: string[] = [];
 
     vi.stubGlobal(
@@ -1237,8 +1283,8 @@ describe('CLI runSync, runMerge, and runReconcileMain end-to-end flows', () => {
           postedComments.push((JSON.parse(String(init.body)) as { body: string }).body);
           return jsonResponse({ id: 99 }, 201);
         }
-        if (url.endsWith('/check-runs') && init?.method === 'POST') {
-          createdChecks.push(JSON.parse(String(init.body)));
+        if (url.includes('/statuses/') && init?.method === 'POST') {
+          postedStatuses.push({ url, body: JSON.parse(String(init.body)) });
           return jsonResponse({}, 201);
         }
 
@@ -1450,7 +1496,7 @@ describe('CLI runSync, runMerge, and runReconcileMain end-to-end flows', () => {
       }),
     );
 
-    return { mergedCalls, autoMergeCalls, updateBranchCalls, createdChecks, postedComments };
+    return { mergedCalls, autoMergeCalls, updateBranchCalls, postedStatuses, postedComments };
   };
 
   it('syncs, lands, and refreshes behind internal PRs, refuses unapproved forks, and lands approved forks', async () => {
@@ -1476,6 +1522,12 @@ describe('CLI runSync, runMerge, and runReconcileMain end-to-end flows', () => {
       await runSync();
       await runMerge();
       expect(stdout.join('')).toContain('ready-merge\n');
+      expect(internal.postedStatuses).toEqual([
+        {
+          url: `https://api.github.com/repos/atomstobits/opengen/statuses/${HEAD_SHA}`,
+          body: expect.objectContaining({ context: 'engineer-harness/ready', state: 'success' }),
+        },
+      ]);
       expect(stdout.join('')).toContain(
         `Squash-merged pull request into main (${'e'.repeat(40)}).`,
       );
