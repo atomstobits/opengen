@@ -366,7 +366,8 @@ describe('/mpc typo rescue and /.well-known/oauth-protected-resource/mpc', () =>
     const app = await createLiveMcpApp();
     vi.stubEnv('MEDIA_ROUTER_API_URL', app.listeningOrigin);
 
-    // 1. Unauthenticated POST /mpc triggers RFC 9728 401 challenge matching /mpc
+    // 1. Unauthenticated POST /mpc triggers RFC 9728 401 challenge matching /mpc and advertises
+    // canonical /mcp via Link header + JSON metadata.
     const unauth = await mpcPost(
       new Request('https://opengen.dev/mpc', {
         method: 'POST',
@@ -378,9 +379,14 @@ describe('/mpc typo rescue and /.well-known/oauth-protected-resource/mpc', () =>
     expect(unauth.headers.get('www-authenticate')).toBe(
       'Bearer resource_metadata="https://opengen.dev/.well-known/oauth-protected-resource/mpc", scope="read generate"',
     );
+    expect(unauth.headers.get('link')).toBe('<https://opengen.dev/mcp>; rel="canonical"');
     expect(unauth.headers.get('access-control-allow-origin')).toBe('*');
     expect(unauth.headers.get('cache-control')).toBe('no-store');
-    await unauth.body?.cancel();
+    expect(await unauth.json()).toMatchObject({
+      error: 'unauthorized',
+      canonical_mcp_url: 'https://opengen.dev/mcp',
+      alias_notice: expect.stringContaining('/mpc is a typo-rescue alias'),
+    });
 
     // 2. /.well-known/oauth-protected-resource/mpc serves RFC 9728 §3.3 matching resource https://opengen.dev/mpc
     const metaGet = await mpcMetadataGet(
@@ -428,6 +434,7 @@ describe('/mpc typo rescue and /.well-known/oauth-protected-resource/mpc', () =>
     expect(authed.headers.get('content-type')).toContain('application/json');
     expect(authed.headers.get('cache-control')).toBe('no-store');
     expect(authed.headers.get('access-control-allow-origin')).toBe('*');
+    expect(authed.headers.get('link')).toBe('<https://opengen.dev/mcp>; rel="canonical"');
     const toolsBody = (await authed.json()) as { result?: { tools?: Array<{ name: string }> } };
     expect(toolsBody.result?.tools?.some((tool) => tool.name === 'generate')).toBe(true);
 

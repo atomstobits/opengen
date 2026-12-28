@@ -72,6 +72,23 @@ export function formatGlbByteSize(byteLength: number | undefined): string | null
   return `${(byteLength / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+export const CANVAS_TAP_MAX_TRAVEL_PX = 6;
+
+/**
+ * Distinguishes an intentional primary tap/click on the 3D canvas from an orbit drag so single
+ * clicks provide immediate turntable feedback instead of feeling inert.
+ */
+export function isCanvasTapGesture(deltaX: number, deltaY: number, button = 0): boolean {
+  if (button !== 0 || !Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return false;
+  return Math.hypot(deltaX, deltaY) <= CANVAS_TAP_MAX_TRAVEL_PX;
+}
+
+export function model3dHintText(autoRotate: boolean): string {
+  return autoRotate
+    ? 'Spinning · Click to pause · Drag to orbit · Scroll to zoom'
+    : 'Drag to orbit · Click to spin · Scroll to zoom · R reset · W wireframe';
+}
+
 const TEXTURE_SLOTS = [
   'map',
   'normalMap',
@@ -242,6 +259,14 @@ export function Model3dViewer({
   const autoRotateRef = useRef<boolean>(false);
   const wireframeRef = useRef<boolean>(false);
   const controlsRef = useRef<{ autoRotate: boolean; update: () => void } | null>(null);
+  const pointerDownRef = useRef<{
+    x: number;
+    y: number;
+    pointerId: number;
+    button: number;
+    dragged: boolean;
+  } | null>(null);
+  const lastPointerWasDragRef = useRef<boolean>(false);
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'no-webgl'>(() => {
     if (webglAvailable === false) return 'no-webgl';
@@ -254,6 +279,7 @@ export function Model3dViewer({
   const [wireframe, setWireframe] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
   const [announcement, setAnnouncement] = useState('');
+  const [orbitInteractionCount, setOrbitInteractionCount] = useState(0);
 
   const applyWireframe = useCallback((enabled: boolean) => {
     const root = loadedRootRef.current;
@@ -558,6 +584,79 @@ export function Model3dViewer({
     };
   }, [src, webglAvailable, retryNonce]);
 
+  const toggleAutoRotate = useCallback(() => {
+    setAutoRotate((prev) => {
+      const next = !prev;
+      setAnnouncement(next ? 'Auto-rotate enabled.' : 'Auto-rotate paused.');
+      return next;
+    });
+  }, []);
+
+  const handleCanvasPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (status !== 'ready') return;
+      if (!event.isPrimary || event.button !== 0) {
+        // Multi-touch (pinch-zoom) or secondary pointer input during a primary gesture must
+        // preserve the tracked pointer as a drag rather than clearing it into a false tap.
+        if (pointerDownRef.current) {
+          pointerDownRef.current.dragged = true;
+        }
+        return;
+      }
+      lastPointerWasDragRef.current = false;
+      pointerDownRef.current = {
+        x: event.clientX,
+        y: event.clientY,
+        pointerId: event.pointerId,
+        button: event.button,
+        dragged: false,
+      };
+    },
+    [status],
+  );
+
+  const handleCanvasPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const start = pointerDownRef.current;
+    if (!start || start.pointerId !== event.pointerId || start.dragged) return;
+    if (!isCanvasTapGesture(event.clientX - start.x, event.clientY - start.y, start.button)) {
+      start.dragged = true;
+    }
+  }, []);
+
+  const handleCanvasPointerUp = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const start = pointerDownRef.current;
+      if (!start || start.pointerId !== event.pointerId) return;
+      pointerDownRef.current = null;
+      if (status !== 'ready') return;
+      lastPointerWasDragRef.current =
+        start.dragged ||
+        !isCanvasTapGesture(event.clientX - start.x, event.clientY - start.y, start.button);
+    },
+    [status],
+  );
+
+  const handleCanvasPointerCancel = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerDownRef.current?.pointerId === event.pointerId) {
+      pointerDownRef.current = null;
+      lastPointerWasDragRef.current = false;
+    }
+  }, []);
+
+  const handleCanvasClick = useCallback(() => {
+    if (status !== 'ready') return;
+    const wasDrag = lastPointerWasDragRef.current;
+    lastPointerWasDragRef.current = false;
+    hostRef.current?.focus({ preventScroll: true });
+    if (wasDrag) {
+      // OrbitControls updates only the WebGL framebuffer on drag; record the completed orbit in
+      // DOM state on click so analytics never misclassifies a 3D orbit drag as a dead click.
+      setOrbitInteractionCount((prev) => prev + 1);
+      return;
+    }
+    toggleAutoRotate();
+  }, [status, toggleAutoRotate]);
+
   const handleCanvasKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
       if (status !== 'ready') return;
@@ -568,11 +667,7 @@ export function Model3dViewer({
         setAnnouncement('Camera view reset.');
       } else if (event.code === 'Space') {
         event.preventDefault();
-        setAutoRotate((prev) => {
-          const next = !prev;
-          setAnnouncement(next ? 'Auto-rotate enabled.' : 'Auto-rotate paused.');
-          return next;
-        });
+        toggleAutoRotate();
       } else if (event.key === 'w' || event.key === 'W') {
         event.preventDefault();
         setWireframe((prev) => {
@@ -582,7 +677,7 @@ export function Model3dViewer({
         });
       }
     },
-    [status],
+    [status, toggleAutoRotate],
   );
 
   if (status === 'no-webgl') {
@@ -621,8 +716,15 @@ export function Model3dViewer({
           ref={hostRef}
           tabIndex={0}
           role="application"
-          aria-label={`${title}. Interactive 3D canvas. Press R to reset view, Space to toggle auto-rotate, or W to toggle wireframe.`}
+          aria-label={`${title}. Interactive 3D canvas. Click or press Space to toggle auto-rotate, press R to reset view, or W to toggle wireframe.`}
           className={styles.canvasHost}
+          data-rotating={autoRotate ? 'true' : 'false'}
+          data-orbit-interactions={orbitInteractionCount}
+          onPointerDown={handleCanvasPointerDown}
+          onPointerMove={handleCanvasPointerMove}
+          onPointerUp={handleCanvasPointerUp}
+          onPointerCancel={handleCanvasPointerCancel}
+          onClick={handleCanvasClick}
           onKeyDown={handleCanvasKeyDown}
         />
         <span className={styles.srOnly} role="status" aria-live="polite">
@@ -694,9 +796,7 @@ export function Model3dViewer({
               )}
               {displayBytes && <span className={styles.statPill}>{displayBytes}</span>}
             </div>
-            <span className={styles.hintOverlay}>
-              Drag to orbit · Scroll to zoom · R reset · W wireframe
-            </span>
+            <span className={styles.hintOverlay}>{model3dHintText(autoRotate)}</span>
           </>
         )}
       </div>
@@ -708,13 +808,7 @@ export function Model3dViewer({
             className={styles.btn}
             aria-pressed={autoRotate}
             disabled={status !== 'ready'}
-            onClick={() => {
-              setAutoRotate((prev) => {
-                const next = !prev;
-                setAnnouncement(next ? 'Auto-rotate enabled.' : 'Auto-rotate paused.');
-                return next;
-              });
-            }}
+            onClick={toggleAutoRotate}
           >
             Auto-rotate
           </button>
