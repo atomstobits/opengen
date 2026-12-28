@@ -611,14 +611,14 @@ describe('a search that finds a free offer', () => {
   });
 });
 
-it('asks Claude Code to load the two tools a first image needs', async () => {
+it('asks Claude Code to load the core balance, polling, and generation tools upfront', async () => {
   const server = await start();
   try {
     const { tools } = await server.rpc('tools/list', {});
     const upfront = tools
       .filter((tool: { _meta?: object }) => tool._meta && 'anthropic/alwaysLoad' in tool._meta)
       .map((tool: { name: string }) => tool.name);
-    expect(upfront).toEqual(['job_get', 'generate']);
+    expect(upfront).toEqual(['balance', 'job_get', 'generate']);
   } finally {
     await server.app.close();
   }

@@ -53,11 +53,14 @@ await build({
       export { PlaygroundHistory } from './apps/web/app/playground-history';
       export { PlaygroundPricing } from './apps/web/app/playground-pricing';
       export {
+        CANVAS_TAP_MAX_TRAVEL_PX,
         Model3dViewer,
         Model3dFallbackCard,
         disposeThreeObjectTree,
         formatGlbByteSize,
         isAllowedGlbSourceUrl,
+        isCanvasTapGesture,
+        model3dHintText,
       } from './apps/web/app/model-3d-viewer';
       export {
         FAL_WMA_CONTROL_CHANNEL_LABEL,
@@ -1385,6 +1388,26 @@ describe('Catalog modality filtering, 3D Playground controls & reuse chaining', 
     expect(privateFallbackHtml).toContain('og-private-content');
     expect(privateFallbackHtml).toContain('ph-no-capture');
     expect(privateFallbackHtml).toContain('data-og-private="true"');
+
+    // Interactive 3D canvas distinguishes taps from orbit drags and updates turntable state/hint on click.
+    expect(web.CANVAS_TAP_MAX_TRAVEL_PX).toBe(6);
+    expect(web.isCanvasTapGesture(0, 0, 0)).toBe(true);
+    expect(web.isCanvasTapGesture(3, 4, 0)).toBe(true);
+    expect(web.isCanvasTapGesture(6, 0, 0)).toBe(true);
+    expect(web.isCanvasTapGesture(7, 0, 0)).toBe(false);
+    expect(web.isCanvasTapGesture(5, 5, 0)).toBe(false);
+    expect(web.isCanvasTapGesture(0, 0, 2)).toBe(false);
+    expect(web.isCanvasTapGesture(Number.NaN, 0, 0)).toBe(false);
+    expect(web.model3dHintText(false)).toContain('Click to spin');
+    expect(web.model3dHintText(true)).toContain('Spinning · Click to pause');
+    const model3dViewerSrc = readFileSync(
+      resolve(ossDir, 'apps/web/app/model-3d-viewer.tsx'),
+      'utf8',
+    );
+    expect(model3dViewerSrc).toContain('data-rotating={autoRotate ?');
+    expect(model3dViewerSrc).toContain('data-orbit-interactions={orbitInteractionCount}');
+    expect(model3dViewerSrc).toContain('onClick={handleCanvasClick}');
+    expect(model3dViewerSrc).toContain('onPointerMove={handleCanvasPointerMove}');
 
     // WorldSessionPlayer idle pre-start renders verified session preview above disclosure without auto-starting.
     const genieModel = catalog.models.find((m) => m.id === 'google/genie-4')!;
