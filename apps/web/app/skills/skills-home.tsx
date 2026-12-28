@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { webEditionClient } from '@opengen/web-edition/client';
 import { AgentIcon, McpIcon } from '../brand-icons';
 import { connectActions, mcpAddress } from '../docs/clients/connect-actions';
+import { useEarlyTyping } from '../early-typing';
 import { trackClientEvent } from '../edition-analytics';
 import { formatUsdPrice } from '../format-usd';
 import { buildLoginHref, useHeaderSession } from '../header-session';
@@ -230,6 +231,10 @@ export function SkillsHome({
       turn.current++;
     };
   }, []);
+
+  useEarlyTyping(quickSource, (sourceUrl) => change({ sourceMode: 'url', sourceUrl }));
+  useEarlyTyping(source, (sourceUrl) => change({ sourceUrl }));
+  useEarlyTyping(direction, (brief) => change({ brief }));
 
   const go = (toBrief = false) =>
     requestAnimationFrame(() => {
@@ -598,6 +603,7 @@ export function SkillsHome({
                   placeholder="Paste a social link"
                   autoComplete="off"
                   ref={quickSource}
+                  data-early-typing
                   value={draft.sourceMode === 'url' ? draft.sourceUrl : ''}
                   aria-invalid={linkError}
                   aria-describedby={linkError ? 'quick-error' : 'quick-sources'}
@@ -701,6 +707,7 @@ export function SkillsHome({
                   <input
                     type="url"
                     ref={source}
+                    data-early-typing
                     aria-label="Source video URL or social post link"
                     autoComplete="off"
                     placeholder="Social post or video URL"
@@ -778,6 +785,7 @@ export function SkillsHome({
               </div>
               <textarea
                 ref={direction}
+                data-early-typing
                 aria-label="Creative direction"
                 value={draft.brief}
                 rows={4}

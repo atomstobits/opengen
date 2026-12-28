@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { catalog } from '@media-router/catalog';
+import { holdScripts } from './hydration-helpers';
 import {
   expectPlaygroundModel,
   expectPlaygroundOperation,
@@ -1393,19 +1394,6 @@ test('MCP and API show the exact model icon in the trigger, menu and selected va
   await expect(picker).toHaveText('H3 Flex · Pika');
   await expect(picker).toBeFocused();
 });
-
-// Keeps the page as it is before hydration until the returned function is called.
-async function holdScripts(page: import('@playwright/test').Page) {
-  let resume!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    resume = resolve;
-  });
-  await page.route('**/_next/**/*.js*', async (route) => {
-    await gate;
-    await route.continue();
-  });
-  return resume;
-}
 
 for (const [path, area, label, list] of [
   ['/minimax/h3', '#estimate', 'Model', 'Models'],
