@@ -490,18 +490,14 @@ for (const { source, address, box } of [
     await expect.poll(() => savedDraft(page)).toContain(address);
   });
 
-test('a choice stays when it makes React take over the form', async ({ page }) => {
-  await withSession(page, signedIn);
-  // React takes over a part of the page as soon as somebody uses it, before it passes the event on.
-  // This chooses right after the code of the form has loaded and listens for early typing.
-  await page.addInitScript(() => {
+/**
+ * React takes over a part of the page as soon as somebody uses it, before it passes the event on.
+ * This uses the page right after the code of the form has loaded and listens for early typing.
+ */
+async function useAtTakeover(page: Page, use: () => void) {
+  await page.addInitScript(`(() => {
     const { port1, port2 } = new MessageChannel();
-    port1.onmessage = () => {
-      const region = document.querySelector<HTMLSelectElement>('[aria-label="Endpoint region"]')!;
-      region.value = 'ap-southeast-1';
-      region.dispatchEvent(new Event('input', { bubbles: true }));
-      region.dispatchEvent(new Event('change', { bubbles: true }));
-    };
+    port1.onmessage = ${use};
     const listen = EventTarget.prototype.addEventListener;
     EventTarget.prototype.addEventListener = function (type, listener, options) {
       // React's own listeners are bound functions.
@@ -509,6 +505,16 @@ test('a choice stays when it makes React take over the form', async ({ page }) =
       if (type === 'keyup' && options === true && own) port2.postMessage(null);
       listen.call(this, type, listener, options);
     };
+  })()`);
+}
+
+test('a choice stays when it makes React take over the form', async ({ page }) => {
+  await withSession(page, signedIn);
+  await useAtTakeover(page, () => {
+    const region = document.querySelector<HTMLSelectElement>('[aria-label="Endpoint region"]')!;
+    region.value = 'ap-southeast-1';
+    region.dispatchEvent(new Event('input', { bubbles: true }));
+    region.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await chooseBeforeScripts(page, playground, { Duration: '8' });
   await expect(connected(page)).toBeVisible();
@@ -703,3 +709,204 @@ test('a choice that the browser puts back after a reload is not taken for an ear
   await prompt(page).fill('A paper sailboat');
   await expectChoices(page, { Duration: '5', 'Smart routing priority': 'cost' });
 });
+
+const fallback = (page: Page) => page.getByLabel(/^Try another eligible provider/);
+const tickFallback = (page: Page, path = playground) =>
+  typeIntoBeforeScripts(page, path, limits(page), () => fallback(page).check());
+
+for (const { state, session } of [
+  { state: 'signed-out', session: signedOut },
+  { state: 'signed-in', session: signedIn },
+])
+  test(`a ${state} Playground keeps a box ticked before hydration`, async ({ page }) => {
+    await withSession(page, session);
+    await tickFallback(page);
+    if (session === signedIn) await expect(connected(page)).toBeVisible();
+    await expect(limits(page)).toContainText('Fallback', { timeout: 10_000 });
+    await expect(fallback(page)).toBeChecked();
+    // The next click is the first one that the page hears of.
+    await fallback(page).click();
+    await expect(limits(page)).not.toContainText('Fallback');
+    await expect(fallback(page)).not.toBeChecked();
+  });
+
+test('an early tick replaces only this setting of a saved draft', async ({ page }) => {
+  await withSession(page, signedIn);
+  await page.goto(playground);
+  await expect(connected(page)).toBeVisible();
+  await prompt(page).fill('A long saved prompt');
+  await choice(page, 'Duration').selectOption('8');
+  await choice(page, 'Endpoint region').selectOption('ap-southeast-1');
+  await choice(page, 'Smart routing priority').selectOption('speed');
+  await expect.poll(() => savedDraft(page)).toContain('"preference":"speed"');
+
+  await tickFallback(page);
+  await expect(connected(page)).toBeVisible();
+  await expect(fallback(page)).toBeChecked();
+  await expect(prompt(page)).toHaveValue('A long saved prompt');
+  await expectChoices(page, {
+    Duration: '8',
+    'Endpoint region': 'ap-southeast-1',
+    'Smart routing priority': 'speed',
+  });
+  await expect.poll(() => savedDraft(page)).toContain('"fallback":true');
+});
+
+test('a box that was ticked in a saved draft stays ticked after an early choice', async ({
+  page,
+}) => {
+  await withSession(page, signedIn);
+  await page.goto(playground);
+  await expect(connected(page)).toBeVisible();
+  await prompt(page).fill('A long saved prompt');
+  await limits(page).click();
+  await fallback(page).check();
+  await expect.poll(() => savedDraft(page)).toContain('"fallback":true');
+
+  await chooseBeforeScripts(page, playground, { Duration: '8' });
+  await expect(connected(page)).toBeVisible();
+  await expectChoices(page, { Duration: '8' });
+  await expect(fallback(page)).toBeChecked();
+  await expect.poll(() => savedDraft(page)).toContain('"duration":8');
+  expect(await savedDraft(page)).toContain('"fallback":true');
+});
+
+test('an early tick never allows other providers than the one that a saved draft selects', async ({
+  page,
+}) => {
+  await withSession(page, signedIn);
+  await page.goto(playground);
+  await expect(connected(page)).toBeVisible();
+  await prompt(page).fill('A long saved prompt');
+  await choice(page, 'Provider route').selectOption(wanIn('us-east-1'));
+  await expect.poll(() => savedDraft(page)).toContain(`"routeId":"${wanIn('us-east-1')}"`);
+
+  await tickFallback(page);
+  await expect(connected(page)).toBeVisible();
+  await expect(prompt(page)).toHaveValue('A long saved prompt');
+  await expectChoices(page, { 'Provider route': wanIn('us-east-1') });
+  await expect(fallback(page)).toBeDisabled();
+  await expect(fallback(page)).not.toBeChecked();
+  expect(await savedDraft(page)).toContain('"fallback":false');
+});
+
+for (const first of ['provider', 'tick'])
+  test(`an early provider wins over an early tick, also with the ${first} first`, async ({
+    page,
+  }) => {
+    await withSession(page, signedIn);
+    const steps = [
+      () => choice(page, 'Provider route').selectOption(wanIn('us-east-1')),
+      () => fallback(page).check(),
+    ];
+    if (first === 'tick') steps.reverse();
+    await typeIntoBeforeScripts(page, playground, limits(page), async () => {
+      for (const step of steps) await step();
+    });
+    await expect(connected(page)).toBeVisible();
+    await expectChoices(page, { 'Provider route': wanIn('us-east-1') });
+    await expect(fallback(page)).toBeDisabled();
+    await expect(fallback(page)).not.toBeChecked();
+    await expect.poll(() => savedDraft(page)).toContain(`"routeId":"${wanIn('us-east-1')}"`);
+    expect(await savedDraft(page)).toContain('"fallback":false');
+  });
+
+test('an early tick never reaches the next account', async ({ page }) => {
+  const session = await withSession(page, signedIn);
+  await tickFallback(page);
+  await expect(connected(page)).toBeVisible();
+  await expect(fallback(page)).toBeChecked();
+  session.change({
+    ...signedIn,
+    workspaceId: 'fixture-workspace-b',
+    recoveryScope: 'fixture-identity-b',
+  });
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('opengen:session-changed')));
+  await expect(connected(page)).toContainText('fixture-workspace-b');
+  await expect(fallback(page)).not.toBeChecked();
+  await expect(limits(page)).not.toContainText('Fallback');
+});
+
+test('a tick that the browser puts back after a reload is not taken for an early one', async ({
+  page,
+}) => {
+  await withSession(page, signedOut);
+  await page.goto(playground);
+  await hydrated(fallback(page));
+  await limits(page).click();
+  await fallback(page).check();
+  await expect(limits(page)).toContainText('Fallback');
+  await page.reload();
+  await hydrated(fallback(page));
+  await prompt(page).fill('A paper sailboat');
+  await expect(limits(page)).not.toContainText('Fallback');
+  await expect(fallback(page)).not.toBeChecked();
+});
+
+test('a tick stays when it makes React take over the form', async ({ page }) => {
+  await withSession(page, signedIn);
+  await useAtTakeover(page, () =>
+    document.querySelector<HTMLInputElement>('.fallback-setting input')!.click(),
+  );
+  await chooseBeforeScripts(page, playground, { Duration: '8' });
+  await expect(connected(page)).toBeVisible();
+  await expectChoices(page, { Duration: '8' });
+  await expect.poll(() => savedDraft(page)).toContain('"fallback":true');
+  await expect(fallback(page)).toBeChecked();
+});
+
+const reuse = (page: Page, part: string) =>
+  page.getByRole('checkbox', { name: `Reuse all ${part}`, exact: true });
+const agentPrompt = (page: Page) =>
+  page.getByLabel('Generated MCP prompt', { exact: true }).inputValue();
+
+for (const path of ['/skills', '/skills/reverse-video'])
+  for (const { part, other } of [
+    { part: 'visuals', other: 'audio' },
+    { part: 'audio', other: 'visuals' },
+  ])
+    test(`“Reuse all ${part}” ticked before hydration reaches the prompt on ${path}`, async ({
+      page,
+    }) => {
+      await withSession(page, signedOut);
+      await page.goto(path);
+      await hydrated(reuse(page, part));
+      await reuse(page, part).check();
+      const expected = await agentPrompt(page);
+
+      const resume = await holdScripts(page);
+      try {
+        await page.goto(path, { waitUntil: 'commit' });
+        await reuse(page, part).check();
+      } finally {
+        resume();
+      }
+      await expect.poll(() => agentPrompt(page), { timeout: 10_000 }).toBe(expected);
+      await expect(reuse(page, part)).toBeChecked();
+      await expect(reuse(page, other)).not.toBeChecked();
+      await reuse(page, part).click();
+      await expect(reuse(page, part)).not.toBeChecked();
+      expect(await agentPrompt(page)).not.toBe(expected);
+    });
+
+for (const { last, kept } of [
+  { last: 'tick', kept: true },
+  { last: 'link', kept: false },
+])
+  test(`an early tick belongs to the early link before it: ${last} last`, async ({ page }) => {
+    await withSession(page, signedOut);
+    const link = page.getByLabel('Source video URL or social post link', { exact: true });
+    const address = 'https://www.youtube.com/watch?v=early-tick';
+    const steps = [() => link.fill(address), () => reuse(page, 'visuals').check()];
+    if (last === 'link') steps.reverse();
+    const resume = await holdScripts(page);
+    try {
+      await page.goto('/skills', { waitUntil: 'commit' });
+      for (const step of steps) await step();
+    } finally {
+      resume();
+    }
+    await expect.poll(() => agentPrompt(page), { timeout: 10_000 }).toContain(address);
+    // Another video starts without permission to reuse its parts, as it does later on.
+    await expect(reuse(page, 'visuals')).toBeChecked({ checked: kept });
+  });

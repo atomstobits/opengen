@@ -197,6 +197,7 @@ type EnteredValues = Pick<GenerateInput, 'maxCostMicros'> & {
   /** The provider route and the region, after a choice of either. */
   selection?: { routeId: string | undefined; region: string | undefined };
   preference?: NonNullable<GenerateInput['routing']>['preference'];
+  fallback?: boolean;
 };
 
 /** The free text, settings and spending cap that somebody entered since the page opened. */
@@ -226,12 +227,14 @@ function enteredValues(draft: GenerateInput, opened: GenerateInput): EnteredValu
     entered.selection = { routeId: draft.routeId, region };
   if (draft.routing?.preference !== opened.routing?.preference)
     entered.preference = draft.routing?.preference;
+  if (draft.routing?.fallback !== opened.routing?.fallback)
+    entered.fallback = draft.routing?.fallback;
   return entered;
 }
 
 function withEntered(
   draft: GenerateInput,
-  { input: settings, selection, preference, ...cap }: EnteredValues,
+  { input: settings, selection, preference, fallback, ...cap }: EnteredValues,
 ): GenerateInput {
   const input = { ...draft.input, ...settings };
   if (settings.size) {
@@ -244,6 +247,9 @@ function withEntered(
     input: Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)),
   };
   if (preference) next.routing = { ...next.routing, preference };
+  // A provider route that was chosen, now or in the draft, never gives way to another provider.
+  if (fallback !== undefined && !(selection ?? next).routeId)
+    next.routing = { ...next.routing, fallback };
   if (!selection) return next;
   // Other limits of the draft stay, for example on where a provider may process the request.
   const { routeId: _route, routing, ...rest } = next;
@@ -2266,6 +2272,14 @@ export function Playground({
     if (region && route && regionOf(route) !== region) selectRegion('');
     selectProvider(value === 'auto' ? undefined : value);
   });
+  function selectFallback(fallback: boolean) {
+    const current = draftRef.current;
+    if (current.routeId) return;
+    update({ ...current, routing: { ...current.routing, fallback } });
+  }
+  const fallbackField = useRef<HTMLInputElement>(null);
+  // This comes after the route controls, because a provider that was chosen early rules it out.
+  useEarlyTyping(fallbackField, (ticked) => selectFallback(!!ticked));
 
   const [blockedOperationChange, setBlockedOperationChange] = useState(false);
   useEffect(() => {
@@ -3261,15 +3275,13 @@ export function Playground({
                       )}
                       <label className="fallback-setting">
                         <input
+                          ref={fallbackField}
                           type="checkbox"
+                          data-early-typing
+                          autoComplete="off"
                           checked={draft.routing?.fallback ?? false}
                           disabled={!!draft.routeId}
-                          onChange={(event) =>
-                            update({
-                              ...draft,
-                              routing: { ...draft.routing, fallback: event.target.checked },
-                            })
-                          }
+                          onChange={(event) => selectFallback(event.target.checked)}
                         />
                         <span>
                           Try another eligible provider after a confirmed, unbilled rejection

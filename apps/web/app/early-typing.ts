@@ -10,8 +10,17 @@ const selector = '[data-early-typing]';
 const typed = new WeakMap<Field, EarlyText | 'taken'>();
 let turns = 0;
 
+const isCheckbox = (field: Field): field is HTMLInputElement => field.type === 'checkbox';
+
+/** The text or the choice in a field. A checkbox has the text “on” while it is ticked. */
+function current(field: Field) {
+  if (isCheckbox(field)) return field.checked ? 'on' : '';
+  return field.value;
+}
+
 /** The text or the choice that the server sent. */
 function sent(field: Field) {
+  if (isCheckbox(field)) return field.defaultChecked ? 'on' : '';
   if (!(field instanceof HTMLSelectElement)) return field.defaultValue;
   const options = Array.from(field.options);
   return (options.find((option) => option.defaultSelected) ?? options[0])?.value ?? '';
@@ -20,11 +29,12 @@ function sent(field: Field) {
 function remember(field: Field) {
   const known = typed.get(field);
   if (known === 'taken') return;
+  const text = current(field);
   typed.set(field, {
-    text: field.value,
+    text,
     start: 'selectionStart' in field ? field.selectionStart : null,
     end: 'selectionEnd' in field ? field.selectionEnd : null,
-    turn: known?.text === field.value ? known.turn : ++turns,
+    turn: known?.text === text ? known.turn : ++turns,
   });
 }
 
@@ -32,7 +42,7 @@ if (typeof document !== 'undefined') {
   // This runs before React takes over the page, so each field still knows what the server sent.
   const focused = document.activeElement;
   for (const field of document.querySelectorAll<Field>(selector))
-    if (field !== focused && field.value !== sent(field)) remember(field);
+    if (field !== focused && current(field) !== sent(field)) remember(field);
   if (focused?.matches(selector)) remember(focused as Field);
   // A key or a click can move the caret without changing the text. `selectionchange` would also
   // report the moves that React makes. The window hears of an event before React, which takes over a
@@ -54,7 +64,10 @@ function take(field: Field) {
   if (!early || early === 'taken') return;
   const edited = early.text !== sent(field);
   // Writing the same number again would drop the end of a half-typed “0.”.
-  if (edited && field.value !== early.text) field.value = early.text;
+  if (edited && current(field) !== early.text) {
+    if (isCheckbox(field)) field.checked = !!early.text;
+    else field.value = early.text;
+  }
   if ('setSelectionRange' in field && early.start !== null && document.activeElement === field)
     field.setSelectionRange(early.start, early.end);
   return edited ? { field, text: early.text, turn: early.turn } : undefined;
@@ -65,8 +78,9 @@ function take(field: Field) {
  * page. A controlled field loses that text, and a filled one moves the caret to its start. Mark
  * such a field with `data-early-typing`, point `ref` at it or at an element around it, and store
  * the text in `apply`. With several fields, the text that was changed last comes last. Numbers,
- * sliders and dropdowns work the same way. Turn `autoComplete` off, or the browser can put an old
- * value back after a reload, which looks like early typing.
+ * sliders and dropdowns work the same way, and so do checkboxes, with the text “on” or none. Turn
+ * `autoComplete` off, or the browser can put an old value back after a reload, which looks like
+ * early typing.
  */
 export function useEarlyTyping(
   ref: RefObject<HTMLElement | null>,

@@ -233,9 +233,11 @@ export function SkillsHome({
     };
   }, []);
 
-  useEarlyTyping(main, (text, field) =>
-    change(field === direction.current ? { brief: text } : { sourceMode: 'url', sourceUrl: text }),
-  );
+  useEarlyTyping(main, (text, field) => {
+    if (field.name === 'reuseVisuals') return change({ reuseVisuals: !!text });
+    if (field.name === 'reuseAudio') return change({ reuseAudio: !!text });
+    change(field === direction.current ? { brief: text } : { sourceMode: 'url', sourceUrl: text });
+  });
 
   const go = (toBrief = false) =>
     requestAnimationFrame(() => {
@@ -805,6 +807,9 @@ export function SkillsHome({
                 <label>
                   <input
                     type="checkbox"
+                    name="reuseVisuals"
+                    data-early-typing
+                    autoComplete="off"
                     checked={!!draft.reuseVisuals}
                     onChange={(e) => change({ reuseVisuals: e.target.checked })}
                   />
@@ -813,6 +818,9 @@ export function SkillsHome({
                 <label>
                   <input
                     type="checkbox"
+                    name="reuseAudio"
+                    data-early-typing
+                    autoComplete="off"
                     checked={!!draft.reuseAudio}
                     onChange={(e) => change({ reuseAudio: e.target.checked })}
                   />
