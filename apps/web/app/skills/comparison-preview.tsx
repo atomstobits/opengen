@@ -63,6 +63,7 @@ export function PreviewMotionButton({
       aria-label={label}
       title={label}
       data-early-click
+      data-early-click-on={autoplay || undefined}
       onClick={onToggle}
     >
       <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">

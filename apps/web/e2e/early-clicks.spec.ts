@@ -27,6 +27,8 @@ const button = (page: Page, name: string | RegExp, group?: string) =>
   });
 const agentPrompt = (page: Page) => page.getByLabel('Prompt for your agent');
 const wish = (page: Page) => page.getByLabel('What should the video show?');
+const setup = (page: Page) => page.getByRole('dialog', { name: 'Connect agent' });
+const connect = (page: Page) => button(page, 'Connect an agent').first();
 
 for (const { path, group, name } of [
   { path: '/', group: 'Model type', name: 'Image' },
@@ -93,6 +95,44 @@ test('an impatient second click does not undo the first', async ({ page }) => {
   await expect(more).toHaveAttribute('aria-expanded', 'true');
 });
 
+// These buttons are off in the server's HTML and come on by themselves while the page gets ready.
+// A repeated click would switch them off again. The last early click shows that all were repeated.
+test('an early click on the collection in the address leaves it chosen', async ({ page }) => {
+  const collection = button(page, /^Code to Video/, 'Curated collections');
+  await beforeScripts(page, '/models?collection=code-to-video', async () => {
+    await expect(collection).toHaveAttribute('aria-pressed', 'false');
+    await collection.click();
+    await button(page, 'Video').click();
+  });
+  await expect(button(page, 'Video')).toHaveAttribute('aria-pressed', 'true');
+  await expect(collection).toHaveAttribute('aria-pressed', 'true');
+});
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`an early click turns Autoplay on with motion “${reducedMotion}”`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    const autoplay = page.getByRole('switch', { name: 'Autoplay' });
+    await beforeScripts(page, '/bytedance/seedance-2.6', async () => {
+      await expect(autoplay).toHaveAttribute('aria-checked', 'false');
+      await autoplay.click();
+      await connect(page).click();
+    });
+    await expect(setup(page)).toBeVisible();
+    await expect(autoplay).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test(`an early click plays the previews with motion “${reducedMotion}”`, async ({ page }) => {
+    test.skip(process.env.OPENGEN_EDITION !== 'ee', 'Hosted examples');
+    await page.emulateMedia({ reducedMotion });
+    await beforeScripts(page, '/skills/reverse-video', async () => {
+      await button(page, 'Play previews').first().click();
+      await button(page, 'Match the original').click();
+    });
+    await expect(button(page, 'Match the original')).toHaveAttribute('aria-pressed', 'true');
+    await expect(button(page, 'Pause previews').first()).toBeVisible();
+  });
+}
+
 test('a click after hydration counts once', async ({ page }) => {
   const more = seeAll(page);
   await page.goto('/playground');
@@ -133,9 +173,6 @@ test('an early operation keeps a prompt typed before it', async ({ page }) => {
   await expect(edit).toHaveAttribute('aria-pressed', 'true');
   await expect(prompt).toHaveValue('A red bicycle');
 });
-
-const setup = (page: Page) => page.getByRole('dialog', { name: 'Connect agent' });
-const connect = (page: Page) => button(page, 'Connect an agent').first();
 
 test('an early click opens the agent setup', async ({ page }) => {
   await beforeScripts(page, '/skills/blender-video', () => connect(page).click());
