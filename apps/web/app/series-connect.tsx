@@ -10,6 +10,7 @@ import { CodeTabs } from './docs/code-tabs';
 import { useEarlyTyping } from './early-typing';
 import { buildLoginHref, useHeaderSession } from './header-session';
 import { ModelSelect } from './price-controls';
+import { PostCopySignupBanner } from './post-copy-signup-banner';
 import { generationRequests } from '@media-router/docs/generation-request';
 import { formatUsdMicros } from './route-pricing-comparison';
 import { usePublicOrigin } from './public-origin';
@@ -45,6 +46,7 @@ function GenerationRequests({
   const inputId = useId();
   const { request, prompt, limit, pending, edited, error } = draft;
   const [preview, setPreview] = useState<'prompt' | 'curl'>();
+  const [copiedSnippet, setCopiedSnippet] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   useEarlyTyping(editor, draft.change);
@@ -166,6 +168,7 @@ function GenerationRequests({
                 className={styles.copy}
                 label={copy}
                 onCopyStart={() => setPreview(id)}
+                onCopied={() => setCopiedSnippet(true)}
               />
               <button
                 type="button"
@@ -217,6 +220,12 @@ function GenerationRequests({
           </>
         )}
       </div>
+      <PostCopySignupBanner
+        surface="series_connect"
+        compact
+        visible={copiedSnippet}
+        onDismiss={() => setCopiedSnippet(false)}
+      />
       <p className={styles.hint}>
         {limit && (
           <>
@@ -251,6 +260,7 @@ function SetupRow({
   children: ReactNode;
 }) {
   const id = useId();
+  const [copiedRow, setCopiedRow] = useState(false);
   return (
     <div className={styles.setupRow}>
       <div className={styles.setupBar}>
@@ -260,6 +270,7 @@ function SetupRow({
           label={'Copy ' + what}
           className={styles.setupCopy}
           onCopyStart={() => onOpenChange(true)}
+          onCopied={() => setCopiedRow(true)}
           copiedLabel={'Copied ' + what}
           prefix={
             <>
@@ -284,6 +295,12 @@ function SetupRow({
         </button>
       </div>
       <div className={styles.setupBody} hidden={!open} id={id}>
+        <PostCopySignupBanner
+          surface="series_connect"
+          compact
+          visible={copiedRow}
+          onDismiss={() => setCopiedRow(false)}
+        />
         {children}
       </div>
     </div>

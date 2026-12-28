@@ -110,8 +110,10 @@ function manual(origin: string, client: string, workspace: boolean): Instruction
       };
   }
   const steps: Record<string, string> = {
-    chatgpt: 'In ChatGPT Plugins, add a custom MCP server, then enable it in a new chat.',
-    claude: 'In Customize → Connectors, add a custom connector and enable it for the conversation.',
+    chatgpt:
+      'On ChatGPT web (chatgpt.com — custom MCP servers are web-only), open Plugins, add a custom MCP server, then enable it in a new chat.',
+    claude:
+      'Open Customize → Connectors on claude.ai or Claude Desktop (once connected, it syncs across Claude Mobile, Desktop & Web), add a custom connector, and enable it.',
     'grok-bot': 'In Connect apps, add a custom MCP server using Remote HTTPS.',
     openclaw: 'In Control UI, add a Streamable HTTP server under Settings → MCP.',
     hermes: 'Add the URL in Hermes MCP settings, then run hermes mcp test opengen-prices.',

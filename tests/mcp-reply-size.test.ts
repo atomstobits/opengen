@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { lifecycleLabel, type ModelLifecycle } from '@media-router/contracts';
-import type { AccountStore } from '@media-router/engine';
+import { createMediaCapabilitySigner, type AccountStore } from '@media-router/engine';
 import {
   catalog,
   generationProfiles,
@@ -761,4 +761,165 @@ describe('the size of a job reply with a long script', () => {
       await app.close();
     }
   });
+});
+
+describe('the size of an enriched free-generation success reply', () => {
+  // Measured wire size with longest allowed free-offer note (~500 B), signed capability URLs,
+  // plain-text summary (without repeating structured JSON), and top-up bridge across
+  // generate / job_get / job_preview stays well below 6 KB.
+  const ENRICHED_SUCCESS_LIMIT = 6 * KB;
+  const id = '9c4e2f39-6a52-4c5b-9d0b-0b7c3f7f7a22';
+  const fileId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const modelId = 'kling/kling-image-4.0';
+  const routeId = 'kling-ap-southeast-1/kling-kling-image-4.0';
+  const mediaSecret = 's'.repeat(48);
+  const note = 'Terms. '.repeat(71);
+
+  it.each([
+    { variant: 'topUpTool', expectField: 'topUpTool' as const, expectedText: 'create_topup_link' },
+    { variant: 'billingUrl', expectField: 'billingUrl' as const, expectedText: '/billing' },
+  ])(
+    'keeps generate, job_get, and job_preview replies bounded and plain-text for the $variant bridge',
+    async ({ variant, expectField, expectedText }) => {
+      const signer = createMediaCapabilitySigner({
+        publicOrigin: 'https://opengen.example',
+        secret: mediaSecret,
+        storage: {
+          assertOutputAvailable: async () => {},
+          sign: async () => {
+            throw new Error('unused');
+          },
+        },
+      });
+      const signed = await signer.sign(`outputs/${id}/${fileId}.png`, 'image/png', 900);
+      const succeededJob = {
+        id,
+        workspaceId: 'owner',
+        status: 'succeeded' as const,
+        deliveryStatus: 'available' as const,
+        routeId,
+        providerId: 'kling',
+        settledMicros: 0,
+        reservedMicros: 0,
+        input: {
+          modelId,
+          operation: 'text-to-image' as const,
+          billing: 'managed' as const,
+          maxCostMicros: 0,
+          input: { prompt: 'A sunlit stone courtyard' },
+        },
+        outputs: [
+          {
+            kind: 'image' as const,
+            mediaType: 'image/png',
+            url: signed.url,
+            expiresAt: signed.expiresAt,
+            width: 1024,
+            height: 1024,
+          },
+          {
+            kind: 'image' as const,
+            mediaType: 'image/png',
+            url: 'https://raw-provider.example/unverified.png',
+            expiresAt: signed.expiresAt,
+          },
+        ],
+        createdAt: '2026-12-28T00:00:00.000Z',
+        updatedAt: '2026-12-28T00:00:05.000Z',
+      };
+      const app = await buildApp({
+        engine: {
+          accounts: {
+            authenticate: async () => ({ workspaceId: 'owner', scopes: ['read', 'generate'] }),
+          } as unknown as AccountStore,
+          getExecutableRouteIds: () => [routeId],
+          submit: async () => succeededJob as never,
+          getJob: async () => succeededJob as never,
+          getBalance: async () => ({ availableMicros: 0, reservedMicros: 0, currency: 'USD' }),
+        } as unknown as EngineLike,
+        publicUrl: 'https://opengen.example',
+        env: { NODE_ENV: 'test', OPENGEN_MEDIA_SIGNING_SECRET: mediaSecret },
+        extensions: [
+          {
+            id: 'free-offer-size-test',
+            getWorkspaceFreeOffer: () => ({
+              note,
+              routeId,
+              freeOffer: {
+                modelId,
+                operation: 'text-to-image',
+                routeId,
+                remainingFreeUnits: 1,
+                arguments: {
+                  modelId,
+                  operation: 'text-to-image',
+                  billing: 'managed',
+                  maxCostMicros: 0,
+                  waitMs: 40_000,
+                },
+              },
+            }),
+            getInsufficientBalanceExtras: () =>
+              variant === 'topUpTool'
+                ? { topUpTool: 'create_topup_link', minTopUpUsd: 10 }
+                : {
+                    billingUrl: 'https://opengen.example/billing?workspace=owner&source=mcp',
+                    minTopUpUsd: 10,
+                  },
+          },
+        ],
+      });
+      const headers = { accept: 'application/json', authorization: 'Bearer fixture' };
+      const call = async (name: string, args: Record<string, unknown>) =>
+        app.inject({
+          url: '/mcp',
+          method: 'POST',
+          headers,
+          payload: {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          },
+        });
+      try {
+        for (const [tool, args] of [
+          [
+            'generate',
+            {
+              modelId,
+              operation: 'text-to-image',
+              billing: 'managed',
+              maxCostMicros: 0,
+              input: { prompt: 'A sunlit stone courtyard' },
+              idempotencyKey: `free-size-${variant}`,
+            },
+          ],
+          ['job_get', { id }],
+          ['job_preview', { id }],
+        ] as const) {
+          const reply = await call(tool, args as Record<string, unknown>);
+          const parsed = reply.json().result;
+          const text = parsed.content[0].text as string;
+          expect(parsed.isError, `${variant} ${tool}`).not.toBe(true);
+          expect(parsed.structuredContent[expectField], `${variant} ${tool}`).toBeTruthy();
+          expect(parsed.structuredContent.minTopUpUsd, `${variant} ${tool}`).toBe(10);
+          expect(parsed.structuredContent.nextAction, `${variant} ${tool}`).toContain(note.trim());
+          expect(parsed.structuredContent.nextAction, `${variant} ${tool}`).toContain(expectedText);
+          // Plain-text summary carries outcome, verified output link, free-offer note, and next step without repeating JSON.
+          expect(text, `${variant} ${tool}`).not.toMatch(/[{}]|"\w+":/);
+          expect(text, `${variant} ${tool}`).toContain(id);
+          expect(text, `${variant} ${tool}`).toContain(signed.url);
+          expect(text, `${variant} ${tool}`).not.toContain('raw-provider.example');
+          expect(text, `${variant} ${tool}`).toContain(note.trim());
+          expect(text, `${variant} ${tool}`).toContain(expectedText);
+          expect(Buffer.byteLength(reply.body), `${variant} ${tool}`).toBeLessThan(
+            ENRICHED_SUCCESS_LIMIT,
+          );
+        }
+      } finally {
+        await app.close();
+      }
+    },
+  );
 });
