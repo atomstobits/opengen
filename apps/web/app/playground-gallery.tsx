@@ -13,36 +13,59 @@ import styles from './playground-studio.module.css';
 
 // The first response carries only the current operation. Keep later selections
 // independent so a slow response cannot replace examples for the active task.
-export function useOperationExamples(
+export function useOperationExamplesState(
   initial: readonly GalleryExample[] | undefined,
   operation: Operation,
-) {
+): { examples: readonly GalleryExample[] | undefined; pending: boolean } {
   const [loaded, setLoaded] = useState<Partial<Record<Operation, GalleryExample[]>>>({});
+  const [failedOperation, setFailedOperation] = useState<Operation | null>(null);
   const current = loaded[operation];
   const included = initial?.some((example) => example.operation === operation);
+  const needsFetch = Boolean(
+    initial && !included && current === undefined && failedOperation !== operation,
+  );
   useEffect(() => {
-    if (!initial || included || current) return;
+    if (failedOperation !== null && failedOperation !== operation) {
+      setFailedOperation(null);
+    }
+  }, [failedOperation, operation]);
+  useEffect(() => {
+    if (!needsFetch) return;
     const controller = new AbortController();
     void fetch('/playground/gallery/' + operation, {
       credentials: 'same-origin',
       signal: controller.signal,
     })
       .then(async (response) => {
-        if (!response.ok) return;
+        if (!response.ok) {
+          if (!controller.signal.aborted) setFailedOperation(operation);
+          return;
+        }
         const entries: GalleryExample[] = await response.json();
-        if (
-          !controller.signal.aborted &&
-          Array.isArray(entries) &&
-          entries.every((entry) => entry.operation === operation)
-        )
+        if (controller.signal.aborted) return;
+        if (Array.isArray(entries) && entries.every((entry) => entry.operation === operation)) {
           setLoaded((prev) => ({ ...prev, [operation]: entries }));
+        } else {
+          setFailedOperation(operation);
+        }
       })
       .catch(() => {
         /* A missing public preview must not block the editor. */
+        if (!controller.signal.aborted) setFailedOperation(operation);
       });
     return () => controller.abort();
-  }, [initial, operation, included, current]);
-  return included ? initial : current;
+  }, [needsFetch, operation]);
+  return {
+    examples: included ? initial : current,
+    pending: needsFetch,
+  };
+}
+
+export function useOperationExamples(
+  initial: readonly GalleryExample[] | undefined,
+  operation: Operation,
+) {
+  return useOperationExamplesState(initial, operation).examples;
 }
 
 type Ideas = ReturnType<typeof promptIdeas>;
@@ -194,6 +217,25 @@ function StageMedia({ example, suspended }: { example: GalleryExample; suspended
       {example.thumbnail && <source media={narrowScreen} srcSet={example.thumbnail} />}
       <ExampleMedia example={example} />
     </picture>
+  );
+}
+
+export function ExampleGallerySkeleton({ model }: { model: Model }) {
+  return (
+    <div
+      className={styles.gallery}
+      data-testid="playground-gallery-loading"
+      role="status"
+      aria-live="polite"
+    >
+      <div
+        className={`${styles.stage} ${styles.stagePending}`}
+        data-kind={model.modality === '3d' ? '3d' : undefined}
+      >
+        Loading example for {model.name}…
+      </div>
+      <div className={`${styles.caption} ${styles.captionPending}`} aria-hidden="true" />
+    </div>
   );
 }
 

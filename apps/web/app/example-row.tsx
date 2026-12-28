@@ -1,5 +1,6 @@
 'use client';
 
+import { preload } from 'react-dom';
 import type { Model } from '@media-router/contracts';
 import { ModelIcon } from './brand-icons';
 import type { promptIdeas } from './example-library-core';
@@ -8,6 +9,7 @@ import { ExampleThumbnail } from './example-thumbnail';
 import styles from './example-row.module.css';
 
 const maxIdeas = 6;
+const narrowScreen = '(max-width: 960px)';
 
 export function exampleBadge(example: GalleryExample): string | null {
   if (example.kind === '3d') return '3D';
@@ -20,11 +22,13 @@ function ExampleCard({
   example,
   source,
   preview,
+  priority = false,
 }: {
   example: GalleryExample;
   /** The model that made it, when it is not the selected one. */
   source?: Model;
   preview: (example: GalleryExample) => void;
+  priority?: boolean;
 }) {
   const badge = exampleBadge(example);
   const name = source
@@ -40,7 +44,7 @@ function ExampleCard({
         onClick={() => preview(example)}
       >
         <span className={styles.picture}>
-          <ExampleThumbnail example={example} />
+          <ExampleThumbnail example={example} priority={priority} />
           {badge && <span className={styles.badge}>{badge}</span>}
         </span>
         <span className={styles.name}>
@@ -67,6 +71,16 @@ export function ExampleRow({
   seeAll: () => void;
 }) {
   if (!examples.length && !ideas.length) return null;
+  const firstVisible = examples[0] ?? ideas[0]?.example;
+  const firstPreloadSrc =
+    firstVisible && firstVisible.kind !== 'audio'
+      ? firstVisible.kind === 'image'
+        ? (firstVisible.thumbnail ?? firstVisible.src)
+        : firstVisible.thumbnail
+      : undefined;
+  if (firstPreloadSrc) {
+    preload(firstPreloadSrc, { as: 'image', fetchPriority: 'high', media: narrowScreen });
+  }
   return (
     <section
       className={styles.row}
@@ -78,8 +92,13 @@ export function ExampleRow({
         <div className={styles.group}>
           <h3>Made with {model.name}</h3>
           <ul>
-            {examples.map((example) => (
-              <ExampleCard key={example.id} example={example} preview={preview} />
+            {examples.map((example, index) => (
+              <ExampleCard
+                key={example.id}
+                example={example}
+                preview={preview}
+                priority={index === 0}
+              />
             ))}
           </ul>
         </div>
@@ -88,8 +107,14 @@ export function ExampleRow({
         <div className={styles.group}>
           <h3>Ideas from other models</h3>
           <ul>
-            {ideas.slice(0, maxIdeas).map(({ model: source, example }) => (
-              <ExampleCard key={example.id} example={example} source={source} preview={preview} />
+            {ideas.slice(0, maxIdeas).map(({ model: source, example }, index) => (
+              <ExampleCard
+                key={example.id}
+                example={example}
+                source={source}
+                preview={preview}
+                priority={examples.length === 0 && index === 0}
+              />
             ))}
             {ideas.length > maxIdeas && (
               <li>

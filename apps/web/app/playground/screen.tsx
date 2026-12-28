@@ -107,6 +107,9 @@ export async function PlaygroundScreen({ query }: { query: SearchParams }) {
       : selectModelRoutes(initialModelId, catalog).find((r) => r.status !== 'retired')
           ?.operations[0]);
   const extraExamples = await getEditionGalleryExamples();
+  const extraExampleKeys = extraExamples
+    ? [...new Set(extraExamples.map((item) => `${item.modelId}:${item.operation}`))]
+    : undefined;
   const example =
     typeof exampleQuery === 'string' && !sampleQuery
       ? collectExamples(catalog, extraExamples).find(
@@ -146,6 +149,7 @@ export async function PlaygroundScreen({ query }: { query: SearchParams }) {
             rawWorldSessionId ?? '',
           ].join('|')}
           extraExamples={extraExamples?.filter((item) => item.operation === initialTask)}
+          extraExampleKeys={extraExampleKeys}
           initialExampleId={example?.id}
           initialSample={
             example?.prompt || example?.script

@@ -272,7 +272,17 @@
 }
 .stage[data-kind='3d'] {
   aspect-ratio: auto;
+  min-height: 360px;
   max-height: none;
+}
+.stagePending {
+  display: grid;
+  place-items: center;
+  color: var(--subtle);
+  font-size: 13px;
+}
+.captionPending {
+  min-height: 44px;
 }
 .stage[data-kind='3d'] .expand {
   inset: 15px 15px auto auto;

@@ -1017,4 +1017,118 @@ describe('Workstreams 2, 3 & 4 — MCP payload compaction, modelId alias, valida
       await pg.close();
     }
   }, 30_000);
+
+  it('enriches MCP 402 funded_workspace_required with topUpTool guidance (without free image promos) while leaving REST 402 unchanged', async () => {
+    const publicUrl = 'https://opengen.example';
+    const workspaceId = 'ws-unfunded-media-1';
+    const principal = {
+      workspaceId,
+      scopes: ['read', 'generate'],
+      keyId: 'key-1',
+    };
+    const fundedErr = Object.assign(
+      new Error('Video clip preparation requires a funded workspace. Add credit at /billing.'),
+      {
+        statusCode: 402,
+        code: 'funded_workspace_required',
+      },
+    );
+    const stubEngine = {
+      accounts: {
+        authenticate: async () => principal,
+        authenticateApiKey: async () => principal,
+      },
+      authenticate: async () => principal,
+      mediaTasks: {
+        submitTask: async () => {
+          throw fundedErr;
+        },
+      },
+      getExecutableRouteIds: () => [],
+    } as unknown as Parameters<typeof buildApp>[0]['engine'];
+    const extension = {
+      name: 'test-topup-ext',
+      getInsufficientBalanceExtras: async () => ({
+        billingUrl: `${publicUrl}/billing?workspace=${workspaceId}&source=mcp`,
+        minTopUpUsd: 10,
+        topUpTool: 'create_topup_link',
+        hint: 'Do NOT link /billing in embedded apps — call create_topup_link({ amountUsd: 10 }).',
+        messageSuffix: 'Call MCP tool create_topup_link({ amountUsd: 10 }).',
+        freeNote: 'Or try Kling Image 4.0 free.',
+        freeOffer: {
+          modelId: 'kling/kling-image-4.0',
+          arguments: { modelId: 'kling/kling-image-4.0' },
+        },
+      }),
+    };
+    const app = await buildApp({
+      engine: stubEngine,
+      publicUrl,
+      paymentsAvailable: true,
+      minTopUpUsd: 10,
+      extensions: [extension],
+      env: { NODE_ENV: 'test' },
+    });
+    try {
+      const mcpRes = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          authorization: 'Bearer test-key',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'prepare_video_clip',
+            arguments: {
+              idempotencyKey: 'prep-unfunded-1',
+              operation: 'trim',
+              asset: { assetKey: 'ws/ws-unfunded-media-1/sample.mp4' },
+              startSeconds: 0,
+              endSeconds: 5,
+            },
+          },
+        },
+      });
+      expect(mcpRes.statusCode).toBe(200);
+      const mcpResult = mcpRes.json().result;
+      expect(mcpResult.isError).toBe(true);
+      expect(mcpResult.structuredContent.error).toMatchObject({
+        code: 'funded_workspace_required',
+        fundingRequired: true,
+        topUpTool: 'create_topup_link',
+        minTopUpUsd: 10,
+        billingUrl: `${publicUrl}/billing?workspace=${workspaceId}&source=mcp`,
+      });
+      expect(mcpResult.structuredContent.error.message).toContain('create_topup_link');
+      // Free image offers do not unlock funded-workspace media tasks and must be omitted.
+      expect(mcpResult.structuredContent.error.message).not.toContain('Kling Image');
+      expect(mcpResult.structuredContent.error.freeOffer).toBeUndefined();
+
+      const restRes = await app.inject({
+        method: 'POST',
+        url: '/v1/media/prepare-clip',
+        headers: {
+          authorization: 'Bearer test-key',
+          'idempotency-key': 'prep-unfunded-rest-1',
+        },
+        payload: {
+          operation: 'trim',
+          asset: { assetKey: 'ws/ws-unfunded-media-1/sample.mp4' },
+          startSeconds: 0,
+          endSeconds: 5,
+        },
+      });
+      expect(restRes.statusCode).toBe(402);
+      expect(restRes.json().error.code).toBe('funded_workspace_required');
+      expect(restRes.json().error.topUpTool).toBeUndefined();
+      expect(restRes.json().error.fundingRequired).toBeUndefined();
+    } finally {
+      await app.close();
+    }
+  });
 });
