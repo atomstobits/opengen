@@ -246,7 +246,7 @@ export function ModelsCatalogView({
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
-        <div className="segmented" aria-label="Model type">
+        <div className="segmented" aria-label="Model type" data-early-click>
           {(['all', 'video', 'image', 'audio', '3d', 'world'] as const).map((value) => (
             <button
               key={value}
@@ -282,6 +282,7 @@ export function ModelsCatalogView({
           role="group"
           aria-label="Curated collections"
           data-testid="collection-pills"
+          data-early-click
         >
           <button
             type="button"

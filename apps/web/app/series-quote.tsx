@@ -241,6 +241,7 @@ export function SeriesHighlights({
       {biggest && (
         <button
           aria-haspopup="dialog"
+          data-early-click="open"
           title={savingTitle(biggest)}
           onClick={() => compare(biggest)}
         >
@@ -295,6 +296,7 @@ export function VariantLink({
       {d && (
         <button
           className={styles.badge}
+          data-early-click="open"
           style={{ color: discountColor(d.percent) }}
           title={savingTitle(d)}
           aria-haspopup="dialog"
@@ -462,6 +464,7 @@ export function QuickEstimate({ usualVideoPrice }: { usualVideoPrice?: string })
           <button
             aria-haspopup="dialog"
             className={styles.badge}
+            data-early-click="open"
             title={savingTitle(matched)}
             style={{ color: discountColor(matched.percent) }}
             onClick={() => compare(matched)}

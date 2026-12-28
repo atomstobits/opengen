@@ -57,7 +57,14 @@ export function PreviewMotionButton({
 }) {
   const label = autoplay ? 'Pause previews' : 'Play previews';
   return (
-    <button type="button" className={s.control} aria-label={label} title={label} onClick={onToggle}>
+    <button
+      type="button"
+      className={s.control}
+      aria-label={label}
+      title={label}
+      data-early-click
+      onClick={onToggle}
+    >
       <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
         <path d={autoplay ? 'M4 2h3v12H4zM9 2h3v12H9z' : 'M4 2l10 6-10 6z'} />
       </svg>

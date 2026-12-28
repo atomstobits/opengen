@@ -397,7 +397,12 @@ export function OpenApiExplorer({ initialEndpoints }: { initialEndpoints: Explor
           </span>
         </div>
 
-        <div className={styles.filterRow} role="group" aria-label="Filter by HTTP method">
+        <div
+          className={styles.filterRow}
+          role="group"
+          aria-label="Filter by HTTP method"
+          data-early-click
+        >
           <span className={styles.filterLabel}>Method</span>
           {METHODS.map((method) => (
             <button
@@ -412,7 +417,12 @@ export function OpenApiExplorer({ initialEndpoints }: { initialEndpoints: Explor
           ))}
         </div>
 
-        <div className={styles.filterRow} role="group" aria-label="Filter by API group">
+        <div
+          className={styles.filterRow}
+          role="group"
+          aria-label="Filter by API group"
+          data-early-click
+        >
           <span className={styles.filterLabel}>Group</span>
           {tagFilters.map((tag) => (
             <button

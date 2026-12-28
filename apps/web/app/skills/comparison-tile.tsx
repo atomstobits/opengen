@@ -108,6 +108,7 @@ export function ComparisonMasonryTile({
         <button
           type="button"
           className={styles.tileCoverBtn}
+          data-early-click="open"
           tabIndex={isClone ? -1 : 0}
           aria-haspopup="dialog"
           disabled={disabled}

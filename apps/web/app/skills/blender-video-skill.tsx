@@ -118,7 +118,7 @@ export function BlenderVideoSkill({
                 placeholder="What you see, what moves, and the exact words and numbers"
                 onChange={(event) => setBrief(event.target.value)}
               />
-              <div className={s.ideas}>
+              <div className={s.ideas} data-early-click="text">
                 <span>Try</span>
                 {ideas.map(([title, text]) => (
                   <button key={title} type="button" onClick={() => setBrief(text)}>
@@ -129,7 +129,12 @@ export function BlenderVideoSkill({
               <p className={own.label} id="blender-length">
                 Length
               </p>
-              <div className={s.switch} role="group" aria-labelledby="blender-length">
+              <div
+                className={s.switch}
+                role="group"
+                aria-labelledby="blender-length"
+                data-early-click
+              >
                 {lengths.map((value) => (
                   <button
                     key={value}
@@ -144,7 +149,12 @@ export function BlenderVideoSkill({
               <p className={own.label} id="blender-shape">
                 Shape
               </p>
-              <div className={s.switch} role="group" aria-labelledby="blender-shape">
+              <div
+                className={s.switch}
+                role="group"
+                aria-labelledby="blender-shape"
+                data-early-click
+              >
                 {codeVideoRatios.map((value) => (
                   <button
                     key={value}
@@ -168,7 +178,12 @@ export function BlenderVideoSkill({
                     All agents →
                   </AppLink>
                 </div>
-                <div className={s.clients} role="group" aria-label="Choose an agent">
+                <div
+                  className={s.clients}
+                  role="group"
+                  aria-label="Choose an agent"
+                  data-early-click
+                >
                   {agents.map(([slug, title]) => (
                     <button
                       key={slug}

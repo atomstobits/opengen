@@ -2570,12 +2570,22 @@ export function Playground({
           </div>
         )}
         {ideas.length > 0 && allowPrompt && (
-          <button type="button" className={studio.ideaButton} onClick={() => setIdeasOpen(true)}>
+          <button
+            type="button"
+            className={studio.ideaButton}
+            data-early-click="open"
+            onClick={() => setIdeasOpen(true)}
+          >
             <Icon name="spark" size={14} /> Prompt ideas
           </button>
         )}
         {(starterPrompts.length > 0 || (!exactExample && starterPromptFromExample)) && (
-          <div className={styles.starterBar} role="group" aria-label="Starter prompts">
+          <div
+            className={styles.starterBar}
+            role="group"
+            aria-label="Starter prompts"
+            data-early-click="text"
+          >
             <span className={styles.starterLabel}>Try:</span>
             <div className={styles.starterChips}>
               {!exactExample && starterPromptFromExample && (
@@ -2610,7 +2620,12 @@ export function Playground({
           </div>
         )}
         {assetShortcuts.length > 0 && (
-          <div className={styles.assetShortcutBar} role="group" aria-label="Add assets">
+          <div
+            className={styles.assetShortcutBar}
+            role="group"
+            aria-label="Add assets"
+            data-early-click
+          >
             <span className={styles.starterLabel}>Add assets:</span>
             <div className={styles.starterChips}>
               {assetShortcuts.map((shortcut) => (
@@ -2631,7 +2646,7 @@ export function Playground({
 
   const formTools = (
     <div className={styles.paneControls}>
-      <div className={styles.modeToggle} aria-label="Input mode">
+      <div className={styles.modeToggle} aria-label="Input mode" data-early-click>
         {(['form', 'json'] as const).map((value) => (
           <button
             key={value}
@@ -2769,7 +2784,12 @@ export function Playground({
             )}
           </div>
           <div className={styles.workspaceTabs}>
-            <div className={styles.workspaceTabsGroup} role="tablist" aria-label="Playground view">
+            <div
+              className={styles.workspaceTabsGroup}
+              role="tablist"
+              aria-label="Playground view"
+              data-early-click
+            >
               {(
                 [
                   { id: 'playground', label: 'Playground' },

@@ -68,12 +68,12 @@ function PromptIdeas({
         </strong>
         <small>Other models</small>
         {!complete && items.length > 4 && (
-          <button type="button" onClick={() => setAll(!all)} aria-expanded={all}>
+          <button type="button" onClick={() => setAll(!all)} aria-expanded={all} data-early-click>
             {all ? 'Show fewer' : 'See all ' + items.length}
           </button>
         )}
       </div>
-      <div className={styles.thumbs}>
+      <div className={styles.thumbs} data-early-click="open">
         {items.slice(0, all ? undefined : 4).map(({ model, example }) => (
           <button
             type="button"
@@ -113,7 +113,12 @@ function ExamplePicker({
 }: Omit<GalleryProps, 'apply' | 'disabled'> & { inDialog?: boolean }) {
   if (examples.length < 2) return null;
   return (
-    <div className={styles.picker} role="group" aria-label={'Examples for ' + model.name}>
+    <div
+      className={styles.picker}
+      role="group"
+      aria-label={'Examples for ' + model.name}
+      data-early-click="open"
+    >
       {examples.map((item) => (
         <button
           type="button"
@@ -144,6 +149,7 @@ function UsePrompt({
     <button
       type="button"
       className={styles.apply}
+      data-early-click="text"
       disabled={disabled}
       onClick={() => apply(text, field)}
     >
@@ -216,6 +222,7 @@ export function ExampleGallery({
         </span>
         <button
           className={styles.expand}
+          data-early-click="open"
           aria-label="Expand example"
           aria-haspopup="dialog"
           type="button"

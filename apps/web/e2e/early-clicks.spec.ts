@@ -1,0 +1,223 @@
+import { expect, test, type Page } from '@playwright/test';
+import { holdScripts, hydrated } from './hydration-helpers';
+
+// Public pages only. No provider traffic, credentials, or billable jobs.
+test.beforeEach(async ({ page }) => {
+  await page.route('https://media.opengen.dev/**', (route) => route.abort());
+  await page.route('**/api/session', (route) =>
+    route.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+  );
+});
+
+/** Uses the page as the server sent it, before any of its scripts have run. */
+async function beforeScripts(page: Page, path: string, act: () => Promise<unknown>) {
+  const resume = await holdScripts(page);
+  try {
+    await page.goto(path, { waitUntil: 'commit' });
+    await act();
+  } finally {
+    resume();
+  }
+}
+
+const button = (page: Page, name: string | RegExp, group?: string) =>
+  (group ? page.getByRole('group', { name: group }) : page).getByRole('button', {
+    name,
+    exact: true,
+  });
+const agentPrompt = (page: Page) => page.getByLabel('Prompt for your agent');
+const wish = (page: Page) => page.getByLabel('What should the video show?');
+
+for (const { path, group, name } of [
+  { path: '/', group: 'Model type', name: 'Image' },
+  { path: '/models', name: 'Video' },
+  { path: '/models', group: 'Curated collections', name: /^Code to Video/ },
+  { path: '/examples', group: 'Filter by modality', name: /^Video/ },
+  { path: '/playground', group: 'Operation', name: 'Edit image' },
+  { path: '/playground', name: 'JSON' },
+  { path: '/skills/blender-video', group: 'Length', name: '10 s' },
+  { path: '/skills/blender-video', group: 'Shape', name: '9:16' },
+  { path: '/skills/blender-video', group: 'Choose an agent', name: 'Codex' },
+  { path: '/skills/reverse-video', group: 'Video input', name: 'Chat attachment' },
+  { path: '/skills/reverse-video', group: 'Creative mode', name: 'Match the original' },
+  { path: '/docs', group: 'Media type', name: 'Video' },
+  { path: '/docs', group: 'Request preview', name: 'API request' },
+  { path: '/docs/api', group: 'Filter by HTTP method', name: 'POST' },
+])
+  test(`“${name}” clicked before hydration is chosen on ${path}`, async ({ page }) => {
+    const choice = button(page, name, group).first();
+    await beforeScripts(page, path, async () => {
+      await expect(choice).toHaveAttribute('aria-pressed', 'false');
+      await choice.click();
+    });
+    await expect(choice).toHaveAttribute('aria-pressed', 'true');
+  });
+
+for (const { path, list, name } of [
+  { path: '/playground', list: 'Playground view', name: 'MCP & API' },
+  { path: '/docs/quickstart', list: 'Code examples', name: 'Python' },
+  { path: '/docs/quickstart', list: 'Choose agent prompt or MCP client', name: 'Codex' },
+])
+  test(`the tab “${name}” clicked before hydration opens in “${list}”`, async ({ page }) => {
+    const tab = page.getByRole('tablist', { name: list }).first().getByRole('tab', { name });
+    await beforeScripts(page, path, async () => {
+      await expect(tab).toHaveAttribute('aria-selected', 'false');
+      await tab.click();
+    });
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+  });
+
+test('several early choices all count, and the last one in a group wins', async ({ page }) => {
+  await beforeScripts(page, '/skills/blender-video', async () => {
+    await button(page, '15 s').click();
+    await button(page, '9:16').click();
+    await button(page, '10 s').click();
+  });
+  await expect(button(page, '10 s')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(page, '9:16')).toHaveAttribute('aria-pressed', 'true');
+  await expect(agentPrompt(page)).toHaveValue(/9:16/);
+});
+
+const seeAll = (page: Page) =>
+  page
+    .getByTestId('playground-gallery')
+    .getByRole('button', { name: /^(See all \d+|Show fewer)$/ });
+
+test('an impatient second click does not undo the first', async ({ page }) => {
+  const more = seeAll(page);
+  await beforeScripts(page, '/playground', async () => {
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await more.click();
+    await more.click();
+  });
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('a click after hydration counts once', async ({ page }) => {
+  const more = seeAll(page);
+  await page.goto('/playground');
+  await hydrated(more);
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('an early idea fills the wish, also over text typed before it', async ({ page }) => {
+  await beforeScripts(page, '/skills/blender-video', async () => {
+    await wish(page).fill('A paper boat');
+    await button(page, 'Logo reveal').click();
+  });
+  await expect(wish(page)).toHaveValue(/NORTHWIND/);
+  await expect(agentPrompt(page)).toHaveValue(/NORTHWIND/);
+});
+
+test('an early idea never replaces text typed after it', async ({ page }) => {
+  await beforeScripts(page, '/skills/blender-video', async () => {
+    await button(page, 'Logo reveal').click();
+    await wish(page).fill('A paper boat');
+    await button(page, '10 s').click();
+  });
+  await expect(button(page, '10 s')).toHaveAttribute('aria-pressed', 'true');
+  await expect(wish(page)).toHaveValue('A paper boat');
+  await expect(agentPrompt(page)).toHaveValue(/A paper boat/);
+});
+
+test('an early operation keeps a prompt typed before it', async ({ page }) => {
+  const prompt = page.locator('#playground-input-form textarea[name="prompt"]');
+  const edit = button(page, 'Edit image', 'Operation');
+  await beforeScripts(page, '/playground', async () => {
+    await prompt.fill('A red bicycle');
+    await edit.click();
+  });
+  await expect(edit).toHaveAttribute('aria-pressed', 'true');
+  await expect(prompt).toHaveValue('A red bicycle');
+});
+
+const setup = (page: Page) => page.getByRole('dialog', { name: 'Connect agent' });
+const connect = (page: Page) => button(page, 'Connect an agent').first();
+
+test('an early click opens the agent setup', async ({ page }) => {
+  await beforeScripts(page, '/skills/blender-video', () => connect(page).click());
+  await expect(setup(page)).toBeVisible();
+});
+
+test('an early click opens the docs search', async ({ page }) => {
+  await beforeScripts(page, '/docs', () => page.getByTestId('docs-search-trigger').first().click());
+  await expect(page.getByRole('combobox', { name: /search/i })).toBeVisible();
+});
+
+test('an early click opens the example of a model', async ({ page }) => {
+  await beforeScripts(page, '/minimax/h3', () =>
+    button(page, /^View prompt/)
+      .first()
+      .click(),
+  );
+  await expect(page.getByRole('dialog').first()).toBeVisible();
+});
+
+for (const { next, act } of [
+  { next: 'another click', act: (page: Page) => button(page, '10 s').click() },
+  { next: 'typing', act: (page: Page) => wish(page).fill('A paper boat') },
+])
+  test(`no window opens late when ${next} followed the early click`, async ({ page }) => {
+    await beforeScripts(page, '/skills/blender-video', async () => {
+      await connect(page).click();
+      await act(page);
+      await button(page, '9:16').click();
+    });
+    await expect(button(page, '9:16')).toHaveAttribute('aria-pressed', 'true');
+    await expect(setup(page)).toBeHidden();
+  });
+
+test('only buttons that change what the page shows take early clicks', async ({ page }) => {
+  for (const path of [
+    '/',
+    '/models',
+    '/examples',
+    '/playground',
+    '/playground/compare',
+    '/minimax/h3',
+    '/skills',
+    '/skills/blender-video',
+    '/docs',
+    '/docs/quickstart',
+    '/docs/api',
+  ]) {
+    await page.goto(path, { waitUntil: 'domcontentloaded' });
+    const names = await page
+      .locator('button[data-early-click], [data-early-click] button')
+      .evaluateAll((all) => all.map((item) => item.getAttribute('aria-label') ?? item.textContent));
+    expect(names.length, path).toBeGreaterThan(0);
+    // A repeated click must never start a job, sign in, pay, upload, or write to the clipboard.
+    expect(
+      names.filter((name) =>
+        /^(generate|run|submit|create|continue|sign|log|pay|buy|add credit|top|upload|copy)\b/i.test(
+          name!.trim(),
+        ),
+      ),
+      path,
+    ).toEqual([]);
+  }
+});
+
+test('an early click on any other button is not repeated', async ({ page }) => {
+  await page.addInitScript(() => {
+    // Counts the clicks that a script makes.
+    const click = HTMLElement.prototype.click;
+    const repeated: string[] = [];
+    Object.assign(window, { repeated });
+    HTMLElement.prototype.click = function () {
+      repeated.push(this.textContent!);
+      click.call(this);
+    };
+  });
+  await beforeScripts(page, '/skills/blender-video', async () => {
+    await button(page, 'Copy prompt').click();
+    await button(page, '10 s').click();
+  });
+  await expect(button(page, '10 s')).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => (window as unknown as { repeated: string[] }).repeated)).toEqual(
+    ['10 s'],
+  );
+});

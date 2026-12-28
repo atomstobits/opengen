@@ -90,7 +90,7 @@ export function CodeTabs({
   return (
     <div className={styles.wrapper} data-testid="docs-code-tabs">
       <div className={styles.header}>
-        <div className={styles.tabList} role="tablist" aria-label={ariaLabel}>
+        <div className={styles.tabList} role="tablist" aria-label={ariaLabel} data-early-click>
           {tabs.map((tab, index) => (
             <button
               key={`${tab.label}-${index}`}

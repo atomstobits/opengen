@@ -68,7 +68,12 @@ export function ExampleRow({
 }) {
   if (!examples.length && !ideas.length) return null;
   return (
-    <section className={styles.row} aria-label="Examples" data-testid="playground-example-row">
+    <section
+      className={styles.row}
+      aria-label="Examples"
+      data-testid="playground-example-row"
+      data-early-click="open"
+    >
       {examples.length > 0 && (
         <div className={styles.group}>
           <h3>Made with {model.name}</h3>

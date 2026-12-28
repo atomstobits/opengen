@@ -691,7 +691,7 @@ export function SkillsHome({
                   </a>
                 ) : null}
               </div>
-              <div className={s.switch} role="group" aria-label="Video input">
+              <div className={s.switch} role="group" aria-label="Video input" data-early-click>
                 {options.map(([value, title]) => (
                   <button
                     key={value}
@@ -772,7 +772,7 @@ export function SkillsHome({
               <h3>
                 <b>2</b>Describe the result
               </h3>
-              <div className={s.switch} role="group" aria-label="Creative mode">
+              <div className={s.switch} role="group" aria-label="Creative mode" data-early-click>
                 {(['remix', 'replicate'] as const).map((v) => (
                   <button
                     type="button"
@@ -819,7 +819,7 @@ export function SkillsHome({
                   Reuse all audio
                 </label>
               </fieldset>
-              <div className={s.ideas}>
+              <div className={s.ideas} data-early-click="text">
                 <span>Ideas</span>
                 {REVERSE_VIDEO_PRESETS.map((p) => (
                   <button
@@ -911,7 +911,12 @@ export function SkillsHome({
                             All clients ↗
                           </a>
                         </div>
-                        <div className={s.clients} role="group" aria-label="Choose an agent">
+                        <div
+                          className={s.clients}
+                          role="group"
+                          aria-label="Choose an agent"
+                          data-early-click
+                        >
                           {agents.map(([slug, title]) => (
                             <button
                               type="button"

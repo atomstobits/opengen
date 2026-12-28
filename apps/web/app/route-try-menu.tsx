@@ -505,6 +505,7 @@ export function RouteTryMenu({
           ref={triggerRef}
           type="button"
           className={styles.trigger}
+          data-early-click="open"
           aria-label={copied ? `Copied agent prompt for ${routeLabel}` : triggerAriaLabel}
           aria-haspopup="menu"
           aria-expanded={open}

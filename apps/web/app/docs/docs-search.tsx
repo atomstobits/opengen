@@ -107,6 +107,7 @@ export function DocsSearchTrigger({ variant = 'sidebar' }: { variant?: 'sidebar'
       className={variant === 'mobile' ? styles.mobileTrigger : styles.sidebarTrigger}
       data-testid={variant === 'mobile' ? 'docs-search-mobile-trigger' : 'docs-search-trigger'}
       aria-label="Search documentation, API endpoints, MCP tools, and models"
+      data-early-click="open"
       onClick={(event) => {
         window.dispatchEvent(
           new CustomEvent<HTMLElement | null>(OPEN_EVENT, { detail: event.currentTarget }),

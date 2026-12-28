@@ -371,6 +371,7 @@ function ReferencesEditor({
             <button
               type="button"
               className={styles.infoBtn}
+              data-early-click
               aria-label={'About ' + label}
               title={description}
               aria-expanded={infoOpen}
@@ -846,6 +847,7 @@ export function CanonicalControls({
                 <button
                   type="button"
                   className={styles.infoBtn}
+                  data-early-click
                   aria-label={`About ${fieldLabel}`}
                   title={field.description}
                   aria-expanded={openTooltip === name}
@@ -1014,6 +1016,7 @@ export function CanonicalControls({
               <button
                 type="button"
                 className={styles.infoBtn}
+                data-early-click
                 aria-label={`About ${fieldLabel}`}
                 title={field.description}
                 aria-expanded={openTooltip === name}
@@ -1089,7 +1092,7 @@ export function CanonicalControls({
               })()}
             </div>
           ) : (
-            <div className={styles.chipRow} role="group" aria-labelledby={labelId}>
+            <div className={styles.chipRow} role="group" aria-labelledby={labelId} data-early-click>
               {(
                 [
                   {
@@ -1270,7 +1273,7 @@ export function CanonicalControls({
                   sessionDurationPills.length > 0 ||
                   speedPills.length > 0 ||
                   (name === 'duration' && field.durationConstraint?.supportsAuto)) && (
-                  <div className={styles.chipRow}>
+                  <div className={styles.chipRow} data-early-click>
                     {durationPills.map((pill) => {
                       const supportedRoutes =
                         field.durationConstraint?.supportedRouteIdsByValue[pill]?.length;
