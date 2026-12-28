@@ -467,12 +467,28 @@
   padding-bottom: calc(96px + env(safe-area-inset-bottom));
 }
 
+.floatingPostCopy {
+  position: fixed;
+  z-index: 19;
+  bottom: calc(82px + env(safe-area-inset-bottom));
+  inset-inline: 0;
+  width: min(560px, calc(100% - 16px));
+  margin-inline: auto;
+}
+
+.floatingPostCopy > aside {
+  margin-top: 0;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.45),
+    0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
 :global(body):has(
     main :is(input:focus, textarea:focus, select:focus, [role='combobox'][aria-expanded='true']),
     dialog[open],
     [data-testid='docs-search-modal']
   )
-  .floatingBar {
+  :is(.floatingBar, .floatingPostCopy) {
   display: none;
 }
 
