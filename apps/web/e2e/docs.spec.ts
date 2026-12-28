@@ -649,9 +649,11 @@ test('a free comparison carries exact settings and selected provider into MCP, A
   await expect(connect).toHaveAttribute('data-model-id', body.modelId);
   await expect(connect).toContainText('Replicate');
   const link = page.locator('#estimate').getByRole('link', { name: 'Playground' });
-  const params = new URL((await link.getAttribute('href'))!, page.url()).searchParams;
-  expect(params.get('route')).toBe(body.routeId);
-  expect(params.get('sample')).toContain('720p:5');
+  // The settings from the URL replace the page's cheapest estimate after hydration.
+  const linkParam = async (name: string) =>
+    new URL((await link.getAttribute('href'))!, page.url()).searchParams.get(name);
+  await expect.poll(() => linkParam('sample')).toContain('720p:5');
+  expect(await linkParam('route')).toBe(body.routeId);
   expect(submissions).toEqual([]);
 });
 
@@ -687,9 +689,12 @@ test('single-model comparison links omit ?variant= and restore non-default provi
   await expect(connect).toHaveAttribute('data-model-id', 'google/nano-banana-3');
   await expect(connect).toContainText('Replicate');
   const pgLink = page.locator('#estimate').getByRole('link', { name: 'Playground' });
-  const pgParams = new URL((await pgLink.getAttribute('href'))!, page.url()).searchParams;
-  expect(pgParams.get('route')).toBe('replicate-undisclosed/google-nano-banana-3');
-  expect(pgParams.get('sample')).toBe(detailsUrl.searchParams.get('sample'));
+  // The page starts with its cheapest estimate, which can be this route in another
+  // resolution. The settings from the URL replace it after hydration.
+  const pgParam = async (name: string) =>
+    new URL((await pgLink.getAttribute('href'))!, page.url()).searchParams.get(name);
+  await expect.poll(() => pgParam('sample')).toBe(detailsUrl.searchParams.get('sample'));
+  expect(await pgParam('route')).toBe('replicate-undisclosed/google-nano-banana-3');
 
   // Legacy single-model ?variant= sample URLs 308-redirect without variant and still restore the pinned sample.
   const legacyParams = new URLSearchParams(detailsUrl.searchParams);
@@ -699,9 +704,8 @@ test('single-model comparison links omit ?variant= and restore non-default provi
   expect(new URL(page.url()).searchParams.has('variant')).toBe(false);
   await expect(connect).toHaveAttribute('data-model-id', 'google/nano-banana-3');
   await expect(connect).toContainText('Replicate');
-  const legacyPgParams = new URL((await pgLink.getAttribute('href'))!, page.url()).searchParams;
-  expect(legacyPgParams.get('route')).toBe('replicate-undisclosed/google-nano-banana-3');
-  expect(legacyPgParams.get('sample')).toBe(detailsUrl.searchParams.get('sample'));
+  await expect.poll(() => pgParam('sample')).toBe(detailsUrl.searchParams.get('sample'));
+  expect(await pgParam('route')).toBe('replicate-undisclosed/google-nano-banana-3');
 });
 test('guide links and model actions preserve the requested operation', async ({ page }) => {
   for (const [op, id] of [
