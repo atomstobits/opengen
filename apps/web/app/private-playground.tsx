@@ -53,7 +53,7 @@ import {
   usableLink,
 } from './playground-result';
 import { buildExtractedFrameDraft, normalizePayMode } from './playground-reuse';
-import { CanonicalControls } from './playground-controls';
+import { CanonicalControls, writtenFields } from './playground-controls';
 import { getAssetOperationShortcuts } from './playground-fields';
 import { getPlaygroundExample, playgroundExamples, PlaygroundExample } from './playground-example';
 import { PlaygroundPricing, routeIdentity, usd } from './playground-pricing';
@@ -178,6 +178,21 @@ export function shouldReuseInFlightRefresh(
     entry.boundary === target.boundary,
   );
 }
+
+type WrittenText = Partial<Record<(typeof writtenFields)[number], string>>;
+
+/** The free text in a draft that differs from the text in `other`. */
+function writtenText(draft: GenerateInput, other: GenerateInput): WrittenText {
+  return Object.fromEntries(
+    writtenFields
+      .filter((name) => draft.input[name]?.trim() && draft.input[name] !== other.input[name])
+      .map((name) => [name, draft.input[name]]),
+  );
+}
+const withText = (draft: GenerateInput, text: WrittenText | null): GenerateInput => ({
+  ...draft,
+  input: { ...draft.input, ...text },
+});
 
 const SIGNIN_HANDOFF_KEY = 'opengen.playground.v1:signin-handoff';
 const SIGNIN_HANDOFF_TTL_MS = 30 * 60 * 1000;
@@ -753,6 +768,15 @@ export function Playground({
     () => readCachedBrowserSession() ?? { authenticated: false },
   );
   const [sessionResolved, setSessionResolved] = useState(() => Boolean(readCachedBrowserSession()));
+  // The draft as the page opened, until the first account is known. Text written before that
+  // belongs to this account. It never reaches a later one.
+  const openedDraft = useRef(sessionResolved ? null : draft);
+  const earlyDraft = useRef<GenerateInput | null>(null);
+  const [replacedText, setReplacedText] = useState<{
+    revision: number;
+    operation: Operation;
+    text: WrittenText;
+  } | null>(null);
   // Only this immutable public seed can survive the first cold session resolution.
   // Later authority changes always start from defaults before scoped recovery.
   const seededDefaultPrompt =
@@ -934,6 +958,9 @@ export function Playground({
       lastOwner.current = draftOwner(next);
       const seed = welcomeDraft.current;
       welcomeDraft.current = null;
+      const opened = openedDraft.current;
+      earlyDraft.current = opened;
+      if (!next.unavailable) openedDraft.current = null;
       setSessionResolved(true);
       const nextBoundary = JSON.stringify([
         next.authenticated,
@@ -944,15 +971,20 @@ export function Playground({
       if (nextBoundary !== live.current.boundary) {
         live.current.version++;
         advanceResultEpoch();
+        // Somebody may be typing while the page finds the account, so the form stays in place then.
+        if (!opened) setControlsRevision((revision) => revision + 1);
         setDraft((current) =>
           seed === current && next.authenticated
             ? seed
-            : initialPlaygroundRequest(
-                model,
-                routes,
-                current.routeId,
-                current.operation,
-                singleRegion(current),
+            : withText(
+                initialPlaygroundRequest(
+                  model,
+                  routes,
+                  current.routeId,
+                  current.operation,
+                  singleRegion(current),
+                ),
+                opened && writtenText(current, opened),
               ),
         );
         pendingRouteSwitch.current = null;
@@ -967,6 +999,7 @@ export function Playground({
         setByokConnections({ boundary: '', loaded: false, ids: [] });
         setInsufficientBalance(false);
         setInsufficientBalanceOffer(null);
+        setReplacedText(null);
       }
       setSession(next);
     },
@@ -1056,6 +1089,17 @@ export function Playground({
     setInsufficientBalance(false);
     setInsufficientBalanceOffer(null);
   }
+  /** Keeps what somebody wrote while the draft was loading, and offers the text it replaces. */
+  function keepWrittenText(loaded: GenerateInput, text: WrittenText): GenerateInput {
+    const replaced = writtenText(loaded, withText(loaded, text));
+    if (Object.keys(replaced).length > 0)
+      setReplacedText({
+        revision: controlsRevision,
+        operation: loaded.operation,
+        text: replaced,
+      });
+    return withText(loaded, text);
+  }
   function buildRequest() {
     if (jsonDirty) throw new Error('Apply or discard your JSON edits before continuing.');
     if (!controlsValid)
@@ -1090,11 +1134,13 @@ export function Playground({
   }, []);
 
   useEffect(() => {
+    const activeDraft = draftRef.current;
+    const opened = context && earlyDraft.current;
+    if (opened) earlyDraft.current = null;
     setError('');
     setJsonDirty(false);
-    setControlsValid(true);
+    if (!opened) setControlsValid(true);
     setLoadedKey(null);
-    const activeDraft = draftRef.current;
     const explicit =
       explicitOperation.current?.boundary === boundary &&
       explicitOperation.current.request.operation === activeDraft.operation
@@ -1282,6 +1328,7 @@ export function Playground({
     }
     setLineage(context ? (readRecovery(sessionStorage, context, 'lineage', isLineage) ?? []) : []);
     if (next) {
+      if (opened) next = keepWrittenText(next, writtenText(activeDraft, opened));
       draftRef.current = next;
       setDraft(next);
       setJson(JSON.stringify(next, null, 2));
@@ -1314,15 +1361,18 @@ export function Playground({
   useEffect(() => {
     if (!sessionResolved || session.authenticated || authorityPending) return;
     const current = draftRef.current;
+    const opened = earlyDraft.current;
+    earlyDraft.current = null;
     if (current.modelId !== model.id) return;
     const prefill =
       takeSample(current) ??
       consumePlaygroundPrefill(model.id, current.operation, undefined, current.routeId);
     if (!prefill) return;
-    const updated: GenerateInput = {
+    let updated: GenerateInput = {
       ...current,
       input: { ...current.input, ...prefillInput(prefill) },
     };
+    if (opened) updated = keepWrittenText(updated, writtenText(current, opened));
     signedOutEdited.current = true;
     draftRef.current = updated;
     setDraft(updated);
@@ -1610,6 +1660,7 @@ export function Playground({
     const requestHash = requestFingerprint(data);
     setBusy(true);
     setError('');
+    setReplacedText(null);
     setInsufficientBalance(false);
     setInsufficientBalanceOffer(null);
     let submissionSent = false;
@@ -2487,6 +2538,22 @@ export function Playground({
     setIdeasOpen(false);
     setPreviewId(undefined);
   }, [boundary, draft.operation]);
+  const keptTextNote = replacedText?.revision === controlsRevision &&
+    replacedText.operation === draft.operation && (
+      <div className={studio.undo + ' ' + studio.kept} role="status">
+        Kept what you typed while the page loaded.
+        <button
+          type="button"
+          disabled={!allowPrompt}
+          onClick={() => {
+            update(withText(draft, replacedText.text));
+            setReplacedText(null);
+          }}
+        >
+          Restore earlier text
+        </button>
+      </div>
+    );
   const starterFooter =
     canUndo ||
     ideas.length > 0 ||
@@ -2951,7 +3018,7 @@ export function Playground({
                     }
                   >
                     <CanonicalControls
-                      key={`${boundary}:${draft.operation}:${controlsRevision}`}
+                      key={`${draft.operation}:${controlsRevision}`}
                       modelId={model.id}
                       operation={draft.operation}
                       route={routes.find((route) => route.id === draft.routeId)}
@@ -2960,7 +3027,12 @@ export function Playground({
                       authenticated={!authorityPending && !!context?.scopes.includes('generate')}
                       assetPreviews={assetPreviews}
                       onRememberFile={handleRememberFile}
-                      promptFooter={starterFooter}
+                      promptFooter={
+                        <>
+                          {keptTextNote}
+                          {starterFooter}
+                        </>
+                      }
                       onChange={(input) => {
                         if (boundary !== live.current.boundary) return;
                         update({ ...draft, input });

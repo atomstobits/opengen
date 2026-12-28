@@ -18,6 +18,7 @@ import type {
   Route,
 } from '@media-router/contracts';
 import { getGenerationDefinition, promptCharacterCount } from '@media-router/contracts/generation';
+import { useEarlyTyping } from './early-typing';
 import { usePlaygroundAuthority } from './playground-authority';
 import {
   ReferenceUpload,
@@ -587,6 +588,9 @@ function ReferencesEditor({
   );
 }
 
+/** The arguments people write as free text. */
+export const writtenFields = ['prompt', 'script', 'negativePrompt', 'systemPrompt'] as const;
+
 /** All model/operation arguments use the same parent-owned canonical input as JSON and submission. */
 export function CanonicalControls({
   modelId,
@@ -669,6 +673,7 @@ export function CanonicalControls({
 
   const latestInput = useRef(value);
   latestInput.current = value;
+  const controls = useRef<HTMLDivElement>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
   const promptSelection = useRef<{ start: number; end: number } | null>(null);
   const lastLocalPrompt = useRef(value.prompt);
@@ -744,6 +749,13 @@ export function CanonicalControls({
     latestInput.current = changed;
     onChange(changed);
   }
+
+  useEarlyTyping(controls, (text, field) => {
+    const name = writtenFields.find((item) => item === field.name);
+    if (!name) return;
+    if (name === 'prompt') lastLocalPrompt.current = text;
+    set(name, text || undefined);
+  });
 
   function insertReferenceToken(token: string) {
     const { text, caret } = insertPromptToken(
@@ -946,7 +958,7 @@ export function CanonicalControls({
 
     const defaultLabel =
       field.schema.default !== undefined ? String(field.schema.default) : undefined;
-    const multiline = ['prompt', 'script', 'negativePrompt', 'systemPrompt'].includes(name);
+    const multiline = writtenFields.some((field) => field === name);
     const placeholder =
       field.placeholder ??
       (name === 'prompt'
@@ -1402,6 +1414,8 @@ export function CanonicalControls({
           <>
             <textarea
               ref={name === 'prompt' ? promptRef : undefined}
+              data-early-typing
+              autoComplete="off"
               name={name}
               id={id}
               className="og-private-content"
@@ -1536,7 +1550,7 @@ export function CanonicalControls({
   }
 
   return (
-    <div className={styles.controls}>
+    <div className={styles.controls} ref={controls}>
       <div className={styles.grid}>{primaryFields.map(renderField)}</div>
       {advancedFields.length > 0 && (
         <details className={styles.advanced}>
