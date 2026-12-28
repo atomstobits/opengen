@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { holdScripts } from './hydration-helpers';
+import { holdScripts, hydrated } from './hydration-helpers';
 
 // Synthetic sessions only. No provider traffic, credentials, or billable jobs.
 const playground = '/playground?model=alibaba%2Fwan-3.0';
@@ -109,6 +109,32 @@ test('an edit of a model page sample before hydration stays, with the caret in i
   await page.keyboard.type('then late. ');
   await expect(editor).toHaveValue('Early, then late. ' + sample);
 });
+
+for (const { path, name, box } of [
+  {
+    path: '/minimax/h3',
+    name: 'a model page',
+    box: (page: Page) => page.locator('#connect').getByLabel('Prompt', { exact: true }),
+  },
+  { path: '/playground', name: 'the Playground', box: prompt },
+])
+  test(`the caret stays where somebody put it in the sample of ${name} before hydration`, async ({
+    page,
+  }) => {
+    await withSession(page, signedIn);
+    const field = box(page);
+    let sample = '';
+    let caret = 0;
+    await typeBeforeScripts(page, path, field, async () => {
+      sample = await field.inputValue();
+      await page.keyboard.press('End');
+      caret = await field.evaluate((node: HTMLTextAreaElement) => node.selectionStart);
+    });
+    expect(caret).toBeGreaterThan(0);
+    await hydrated(field);
+    await page.keyboard.type('!');
+    await expect(field).toHaveValue(sample.slice(0, caret) + '!' + sample.slice(caret));
+  });
 
 test('a signed-out Playground keeps a prompt typed before hydration', async ({ page }) => {
   await withSession(page, signedOut);

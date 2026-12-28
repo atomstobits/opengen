@@ -6,7 +6,7 @@ type Field = HTMLInputElement | HTMLTextAreaElement;
 type EarlyText = { text: string; start: number | null; end: number | null };
 
 const selector = '[data-early-typing]';
-/** What was typed into each marked field, until its component has taken it over. */
+/** The text and caret of each marked field in use, until its component has taken it over. */
 const typed = new WeakMap<Field, EarlyText | 'taken'>();
 
 function remember(field: Field) {
@@ -17,30 +17,36 @@ function remember(field: Field) {
 if (typeof document !== 'undefined') {
   // This runs before React takes over the page, so `defaultValue` is still what the server sent.
   for (const field of document.querySelectorAll<Field>(selector))
-    if (field.value !== field.defaultValue) remember(field);
-  document.addEventListener(
-    'input',
-    ({ target }) => {
-      if (target instanceof Element && target.matches(selector)) remember(target as Field);
-    },
-    true,
-  );
+    if (field.value !== field.defaultValue || field === document.activeElement) remember(field);
+  // A key or a click can move the caret without changing the text. `selectionchange` would also
+  // report the moves that React makes.
+  for (const type of ['input', 'keyup', 'click'])
+    document.addEventListener(
+      type,
+      ({ target }) => {
+        for (const node of new Set([target, document.activeElement]))
+          if (node instanceof Element && node.matches(selector)) remember(node as Field);
+      },
+      true,
+    );
 }
 
 function take(field: Field) {
   const early = typed.get(field);
   typed.set(field, 'taken');
-  if (!early || early === 'taken' || early.text === field.defaultValue) return;
-  field.value = early.text;
+  if (!early || early === 'taken') return;
+  const edited = early.text !== field.defaultValue;
+  if (edited) field.value = early.text;
   if (early.start !== null && document.activeElement === field)
     field.setSelectionRange(early.start, early.end);
-  return early.text;
+  return edited ? early.text : undefined;
 }
 
 /**
  * React does not report text that was typed into a server-rendered field before it took over the
- * page, and a controlled field loses that text. Mark such a field with `data-early-typing`, point
- * `ref` at it or at an element around it, and store the text in `apply`.
+ * page. A controlled field loses that text, and a filled one moves the caret to its start. Mark
+ * such a field with `data-early-typing`, point `ref` at it or at an element around it, and store
+ * the text in `apply`.
  */
 export function useEarlyTyping(
   ref: RefObject<HTMLElement | null>,
