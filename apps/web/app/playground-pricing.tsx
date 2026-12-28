@@ -46,7 +46,7 @@ import {
 import { formatUsdPrice } from './format-usd';
 import { DiscountBadge } from './discount-badge';
 import { percentOff } from './price-discount';
-import { hasCompletionSamples, Icon } from './ui';
+import { hasCompletionSamples, Icon, resolveSafeHeaderPromoHref } from './ui';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 export { routeIdentity };
 import { eligibleReuseRoutes } from './playground-request';
@@ -1356,15 +1356,17 @@ export function PlaygroundPricing({
     !signInNotice && activePromotion?.coversFullCost
       ? activePromotion.remainingFreeUnits
       : undefined;
-  const signedInCrossModelPromo =
+  const safeCrossModelPromoHref =
     !signInNotice &&
     !activePromotion?.coversFullCost &&
     promotionBanner &&
     !promotionBanner.requiresSignUp &&
-    (promotionBanner.freeRemainingUnits ?? 0) > 0 &&
-    promotionBanner.ctaHref.startsWith('/') &&
-    !promotionBanner.ctaHref.startsWith('//')
-      ? promotionBanner
+    (promotionBanner.freeRemainingUnits ?? 0) > 0
+      ? resolveSafeHeaderPromoHref(promotionBanner.ctaHref)
+      : null;
+  const signedInCrossModelPromo =
+    safeCrossModelPromoHref && promotionBanner
+      ? { ...promotionBanner, ctaHref: safeCrossModelPromoHref }
       : null;
 
   const compareInfo = useMemo(

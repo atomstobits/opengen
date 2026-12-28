@@ -388,7 +388,9 @@ export interface HeaderBalanceDisplay {
 export function resolveSafeHeaderPromoHref(raw?: string | null): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null;
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || /[\\\t\n\r]/.test(trimmed)) {
+    return null;
+  }
   return trimmed;
 }
 
@@ -634,6 +636,7 @@ function HeaderAccountMenuFreeRow({
         nativePlaygroundSwitch ? (
           <a
             href={freeOfferHref}
+            role="menuitem"
             className="header-menu-free-link"
             title={freeOfferTitle}
             onClick={onNavigate}
@@ -643,6 +646,7 @@ function HeaderAccountMenuFreeRow({
         ) : (
           <AppLink
             href={freeOfferHref}
+            role="menuitem"
             className="header-menu-free-link"
             title={freeOfferTitle}
             onClick={onNavigate}

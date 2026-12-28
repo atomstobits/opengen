@@ -514,6 +514,9 @@ describe('SiteHeader balance pill free-generation awareness', () => {
     expect(resolveSafeHeaderPromoHref(freeOfferHref)).toBe(freeOfferHref);
     expect(resolveSafeHeaderPromoHref('https://evil.example/playground')).toBeNull();
     expect(resolveSafeHeaderPromoHref('//evil.example/playground')).toBeNull();
+    expect(resolveSafeHeaderPromoHref('/\\evil.example/playground')).toBeNull();
+    expect(resolveSafeHeaderPromoHref('/\t/evil.example')).toBeNull();
+    expect(resolveSafeHeaderPromoHref('/\n/evil.example')).toBeNull();
     expect(resolveSafeHeaderPromoHref('')).toBeNull();
 
     const promoWithHref = resolveHeaderBalanceDisplay({
