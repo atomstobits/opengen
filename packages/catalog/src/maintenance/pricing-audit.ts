@@ -3613,7 +3613,8 @@ function compareResolutionRateMaps(
   options?: {
     operation?: Operation;
     ratesToCheck?: ReadonlyArray<TargetRateEntry>;
-    toleranceMicros?: number;
+    /** The difference to allow where the page has one price for all tiers. */
+    flatToleranceMicros?: number;
   },
 ): { checked: number; findings: PricingAuditFinding[] } {
   const findings: PricingAuditFinding[] = [];
@@ -3633,11 +3634,12 @@ function compareResolutionRateMaps(
     // When a rate specifies a quality (e.g. `1k/medium`), match that exact quality key, a resolution-independent
     // quality key (`*/medium`), or a flat `*` rate — never silently fall back to an unqualified tier rate.
     const qualityOnlyKey = rate.quality ? `*/${rate.quality.toLowerCase()}` : null;
-    const liveMicros = qualityKey
-      ? (liveRates[qualityKey] ??
-        (qualityOnlyKey ? liveRates[qualityOnlyKey] : undefined) ??
-        liveRates['*'])
-      : (liveRates[tier] ?? liveRates['*']);
+    const liveKey = [qualityKey ?? tier, qualityOnlyKey, '*'].find(
+      (key) => key !== null && liveRates[key] !== undefined,
+    );
+    const liveMicros = liveKey == null ? undefined : liveRates[liveKey];
+    const toleranceMicros =
+      liveKey === '' || liveKey === '*' ? options?.flatToleranceMicros : undefined;
 
     if (liveMicros === undefined) {
       findings.push({
@@ -3657,7 +3659,7 @@ function compareResolutionRateMaps(
     }
 
     checked += 1;
-    if (!approxEqualMicros(rate.usdMicros, liveMicros, options?.toleranceMicros)) {
+    if (!approxEqualMicros(rate.usdMicros, liveMicros, toleranceMicros)) {
       findings.push({
         providerId,
         routeId: route.id,
@@ -5884,7 +5886,7 @@ export async function auditCatalogPricing(
             operation: op as Operation,
             ratesToCheck: ratesForMapCompare,
             ...(live.startingPrice !== null
-              ? { toleranceMicros: ATLAS_CLOUD_STARTING_PRICE_ROUNDING_MICROS }
+              ? { flatToleranceMicros: ATLAS_CLOUD_STARTING_PRICE_ROUNDING_MICROS }
               : {}),
           });
           checkedRates += cmp.checked;
@@ -5904,7 +5906,6 @@ export async function auditCatalogPricing(
           kind === 'parse-error' &&
           /^(?:Missing live pricing evidence|Atlas Cloud .*\bmissing\b)/.test(message);
         const unread = findings.some(isMissingOnPage);
-        const differs = findings.some((finding) => finding.severity === 'drift');
         findings.splice(
           0,
           findings.length,
@@ -5926,22 +5927,19 @@ export async function auditCatalogPricing(
             changes.set(key, { recorded, shown: shown!, ids });
           }
         }
-        // A difference from our own price already says more than a changed starting price.
-        if (!differs) {
-          for (const { recorded, shown, ids } of changes.values()) {
-            findings.push({
-              providerId,
-              routeId: route.id,
-              modelId: route.modelId,
-              kind: 'rate-drift',
-              severity: 'drift',
-              tier: 'starting price',
-              catalogValue: recorded,
-              liveValue: shown,
-              sourceUrl: url,
-              message: `Atlas Cloud's page has changed for ${ids.join(', ')}. Compare our full prices with the model's own page, then update atlascloud-starting-prices.ts.`,
-            });
-          }
+        for (const { recorded, shown, ids } of changes.values()) {
+          findings.push({
+            providerId,
+            routeId: route.id,
+            modelId: route.modelId,
+            kind: 'rate-drift',
+            severity: 'drift',
+            tier: 'starting price',
+            catalogValue: recorded,
+            liveValue: shown,
+            sourceUrl: url,
+            message: `Atlas Cloud's page has changed for ${ids.join(', ')}. Compare our full prices with the model's own page, then update atlascloud-starting-prices.ts.`,
+          });
         }
         if (unread && findings.length === 0) {
           pricesConfirmedOn = endpoints

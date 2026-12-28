@@ -91,6 +91,43 @@ describe('Atlas Cloud prices in the daily price check', () => {
     ]);
   });
 
+  it('allows for rounding in a starting price only, not in a detailed price', async () => {
+    // $0.0479 a second, where OpenGen has $0.0475.
+    const page = models.map((entry) =>
+      entry.id === 'minimax/h3-max/text-to-video'
+        ? { ...entry, pricing: { resolutions: [{ resolution: '480p', video: '0.0479' }] } }
+        : entry,
+    );
+    const { findings } = await audit([findRoute('atlascloud-undisclosed/minimax-h3-max')], page);
+    expect(findings).toEqual([
+      expect.objectContaining({
+        severity: 'drift',
+        operation: 'text-to-video',
+        tier: '480p',
+        catalogValue: '$0.0475',
+        liveValue: '$0.0479',
+      }),
+    ]);
+  });
+
+  it('reports a changed starting price next to a difference on another endpoint', async () => {
+    const page = pageWith('minimax/h3-max/image-to-video', '"0.048"', '"0.05"').map((entry) =>
+      entry.id === 'minimax/h3-max/text-to-video'
+        ? { ...entry, pricing: { resolutions: [{ resolution: '480p', video: '0.06' }] } }
+        : entry,
+    );
+    const { findings } = await audit([findRoute('atlascloud-undisclosed/minimax-h3-max')], page);
+    expect(findings).toEqual([
+      expect.objectContaining({ operation: 'text-to-video', tier: '480p', liveValue: '$0.06' }),
+      expect.objectContaining({
+        tier: 'starting price',
+        catalogValue: '$0.048/s, list $0.05, 5% off',
+        liveValue: '$0.05/s, list $0.05, 5% off',
+        message: expect.stringContaining('minimax/h3-max/image-to-video'),
+      }),
+    ]);
+  });
+
   it('still fails when our own price text lacks a charge', async () => {
     const image = findRoute('atlascloud-undisclosed/minimax-h3-image');
     const page = Object.values(image.upstreamEndpoints!).map((id) => {
@@ -151,6 +188,8 @@ describe('Atlas Cloud prices in the daily price check', () => {
     const changed = await audit([speech], pageWith('xai/tts-v1', '"0.016"', '"0.019"'));
     expect(changed.findings).toEqual([
       expect.objectContaining({ kind: 'rate-drift', catalogValue: '$0.0165', liveValue: '$0.019' }),
+      // Correcting our price is one task, updating the record is another.
+      expect.objectContaining({ kind: 'rate-drift', tier: 'starting price' }),
     ]);
   });
 
