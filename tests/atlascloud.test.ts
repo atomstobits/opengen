@@ -3290,18 +3290,19 @@ describe.runIf(Boolean(databaseUrl))(
               },
             },
           });
-          expect(nb3FeeJob.reservedMicros).toBe(52_259);
+          // The hold has at most one token per byte of the prompt, the bill has a typical number.
+          expect(nb3FeeJob.reservedMicros).toBe(52_385);
           const settledNb3Fee = await workUntilJob(
             feeEngine,
             feeWs,
             nb3FeeJob.id,
             (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
           );
-          expect(settledNb3Fee.settledMicros).toBe(52_259);
+          expect(settledNb3Fee.settledMicros).toBe(52_273);
           expect(settledNb3Fee.billing).toMatchObject({
             costStatus: 'published-tariff',
-            providerCostMicros: 49_770,
-            collectedFeeMicros: 2_489,
+            providerCostMicros: 49_783,
+            collectedFeeMicros: 2_490,
           });
 
           const audioFeeJob = await feeEngine.submit({
@@ -3495,7 +3496,7 @@ describe.runIf(Boolean(databaseUrl))(
           expect(await feeEngine.getBalance(feeWs)).toEqual({
             availableMicros:
               5_000_000 -
-              52_259 -
+              52_273 -
               14_280 -
               settledGpt25Fee.settledMicros! -
               settledMmImgFee.settledMicros! -
