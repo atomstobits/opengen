@@ -17,13 +17,18 @@ import {
   falPriceForSize,
   type FalPricePage,
 } from './fal-price-sentence';
+import { formatMicrosUsd } from './format-usd';
 import {
+  bytePlus3dPrices,
   guideGpuPrice,
   makerTokenPrices,
-  replicateHunyuan3dRequests,
-  runway3dRequests,
+  replicateHunyuan3dPrices,
+  runway3dPrices,
+  type OptionPrices,
   type PricedRequest,
 } from './option-prices';
+
+export { formatMicrosUsd };
 
 /**
  * Strict allowlist of public, credential-free HTTPS provider pricing documentation hosts.
@@ -247,16 +252,6 @@ export function assertAllowedPricingUrl(rawUrl: string): URL {
 
 export function usdToMicros(usd: number): number {
   return Math.round(usd * 1_000_000);
-}
-
-export function formatMicrosUsd(micros: number): string {
-  const dollars = micros / 1_000_000;
-  if (dollars >= 0.01) {
-    const fixed = dollars.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
-    const [, dec = ''] = fixed.split('.');
-    return `$${dec.length < 2 ? dollars.toFixed(2) : fixed}`;
-  }
-  return `$${dollars.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`;
 }
 
 export function normalizeTierKey(raw: string): string {
@@ -2234,8 +2229,6 @@ export interface BytePlusExtractedPricing {
   imageOutputRatesMicros: Record<string, Record<string, number>>;
   imageInputSurchargeMicros: Record<string, number>;
   audioPerMinuteUsd: Record<string, number>;
-  /** Every price that the table of 3D models lists for a model. */
-  modelPrices3d: Record<string, Array<{ usd: number; usdPer1kTokens: number | null }>>;
 }
 
 function parseBytePlusMarkdownCell(raw: string): string {
@@ -2262,6 +2255,17 @@ function parseFirstUsdFromCell(cell: string): number | null {
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
+/** The Markdown inside a page of BytePlus's documentation, or the text itself if it is Markdown. */
+function bytePlusMarkdown(htmlOrMarkdown: string): string {
+  const content = htmlOrMarkdown.match(/"MDContent":"((?:\\.|[^"\\])*)"/)?.[1];
+  if (!content) return htmlOrMarkdown;
+  try {
+    return JSON.parse(`"${content}"`) as string;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Extracts column-labeled ModelArk video token, image tier/input-surcharge, and audio rates from
  * BytePlus ModelArk's embedded `MDContent` Markdown tables (or raw Markdown).
@@ -2273,24 +2277,14 @@ export function extractBytePlusPricing(htmlOrMarkdown: string): BytePlusExtracte
   const imageOutputRatesMicros: Record<string, Record<string, number>> = {};
   const imageInputSurchargeMicros: Record<string, number> = {};
   const audioPerMinuteUsd: Record<string, number> = {};
-  const modelPrices3d: BytePlusExtractedPricing['modelPrices3d'] = {};
 
-  let md = htmlOrMarkdown;
-  const mdMatch = htmlOrMarkdown.match(/"MDContent":"((?:\\.|[^"\\])*)"/);
-  if (mdMatch?.[1]) {
-    try {
-      md = JSON.parse(`"${mdMatch[1]}"`) as string;
-    } catch {
-      md = '';
-    }
-  }
+  const md = bytePlusMarkdown(htmlOrMarkdown);
   if (!md) {
     return {
       videoTokenComponents,
       imageOutputRatesMicros,
       imageInputSurchargeMicros,
       audioPerMinuteUsd,
-      modelPrices3d,
     };
   }
 
@@ -2503,35 +2497,11 @@ export function extractBytePlusPricing(htmlOrMarkdown: string): BytePlusExtracte
     }
   }
 
-  // 4. 3D generation models -> strict | Provider | Model ID | Generation mode | Price | Calculation formula |
-  const section3d = md.match(/##\s+3D generation models[\s\S]*?(?=\n##\s+(?!#)|$)/i)?.[0] ?? '';
-  let columns3d: { model: number; price: number; formula: number } | null = null;
-  let model3d = '';
-  for (const line of section3d.split('\n')) {
-    const cells = splitBytePlusMarkdownRow(line);
-    if (cells.includes('Model ID')) {
-      columns3d = {
-        model: cells.indexOf('Model ID'),
-        price: cells.indexOf('Price'),
-        formula: cells.indexOf('Calculation formula'),
-      };
-      continue;
-    }
-    if (!columns3d) continue;
-    // A row without a model is another price of the model above it.
-    model3d = cells[columns3d.model]?.toLowerCase() || model3d;
-    const usdPer1kTokens = parseFirstUsdFromCell(cells[columns3d.formula] ?? '');
-    for (const usd of parseUsdNumbers(cells[columns3d.price] ?? '')) {
-      (modelPrices3d[model3d] ??= []).push({ usd, usdPer1kTokens });
-    }
-  }
-
   return {
     videoTokenComponents,
     imageOutputRatesMicros,
     imageInputSurchargeMicros,
     audioPerMinuteUsd,
-    modelPrices3d,
   };
 }
 
@@ -3822,15 +3792,13 @@ function verifySummaryNumbersAgainstLive(
 
 /**
  * Compares three things with the prices on a provider's page: what OpenGen would charge for each
- * request, the default prices in the catalog, and the dollar amounts in the text customers read.
- * `alsoListed` holds amounts that text may name although they are not the price of a request.
+ * request, the default prices in the catalog, and the text that customers read.
  */
 function comparePricedRequests(
   route: Route,
   providerId: string,
   sourceUrl: string,
-  requests: readonly PricedRequest[],
-  alsoListed: readonly number[] = [],
+  { requests, summary }: OptionPrices,
 ): { checked: number; findings: PricingAuditFinding[] } {
   const findings: PricingAuditFinding[] = [];
   const different: PricedRequest[] = [];
@@ -3894,16 +3862,22 @@ function comparePricedRequests(
   }
 
   if (findings.length === 0) {
-    const listed = requests.flatMap(({ operation, options, usdMicros }) => {
-      const base = requests.find((other) => other.operation === operation && !other.options.length);
-      const extra = base && options.length > 0 ? [usdMicros - base.usdMicros] : [];
-      return [usdMicros, ...extra].map((micros) => micros / 1_000_000);
-    });
-    const text = verifySummaryNumbersAgainstLive(route, providerId, sourceUrl, [
-      ...new Set([...alsoListed, ...listed]),
-    ]);
-    checked += text.checked;
-    findings.push(...text.findings);
+    checked += 1;
+    const catalogValue = route.publishedPricing?.summary ?? '';
+    if (catalogValue !== summary) {
+      findings.push({
+        providerId,
+        routeId: route.id,
+        modelId: route.modelId,
+        kind: 'rate-drift',
+        severity: 'drift',
+        tier: 'text about the price',
+        catalogValue,
+        liveValue: summary,
+        sourceUrl,
+        message: `The text about the price is "${catalogValue}". With the provider's prices it is "${summary}".`,
+      });
+    }
   }
   return { checked, findings };
 }
@@ -4907,6 +4881,16 @@ export async function auditCatalogPricing(
           }
         }
       }
+    } else if (providerId === 'byteplus' && route.operations.includes('image-to-3d')) {
+      const url = 'https://docs.byteplus.com/en/docs/modelark/model-pricing';
+      comparePage(url, (body) =>
+        comparePricedRequests(
+          route,
+          providerId,
+          url,
+          bytePlus3dPrices(bytePlusMarkdown(body), route.upstreamModelId),
+        ),
+      );
     } else if (providerId === 'byteplus') {
       if (route.deploymentId.startsWith('byteplus-voice-')) {
         const url = 'https://docs.byteplus.com/en/docs/byteplusvoice/TTS_Billing';
@@ -4943,32 +4927,6 @@ export async function auditCatalogPricing(
             const cmp = compareResolutionRateMaps(route, providerId, url, {
               '': usdToMicros(perMin / 60),
             });
-            checkedRates += cmp.checked;
-            findings.push(...cmp.findings);
-          }
-        } else if (route.operations.includes('image-to-3d')) {
-          const prices = byteplusParsed.modelPrices3d[route.upstreamModelId.toLowerCase()] ?? [];
-          if (prices.length !== 1) {
-            recordError(
-              url,
-              'parse-error',
-              `Expected one price for ${route.upstreamModelId} in BytePlus ModelArk pricing, found ${prices.length}.`,
-            );
-          } else {
-            const { usd, usdPer1kTokens } = prices[0]!;
-            const cmp = comparePricedRequests(
-              route,
-              providerId,
-              url,
-              (['text-to-3d', 'image-to-3d'] as const).map((operation) => ({
-                operation,
-                options: [],
-                input: {},
-                usdMicros: usdToMicros(usd),
-              })),
-              // The text also names the token price, and the three times larger hold for HighPack.
-              [...(usdPer1kTokens === null ? [] : [usdPer1kTokens]), usd * 3],
-            );
             checkedRates += cmp.checked;
             findings.push(...cmp.findings);
           }
@@ -6395,12 +6353,7 @@ export async function auditCatalogPricing(
     } else if (providerId === 'runway' && route.operations.includes('image-to-3d')) {
       const url = 'https://docs.dev.runwayml.com/guides/pricing/';
       comparePage(url, (body) =>
-        comparePricedRequests(
-          route,
-          providerId,
-          url,
-          runway3dRequests(body, route.upstreamModelId),
-        ),
+        comparePricedRequests(route, providerId, url, runway3dPrices(body, route.upstreamModelId)),
       );
     } else if (providerId === 'runway') {
       const url = 'https://docs.dev.runwayml.com/guides/pricing/';
@@ -6624,7 +6577,7 @@ export async function auditCatalogPricing(
           route,
           providerId,
           url,
-          replicateHunyuan3dRequests(extractReplicateModelPricing(body).tiers),
+          replicateHunyuan3dPrices(extractReplicateModelPricing(body).tiers),
         ),
       );
     } else if (providerId === 'replicate') {

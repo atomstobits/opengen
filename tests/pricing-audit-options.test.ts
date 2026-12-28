@@ -103,7 +103,7 @@ describe('prices with options and token prices in the daily price check', () => 
   });
 
   it.each([
-    ['the model', trellis, '`trellis_2`', '`trellis_3`', /do not list trellis_2/],
+    ['the model', trellis, '`trellis_2`', '`trellis_3`', /do not list trellis_2 exactly once/],
     [
       'the prices of a model',
       tripo,
@@ -166,6 +166,19 @@ describe('prices with options and token prices in the daily price check', () => 
     ]);
   });
 
+  it('fails when a page lists a model twice', async () => {
+    const mesh = '| `hunyuan_3d_3_1_pro` | 38, plus 15 for each enabled option below |';
+    const dearerMesh = mesh.replace('38', '50');
+    expect(await after(hunyuanPro, RUNWAY, mesh, `${mesh}\n${dearerMesh}`)).toEqual([
+      error(/hunyuan_3d_3_1_pro/),
+    ]);
+    const next = '| Claude Opus 5.5 | $4 / MTok |';
+    const row = '| Claude Opus 5.6 | $6 / MTok | $7 / MTok | $9 / MTok | $1 / MTok | $30 / MTok |';
+    expect(await after(opus, ANTHROPIC, next, `${row}\n${next}`)).toEqual([
+      error(/Claude Opus 5\.6/),
+    ]);
+  });
+
   it('fails when a token price has another unit or is a range', async () => {
     const cells = '| Claude Opus 5.6 | $4 / MTok |';
     for (const price of ['$4 / KTok', '$4–$6 / MTok']) {
@@ -174,11 +187,15 @@ describe('prices with options and token prices in the daily price check', () => 
     }
   });
 
-  it('fails when Runway has a second price for an option', async () => {
+  it('fails when Runway has a second price or a new condition for an option', async () => {
     const row = '| PBR materials: `enablePbr: true` | 15 |';
     const second = '| PBR materials in 4K: `enablePbr: true` | 25 |';
     expect(await after(hunyuanPro, RUNWAY, row, `${row}\n${second}`)).toEqual([
       error(/PBR materials in 4K/),
+    ]);
+    const label = 'PBR materials: `enablePbr: true`';
+    expect(await after(hunyuanPro, RUNWAY, label, `${label}, up to 500,000 faces`)).toEqual([
+      error(/up to 500,000 faces/),
     ]);
   });
 
@@ -204,11 +221,50 @@ describe('prices with options and token prices in the daily price check', () => 
     ]);
   });
 
-  it('fails when the words on Replicate name another price than its price list', async () => {
-    const words = 'plus $0.20 each for PBR materials';
-    expect(await after(hunyuan, REPLICATE, words, words.replace('0.20', '0.40'))).toEqual([
-      error(/\$0\.40/),
+  it('fails when the words on Replicate name another price, or other options', async () => {
+    const words = 'plus $0.20 each for PBR materials or a custom face count';
+    for (const changed of [
+      words.replace('0.20', '0.40'),
+      words.replace('or a', 'or several images or a'),
+    ]) {
+      expect(await after(hunyuan, REPLICATE, words, changed)).toEqual([error(/Replicate/)]);
+    }
+  });
+
+  it('fails when Replicate splits the price of a variant, or adds a price', async () => {
+    const json = pages[REPLICATE]!.replace(/<[^>]+>/g, '');
+    const auditTiers = async (change: (tiers: Array<Record<string, unknown>>) => unknown[]) => {
+      const { billingConfig } = JSON.parse(json) as {
+        billingConfig: { current_tiers: Array<Record<string, unknown>> };
+      };
+      const current_tiers = change(billingConfig.current_tiers);
+      const page = `<script type="application/json">${JSON.stringify({ billingConfig: { current_tiers } })}</script>`;
+      return (await audit([hunyuan], { [REPLICATE]: page })).findings;
+    };
+    expect(await auditTiers((tiers) => [...tiers, ...tiers])).toEqual([]);
+
+    const pbr = (value: string) => ({ title: 'pbr', type: 'equals', value });
+    const dearer = [
+      { metric: 'generic_output_count', price: '$0.90' },
+      { metric: 'unspecified_billing_metric', price: '$0.20' },
+    ];
+    const split = await auditTiers(([textured, untextured]) => [
+      { ...textured, criteria: [...(textured!.criteria as unknown[]), pbr('false')] },
+      {
+        ...textured,
+        criteria: [...(textured!.criteria as unknown[]), pbr('true')],
+        prices: dearer,
+      },
+      untextured,
     ]);
+    expect(split).toEqual([expect.objectContaining({ severity: 'error' })]);
+    const second = await auditTiers((tiers) => [...tiers, { ...tiers[0], prices: dearer }]);
+    expect(second).toEqual([expect.objectContaining({ severity: 'error' })]);
+    const other = await auditTiers((tiers) => [
+      ...tiers,
+      { ...tiers[0], prices: [{ metric: 'image_input_count', price: '$0.05' }] },
+    ]);
+    expect(other).toEqual([expect.objectContaining({ severity: 'error' })]);
   });
 
   it('compares the price of a model on BytePlus, and the token price it is billed by', async () => {
@@ -233,16 +289,39 @@ describe('prices with options and token prices in the daily price check', () => 
     ]);
   });
 
-  it('reports a wrong price in the catalog, in the rates and in the text', async () => {
-    const published = hunyuanPro.publishedPricing!;
+  it('reports a wrong price in the catalog', async () => {
     const rates = hunyuanPro.rates.map((rate) => ({ ...rate, usdMicros: 360_000 }));
     expect((await audit([{ ...hunyuanPro, rates }])).findings).toEqual([
       expect.objectContaining({ severity: 'drift', catalogValue: '$0.36', liveValue: '$0.38' }),
     ]);
-    const summary = published.summary.replace('$0.83', '$0.93');
-    expect(
-      (await audit([{ ...hunyuanPro, publishedPricing: { ...published, summary } }])).findings,
-    ).toEqual([expect.objectContaining({ severity: 'drift', catalogValue: '$0.93' })]);
+  });
+
+  it.each([
+    [trellis, '($0.25) at 512', '($0.35) at 512'],
+    [tripo, '$0.20 default', '$0.30 default'],
+    [tripo, '20–60 cr', '20–50 cr'],
+    [hunyuanPro, '$0.38–$0.83', '$0.38–$0.38'],
+    [hunyuan, '+$0.20 PBR', '+$0.30 PBR'],
+    [rodin, '$0.399 / 3D model', '$1.197 / 3D model'],
+  ])('reports a wrong amount in the text about a price ($id)', async (route, right, wrong) => {
+    const { summary } = route.publishedPricing!;
+    expect(summary.split(right)).toHaveLength(2);
+    const changed = summary.replace(right, () => wrong);
+    const { findings } = await audit([
+      { ...route, publishedPricing: { ...route.publishedPricing!, summary: changed } },
+    ]);
+    expect(findings).toEqual([
+      expect.objectContaining({ severity: 'drift', catalogValue: changed, liveValue: summary }),
+    ]);
+  });
+
+  it.each([
+    ['|<br>$0.399<br> |', '|<br>$0.399 per second<br> |'],
+    ['|<br>$0.399<br> |', '|<br>from $0.399<br> |'],
+    ['$0.0133 per K tokens', '$0.0133 per M tokens'],
+    ['30K tokens per call × $0.0133', '$0.0133'],
+  ])('fails when BytePlus changes %s to %s', async (from, to) => {
+    expect(await after(rodin, BYTEPLUS, from, to)).toEqual([error(/hyper3d-gen2-260112/)]);
   });
 
   it.each([
