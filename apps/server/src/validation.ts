@@ -1,6 +1,8 @@
 // REST, MCP and OpenAPI use the same canonical schema registry.
 export {
+  canonicalizeGenerationResolution,
   generationSchema,
+  normalizeGenerationInputRaw,
   routingSchema,
   parseGenerationRequest,
 } from '@media-router/contracts/generation';

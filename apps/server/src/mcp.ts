@@ -123,7 +123,7 @@ import {
   type ServerRouteOffer,
 } from './extensions.js';
 import { withinTime } from './within-time.js';
-import { acceptedJobMessage, generationSchema } from './validation.js';
+import { acceptedJobMessage, generationSchema, normalizeGenerationInputRaw } from './validation.js';
 import {
   mediaCheckScriptSchema,
   mediaDiffSchema,
@@ -2790,9 +2790,24 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             isError: true,
           };
         }
+        const normalizedRawInput =
+          operationId === 'pricing.estimate' || operationId === 'media.generate'
+            ? normalizeGenerationInputRaw(rawInput)
+            : operationId === 'pricing.estimateBatch' &&
+                rawInput &&
+                typeof rawInput === 'object' &&
+                !Array.isArray(rawInput) &&
+                Array.isArray((rawInput as { requests?: unknown }).requests)
+              ? {
+                  ...(rawInput as Record<string, unknown>),
+                  requests: (rawInput as { requests: unknown[] }).requests.map(
+                    normalizeGenerationInputRaw,
+                  ),
+                }
+              : rawInput;
         const parsed = activeCallSchema.safeParse({
           operationId,
-          input: rawInput ?? {},
+          input: normalizedRawInput ?? {},
           ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         });
         if (!parsed.success) {
@@ -2812,7 +2827,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             operationId === 'pricing.estimateBatch' ||
             operationId === 'media.generate';
           const validationHint = isGenerationOperation
-            ? buildGenerationValidationHint(operationId, rawInput)
+            ? buildGenerationValidationHint(operationId, normalizedRawInput)
             : undefined;
           if (
             isGenerationOperation &&
@@ -2852,7 +2867,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             );
             const issueValidationHint = buildGenerationValidationHint(
               operationId,
-              rawInput,
+              normalizedRawInput,
               issues[0]?.field,
             );
             return {
@@ -3613,14 +3628,24 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Estimate Generation Cost'),
           description:
-            'Stateless dry-run cost and route-eligibility estimator for either a single generation request ({ modelId, operation, input, ... }) or a batch of 1–20 requests ({ requests: [...] }, ideal for multi-shot video plans). Computes per-route estimatedCostMicros, recommendedMaxCostMicros, aggregate batch totals (keeping unknown totals null), and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
+            'Stateless dry-run cost and route-eligibility estimator for either a single generation request ({ modelId (or id), operation, input, ... }) or a batch of 1–20 requests ({ requests: [...] }, ideal for multi-shot video plans). Computes per-route estimatedCostMicros, recommendedMaxCostMicros, aggregate batch totals (keeping unknown totals null), and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
           inputSchema: {
             modelId: z
               .string()
               .min(1)
               .max(160)
               .optional()
-              .describe('Exact model ID (single-request mode; omit when passing requests[]).'),
+              .describe(
+                'Exact model ID (single-request mode; alias: id; omit when passing requests[]).',
+              ),
+            id: z
+              .string()
+              .min(1)
+              .max(160)
+              .optional()
+              .describe(
+                'Optional alias for modelId (matches get_model; single-request mode; omit when passing requests[]).',
+              ),
             reverseVideo: generationSchema.shape.reverseVideo,
             metadata: z
               .looseObject({})
@@ -3657,7 +3682,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .max(20)
               .optional()
               .describe(
-                'Batch mode: array of 1–20 canonical generation request objects ({ modelId, operation, input, billing?, routeId?, routing?, maxCostMicros? }). Mutually exclusive with top-level modelId/operation/input.',
+                'Batch mode: array of 1–20 canonical generation request objects ({ modelId (or id), operation, input, billing?, routeId?, routing?, maxCostMicros? }). Mutually exclusive with top-level modelId/id/operation/input.',
               ),
           },
         },
@@ -3665,6 +3690,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           if (args.requests !== undefined) {
             if (
               args.modelId !== undefined ||
+              args.id !== undefined ||
               args.operation !== undefined ||
               args.input !== undefined ||
               args.billing !== undefined ||
@@ -3675,33 +3701,76 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               args.metadata !== undefined
             ) {
               return invalidArgsError(
-                'Pass either requests[] (batch mode) or top-level single-request fields (modelId, operation, input), not both.',
+                'Pass either requests[] (batch mode) or top-level single-request fields (modelId/id, operation, input), not both.',
               );
+            }
+            const normalizedRequests: Record<string, unknown>[] = [];
+            for (const [index, entry] of args.requests.entries()) {
+              if (!('id' in entry) || entry.id === undefined) {
+                normalizedRequests.push(entry);
+                continue;
+              }
+              if (typeof entry.id !== 'string' || !entry.id.trim()) {
+                return invalidArgsError(`requests[${index}].id must be a non-empty string.`);
+              }
+              const trimmedEntryId = entry.id.trim();
+              if (entry.modelId !== undefined) {
+                if (typeof entry.modelId !== 'string' || !entry.modelId.trim()) {
+                  return invalidArgsError(`requests[${index}].modelId must be a non-empty string.`);
+                }
+                if (entry.modelId.trim() !== trimmedEntryId) {
+                  return invalidArgsError(
+                    `requests[${index}] must provide either modelId or id (or identical values), not conflicting identifiers.`,
+                  );
+                }
+              }
+              const { id: _entryAliasId, ...restEntry } = entry;
+              normalizedRequests.push({ ...restEntry, modelId: trimmedEntryId });
             }
             return withTopUpOffer(
               await executeOperation(
                 'pricing.estimateBatch',
-                { requests: args.requests },
+                { requests: normalizedRequests },
                 undefined,
                 true,
               ),
             );
           }
-          if (!args.modelId || !args.operation || !args.input) {
-            const hint = buildGenerationValidationHint('pricing.estimate', args);
+          const trimmedId = args.id?.trim();
+          const trimmedModelId = args.modelId?.trim();
+          if (args.id !== undefined && !trimmedId) {
+            return invalidArgsError('id must be a non-empty string.');
+          }
+          if (args.modelId !== undefined && !trimmedModelId) {
+            return invalidArgsError('modelId must be a non-empty string.');
+          }
+          if (trimmedId && trimmedModelId && trimmedId !== trimmedModelId) {
+            return invalidArgsError(
+              'Provide either modelId or id (or identical values), not conflicting identifiers.',
+            );
+          }
+          const resolvedModelId = trimmedModelId || trimmedId;
+          const { id: _aliasId, ...restArgs } = args;
+          const normalizedArgs = resolvedModelId
+            ? { ...restArgs, modelId: resolvedModelId }
+            : restArgs;
+          if (!resolvedModelId || !args.operation || !args.input) {
+            const hint = buildGenerationValidationHint('pricing.estimate', normalizedArgs);
             return {
               ...result({
                 error: {
                   code: 'invalid_request',
                   message:
-                    'Single-request estimate_cost requires modelId, operation, and input (or pass requests[] for batch mode).',
+                    'Single-request estimate_cost requires modelId (or id), operation, and input (or pass requests[] for batch mode).',
                   ...hint,
                 },
               }),
               isError: true,
             };
           }
-          return withTopUpOffer(await executeOperation('pricing.estimate', args, undefined, true));
+          return withTopUpOffer(
+            await executeOperation('pricing.estimate', normalizedArgs, undefined, true),
+          );
         },
       );
 
