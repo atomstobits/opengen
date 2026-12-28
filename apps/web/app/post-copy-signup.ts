@@ -17,6 +17,7 @@ export interface PostCopySignupInput {
   readonly surface: PostCopySignupSurface;
   readonly apiKeyHref: string;
   readonly defaultSignupHref: string;
+  readonly explicitSignupHref?: string;
   readonly initialSignup?: PublicSignup;
   readonly promotionOffer?: WebPromotionBannerSummary | null;
   readonly labels: PostCopySignupLabels;
@@ -75,20 +76,24 @@ export function buildPostCopySignupState(input: PostCopySignupInput): PostCopySi
   }
 
   const offer = isActiveGenerationOffer(input.promotionOffer) ? input.promotionOffer : null;
-  const href = offer?.ctaHref ?? input.initialSignup?.href ?? input.defaultSignupHref;
+  const href =
+    input.explicitSignupHref ??
+    offer?.ctaHref ??
+    input.initialSignup?.href ??
+    input.defaultSignupHref;
   const isSkill = input.surface === 'skills_prompt';
   const isApiSnippet = input.surface === 'series_connect';
   const detail = isSkill
     ? offer
-      ? 'Create your free account (Google 1-click, no card) to inspect clips free, unlock starter generations, or connect Claude (Mobile & Desktop) & ChatGPT.'
-      : 'Create your free account (Google 1-click, no card) to inspect clips free and connect Claude (Mobile & Desktop) & ChatGPT in 20s.'
+      ? 'Create your free account (Google 1-click, no card) to inspect clips free, unlock starter generations, or connect Claude (Mobile & Desktop) & ChatGPT web.'
+      : 'Create your free account (Google 1-click, no card) to inspect clips free and connect Claude (Mobile & Desktop) & ChatGPT web in 20s.'
     : isApiSnippet
       ? offer
         ? 'Create your free account (Google 1-click, no card) to get your API key, connect MCP, and run free starter generations in 20s.'
-        : 'Create your free account (Google 1-click, no card) to get your API key or connect Claude & ChatGPT MCP in 20s.'
+        : 'Create your free account (Google 1-click, no card) to get your API key or connect Claude & ChatGPT web MCP in 20s.'
       : offer
-        ? 'Create your free account (Google 1-click, no card) to activate Claude (Mobile & Desktop) or ChatGPT MCP and claim free starter generations.'
-        : 'Create your free account (Google 1-click, no card) to activate Claude (Mobile & Desktop) or ChatGPT MCP in 20s.';
+        ? 'Create your free account (Google 1-click, no card) to activate Claude (Mobile & Desktop) or ChatGPT web MCP and claim free starter generations.'
+        : 'Create your free account (Google 1-click, no card) to activate Claude (Mobile & Desktop) or ChatGPT web MCP in 20s.';
 
   return {
     visible: true,

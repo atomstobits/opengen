@@ -105,17 +105,19 @@ function SetupDialog({ launch, close }: { launch: Launch; close: () => void }) {
 }
 
 type OpenSetup = (opener: HTMLElement, copyBlocked: boolean) => void;
+type HomeCopyOrigin = 'hero' | 'floating';
 const CopyContext = createContext<{
   copied: boolean;
-  postCopyVisible: boolean;
+  postCopyOrigin: HomeCopyOrigin | null;
   dismissPostCopy: () => void;
-  copy: (opener: HTMLButtonElement, openSetup: OpenSetup) => Promise<void>;
+  copy: (opener: HTMLButtonElement, openSetup: OpenSetup, source?: HomeCopyOrigin) => Promise<void>;
 } | null>(null);
 
 export function useHomeAgentCopyState() {
   const ctx = useContext(CopyContext);
   return {
-    postCopyVisible: ctx?.postCopyVisible ?? false,
+    postCopyVisible: ctx?.postCopyOrigin === 'hero',
+    postCopyOrigin: ctx?.postCopyOrigin ?? null,
     dismissPostCopy: ctx?.dismissPostCopy ?? (() => {}),
   };
 }
@@ -125,7 +127,7 @@ export function useHomeAgentCopyState() {
 export function HomeAgentCopy({ children }: { children: ReactNode }) {
   const origin = usePublicOrigin();
   const [copied, setCopied] = useState(false);
-  const [postCopyVisible, setPostCopyVisible] = useState(false);
+  const [postCopyOrigin, setPostCopyOrigin] = useState<HomeCopyOrigin | null>(null);
   const revision = useRef(0);
   const reset = useRef<number | undefined>(undefined);
   useEffect(
@@ -136,14 +138,18 @@ export function HomeAgentCopy({ children }: { children: ReactNode }) {
     [],
   );
 
-  async function copy(opener: HTMLButtonElement, openSetup: OpenSetup) {
+  async function copy(
+    opener: HTMLButtonElement,
+    openSetup: OpenSetup,
+    source: HomeCopyOrigin = 'hero',
+  ) {
     const id = ++revision.current;
     const ok = await copySetup(publicSetupPrompt(origin));
     if (id !== revision.current) return;
     window.clearTimeout(reset.current);
     setCopied(ok);
     if (ok) {
-      setPostCopyVisible(true);
+      setPostCopyOrigin(source);
       reset.current = window.setTimeout(() => setCopied(false), 3000);
     } else if (
       opener.isConnected &&
@@ -157,8 +163,8 @@ export function HomeAgentCopy({ children }: { children: ReactNode }) {
     <CopyContext.Provider
       value={{
         copied,
-        postCopyVisible,
-        dismissPostCopy: () => setPostCopyVisible(false),
+        postCopyOrigin,
+        dismissPostCopy: () => setPostCopyOrigin(null),
         copy,
       }}
     >
@@ -172,7 +178,13 @@ export function HomeAgentCopy({ children }: { children: ReactNode }) {
 
 const featured = ['claude', 'chatgpt', 'claude-code', 'codex', 'cursor', 'muse'];
 
-export function ConnectAgentButton({ onConnect }: { onConnect: OpenSetup }) {
+export function ConnectAgentButton({
+  onConnect,
+  source = 'hero',
+}: {
+  onConnect: OpenSetup;
+  source?: HomeCopyOrigin;
+}) {
   const feedback = useContext(CopyContext);
   // Clipboard writes require a live user gesture. A pre-hydration tap cannot be replayed later.
   const [ready, setReady] = useState(false);
@@ -185,9 +197,9 @@ export function ConnectAgentButton({ onConnect }: { onConnect: OpenSetup }) {
       disabled={!ready}
       data-copied={feedback.copied || undefined}
       aria-label="Connect agent"
-      aria-description="Copy setup prompt for Claude (Mobile & Desktop), ChatGPT, and MCP clients"
-      title="Copy setup prompt for Claude (Mobile & Desktop), ChatGPT, and MCP clients"
-      onClick={(event) => void feedback.copy(event.currentTarget, onConnect)}
+      aria-description="Copy setup prompt for Claude (Mobile & Desktop), ChatGPT web, and MCP clients"
+      title="Copy setup prompt for Claude (Mobile & Desktop), ChatGPT web, and MCP clients"
+      onClick={(event) => void feedback.copy(event.currentTarget, onConnect, source)}
     >
       <span className="home-agent-icons" aria-hidden="true">
         {featured.map((slug) => (
@@ -201,7 +213,7 @@ export function ConnectAgentButton({ onConnect }: { onConnect: OpenSetup }) {
       </span>
       <span className="home-agent-label" aria-hidden="true">
         <span>
-          Connect agent<small>Claude (Mobile &amp; Desktop) · ChatGPT</small>
+          Connect agent<small>Claude (Mobile &amp; Desktop) · ChatGPT web</small>
         </span>
         {feedback.copied && (
           <span className="home-copy-result">

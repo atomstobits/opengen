@@ -469,7 +469,7 @@ export function SkillsHome({
           {placement === 'handoff' ? 'Sign up free to connect' : 'Sign up free to remix'}{' '}
           <Icon name="arrow" size={16} />
         </span>
-        <small>Inspect free · Claude (Mobile &amp; Desktop) &amp; ChatGPT · No card</small>
+        <small>Inspect free · Claude (Mobile &amp; Desktop) · ChatGPT web · No card</small>
       </a>
     ) : (
       <a href="#handoff" className={s.join}>
@@ -1052,7 +1052,8 @@ export function SkillsHome({
                 compact
                 visible={copiedPromptOnce}
                 onDismiss={() => setCopiedPromptOnce(false)}
-                returnTo={composerPath(exampleId, pagePath).replace('#composer', '#handoff')}
+                signupHref={loginHref}
+                onPrimaryClick={(e) => beginLogin(e, 'handoff')}
               />
               <span className="sr-only" role="status">
                 {feedback === 'success' ? 'Prompt copied. Paste it into your agent.' : ''}
@@ -1073,8 +1074,9 @@ export function SkillsHome({
             <div className={s.mobileBridgeCopy}>
               <strong>Browsing on mobile?</strong>
               <span>
-                Connect Claude Mobile or ChatGPT Mobile with 1-click OAuth, generate 2 free preview
-                frames right here, or send this page to your desktop for Cursor or Codex.
+                Try 2 free preview frames right here, connect Claude via claude.ai (works on Claude
+                Mobile &amp; Desktop), or send this page to desktop for ChatGPT web, Cursor, or
+                Codex.
               </span>
             </div>
             <div className={s.mobileBridgeActions}>

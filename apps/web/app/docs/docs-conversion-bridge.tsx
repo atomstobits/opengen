@@ -175,7 +175,7 @@ export function buildDocsConversionLinks({
 
 interface DocsConversionContextValue {
   copied: boolean;
-  postCopyVisible: boolean;
+  postCopySurface: DocsConversionSurface | null;
   dismissPostCopy: () => void;
   copyPrompt: (
     opener: HTMLButtonElement,
@@ -192,7 +192,7 @@ export function DocsConversionProvider({ children }: { children: ReactNode }) {
   const origin = usePublicOrigin();
   const setup = useAgentSetup();
   const [copied, setCopied] = useState(false);
-  const [postCopyVisible, setPostCopyVisible] = useState(false);
+  const [postCopySurface, setPostCopySurface] = useState<DocsConversionSurface | null>(null);
   const revision = useRef(0);
   const resetTimer = useRef<number | undefined>(undefined);
 
@@ -216,7 +216,7 @@ export function DocsConversionProvider({ children }: { children: ReactNode }) {
     window.clearTimeout(resetTimer.current);
     setCopied(ok);
     if (ok) {
-      setPostCopyVisible(true);
+      setPostCopySurface(surface);
       trackClientEvent('docs_bridge_copy_clicked', {
         variant,
         tab: 'connect_agent',
@@ -237,8 +237,8 @@ export function DocsConversionProvider({ children }: { children: ReactNode }) {
     <DocsConversionContext.Provider
       value={{
         copied,
-        postCopyVisible,
-        dismissPostCopy: () => setPostCopyVisible(false),
+        postCopySurface,
+        dismissPostCopy: () => setPostCopySurface(null),
         copyPrompt,
         openSetup: setup.open,
       }}
@@ -335,7 +335,7 @@ function DocsConnectAgentButton({
         <span className={styles.connectLabel} aria-hidden="true">
           <span className={styles.idleLabel}>
             <strong>Connect agent</strong>
-            <small>Claude (Mobile &amp; Desktop) · ChatGPT</small>
+            <small>Claude (Mobile &amp; Desktop) · ChatGPT web</small>
           </span>
           {copied && (
             <span className={styles.copyResult}>
@@ -458,6 +458,8 @@ function DocsFloatingBar({
   stripRef: React.RefObject<HTMLElement | null>;
   hasConnectBridge: boolean;
 }) {
+  const ctx = useContext(DocsConversionContext);
+  const [localPostCopy, setLocalPostCopy] = useState(false);
   const [pastStrip, setPastStrip] = useState(false);
   const [bridgeVisible, setBridgeVisible] = useState(false);
 
@@ -490,28 +492,43 @@ function DocsFloatingBar({
 
   if (!pastStrip || bridgeVisible) return null;
 
+  const showFloatingPostCopy = ctx ? ctx.postCopySurface === 'floating_bar' : localPostCopy;
+
   return (
-    <div
-      className={styles.floatingBar}
-      data-docs-floating-bar="true"
-      data-testid="docs-floating-bar"
-      role="group"
-      aria-label="Get started with OpenGen"
-    >
-      <DocsConnectAgentButton
-        variant={variant}
-        surface="floating_bar"
-        signedIn={signedIn}
-        compact
-      />
-      <DocsPrimaryCta
-        primary={primary}
-        variant={variant}
-        surface="floating_bar"
-        signedIn={signedIn}
-        compact
-      />
-    </div>
+    <>
+      {showFloatingPostCopy && (
+        <div className={styles.floatingPostCopy}>
+          <PostCopySignupBanner
+            surface="docs_strip"
+            compact
+            visible
+            onDismiss={ctx ? ctx.dismissPostCopy : () => setLocalPostCopy(false)}
+          />
+        </div>
+      )}
+      <div
+        className={styles.floatingBar}
+        data-docs-floating-bar="true"
+        data-testid="docs-floating-bar"
+        role="group"
+        aria-label="Get started with OpenGen"
+      >
+        <DocsConnectAgentButton
+          variant={variant}
+          surface="floating_bar"
+          signedIn={signedIn}
+          compact
+          onLocalCopied={() => setLocalPostCopy(true)}
+        />
+        <DocsPrimaryCta
+          primary={primary}
+          variant={variant}
+          surface="floating_bar"
+          signedIn={signedIn}
+          compact
+        />
+      </div>
+    </>
   );
 }
 
@@ -601,7 +618,7 @@ export function DocsConversionStrip({
         <PostCopySignupBanner
           surface="docs_strip"
           compact
-          visible={ctx ? ctx.postCopyVisible : localPostCopy}
+          visible={ctx ? ctx.postCopySurface === 'top_strip' : localPostCopy}
           onDismiss={ctx ? ctx.dismissPostCopy : () => setLocalPostCopy(false)}
         />
         <div className={styles.utilityRow}>

@@ -51,16 +51,15 @@ export function buildFreeGenerationUpgradeBridge(
     return hidden;
   }
 
-  const remaining =
-    typeof input.remainingFreeUnits === 'number' &&
-    Number.isFinite(input.remainingFreeUnits) &&
-    input.remainingFreeUnits > 0
-      ? Math.trunc(input.remainingFreeUnits)
-      : 0;
+  const hasKnownRemaining =
+    typeof input.remainingFreeUnits === 'number' && Number.isFinite(input.remainingFreeUnits);
+  const remaining = hasKnownRemaining ? Math.max(0, Math.trunc(input.remainingFreeUnits!)) : null;
   const badge =
-    remaining > 0
-      ? `Free starter · ${remaining} free ${remaining === 1 ? 'generation' : 'generations'} left`
-      : 'Free starter complete';
+    remaining === null
+      ? 'Free starter'
+      : remaining > 0
+        ? `Free starter · ${remaining} free ${remaining === 1 ? 'generation' : 'generations'} left`
+        : 'Free starter complete';
 
   return {
     visible: true,

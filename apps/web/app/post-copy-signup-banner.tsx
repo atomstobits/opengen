@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MouseEvent } from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { trackClientEvent } from './edition-analytics';
 import { buildLoginHref, useHeaderSession } from './header-session';
@@ -13,6 +13,8 @@ export function PostCopySignupBanner({
   visible,
   onDismiss,
   returnTo,
+  signupHref,
+  onPrimaryClick,
   compact = false,
   className,
 }: {
@@ -20,6 +22,8 @@ export function PostCopySignupBanner({
   visible: boolean;
   onDismiss?: () => void;
   returnTo?: string;
+  signupHref?: string;
+  onPrimaryClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
   compact?: boolean;
   className?: string;
 }) {
@@ -40,6 +44,7 @@ export function PostCopySignupBanner({
     surface,
     apiKeyHref: buildLoginHref({ returnTo: '/app/keys' }),
     defaultSignupHref: buildLoginHref({ returnTo: returnTo ?? '/playground' }),
+    explicitSignupHref: signupHref ?? (returnTo ? buildLoginHref({ returnTo }) : undefined),
     initialSignup,
     promotionOffer,
     labels: {
@@ -87,13 +92,14 @@ export function PostCopySignupBanner({
           className={styles.primary}
           href={state.href}
           rel={state.nofollow ? 'nofollow' : undefined}
-          onClick={() =>
+          onClick={(event) => {
             trackClientEvent('post_copy_signup_clicked', {
               surface,
               cta: 'primary',
               has_offer: Boolean(state.offer),
-            })
-          }
+            });
+            onPrimaryClick?.(event);
+          }}
         >
           {state.ctaLabel} →
         </a>

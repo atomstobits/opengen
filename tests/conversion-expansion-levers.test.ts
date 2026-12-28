@@ -62,7 +62,7 @@ describe('Lever 1 — Post-Copy Signup Intercept (buildPostCopySignupState)', ()
     expect(state.secondaryNofollow).toBe(true);
   });
 
-  it('tailors skills_prompt copy to intercept Copy free prompt users', () => {
+  it('tailors skills_prompt copy to intercept Copy free prompt users and preserves explicit returnTo over global offer href', () => {
     const state = buildPostCopySignupState({
       edition: 'ee',
       authenticated: false,
@@ -71,12 +71,14 @@ describe('Lever 1 — Post-Copy Signup Intercept (buildPostCopySignupState)', ()
       surface: 'skills_prompt',
       apiKeyHref: '/auth/login?returnTo=%2Fapp%2Fkeys',
       defaultSignupHref: '/auth/login?returnTo=%2Fskills%2Freverse-video',
-      promotionOffer: null,
+      explicitSignupHref: '/auth/login?returnTo=%2Fskills%2Freverse-video%23handoff',
+      promotionOffer: ACTIVE_OFFER,
       labels: LABELS,
     });
     expect(state.visible).toBe(true);
     expect(state.headline).toContain('Prompt copied');
-    expect(state.ctaLabel).toBe('Sign up free');
+    expect(state.ctaLabel).toBe('Sign up for free generations');
+    expect(state.href).toBe('/auth/login?returnTo=%2Fskills%2Freverse-video%23handoff');
     expect(state.secondaryLabel).toBe('Try in Playground');
     expect(state.secondaryHref).toBe('/playground');
   });
@@ -111,8 +113,8 @@ describe('Lever 1 — Post-Copy Signup Intercept (buildPostCopySignupState)', ()
   });
 });
 
-describe('Lever 2 — Claude & ChatGPT Mobile + Desktop instructions', () => {
-  it('explicitly calls out Mobile & Desktop in manual setup for Claude and ChatGPT', () => {
+describe('Lever 2 — Claude Mobile/Desktop/Web & ChatGPT web instructions', () => {
+  it('qualifies ChatGPT custom MCP as web-only while calling out Claude Mobile, Desktop & Web', () => {
     const claude = setupInstruction('https://opengen.dev', {
       client: 'claude',
       mode: 'workspace',
@@ -124,7 +126,8 @@ describe('Lever 2 — Claude & ChatGPT Mobile + Desktop instructions', () => {
       mode: 'workspace',
       step: 'manual',
     });
-    expect(chatgpt.next).toContain('ChatGPT Web & Mobile');
+    expect(chatgpt.next).toContain('ChatGPT web');
+    expect(chatgpt.next).toContain('web-only');
   });
 });
 
@@ -165,6 +168,16 @@ describe('Lever 3 — Playground Free-Starter Upgrade Bridge (buildFreeGeneratio
     });
     expect(zeroLeft.visible).toBe(true);
     expect(zeroLeft.badge).toBe('Free starter complete');
+
+    const unknownLeft = buildFreeGenerationUpgradeBridge({
+      job: freeSucceededJob,
+      billingEnabled: true,
+      availableMicros: 0,
+      remainingFreeUnits: undefined,
+      billingHref: '/billing?topup=1&returnTo=%2Fplayground',
+    });
+    expect(unknownLeft.visible).toBe(true);
+    expect(unknownLeft.badge).toBe('Free starter');
   });
 
   it('hides for funded workspaces, paid jobs, BYOK jobs, non-succeeded jobs, or OSS without billing', () => {

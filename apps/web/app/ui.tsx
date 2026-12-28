@@ -1368,7 +1368,7 @@ function HomeActionBar({
   if (!pastHero) return null;
   return (
     <div className="home-action-bar" role="group" aria-label="Get started">
-      <ConnectAgentButton onConnect={onConnect} />
+      <ConnectAgentButton onConnect={onConnect} source="floating" />
       <HomeSignup oidcDisabled={oidcDisabled} compact />
     </div>
   );
@@ -1432,7 +1432,7 @@ export function HomeHero({
         </h1>
         <p>
           One API &amp; MCP for Seedance, Kling, GPT Image, Nano Banana and more — works on Claude
-          (Mobile &amp; Desktop) &amp; ChatGPT.{' '}
+          (Mobile &amp; Desktop) &amp; ChatGPT web.{' '}
           <span>0% direct markup, free to start, no subscription.</span>
         </p>
         {showSignupIngress && (

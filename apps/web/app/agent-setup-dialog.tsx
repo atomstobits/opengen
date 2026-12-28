@@ -155,7 +155,8 @@ export default function AgentSetupInstructions({
           aria-pressed={workspace}
           onClick={() => choose({ mode: 'workspace' })}
         >
-          Connect workspace<small>1-click OAuth · Claude Mobile &amp; Desktop · ChatGPT</small>
+          Connect workspace
+          <small>1-click OAuth · Claude (Mobile &amp; Desktop) · ChatGPT web</small>
         </button>
       </div>
       {!api && (
