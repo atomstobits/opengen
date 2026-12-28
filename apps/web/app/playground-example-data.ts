@@ -916,6 +916,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/billboard-winter.webp',
+        thumbnail: '/playground-examples/billboard-winter-thumb.webp',
         description: 'The same roadside billboard on a snowy winter evening',
         kind: 'image',
       },
@@ -935,6 +936,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/kling-image-4-coffee-pour.webp',
+        thumbnail: '/playground-examples/kling-image-4-coffee-pour-thumb.webp',
         publishedAt: '2026-12-10',
         description:
           'Verified Kling Image 4.0 2K 3:2 editorial photograph of a handcrafted speckled stoneware pour-over dripper steaming into a ribbed glass carafe on pale hinoki wood inside a sunlit Kyoto ceramics workshop',
@@ -978,6 +980,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/nano-banana-3-astrolabe.webp',
+        thumbnail: '/playground-examples/nano-banana-3-astrolabe-thumb.webp',
         publishedAt: '2026-12-09',
         description:
           "Verified Nano Banana 3 1K 3:2 studio macro photograph of an engraved solid brass pocket astrolabe reading 'SOLSTICE III' resting on dark honed slate",
@@ -1093,6 +1096,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/nano-banana-2-lite-librairie.webp',
+        thumbnail: '/playground-examples/nano-banana-2-lite-librairie-thumb.webp',
         publishedAt: '2026-12-07',
         description:
           "Verified Nano Banana 2 Lite 1K street photograph of a Paris bookshop with 'LIBRAIRIE' fascia and crates of vintage art books",
@@ -1149,6 +1153,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/flux-3-klein-apothecary.webp',
+        thumbnail: '/playground-examples/flux-3-klein-apothecary-thumb.webp',
         publishedAt: '2026-12-07',
         description:
           "Verified FLUX 3 Klein 1K photograph of an amber apothecary bottle labeled 'LUMEN' on raw unbleached linen",
@@ -1171,6 +1176,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/grok-imagine-image-2-ceramic.webp',
+        thumbnail: '/playground-examples/grok-imagine-image-2-ceramic-thumb.webp',
         publishedAt: '2026-12-07',
         description:
           'Verified Grok Imagine Image 2.0 1K image of a matte sage-green ceramic pour-over dripper on a warm oak counter',
@@ -1191,6 +1197,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/seedream-5-5-atelier.webp',
+        thumbnail: '/playground-examples/seedream-5-5-atelier-thumb.webp',
         publishedAt: '2026-12-07',
         description:
           "Verified Seedream 5.5 1K studio portrait wearing an olive linen jacket with woven 'ATELIER 09' label",
@@ -1244,6 +1251,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/seedream-5-0-flash-solstice.webp',
+        thumbnail: '/playground-examples/seedream-5-0-flash-solstice-thumb.webp',
         publishedAt: '2026-12-07',
         description:
           "Verified Seedream 5.0 Flash 1K studio shot of a matte forest-green skincare box labeled 'SOLSTICE 05' on travertine",
@@ -1314,6 +1322,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/qwen-image-2-1-turbo-monograph.webp',
+        thumbnail: '/playground-examples/qwen-image-2-1-turbo-monograph-thumb.webp',
         publishedAt: '2026-12-07',
         description:
           "Verified Qwen Image 2.1 Turbo 1K photograph of a design bookstore window with gold-leaf 'MONOGRAPH' lettering and stacked linen books",
@@ -1359,6 +1368,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/fal-qwen-image-3-atelier-mer.webp',
+        thumbnail: '/playground-examples/fal-qwen-image-3-atelier-mer-thumb.webp',
         publishedAt: '2026-12-07',
         description:
           "Verified Qwen Image 3 1K architectural exterior of a bleached oak and limestone cafe with 'ATELIER MER' enamel sign",

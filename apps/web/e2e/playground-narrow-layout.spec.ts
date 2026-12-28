@@ -264,6 +264,89 @@ for (const [width, session] of [
   });
 }
 
+const exampleFile = /\/(?:playground|curated)-examples\/[^/]+$/;
+
+async function openAndCollect(page: Page, model: string, operation: string) {
+  await signedOut(page);
+  const files = new Set<string>();
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (exampleFile.test(pathname)) files.add(pathname);
+  });
+  await page.goto(`/playground?model=${encodeURIComponent(model)}&operation=${operation}`);
+  await readyForVisitor(page);
+  // Hidden media would start now. Some requests never end, so this cannot wait for a quiet network.
+  await page.waitForTimeout(1_000);
+  return files;
+}
+
+for (const [kind, model, operation] of [
+  ['picture', 'google/nano-banana-3', 'text-to-image'],
+  ['3D model', 'tripo/tripo-h3.5', 'text-to-3d'],
+] as const) {
+  for (const viewport of narrow) {
+    test(`a ${kind} example loads only what its row shows at ${viewport.width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      const files = await openAndCollect(page, model, operation);
+      const shown = await page
+        .getByTestId('playground-example-row')
+        .locator('img')
+        .evaluateAll((images) =>
+          images.map((image) => new URL((image as HTMLImageElement).src).pathname),
+        );
+      expect(files.size).toBeGreaterThan(0);
+      expect([...files].filter((file) => !shown.includes(file))).toEqual([]);
+      const large = await page
+        .getByTestId('playground-gallery')
+        .locator('img:not([alt=""])')
+        .evaluateAll((images) =>
+          images.map((image) => new URL((image as HTMLImageElement).src).pathname),
+        );
+      expect(large).toHaveLength(kind === 'picture' ? 1 : 0);
+      expect([...files].filter((file) => large.includes(file))).toEqual([]);
+    });
+  }
+}
+
+test('a wide screen still loads the large picture', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const files = await openAndCollect(page, 'google/nano-banana-3', 'text-to-image');
+  const picture = page.getByTestId('playground-gallery').locator('picture img');
+  await expect
+    .poll(() => picture.evaluate((image) => (image as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  const [large, current] = await picture.evaluate((image) => {
+    const { src, currentSrc } = image as HTMLImageElement;
+    return [new URL(src).pathname, new URL(currentSrc).pathname];
+  });
+  expect(current).toBe(large);
+  expect(large).not.toContain('-thumb');
+  expect(files).toContain(large);
+});
+
+test('turning a tablet to a wide screen loads the 3D model', async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 1024 });
+  const files = await openAndCollect(page, 'tripo/tripo-h3.5', 'text-to-3d');
+  expect([...files].filter((file) => file.endsWith('.glb'))).toEqual([]);
+  await page.setViewportSize({ width: 1024, height: 760 });
+  await expect.poll(() => [...files].filter((file) => file.endsWith('.glb'))).toHaveLength(1);
+});
+
+test('a tapped picture card opens the large picture on a phone', async ({ page }) => {
+  await page.setViewportSize(narrow[0]!);
+  const files = await openAndCollect(page, 'google/nano-banana-3', 'text-to-image');
+  const before = new Set(files);
+  await page.getByTestId('playground-example-row').getByRole('button').first().click();
+  const picture = page.getByRole('dialog').locator('img[alt]:not([alt=""])').first();
+  await expect(picture).toBeVisible();
+  const large = new URL((await picture.getAttribute('src'))!, page.url()).pathname;
+  expect(large).not.toContain('-thumb');
+  expect(before).not.toContain(large);
+  await expect.poll(() => files.has(large)).toBe(true);
+});
+
 test('switching to JSON and back keeps a phone at the editor', async ({ page }) => {
   await signedOut(page);
   await page.setViewportSize({ width: 375, height: 812 });
