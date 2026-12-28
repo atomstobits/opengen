@@ -1454,6 +1454,7 @@ export function planGeneration(
           args.aspectRatio !== undefined &&
           args.aspectRatio !== 'auto' &&
           args.aspectRatio !== '1:1') ||
+        (route.adapter === 'atlascloud' && route.modelId === 'google/nano-banana-3') ||
         (route.adapter === 'atlascloud' &&
           route.modelId === 'xai/grok-imagine-image-2.0' &&
           ![undefined, 'low'].includes(args.quality)) ||

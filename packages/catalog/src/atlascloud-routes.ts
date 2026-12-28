@@ -80,6 +80,12 @@ const tariff = (
   ...(outputRates?.length ? { outputRates } : {}),
 });
 
+/** Prices from Atlas Cloud's price calculator, which counts the options too. It needs a key. */
+const calculatedTariff: typeof tariff = (summary, url, conditions, outputRates) => ({
+  ...tariff(summary, url, conditions, outputRates),
+  source: { url, checkedAt: '2026-12-28' },
+});
+
 /**
  * Additional Atlas Cloud deployments beyond the default `atlascloud-undisclosed`
  * (which is auto-created by `data.ts` from `providers` + `providerEndpoints`).
@@ -1324,15 +1330,15 @@ export const atlasCloudRoutes: Route[] = [
       'video-edit': {
         resolutions: [],
         durations: [],
-        publishedPricing: tariff(
-          'Video edit: $0.03 per input video second.',
+        publishedPricing: calculatedTariff(
+          'Video edit: $0.033 per input video second.',
           atlasCloudPricingUrl,
           ['Preserves source clip duration (up to 15s).'],
-          [{ resolution: '', operation: 'video-edit', unit: 'output-second', usdMicros: 30_000 }],
+          [{ resolution: '', operation: 'video-edit', unit: 'output-second', usdMicros: 33_000 }],
         ),
       },
       'video-extend': {
-        publishedPricing: tariff(
+        publishedPricing: calculatedTariff(
           'Video extend: $0.451/s (720p), $0.583/s (1080p).',
           atlasCloudPricingUrl,
           ['Billed per output extension second across 5–20 seconds.'],
@@ -1372,10 +1378,10 @@ export const atlasCloudRoutes: Route[] = [
         ],
         { operation: 'video-extend' },
       ),
-      { resolution: '', operation: 'video-edit', unit: 'output-second', usdMicros: 30_000 },
+      { resolution: '', operation: 'video-edit', unit: 'output-second', usdMicros: 33_000 },
     ],
-    publishedPricing: tariff(
-      'Per output second: t2v/i2v $0.187 (720p), $0.319 (1080p); video-extend $0.451 (720p), $0.583 (1080p); video-edit $0.03/s.',
+    publishedPricing: calculatedTariff(
+      'Per output second: t2v/i2v $0.187 (720p), $0.319 (1080p); video-extend $0.451 (720p), $0.583 (1080p); video-edit $0.033/s.',
       atlasCloudPricingUrl,
       [
         'Image-to-video with both firstFrame and lastFrame routes to black-forest-labs/flux-3/first-last-frame-to-video at the same per-second rate.',
@@ -1405,11 +1411,11 @@ export const atlasCloudRoutes: Route[] = [
           ],
           { operation: 'video-extend' },
         ),
-        { resolution: '', operation: 'video-edit', unit: 'output-second', usdMicros: 30_000 },
+        { resolution: '', operation: 'video-edit', unit: 'output-second', usdMicros: 33_000 },
       ],
     ),
     pricingNote:
-      'Published Atlas Cloud FLUX 3 Video tariff: $0.187/$0.319/s (t2v/i2v), $0.451/$0.583/s (extend), $0.03/s (edit).',
+      'Published Atlas Cloud FLUX 3 Video tariff: $0.187/$0.319/s (t2v/i2v), $0.451/$0.583/s (extend), $0.033/s (edit).',
     sourceNote:
       'Documented Atlas Cloud FLUX 3 Video async endpoints (t2v, i2v, first-last-frame, edit-video, extend-video). Live execution remains unverified.',
   }),
@@ -1969,7 +1975,7 @@ export const atlasCloudRoutes: Route[] = [
     operationCapabilities: {
       'image-upscale': {
         resolutions: ['2K', '4K', '8K'],
-        publishedPricing: tariff(
+        publishedPricing: calculatedTariff(
           'Image upscale (-25% off official, incl. 1 input image): $0.03876 (2K), $0.08601 (4K), $0.25626 (8K).',
           atlasCloudPricingUrl,
           ['Direct upsampling via google/nano-banana-3/upscale.'],
@@ -2006,11 +2012,12 @@ export const atlasCloudRoutes: Route[] = [
         { operation: 'image-upscale' },
       ),
     ],
-    publishedPricing: tariff(
+    publishedPricing: calculatedTariff(
       'Per image (-25% off official): t2i $0.03675 (1K), $0.04875 (2K), $0.096 (4K), $0.26625 (8K); upscale $0.03876 (2K), $0.08601 (4K), $0.25626 (8K).',
       atlasCloudPricingUrl,
       [
-        'Web search grounding adds $0.0105/request; image-edit adds $0.00126 per reference image ($0.0126 per reference document via reference-to-image).',
+        'Web search grounding adds $0.0105/request; image-edit adds $0.00126 per reference image or mask ($0.0126 per reference document via reference-to-image).',
+        'The rates are for medium thinking, the default. Minimal thinking costs $0.005625 less, high thinking $0.005625 more. Prompt text adds $1.125 per 1M tokens. Neither applies to upscaling.',
       ],
       [
         ...fixedRates(
@@ -2343,7 +2350,7 @@ export const atlasCloudRoutes: Route[] = [
       ['2K', 111_100],
       ['4K', 441_100],
     ]),
-    publishedPricing: tariff(
+    publishedPricing: calculatedTariff(
       'Per image: $0.02255 (768sq), $0.0275 (1K), $0.1111 (2K), $0.4411 (4K).',
       atlasCloudPricingUrl,
       ['Multi-reference image editing up to 10 images incurs no per-reference surcharge.'],
@@ -2473,8 +2480,8 @@ export const atlasCloudRoutes: Route[] = [
       ...fixedRates(
         'image',
         [
-          ['1K', 24_500],
-          ['1.5K', 24_500],
+          ['1K', 14_000],
+          ['1.5K', 14_000],
           ['2K', 24_500],
         ],
         { operation: 'text-to-image' },
@@ -2482,23 +2489,23 @@ export const atlasCloudRoutes: Route[] = [
       ...fixedRates(
         'image',
         [
-          ['1K', 30_100],
-          ['1.5K', 30_100],
+          ['1K', 19_600],
+          ['1.5K', 19_600],
           ['2K', 30_100],
         ],
         { operation: 'image-edit' },
       ),
     ],
-    publishedPricing: tariff(
-      'Per image: $0.0245 (text-to-image), $0.0301 (image-edit) across 1K, 1.5K, and 2K.',
+    publishedPricing: calculatedTariff(
+      'Per image: $0.014 (1K, 1.5K), $0.0245 (2K); image-edit adds $0.0056 per reference image.',
       atlasCloudPricingUrl,
-      ['Flat per-image tariff by operation across supported aspect-ratio dimensions.'],
+      ['The listed image-edit rates include one reference image.'],
       [
         ...fixedRates(
           'image',
           [
-            ['1K', 24_500],
-            ['1.5K', 24_500],
+            ['1K', 14_000],
+            ['1.5K', 14_000],
             ['2K', 24_500],
           ],
           { operation: 'text-to-image' },
@@ -2506,8 +2513,8 @@ export const atlasCloudRoutes: Route[] = [
         ...fixedRates(
           'image',
           [
-            ['1K', 30_100],
-            ['1.5K', 30_100],
+            ['1K', 19_600],
+            ['1.5K', 19_600],
             ['2K', 30_100],
           ],
           { operation: 'image-edit' },
@@ -2515,7 +2522,7 @@ export const atlasCloudRoutes: Route[] = [
       ],
     ),
     pricingNote:
-      'Published Atlas Cloud Seedream 5.5 tariff: $0.0245/image (t2i), $0.0301/image (edit).',
+      'Atlas Cloud Seedream 5.5 tariff from its price calculator: $0.014 (1K, 1.5K) or $0.0245 (2K) per image, +$0.0056 per reference image.',
     sourceNote:
       'Documented Atlas Cloud Seedream 5.5 async endpoints. Live execution remains unverified.',
   }),

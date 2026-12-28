@@ -204,6 +204,10 @@ function hasUnpricedModelExtras(route: Route, input: GenerateInput): boolean {
       args.aspectRatio !== undefined &&
       args.aspectRatio !== 'auto' &&
       args.aspectRatio !== '1:1') ||
+    // Thinking and the prompt change the price of every request except an upscale.
+    (route.adapter === 'atlascloud' &&
+      route.modelId === 'google/nano-banana-3' &&
+      input.operation !== 'image-upscale') ||
     (route.adapter === 'atlascloud' &&
       route.modelId === 'xai/grok-imagine-image-2.0' &&
       ![undefined, 'low'].includes(args.quality)) ||

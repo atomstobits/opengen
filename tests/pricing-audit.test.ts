@@ -3025,6 +3025,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       }),
       { executableRouteIds: ['atlascloud-undisclosed/google-nano-banana-3'] },
     );
-    expect(nb3Quote.reservationMicros).toBe(96_000);
+    // The image, and at most one token per byte of the prompt.
+    expect(nb3Quote.reservationMicros).toBe(96_094);
   });
 });
