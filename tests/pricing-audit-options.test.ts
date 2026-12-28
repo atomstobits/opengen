@@ -232,14 +232,17 @@ describe('prices with options and token prices in the daily price check', () => 
   });
 
   it('fails when Replicate splits the price of a variant, or adds a price', async () => {
-    const json = pages[REPLICATE]!.replace(/<[^>]+>/g, '');
+    const page = pages[REPLICATE]!;
+    const json = page.slice(page.indexOf('{'), page.lastIndexOf('}') + 1);
     const auditTiers = async (change: (tiers: Array<Record<string, unknown>>) => unknown[]) => {
       const { billingConfig } = JSON.parse(json) as {
         billingConfig: { current_tiers: Array<Record<string, unknown>> };
       };
       const current_tiers = change(billingConfig.current_tiers);
-      const page = `<script type="application/json">${JSON.stringify({ billingConfig: { current_tiers } })}</script>`;
-      return (await audit([hunyuan], { [REPLICATE]: page })).findings;
+      const changed = page.replace(json, () =>
+        JSON.stringify({ billingConfig: { current_tiers } }),
+      );
+      return (await audit([hunyuan], { [REPLICATE]: changed })).findings;
     };
     expect(await auditTiers((tiers) => [...tiers, ...tiers])).toEqual([]);
 
