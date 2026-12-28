@@ -5,6 +5,7 @@ import {
   waitForGenerationReady,
 } from './job-status.js';
 import { buildGenerationValidationHint } from './validation-hints.js';
+import { formatGenerationValidationMessage } from '@media-router/contracts/generation';
 import {
   codeVideoFiles,
   MCP_URL_RESCUE_VARY_HEADER,
@@ -2634,16 +2635,24 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             body &&
             typeof body === 'object' &&
             !Array.isArray(body) &&
-            (body as { error?: { code?: unknown; message?: unknown } }).error?.code ===
-              'insufficient_balance'
+            ((body as { error?: { code?: unknown } }).error?.code === 'insufficient_balance' ||
+              (body as { error?: { code?: unknown } }).error?.code === 'funded_workspace_required')
           ) {
             const errRecord = (body as { error: Record<string, unknown> }).error;
-            const { freeNote, messageSuffix, ...creditExtras } = await creditAdvice();
+            const isFundedWorkspaceRequired = errRecord.code === 'funded_workspace_required';
+            const { freeNote, freeOffer, messageSuffix, ...creditExtras } = await creditAdvice();
             const baseMessage =
               typeof errRecord.message === 'string'
                 ? errRecord.message
-                : 'Insufficient available credit.';
-            const enrichedMessage = [baseMessage, messageSuffix, freeNote]
+                : isFundedWorkspaceRequired
+                  ? 'This operation requires a funded workspace.'
+                  : 'Insufficient available credit.';
+            const enrichedMessage = [
+              baseMessage,
+              messageSuffix,
+              // Free image promos do not satisfy funded-workspace requirements for media tasks.
+              isFundedWorkspaceRequired ? undefined : freeNote,
+            ]
               .filter((part) => typeof part === 'string' && part.trim())
               .join(' ');
             value = {
@@ -2652,6 +2661,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ...errRecord,
                 message: enrichedMessage,
                 ...creditExtras,
+                ...(isFundedWorkspaceRequired
+                  ? { fundingRequired: true }
+                  : freeOffer !== undefined
+                    ? { freeOffer }
+                    : {}),
               },
             };
           }
@@ -2782,7 +2796,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               ...result({
                 error: {
                   code: 'invalid_generation',
-                  message: issues.map((item) => `${item.field}: ${item.message}`).join('; '),
+                  message: formatGenerationValidationMessage(issues),
                   issues,
                   ...issueValidationHint,
                 },

@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type MutableRefObject,
 } from 'react';
 import {
   GENIE_MAX_STEERING_INPUT_TOKENS,
@@ -38,49 +39,26 @@ import { formatRouteLabel, routeIdentity } from './route-identity';
 import { formatRouteUnitPrice, resolveDisplayedRouteRate } from './route-pricing-comparison';
 import { Icon } from './ui';
 import { worldSessionLookupPath, worldSessionPaths } from './world-session-paths';
+import {
+  buildWorldPricingDraft,
+  canStartWorldSession,
+  isUnclaimedWorldSession,
+  type WorldSessionControlSnapshot,
+  type WorldSessionPlayerHandle,
+  type WorldSessionPlayerPhase,
+  type WorldSessionPreStartQuote,
+} from './world-session-helpers';
+export {
+  buildWorldPricingDraft,
+  canStartWorldSession,
+  isUnclaimedWorldSession,
+  type WorldSessionControlSnapshot,
+  type WorldSessionPlayerHandle,
+  type WorldSessionPlayerPhase,
+  type WorldSessionPreStartQuote,
+};
 import baseStyles from './private-playground.module.css';
 import styles from './world-session-player.module.css';
-
-export type WorldSessionPlayerPhase =
-  | 'idle'
-  | 'loading-session'
-  | 'creating'
-  | 'signaling'
-  | 'live'
-  | 'stopping'
-  | 'ended'
-  | 'settled'
-  | 'error';
-
-export interface WorldSessionPreStartQuote {
-  minBillableSeconds: number;
-  maxAllowedSeconds: number;
-  defaultDurationSeconds: number;
-  effectiveDurationSeconds: number;
-  rateMicrosPerSecond: number | null;
-  rateLabel: string;
-  estimatedCostMicros: number | null;
-  maxHoldMicros: number | null;
-  presets: number[];
-  capabilities: WorldSessionCapabilities | null;
-}
-
-export interface WorldSessionPlayerHandle {
-  startSession: () => Promise<void>;
-  stopSession: () => Promise<void>;
-}
-
-export interface WorldSessionControlSnapshot {
-  phase: WorldSessionPlayerPhase;
-  session: WorldSessionView | null;
-  effectiveModel: Model;
-  effectiveRoutes: readonly Route[];
-  preStartQuote: WorldSessionPreStartQuote;
-  canStart: boolean;
-  startReason: string | null;
-  error: string;
-  isLiveOrConnecting: boolean;
-}
 
 export interface WorldSessionPlayerProps {
   catalog: Catalog;
@@ -102,6 +80,8 @@ export interface WorldSessionPlayerProps {
   onDurationChange?: (seconds: number) => void;
   onSessionStateChange?: (session: WorldSessionView | null) => void;
   onControlStateChange?: (snapshot: WorldSessionControlSnapshot) => void;
+  /** Optional ref mirror for dynamic-import wrappers that cannot forward React refs. */
+  handleRef?: MutableRefObject<WorldSessionPlayerHandle | null>;
 }
 
 /** Data channel label expected by fal Worlds WMA runners (`channels.control.address === 'fal'`). */
@@ -626,49 +606,6 @@ export function computeWorldSessionPreStartQuote({
 }
 
 /**
- * Pure pre-start consent guard: ensures billable world sessions never auto-start
- * and always require explicit user action, valid session state, and generate permission.
- */
-export function canStartWorldSession({
-  phase,
-  authenticated,
-  canGenerate,
-  existingSession,
-  promptRequired,
-  prompt,
-}: {
-  phase: WorldSessionPlayerPhase;
-  authenticated: boolean;
-  canGenerate: boolean;
-  existingSession: WorldSessionView | null;
-  promptRequired: boolean;
-  prompt?: string;
-}): { allowed: boolean; reason: string | null } {
-  if (!authenticated) {
-    return { allowed: false, reason: 'Sign in to start an interactive world session.' };
-  }
-  if (!canGenerate) {
-    return { allowed: false, reason: 'This workspace session lacks generate permission.' };
-  }
-  if (phase === 'creating' || phase === 'signaling' || phase === 'live' || phase === 'stopping') {
-    return { allowed: false, reason: 'A world session is already active or transitioning.' };
-  }
-  if (existingSession) {
-    if (existingSession.status === 'creating') {
-      return { allowed: true, reason: null };
-    }
-    return {
-      allowed: false,
-      reason: `Loaded session is already ${existingSession.status}. Start a new session instead.`,
-    };
-  }
-  if (promptRequired && !prompt?.trim()) {
-    return { allowed: false, reason: 'Enter a world prompt before starting a live session.' };
-  }
-  return { allowed: true, reason: null };
-}
-
-/**
  * Resolve the effective catalog model and routes for a loaded/active world session so
  * deep-linked `/playground?worldSession=<uuid>` sessions display the real model name,
  * published rate, capabilities, live spend rate, and license notice (e.g. CC BY-NC-SA 4.0).
@@ -710,41 +647,6 @@ export function resolveWorldSessionDurationSeconds({
     return draft.input.maxDurationSeconds;
   }
   return defaultDurationSeconds;
-}
-
-/**
- * Align the pricing/player draft with a loaded deep-linked world session so non-default
- * models (e.g. `robbyant/lingbot-world-2` opened from `/playground?worldSession=<uuid>`)
- * never carry stale fallback `modelId`, `routeId`, or `routing.deploymentIds` from `google/genie-4`.
- */
-export function buildWorldPricingDraft({
-  draft,
-  effectiveModel,
-  effectiveRoutes,
-  session,
-}: {
-  draft: GenerateInput;
-  effectiveModel: Model;
-  effectiveRoutes: readonly Route[];
-  session: WorldSessionView | null;
-}): GenerateInput {
-  if (!session) return draft;
-  const effectiveDeploymentIds = [...new Set(effectiveRoutes.map((route) => route.deploymentId))];
-  const { endpointRegions: _endpointRegions, ...restRouting } = draft.routing ?? {};
-  return {
-    ...draft,
-    modelId: effectiveModel.id,
-    operation: 'world-session',
-    routeId: session.routeId,
-    input:
-      session.modelId === draft.modelId
-        ? { ...draft.input, maxDurationSeconds: session.maxDurationSeconds }
-        : { ...session.input, maxDurationSeconds: session.maxDurationSeconds },
-    routing: {
-      ...restRouting,
-      ...(effectiveDeploymentIds.length > 0 ? { deploymentIds: effectiveDeploymentIds } : {}),
-    },
-  };
 }
 
 /**
@@ -885,13 +787,6 @@ export function canRetryWorldConnection(
   // Both times come from the server, so a wrong clock on this computer does not matter.
   const lengthMs = Date.parse(session.deadlineAt ?? '') - Date.parse(session.activatedAt ?? '');
   return lengthMs - sinceActivationMs - GOOGLE_WS_RETRY_DELAY_MS >= MIN_SESSION_LEFT_FOR_RETRY_MS;
-}
-
-/** Reserved and still connectable. With an `error`, nobody knows whether the provider took it. */
-export function isUnclaimedWorldSession(
-  session: WorldSessionView | null | undefined,
-): session is WorldSessionView {
-  return session?.status === 'creating' && !session.error;
 }
 
 /**
@@ -1105,6 +1000,7 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       onDurationChange: _onDurationChange,
       onSessionStateChange,
       onControlStateChange,
+      handleRef,
     },
     ref,
   ) {
@@ -2682,6 +2578,16 @@ export const WorldSessionPlayer = forwardRef<WorldSessionPlayerHandle, WorldSess
       }),
       [handleStartSession, stopSession],
     );
+    useEffect(() => {
+      if (!handleRef) return;
+      handleRef.current = {
+        startSession: handleStartSession,
+        stopSession,
+      };
+      return () => {
+        handleRef.current = null;
+      };
+    }, [handleRef, handleStartSession, stopSession]);
 
     useEffect(() => {
       onControlStateChange?.({

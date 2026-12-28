@@ -6,11 +6,63 @@ import {
   modelLifecycleNotice,
 } from '@media-router/catalog';
 
+export interface GenerationAllowedValues {
+  resolution?: string[];
+  aspectRatio?: string[];
+  duration?: string;
+  quality?: string[];
+}
+
 export interface GenerationValidationHint {
   hint: string;
   supportedOperations?: string[];
   acceptedInputFields?: string[];
+  allowedValues?: GenerationAllowedValues;
   example?: unknown;
+}
+
+function formatDurationRange(duration: {
+  minimum: number;
+  maximum: number;
+  integer: boolean;
+  auto: boolean;
+}): string {
+  const range =
+    duration.minimum === duration.maximum
+      ? `${duration.minimum}s`
+      : `${duration.minimum}–${duration.maximum}s`;
+  const parts = [range];
+  if (duration.auto) parts.push('auto');
+  return parts.join(', ');
+}
+
+function buildAllowedValues(
+  capabilities: ReturnType<typeof generationProfiles>[number]['capabilities'],
+  acceptedInputFields: readonly string[],
+): GenerationAllowedValues | undefined {
+  const allowed: GenerationAllowedValues = {};
+  if (capabilities.resolutions.length > 0 && acceptedInputFields.includes('resolution')) {
+    allowed.resolution = [...capabilities.resolutions];
+  }
+  if (capabilities.aspectRatios.length > 0 && acceptedInputFields.includes('aspectRatio')) {
+    allowed.aspectRatio = [...capabilities.aspectRatios];
+  }
+  if (capabilities.duration && acceptedInputFields.includes('duration')) {
+    allowed.duration = formatDurationRange(capabilities.duration);
+  }
+  if (capabilities.quality?.length && acceptedInputFields.includes('quality')) {
+    allowed.quality = [...capabilities.quality];
+  }
+  return Object.keys(allowed).length > 0 ? allowed : undefined;
+}
+
+function formatAllowedValuesSummary(allowed: GenerationAllowedValues): string {
+  const parts: string[] = [];
+  if (allowed.resolution?.length) parts.push(`resolution: ${allowed.resolution.join(', ')}`);
+  if (allowed.aspectRatio?.length) parts.push(`aspectRatio: ${allowed.aspectRatio.join(', ')}`);
+  if (allowed.duration) parts.push(`duration: ${allowed.duration}`);
+  if (allowed.quality?.length) parts.push(`quality: ${allowed.quality.join(', ')}`);
+  return parts.join('; ');
 }
 
 export function buildGenerationValidationHint(
@@ -54,9 +106,14 @@ export function buildGenerationValidationHint(
         ...matchedProfile.commonArguments,
         ...matchedProfile.modelSpecificArguments,
       ];
+      const allowedValues = buildAllowedValues(matchedProfile.capabilities, acceptedInputFields);
+      const allowedSummary = allowedValues ? formatAllowedValuesSummary(allowedValues) : '';
       return {
-        hint: `Inspect "${canonicalId}" with get_model({ id: "${canonicalId}", operation: "${matchedProfile.operation}" }). Allowed input fields: ${acceptedInputFields.join(', ')}.`,
+        hint:
+          `Inspect "${canonicalId}" with get_model({ id: "${canonicalId}", operation: "${matchedProfile.operation}" }). Allowed input fields: ${acceptedInputFields.join(', ')}.` +
+          (allowedSummary ? ` Allowed values — ${allowedSummary}.` : ''),
         acceptedInputFields,
+        ...(allowedValues ? { allowedValues } : {}),
         ...(matchedProfile.examples.request ? { example: matchedProfile.examples.request } : {}),
       };
     }

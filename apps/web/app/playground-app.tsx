@@ -14,6 +14,7 @@ export function PlaygroundApp({
   initialSample,
   initialExampleId,
   extraExamples,
+  extraExampleKeys,
   startWithExample,
   initialRouteId,
   initialOperation,
@@ -25,6 +26,7 @@ export function PlaygroundApp({
   initialModelId?: string;
   initialExampleId?: string;
   extraExamples?: readonly GalleryExample[];
+  extraExampleKeys?: readonly string[];
   initialSample?: PlaygroundPromptPrefill;
   startWithExample?: boolean;
   initialRouteId?: string;
@@ -67,6 +69,7 @@ export function PlaygroundApp({
         initialRouteId={selection.routeId}
         initialSample={selection.sample}
         extraExamples={extraExamples}
+        extraExampleKeys={extraExampleKeys}
         initialExampleId={selection.modelId === defaultModel.id ? initialExampleId : undefined}
         initialOperation={selection.operation}
         initialRegion={selection.region}

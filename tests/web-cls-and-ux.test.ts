@@ -468,4 +468,38 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(zeroBalanceIdx).toBeGreaterThan(actionsIdx);
     expect(consentCss).toMatch(/\.confirmation\s*\{[^}]*border:\s*1px solid/s);
   });
+
+  it('prevents Playground gallery switch CLS, reserves 3D stage height, splits non-initial studio subtrees, and preloads first mobile example thumb', () => {
+    const screenTsx = readFileSync(join(webAppDir, 'playground', 'screen.tsx'), 'utf8');
+    const appTsx = readFileSync(join(webAppDir, 'playground-app.tsx'), 'utf8');
+    const playgroundTsx = readFileSync(join(webAppDir, 'private-playground.tsx'), 'utf8');
+    const galleryTsx = readFileSync(join(webAppDir, 'playground-gallery.tsx'), 'utf8');
+    const studioCss = readFileSync(join(webAppDir, 'playground-studio.module.css'), 'utf8');
+    const exampleRowTsx = readFileSync(join(webAppDir, 'example-row.tsx'), 'utf8');
+    const thumbTsx = readFileSync(join(webAppDir, 'example-thumbnail.tsx'), 'utf8');
+
+    // Server passes known (modelId:operation) gallery keys so switching operations keeps the 2-column side pane reserved.
+    expect(screenTsx).toContain('extraExampleKeys');
+    expect(appTsx).toContain('extraExampleKeys={extraExampleKeys}');
+    expect(playgroundTsx).toContain('useOperationExamplesState');
+    expect(playgroundTsx).toContain('pendingExactExample');
+    expect(playgroundTsx).toContain('<ExampleGallerySkeleton model={model} />');
+    expect(galleryTsx).toContain('data-testid="playground-gallery-loading"');
+    expect(studioCss).toMatch(/\.stage\[data-kind='3d'\]\s*\{[^}]*min-height:\s*360px;/s);
+
+    // Non-initial heavy studio subtrees (Result, History, WorldSessionPlayer) are code-split via next/dynamic.
+    expect(playgroundTsx).toMatch(/const PlaygroundHistory = dynamic\(/);
+    expect(playgroundTsx).toMatch(/const PlaygroundResult = dynamic\(/);
+    expect(playgroundTsx).toMatch(/const WorldSessionPlayer = dynamic\(/);
+    expect(playgroundTsx).toContain("from './playground-result-helpers'");
+    expect(playgroundTsx).toContain("from './world-session-helpers'");
+    expect(playgroundTsx).toContain('handleRef={worldPlayerRef}');
+
+    // Mobile example row preloads the first visible thumbnail with high priority on narrow viewports only.
+    expect(exampleRowTsx).toContain('media: narrowScreen');
+    expect(exampleRowTsx).toContain("fetchPriority: 'high'");
+    expect(exampleRowTsx).toContain('priority={index === 0}');
+    expect(thumbTsx).toContain("const loading = priority ? 'eager' : 'lazy'");
+    expect(thumbTsx).toContain("const fetchPriority = priority ? 'high' : undefined");
+  });
 });

@@ -44,14 +44,12 @@ import {
   useHeaderSession,
 } from './header-session';
 import { PlaygroundAuthority } from './playground-authority';
-import { PlaygroundHistory } from './playground-history';
 import {
-  PlaygroundResult,
   canRefreshJobMedia,
   jobHasExpiredOutputs,
   jobHasExpiringOutputs,
   usableLink,
-} from './playground-result';
+} from './playground-result-helpers';
 import { buildExtractedFrameDraft, normalizePayMode } from './playground-reuse';
 import { CanonicalControls, writtenFields } from './playground-controls';
 import { useEarlyTyping } from './early-typing';
@@ -70,9 +68,10 @@ import { PlaygroundModelSelector } from './playground-selectors';
 import { PlaygroundOperationSelector } from './playground-operations';
 import {
   ExampleGallery,
+  ExampleGallerySkeleton,
   PlaygroundExampleDialog,
   PromptDialog,
-  useOperationExamples,
+  useOperationExamplesState,
 } from './playground-gallery';
 import { ExampleRow } from './example-row';
 import { isNarrowScreen, mobilePane } from './mobile-pane';
@@ -86,14 +85,25 @@ import {
   buildWorldPricingDraft,
   canStartWorldSession,
   isUnclaimedWorldSession,
-  WorldSessionPlayer,
   type WorldSessionControlSnapshot,
   type WorldSessionPlayerHandle,
-} from './world-session-player';
+} from './world-session-helpers';
 import { McpIcon } from './brand-icons';
 
 const PlaygroundCodeTabs = dynamic(
   () => import('./playground-code-tabs').then((mod) => mod.PlaygroundCodeTabs),
+  { ssr: false },
+);
+const PlaygroundHistory = dynamic(
+  () => import('./playground-history').then((mod) => mod.PlaygroundHistory),
+  { ssr: false },
+);
+const PlaygroundResult = dynamic(
+  () => import('./playground-result').then((mod) => mod.PlaygroundResult),
+  { ssr: false },
+);
+const WorldSessionPlayer = dynamic(
+  () => import('./world-session-player').then((mod) => mod.WorldSessionPlayer),
   { ssr: false },
 );
 import studio from './playground-studio.module.css';
@@ -732,6 +742,7 @@ export function Playground({
   initialSample,
   initialExampleId,
   extraExamples,
+  extraExampleKeys,
   startWithExample,
   gatewayOrigin,
   transferredDraft,
@@ -747,6 +758,7 @@ export function Playground({
   initialRegion?: string;
   initialExampleId?: string;
   extraExamples?: readonly GalleryExample[];
+  extraExampleKeys?: readonly string[];
   initialWorldSessionId?: string;
   initialSample?: PlaygroundPromptPrefill;
   startWithExample?: boolean;
@@ -2429,7 +2441,10 @@ export function Playground({
       ? modelStarterExample.input.prompt
       : null;
 
-  const activeExamples = useOperationExamples(extraExamples, draft.operation);
+  const { examples: activeExamples, pending: examplesPending } = useOperationExamplesState(
+    extraExamples,
+    draft.operation,
+  );
   const gallery = useMemo(
     () => collectExamples(catalog, activeExamples),
     [catalog, activeExamples],
@@ -2437,6 +2452,11 @@ export function Playground({
   const examples = matchingExamples(gallery, model.id, draft.operation);
   const [exampleId, setExampleId] = useState(initialExampleId);
   const exactExample = examples.find((item) => item.id === exampleId) ?? examples[0];
+  const pendingExactExample = Boolean(
+    examplesPending &&
+    !exactExample &&
+    extraExampleKeys?.includes(`${model.id}:${draft.operation}`),
+  );
   const [previewId, setPreviewId] = useState<string>();
   const [ideasOpen, setIdeasOpen] = useState(false);
   const isWorldSession = draft.operation === 'world-session' || Boolean(initialWorldSessionId);
@@ -2446,7 +2466,9 @@ export function Playground({
     if (!isWorldSession) setWorldState(null);
   }, [isWorldSession, model.id, initialWorldSessionId]);
   const showHistory = canReadWorkspace && resultTab === 'history';
-  const side = Boolean(isWorldSession || showResult || showHistory || exactExample);
+  const side = Boolean(
+    isWorldSession || showResult || showHistory || exactExample || pendingExactExample,
+  );
   const narrow = mobilePane({
     chosen: chosenPane,
     hasOutput: isWorldSession || showResult,
@@ -3506,7 +3528,7 @@ export function Playground({
                   <div className={styles.resultBody}>
                     <div hidden={showHistory}>
                       <WorldSessionPlayer
-                        ref={worldPlayerRef}
+                        handleRef={worldPlayerRef}
                         catalog={catalog}
                         model={model}
                         routes={routes}
@@ -3555,6 +3577,8 @@ export function Playground({
                   disabled={!allowPrompt}
                   apply={applyPrompt}
                 />
+              ) : pendingExactExample && !showResult && !showHistory ? (
+                <ExampleGallerySkeleton model={model} />
               ) : (
                 <div className="job-panel">
                   <div className={styles.paneHeader}>
