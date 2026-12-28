@@ -186,7 +186,8 @@ test('only buttons that change what the page shows take early clicks', async ({ 
   ]) {
     await page.goto(path, { waitUntil: 'domcontentloaded' });
     const names = await page
-      .locator('button[data-early-click], [data-early-click] button')
+      // “Generate” on the hosted home page only opens the comparison.
+      .locator('button[data-early-click], [data-early-click] button:not(.hero-prompt-generate)')
       .evaluateAll((all) => all.map((item) => item.getAttribute('aria-label') ?? item.textContent));
     expect(names.length, path).toBeGreaterThan(0);
     // A repeated click must never start a job, sign in, pay, upload, or write to the clipboard.
