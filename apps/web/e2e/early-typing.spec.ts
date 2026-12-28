@@ -110,6 +110,26 @@ test('an edit of a model page sample before hydration stays, with the caret in i
   await expect(editor).toHaveValue('Early, then late. ' + sample);
 });
 
+test('an early prompt follows the variant that the link of a model page selects', async ({
+  page,
+}) => {
+  await withSession(page, signedOut);
+  const connect = page.locator('#connect');
+  const editor = connect.getByLabel('Prompt', { exact: true });
+  let sample = '';
+  await typeBeforeScripts(page, '/minimax/h3?variant=minimax%2Fh3-max', editor, async () => {
+    sample = await editor.inputValue();
+    await editor.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(0, 0));
+    await page.keyboard.type('Early, ');
+  });
+  await expect(connect.getByRole('combobox', { name: 'Exact variant' })).toContainText('H3 Max', {
+    timeout: 10_000,
+  });
+  await expect(editor).toHaveValue('Early, ' + sample);
+  await connect.getByRole('button', { name: 'Reset sample' }).click();
+  await expect(editor).not.toHaveValue(/^Early/);
+});
+
 for (const { path, name, box } of [
   {
     path: '/minimax/h3',
