@@ -2520,12 +2520,10 @@ export function extractBytePlusPricing(htmlOrMarkdown: string): BytePlusExtracte
     if (!columns3d) continue;
     // A row without a model is another price of the model above it.
     model3d = cells[columns3d.model]?.toLowerCase() || model3d;
-    const usd = parseFirstUsdFromCell(cells[columns3d.price] ?? '');
-    if (usd === null) continue;
-    (modelPrices3d[model3d] ??= []).push({
-      usd,
-      usdPer1kTokens: parseFirstUsdFromCell(cells[columns3d.formula] ?? ''),
-    });
+    const usdPer1kTokens = parseFirstUsdFromCell(cells[columns3d.formula] ?? '');
+    for (const usd of parseUsdNumbers(cells[columns3d.price] ?? '')) {
+      (modelPrices3d[model3d] ??= []).push({ usd, usdPer1kTokens });
+    }
   }
 
   return {

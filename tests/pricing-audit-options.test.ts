@@ -129,6 +129,66 @@ describe('prices with options and token prices in the daily price check', () => 
     expect(await after(route, RUNWAY, from, to)).toEqual([error(message)]);
   });
 
+  it('reads a price in fractions of a credit', async () => {
+    const geometry = 'Detailed geometry: `geometryQuality: "detailed"` | 20';
+    expect(await after(tripo, RUNWAY, geometry, `${geometry}.5`)).toEqual([
+      drift('text-to-3d detailed geometry', '$0.40', '$0.405'),
+      drift('image-to-3d detailed geometry', '$0.50', '$0.505'),
+    ]);
+    expect(await after(hunyuanPro, RUNWAY, '| 38, plus', '| 38.5, plus')).toEqual([
+      drift('text-to-3d', '$0.38', '$0.385'),
+      drift('image-to-3d', '$0.38', '$0.385'),
+    ]);
+    expect(await after(trellis, RUNWAY, '35 at `1536`', '35.5 at `1536`')).toEqual([
+      drift('image-to-3d 1536', '$0.35', '$0.355'),
+    ]);
+  });
+
+  it.each([
+    [
+      'a range',
+      tripo,
+      '`geometryQuality: "detailed"` | 20',
+      '`geometryQuality: "detailed"` | 20–40',
+    ],
+    ['a price per image', hunyuanPro, '15 total, not per image', '15 per image'],
+    ['another charge on the base price', hunyuanPro, '| 38, plus 15', '| 38 to 45, plus 15'],
+    [
+      'another charge on every request',
+      tripo,
+      'plus texture and',
+      'plus 5 for exports, texture and',
+    ],
+    ['a size without a price', trellis, '35 at `1536`', '35 or more at `1536`'],
+  ])('fails when Runway lists %s', async (_, route, from, to) => {
+    expect(await after(route, RUNWAY, from, to)).toEqual([
+      error(/has no price for|has a new form/),
+    ]);
+  });
+
+  it('fails when a token price has another unit or is a range', async () => {
+    const cells = '| Claude Opus 5.6 | $4 / MTok |';
+    for (const price of ['$4 / KTok', '$4–$6 / MTok']) {
+      const changed = cells.replace('$4 / MTok', price);
+      expect(await after(opus, ANTHROPIC, cells, changed)).toEqual([error(/Claude Opus 5\.6/)]);
+    }
+  });
+
+  it('fails when Runway has a second price for an option', async () => {
+    const row = '| PBR materials: `enablePbr: true` | 15 |';
+    const second = '| PBR materials in 4K: `enablePbr: true` | 25 |';
+    expect(await after(hunyuanPro, RUNWAY, row, `${row}\n${second}`)).toEqual([
+      error(/PBR materials in 4K/),
+    ]);
+  });
+
+  it("does not take OpenAI's prices for faster answers when a standard price is unclear", async () => {
+    const row = '| gpt-6.3-astra | $8.00 |';
+    expect(await after(astra, OPENAI, row, '| gpt-6.3-astra | from $8.00 |')).toEqual([
+      error(/gpt-6\.3-astra|GPT-6\.3 Astra/),
+    ]);
+  });
+
   it('compares both versions of Hunyuan 3D 3.6 on Replicate, and the price of an extra', async () => {
     expect(await after(hunyuan, REPLICATE, '"price": "$0.30"', '"price": "$0.35"')).toEqual([
       drift('text-to-3d without textures', '$0.30', '$0.35'),
@@ -165,6 +225,9 @@ describe('prices with options and token prices in the daily price check', () => 
     const row = '|Hitem3D |';
     const second = '|||PBR material model |<br>$0.600<br> |45K tokens per call |\n';
     expect(await after(rodin, BYTEPLUS, row, second + row)).toEqual([error(/hyper3d-gen2-260112/)]);
+    expect(await after(rodin, BYTEPLUS, '$0.399', '$0.399 to $0.600')).toEqual([
+      error(/hyper3d-gen2-260112/),
+    ]);
     expect(await after(rodin, BYTEPLUS, 'hyper3d-gen2-260112', 'hyper3d-gen3')).toEqual([
       error(/hyper3d-gen2-260112/),
     ]);

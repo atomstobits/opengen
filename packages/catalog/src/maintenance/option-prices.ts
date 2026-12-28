@@ -5,6 +5,7 @@ import type { GenerateInput, Operation } from '@media-router/contracts';
  * extra, and the token prices of the models that write our Blender scripts.
  *
  * Every function throws when a page does not say what it should, or lists a charge we do not know.
+ * A cell has to match as a whole: reading only the first digits of "20.5" would hide a new price.
  */
 
 type Input = GenerateInput['input'];
@@ -66,7 +67,7 @@ function tableBelow(markdown: string, heading: string): string[][] {
   return rows.slice(2);
 }
 
-/** The credits of each option in one of Runway's tables. Every row must be an option we know. */
+/** The credits of each option in one of Runway's tables. It must have one row for each option. */
 function runwayOptionCredits<Name extends string>(
   markdown: string,
   heading: string,
@@ -74,15 +75,22 @@ function runwayOptionCredits<Name extends string>(
 ): Record<Name, number> {
   const rows = tableBelow(markdown, heading);
   const names = Object.keys(known) as Name[];
-  const stranger = rows.find(([option]) => !names.some((name) => option?.includes(known[name])));
+  const rowOf = (name: Name) => rows.find(([option]) => option?.includes(known[name]));
+  const read = names.map(rowOf);
+  const stranger = rows.find((row) => !read.includes(row));
   if (stranger) {
     throw new Error(`Runway lists a charge that OpenGen does not know: "${stranger[0]}".`);
   }
   return Object.fromEntries(
     names.map((name) => {
-      const credits = rows.find(([option]) => option!.includes(known[name]))?.[1]?.match(/^\d+/);
-      if (!credits) throw new Error(`Runway's table "${heading}" has no price for ${known[name]}.`);
-      return [name, Number(credits[0])];
+      const cell = rowOf(name)?.[1];
+      const credits = cell?.match(/^(\d+(?:\.\d+)?)(?: total, not per image)?$/)?.[1];
+      if (!credits) {
+        throw new Error(
+          `Runway's table "${heading}" has no price for ${known[name]} that we can read: "${cell ?? ''}".`,
+        );
+      }
+      return [name, Number(credits)];
     }),
   ) as Record<Name, number>;
 }
@@ -100,18 +108,23 @@ export function runway3dRequests(markdown: string, model: string): PricedRequest
   const unreadable = () => new Error(`Runway's price for ${model} has a new form: "${cell}".`);
 
   if (model === 'trellis_2') {
-    const sizes = [...cell.matchAll(/(\d+) at `(?:resolution: )?(\d+)`/g)];
-    if (sizes.length === 0) throw unreadable();
-    return sizes.map(([, credits, resolution]) => ({
-      operation: 'image-to-3d',
-      options: [resolution!],
-      input: { ...oneImage, resolution: resolution! },
-      usdMicros: micros(Number(credits)),
-    }));
+    return cell.split(', ').map((size) => {
+      const match = size.match(/^(\d+(?:\.\d+)?) at `(?:resolution: )?(\d+)`(?: \(default\))?$/);
+      if (!match) throw unreadable();
+      const [, credits, resolution] = match;
+      return {
+        operation: 'image-to-3d',
+        options: [resolution!],
+        input: { ...oneImage, resolution: resolution! },
+        usdMicros: micros(Number(credits)),
+      };
+    });
   }
 
   if (model === 'tripo3d_h3_1') {
-    const base = cell.match(/^(\d+) for text input or (\d+) for image input/);
+    const base = cell.match(
+      /^(\d+(?:\.\d+)?) for text input or (\d+(?:\.\d+)?) for image input, plus texture and geometry options below$/,
+    );
     if (!base) throw unreadable();
     const options = runwayOptionCredits(markdown, 'Tripo H3.1 options', {
       untextured: '`texture: false`',
@@ -146,7 +159,7 @@ export function runway3dRequests(markdown: string, model: string): PricedRequest
   }
 
   if (model === 'hunyuan_3d_3_1_pro') {
-    const base = cell.match(/^(\d+)\b/);
+    const base = cell.match(/^(\d+(?:\.\d+)?), plus \d+ for each enabled option below$/);
     if (!base) throw unreadable();
     const options = runwayOptionCredits(markdown, 'Hunyuan 3D 3.1 Pro options', {
       pbr: '`enablePbr: true`',
@@ -258,14 +271,20 @@ export function makerTokenPrices(markdown: string, names: readonly string[]): To
           .map(([name, title]) => [name, cells.findIndex((cell) => title.test(cell))] as const)
           .filter(([, index]) => index > 0),
       );
-    } else if (names.includes(cells[0]!)) {
-      const prices = Object.entries(columns).flatMap(([name, index]) => {
-        const usd = cells[index]?.match(/^\$(\d+(?:\.\d+)?)/)?.[1];
-        return usd ? [[name, Number(usd)] as const] : [];
+    } else if (
+      names.includes(cells[0]!) &&
+      Object.keys(columns).length === Object.keys(TOKEN_COLUMNS).length
+    ) {
+      const prices = Object.entries(columns).map(([name, index]) => {
+        const usd = cells[index]?.match(
+          /^\$(\d+(?:\.\d+)?)(?: \/ MTok(?:<sup>\d+<\/sup>)?)?$/,
+        )?.[1];
+        if (!usd) {
+          throw new Error(`Could not read the ${name} price of ${names[0]}: "${cells[index]}".`);
+        }
+        return [name, Number(usd)] as const;
       });
-      if (prices.length === Object.keys(TOKEN_COLUMNS).length) {
-        return Object.fromEntries(prices) as TokenPrices;
-      }
+      return Object.fromEntries(prices) as TokenPrices;
     }
   }
   throw new Error(`Could not find the four token prices of ${names[0]}.`);
