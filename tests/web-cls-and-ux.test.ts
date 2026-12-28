@@ -485,6 +485,7 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(playgroundTsx).toContain('pendingExactExample');
     expect(playgroundTsx).toContain('<ExampleGallerySkeleton model={model} />');
     expect(galleryTsx).toContain('data-testid="playground-gallery-loading"');
+    expect(galleryTsx).toContain('setFailedOperation(operation)');
     expect(studioCss).toMatch(/\.stage\[data-kind='3d'\]\s*\{[^}]*min-height:\s*360px;/s);
 
     // Non-initial heavy studio subtrees (Result, History, WorldSessionPlayer) are code-split via next/dynamic.

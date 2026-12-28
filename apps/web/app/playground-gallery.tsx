@@ -18,9 +18,17 @@ export function useOperationExamplesState(
   operation: Operation,
 ): { examples: readonly GalleryExample[] | undefined; pending: boolean } {
   const [loaded, setLoaded] = useState<Partial<Record<Operation, GalleryExample[]>>>({});
+  const [failedOperation, setFailedOperation] = useState<Operation | null>(null);
   const current = loaded[operation];
   const included = initial?.some((example) => example.operation === operation);
-  const needsFetch = Boolean(initial && !included && current === undefined);
+  const needsFetch = Boolean(
+    initial && !included && current === undefined && failedOperation !== operation,
+  );
+  useEffect(() => {
+    if (failedOperation !== null && failedOperation !== operation) {
+      setFailedOperation(null);
+    }
+  }, [failedOperation, operation]);
   useEffect(() => {
     if (!needsFetch) return;
     const controller = new AbortController();
@@ -30,23 +38,20 @@ export function useOperationExamplesState(
     })
       .then(async (response) => {
         if (!response.ok) {
-          if (!controller.signal.aborted) setLoaded((prev) => ({ ...prev, [operation]: [] }));
+          if (!controller.signal.aborted) setFailedOperation(operation);
           return;
         }
         const entries: GalleryExample[] = await response.json();
-        if (!controller.signal.aborted) {
-          setLoaded((prev) => ({
-            ...prev,
-            [operation]:
-              Array.isArray(entries) && entries.every((entry) => entry.operation === operation)
-                ? entries
-                : [],
-          }));
+        if (controller.signal.aborted) return;
+        if (Array.isArray(entries) && entries.every((entry) => entry.operation === operation)) {
+          setLoaded((prev) => ({ ...prev, [operation]: entries }));
+        } else {
+          setFailedOperation(operation);
         }
       })
       .catch(() => {
         /* A missing public preview must not block the editor. */
-        if (!controller.signal.aborted) setLoaded((prev) => ({ ...prev, [operation]: [] }));
+        if (!controller.signal.aborted) setFailedOperation(operation);
       });
     return () => controller.abort();
   }, [needsFetch, operation]);
