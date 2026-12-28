@@ -2649,7 +2649,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             ]
               .filter((part) => typeof part === 'string' && part.trim())
               .join(' ');
-            value = {
+            const fundingPayload = {
               ...(body as Record<string, unknown>),
               error: {
                 ...errRecord,
@@ -2661,6 +2661,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     ? { freeOffer }
                     : {}),
               },
+            };
+            return {
+              ...compactResult(fundingPayload, enrichedMessage),
+              isError: true,
             };
           }
           return {
@@ -2884,15 +2888,20 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               normalizedRawInput,
               issues[0]?.field,
             );
+            const message = formatGenerationValidationMessage(issues);
+            const invalidPayload = {
+              error: {
+                code: 'invalid_generation',
+                message,
+                issues,
+                ...issueValidationHint,
+              },
+            };
+            const summaryText = [message, issueValidationHint.hint]
+              .filter((part) => typeof part === 'string' && part.trim())
+              .join(' ');
             return {
-              ...result({
-                error: {
-                  code: 'invalid_generation',
-                  message: formatGenerationValidationMessage(issues),
-                  issues,
-                  ...issueValidationHint,
-                },
-              }),
+              ...compactResult(invalidPayload, summaryText),
               isError: true,
             };
           }
