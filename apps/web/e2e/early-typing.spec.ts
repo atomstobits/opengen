@@ -824,6 +824,29 @@ for (const first of ['provider', 'tick'])
     expect(await savedDraft(page)).toContain('"fallback":false');
   });
 
+for (const { order, ticked } of [
+  { order: ['provider', 'region', 'tick'], ticked: true },
+  // The provider rules the tick out. The region takes the provider back, but not that.
+  { order: ['tick', 'provider', 'region'], ticked: false },
+])
+  test(`early choices end like the same choices later on: ${order.join(', ')}`, async ({
+    page,
+  }) => {
+    await withSession(page, signedIn);
+    const steps: Record<string, () => Promise<unknown>> = {
+      tick: () => fallback(page).check(),
+      provider: () => choice(page, 'Provider route').selectOption(wanIn('us-east-1')),
+      region: () => choice(page, 'Endpoint region').selectOption('ap-northeast-1'),
+    };
+    await typeIntoBeforeScripts(page, playground, limits(page), async () => {
+      for (const step of order) await steps[step]!();
+    });
+    await expect(connected(page)).toBeVisible();
+    await expectChoices(page, { 'Provider route': 'auto', 'Endpoint region': 'ap-northeast-1' });
+    await expect(fallback(page)).toBeChecked({ checked: ticked });
+    await expect.poll(() => savedDraft(page)).toContain(`"fallback":${ticked}`);
+  });
+
 test('an early tick never reaches the next account', async ({ page }) => {
   const session = await withSession(page, signedIn);
   await tickFallback(page);

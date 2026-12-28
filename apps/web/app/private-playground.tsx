@@ -1175,8 +1175,6 @@ export function Playground({
     const { maxCostMicros: _, ...rest } = draftRef.current;
     update(usd ? { ...rest, maxCostMicros: Math.round(Number(usd) * 1_000_000) } : rest);
   }
-  const capField = useRef<HTMLInputElement>(null);
-  useEarlyTyping(capField, setCap);
   /** Keeps what somebody entered while the draft was loading, and offers the text it replaces. */
   function keepEntered(loaded: GenerateInput, entered: EnteredValues): GenerateInput {
     const kept = withEntered(loaded, entered);
@@ -2262,24 +2260,25 @@ export function Playground({
     if (clearWatermark)
       setNotice('Watermark setting cleared. This provider controls watermarking on this route.');
   }
-  const routeControls = useRef<HTMLDivElement>(null);
-  useEarlyTyping(routeControls, (value, { name }) => {
+  function selectFallback(fallback: boolean) {
+    const current = draftRef.current;
+    if (current.routeId) return;
+    update({ ...current, routing: { ...current.routing, fallback } });
+  }
+  const inputForm = useRef<HTMLDivElement>(null);
+  // The other fields in the form belong to components that have taken them over by now.
+  useEarlyTyping(inputForm, (value, { name }) => {
+    if (name === 'cap') return setCap(value);
+    if (name === 'fallback') return selectFallback(!!value);
     if (name === 'region') return selectRegion(value);
     if (name === 'preference') return selectPreference(value);
+    if (name !== 'provider') return;
     // The server lists every provider, also those outside a region that was chosen just before.
     const region = singleRegion(draftRef.current);
     const route = operationRoutes.find(({ id }) => id === value);
     if (region && route && regionOf(route) !== region) selectRegion('');
     selectProvider(value === 'auto' ? undefined : value);
   });
-  function selectFallback(fallback: boolean) {
-    const current = draftRef.current;
-    if (current.routeId) return;
-    update({ ...current, routing: { ...current.routing, fallback } });
-  }
-  const fallbackField = useRef<HTMLInputElement>(null);
-  // This comes after the route controls, because a provider that was chosen early rules it out.
-  useEarlyTyping(fallbackField, (ticked) => selectFallback(!!ticked));
 
   const [blockedOperationChange, setBlockedOperationChange] = useState(false);
   useEffect(() => {
@@ -3034,7 +3033,12 @@ export function Playground({
               preview={openPreview}
               seeAll={() => setIdeasOpen(true)}
             />
-            <div className="playground-form" id="playground-input-form" tabIndex={-1}>
+            <div
+              ref={inputForm}
+              className="playground-form"
+              id="playground-input-form"
+              tabIndex={-1}
+            >
               <h2 className={styles.srOnly}>Input</h2>
               <div className={studio.formTools}>{formTools}</div>
 
@@ -3227,7 +3231,7 @@ export function Playground({
                             <label>
                               Maximum spend, USD
                               <input
-                                ref={capField}
+                                name="cap"
                                 type="number"
                                 data-early-typing
                                 autoComplete="off"
@@ -3275,7 +3279,7 @@ export function Playground({
                       )}
                       <label className="fallback-setting">
                         <input
-                          ref={fallbackField}
+                          name="fallback"
                           type="checkbox"
                           data-early-typing
                           autoComplete="off"
@@ -3337,7 +3341,7 @@ export function Playground({
                 </div>
               )}
 
-              <div ref={routeControls} className={styles.routeControls}>
+              <div className={styles.routeControls}>
                 {disclosedRegions.length > 0 && (
                   <label className={styles.inlineSelect}>
                     <span>Region</span>
