@@ -604,6 +604,16 @@ describe('Layer 2: /examples hub, /examples/[slug] detail pages, and discovery s
       'An astrolabe under a loupe — Clarity Upscaler image upscaling example (2×). Prompt: Sharpen brass engraving. Compare API & MCP pricing on OpenGen.',
     );
 
+    // A shared link shows the whole picture, not the small one for cards.
+    const pictureMeta = exampleMetadata({
+      ...sharedPromptExamples[0]!,
+      id: 'up-small',
+      thumbnail: '/example-media/up-a-thumb.webp',
+    });
+    const sharedImages = JSON.stringify(pictureMeta.openGraph?.images);
+    expect(sharedImages).toContain(sharedPromptExamples[0]!.src);
+    expect(sharedImages).not.toContain('-thumb');
+
     // Long title + settings falls back cleanly without chopping the CTA mid-phrase, and extreme titles stay <= 160c.
     const longLeadMeta = exampleMetadata({
       ...SYNTHETIC_CURATED_EXAMPLES[0]!,

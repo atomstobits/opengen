@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { preload } from 'react-dom';
 import type { Model, Operation } from '@media-router/contracts';
 import { ModelIcon } from './brand-icons';
 import type { GalleryExample, promptIdeas } from './example-library-core';
 import { ExampleMedia, ExampleThumbnail, ExampleDialog } from './gallery-media';
+import { Model3dViewerLoading } from './model-3d-viewer-lazy';
 import { PlaygroundVideo } from './playground-video';
 import { Icon } from './ui';
 import styles from './playground-studio.module.css';
@@ -151,6 +153,44 @@ function UsePrompt({
   );
 }
 
+// Narrow screens show the example row instead of this gallery, as in playground-studio.module.css.
+const narrowScreen = '(max-width: 960px)';
+const wideScreen = '(min-width: 961px)';
+
+function watchWideScreen(changed: () => void) {
+  const query = window.matchMedia(wideScreen);
+  query.addEventListener('change', changed);
+  return () => query.removeEventListener('change', changed);
+}
+
+/** Browsers also load hidden media, so nothing large starts until the screen is known to be wide. */
+function StageMedia({ example, suspended }: { example: GalleryExample; suspended: boolean }) {
+  const wide = useSyncExternalStore(
+    watchWideScreen,
+    () => window.matchMedia(wideScreen).matches,
+    () => false,
+  );
+  if (example.kind === 'video')
+    return (
+      <PlaygroundVideo
+        key={example.src}
+        src={example.src}
+        poster={example.thumbnail}
+        label={example.title}
+        suspended={suspended}
+      />
+    );
+  if (example.kind === '3d' && !wide) return <Model3dViewerLoading />;
+  if (example.kind !== 'image') return <ExampleMedia example={example} preload={wide} />;
+  preload(example.src, { as: 'image', fetchPriority: 'high', media: wideScreen });
+  return (
+    <picture>
+      {example.thumbnail && <source media={narrowScreen} srcSet={example.thumbnail} />}
+      <ExampleMedia example={example} />
+    </picture>
+  );
+}
+
 export function ExampleGallery({
   example,
   examples,
@@ -169,17 +209,7 @@ export function ExampleGallery({
   return (
     <div className={styles.gallery} data-testid="playground-gallery">
       <div className={styles.stage} data-kind={example.kind} ref={stage}>
-        {example.kind === 'video' ? (
-          <PlaygroundVideo
-            key={example.src}
-            src={example.src}
-            poster={example.thumbnail}
-            label={example.title}
-            suspended={suspended}
-          />
-        ) : (
-          <ExampleMedia example={example} />
-        )}
+        <StageMedia example={example} suspended={suspended} />
         <span className={styles.exampleLabel}>
           <ModelIcon modelId={model.id} size={16} />
           Example · {model.name}

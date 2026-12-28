@@ -25,9 +25,12 @@ export function ExampleMedia({
   example,
   autoPlay = false,
   viewerVariant = 'default',
+  preload = true,
 }: {
   example: GalleryExample;
   autoPlay?: boolean;
+  /** Set to false to load no sound before the visitor plays it. */
+  preload?: boolean;
   viewerVariant?: 'default' | 'compact' | 'expanded';
 }) {
   const pausedAtPointerDown = useRef<boolean | undefined>(undefined);
@@ -95,7 +98,7 @@ export function ExampleMedia({
           key={example.src}
           src={example.src}
           className="ph-no-deadclick"
-          preload="metadata"
+          preload={preload ? 'metadata' : 'none'}
           autoPlay={autoPlay}
           controls
           aria-label={example.title}

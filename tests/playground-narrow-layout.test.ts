@@ -15,7 +15,14 @@ const nodeModulesDir = dirname(dirname(requireFromTest.resolve('react/package.js
 const temporary = await mkdtemp(join(nodeModulesDir, '.playground-narrow-layout-'));
 const bundle = join(temporary, 'ui.cjs');
 await build({
-  entryPoints: [resolve(import.meta.dirname, '../apps/web/app/example-row.tsx')],
+  stdin: {
+    contents: `
+      export * from './apps/web/app/example-row';
+      export { ExampleGallery } from './apps/web/app/playground-gallery';
+    `,
+    resolveDir: resolve(import.meta.dirname, '..'),
+    loader: 'tsx',
+  },
   outfile: bundle,
   bundle: true,
   platform: 'node',
@@ -25,9 +32,10 @@ await build({
   external: ['react', 'react-dom', 'react/jsx-runtime', 'next/*'],
   loader: { '.css': 'empty' },
 });
-const { ExampleRow, exampleBadge } = requireFromTest(
+const { ExampleGallery, ExampleRow, exampleBadge } = requireFromTest(
   bundle,
-) as typeof import('../apps/web/app/example-row.js');
+) as typeof import('../apps/web/app/example-row.js') &
+  typeof import('../apps/web/app/playground-gallery.js');
 afterAll(() => rm(temporary, { recursive: true, force: true }));
 
 const model = (id: string): Model => catalog.models.find((entry) => entry.id === id)!;
@@ -115,6 +123,55 @@ describe('example row on narrow screens', () => {
     ['image', '2K · 16:9', null],
   ] as const)('labels a %s example with "%s" as %s', (kind, settings, badge) => {
     expect(exampleBadge(example('badge', { kind, settings }))).toBe(badge);
+  });
+});
+
+describe('the gallery that a narrow screen hides', () => {
+  const gallery = (entry: GalleryExample) =>
+    renderToStaticMarkup(
+      createElement(ExampleGallery, {
+        example: entry,
+        examples: [entry],
+        model: seedance,
+        items: [],
+        preview: () => undefined,
+        apply: () => undefined,
+        disabled: false,
+        suspended: false,
+      }),
+    );
+
+  it('offers a narrow screen the small picture that its row already shows', () => {
+    const html = gallery(
+      example('photo', {
+        kind: 'image',
+        operation: 'text-to-image',
+        src: '/media/photo-full.webp',
+      }),
+    );
+    expect(html).toMatch(
+      /<picture><source media="\(max-width: 960px\)" srcSet="\/media\/photo\.webp"\/><img[^>]*src="\/media\/photo-full\.webp"/,
+    );
+  });
+
+  it('asks only wide screens to fetch the large picture early', () => {
+    const html = gallery(
+      example('photo', {
+        kind: 'image',
+        operation: 'text-to-image',
+        src: '/media/photo-full.webp',
+      }),
+    );
+    const early = html.match(/<link[^>]*rel="preload"[^>]*photo-full[^>]*>/g) ?? [];
+    expect(early).toHaveLength(1);
+    expect(early[0]).toContain('media="(min-width: 961px)"');
+  });
+
+  it('does not start a sound before it knows that the screen is wide', () => {
+    const html = gallery(
+      example('voice', { kind: 'audio', operation: 'text-to-speech', src: '/media/voice.mp3' }),
+    );
+    expect(html).toMatch(/<audio[^>]*preload="none"/);
   });
 });
 
