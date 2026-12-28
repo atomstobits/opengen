@@ -474,10 +474,10 @@ export function SkillsHome({
         onClick={(e) => beginLogin(e, placement)}
       >
         <span>
-          {placement === 'handoff' ? 'Sign up free to connect' : 'Sign up free to remix'}{' '}
+          {placement === 'handoff' ? 'Sign up to connect' : 'Sign up to remix'}{' '}
           <Icon name="arrow" size={16} />
         </span>
-        <small>Inspect free · Claude (Mobile &amp; Desktop) · ChatGPT web · No card</small>
+        <small>Free · Claude · No card</small>
       </a>
     ) : (
       <a href="#handoff" className={s.join}>

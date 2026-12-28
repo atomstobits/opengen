@@ -213,7 +213,7 @@ export function ConnectAgentButton({
       </span>
       <span className="home-agent-label" aria-hidden="true">
         <span>
-          Connect agent<small>Claude (Mobile &amp; Desktop) · ChatGPT web</small>
+          Connect agent<small>Claude · ChatGPT</small>
         </span>
         {feedback.copied && (
           <span className="home-copy-result">
