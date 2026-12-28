@@ -45,7 +45,8 @@ function take(field: Field) {
   typed.set(field, 'taken');
   if (!early || early === 'taken') return;
   const edited = early.text !== field.defaultValue;
-  if (edited) field.value = early.text;
+  // Writing the same number again would drop the end of a half-typed “0.”.
+  if (edited && field.value !== early.text) field.value = early.text;
   if (early.start !== null && document.activeElement === field)
     field.setSelectionRange(early.start, early.end);
   return edited ? { field, text: early.text, turn: early.turn } : undefined;
@@ -55,7 +56,9 @@ function take(field: Field) {
  * React does not report text that was typed into a server-rendered field before it took over the
  * page. A controlled field loses that text, and a filled one moves the caret to its start. Mark
  * such a field with `data-early-typing`, point `ref` at it or at an element around it, and store
- * the text in `apply`. With several fields, the text that was changed last comes last.
+ * the text in `apply`. With several fields, the text that was changed last comes last. Numbers and
+ * sliders work the same way. Turn `autoComplete` off, or the browser can put an old value back
+ * after a reload, which looks like early typing.
  */
 export function useEarlyTyping(
   ref: RefObject<HTMLElement | null>,

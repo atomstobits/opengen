@@ -250,3 +250,170 @@ test('an early prompt stays with the first account and never reaches the next on
   await expect(connected(page)).toContainText('fixture-workspace-b');
   await expect(prompt(page)).toHaveValue('');
 });
+
+const gptImage = '/playground?model=openai%2Fgpt-image-2';
+const cap = (page: Page) => page.getByLabel('Maximum spend, USD', { exact: true });
+const count = (page: Page) => page.getByLabel('Output count', { exact: true });
+const limits = (page: Page) => page.locator('summary', { hasText: 'Routing & ' });
+const advanced = (page: Page) => page.locator('#playground-input-form summary').first();
+
+/** Opens a closed part of the form and types into it before any of the page's scripts have run. */
+async function typeIntoBeforeScripts(
+  page: Page,
+  path: string,
+  section: Locator,
+  type: () => Promise<unknown>,
+) {
+  const resume = await holdScripts(page);
+  try {
+    await page.goto(path, { waitUntil: 'commit' });
+    await section.click();
+    await type();
+  } finally {
+    resume();
+  }
+}
+
+test('a signed-out Playground keeps a spending cap typed before hydration', async ({ page }) => {
+  await withSession(page, signedOut);
+  await typeIntoBeforeScripts(page, playground, limits(page), () => cap(page).fill('7'));
+  await expect(limits(page)).toContainText('Cap $7', { timeout: 10_000 });
+  await expect(cap(page)).toHaveValue('7');
+});
+
+test('a spending cap that is half typed at hydration never loses its first digits', async ({
+  page,
+}) => {
+  const session = await withSession(page, signedIn);
+  const answer = session.delay();
+  await typeIntoBeforeScripts(page, playground, limits(page), async () => {
+    await cap(page).click();
+    await page.keyboard.type('0.');
+  });
+  await hydrated(cap(page));
+  await page.keyboard.type('5');
+  await expect(cap(page)).toHaveValue('0.5');
+  // The page works now, but it does not know yet whose draft this is.
+  answer();
+  await expect(connected(page)).toBeVisible();
+  await page.keyboard.type('5');
+  await expect(cap(page)).toHaveValue('0.55');
+  await expect.poll(() => savedDraft(page)).toContain('"maxCostMicros":550000');
+});
+
+test('early numbers replace only these numbers of a saved draft', async ({ page }) => {
+  await withSession(page, signedIn);
+  await page.goto(playground);
+  await expect(connected(page)).toBeVisible();
+  await prompt(page).fill('A long saved prompt');
+  await page.getByLabel('Duration', { exact: true }).selectOption('8');
+  await limits(page).click();
+  await cap(page).fill('9');
+  await expect.poll(() => savedDraft(page)).toContain('"maxCostMicros":9000000');
+
+  await typeIntoBeforeScripts(page, playground, limits(page), async () => {
+    await cap(page).fill('2');
+    await advanced(page).click();
+    await page.getByLabel('Seed', { exact: true }).fill('42');
+  });
+  await expect(connected(page)).toBeVisible();
+  await expect(cap(page)).toHaveValue('2');
+  await expect(page.getByLabel('Seed', { exact: true })).toHaveValue('42');
+  await expect(prompt(page)).toHaveValue('A long saved prompt');
+  await expect(page.getByLabel('Duration', { exact: true })).toHaveValue('8');
+  await expect.poll(() => savedDraft(page)).toContain('"maxCostMicros":2000000');
+  await expect.poll(() => savedDraft(page)).toContain('"seed":42');
+});
+
+test('an early spending cap never reaches the next account', async ({ page }) => {
+  const session = await withSession(page, signedIn);
+  await typeIntoBeforeScripts(page, playground, limits(page), () => cap(page).fill('7'));
+  await expect(connected(page)).toBeVisible();
+  await expect(cap(page)).toHaveValue('7');
+  session.change({
+    ...signedIn,
+    workspaceId: 'fixture-workspace-b',
+    recoveryScope: 'fixture-identity-b',
+  });
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('opengen:session-changed')));
+  await expect(connected(page)).toContainText('fixture-workspace-b');
+  await expect(limits(page)).not.toContainText('Cap');
+  await expect(cap(page)).toHaveValue('');
+});
+
+for (const { how, set } of [
+  { how: 'typed', set: (page: Page) => count(page).fill('3') },
+  {
+    how: 'set with its slider',
+    set: async (page: Page) => {
+      await page.getByLabel('Output count slider', { exact: true }).focus();
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowRight');
+    },
+  },
+])
+  test(`a signed-in Playground keeps the number of images ${how} before hydration`, async ({
+    page,
+  }) => {
+    await withSession(page, signedIn);
+    await typeIntoBeforeScripts(page, gptImage, advanced(page), () => set(page));
+    await expect(connected(page)).toBeVisible();
+    await expect(count(page)).toHaveValue('3');
+    await expect(page.getByLabel('Output count slider', { exact: true })).toHaveValue('3');
+    await expect.poll(() => savedDraft(page)).toContain('"count":3');
+  });
+
+test('an early number leaves the sample prompt of the Playground in place', async ({ page }) => {
+  await withSession(page, signedIn);
+  let sample = '';
+  await typeIntoBeforeScripts(page, '/playground', advanced(page), async () => {
+    sample = await prompt(page).inputValue();
+    await count(page).fill('3');
+  });
+  expect(sample).not.toBe('');
+  await expect(connected(page)).toBeVisible();
+  await expect(count(page)).toHaveValue('3');
+  await expect(prompt(page)).toHaveValue(sample);
+});
+
+test('an exact size typed before hydration replaces the resolution', async ({ page }) => {
+  await withSession(page, signedIn);
+  await typeIntoBeforeScripts(page, gptImage, advanced(page), async () => {
+    await page.getByLabel('Width (px)', { exact: true }).fill('1280');
+    await page.getByLabel('Height (px)', { exact: true }).fill('720');
+  });
+  await expect(connected(page)).toBeVisible();
+  await expect(page.getByLabel('Width (px)', { exact: true })).toHaveValue('1280');
+  await expect(page.getByLabel('Height (px)', { exact: true })).toHaveValue('720');
+  await expect.poll(() => savedDraft(page)).toContain('"size":{"width":1280,"height":720}');
+  expect(await savedDraft(page)).not.toContain('"resolution"');
+});
+
+test('a width typed before hydration waits for its height', async ({ page }) => {
+  await withSession(page, signedOut);
+  const width = page.getByLabel('Width (px)', { exact: true });
+  await typeIntoBeforeScripts(page, gptImage, advanced(page), async () => {
+    await width.click();
+    await page.keyboard.type('12');
+  });
+  await hydrated(width);
+  await page.keyboard.type('80');
+  await expect(width).toHaveValue('1280');
+  await page.getByLabel('Height (px)', { exact: true }).fill('720');
+  await expect(page.getByText('1280 × 720 px', { exact: false })).toBeVisible();
+});
+
+test('a number that the browser puts back after a reload is not taken for an early one', async ({
+  page,
+}) => {
+  await withSession(page, signedOut);
+  await page.goto(playground);
+  await hydrated(cap(page));
+  await limits(page).click();
+  await cap(page).fill('7');
+  await expect(limits(page)).toContainText('Cap $7');
+  await page.reload();
+  await hydrated(cap(page));
+  await expect(limits(page)).not.toContainText('Cap');
+  await expect(cap(page)).toHaveValue('');
+});
