@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, type RefObject } from 'react';
 
-type Field = HTMLInputElement | HTMLTextAreaElement;
+type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 type EarlyText = { text: string; start: number | null; end: number | null; turn: number };
 
 const selector = '[data-early-typing]';
@@ -10,27 +10,35 @@ const selector = '[data-early-typing]';
 const typed = new WeakMap<Field, EarlyText | 'taken'>();
 let turns = 0;
 
+/** The text or the choice that the server sent. */
+function sent(field: Field) {
+  if (!(field instanceof HTMLSelectElement)) return field.defaultValue;
+  const options = Array.from(field.options);
+  return (options.find((option) => option.defaultSelected) ?? options[0])?.value ?? '';
+}
+
 function remember(field: Field) {
   const known = typed.get(field);
   if (known === 'taken') return;
   typed.set(field, {
     text: field.value,
-    start: field.selectionStart,
-    end: field.selectionEnd,
+    start: 'selectionStart' in field ? field.selectionStart : null,
+    end: 'selectionEnd' in field ? field.selectionEnd : null,
     turn: known?.text === field.value ? known.turn : ++turns,
   });
 }
 
 if (typeof document !== 'undefined') {
-  // This runs before React takes over the page, so `defaultValue` is still what the server sent.
+  // This runs before React takes over the page, so each field still knows what the server sent.
   const focused = document.activeElement;
   for (const field of document.querySelectorAll<Field>(selector))
-    if (field !== focused && field.value !== field.defaultValue) remember(field);
+    if (field !== focused && field.value !== sent(field)) remember(field);
   if (focused?.matches(selector)) remember(focused as Field);
   // A key or a click can move the caret without changing the text. `selectionchange` would also
-  // report the moves that React makes.
+  // report the moves that React makes. The window hears of an event before React, which takes over a
+  // field that is in use before it passes the event on.
   for (const type of ['input', 'keyup', 'click'])
-    document.addEventListener(
+    window.addEventListener(
       type,
       ({ target }) => {
         for (const node of new Set([target, document.activeElement]))
@@ -44,10 +52,10 @@ function take(field: Field) {
   const early = typed.get(field);
   typed.set(field, 'taken');
   if (!early || early === 'taken') return;
-  const edited = early.text !== field.defaultValue;
+  const edited = early.text !== sent(field);
   // Writing the same number again would drop the end of a half-typed “0.”.
   if (edited && field.value !== early.text) field.value = early.text;
-  if (early.start !== null && document.activeElement === field)
+  if ('setSelectionRange' in field && early.start !== null && document.activeElement === field)
     field.setSelectionRange(early.start, early.end);
   return edited ? { field, text: early.text, turn: early.turn } : undefined;
 }
@@ -56,9 +64,9 @@ function take(field: Field) {
  * React does not report text that was typed into a server-rendered field before it took over the
  * page. A controlled field loses that text, and a filled one moves the caret to its start. Mark
  * such a field with `data-early-typing`, point `ref` at it or at an element around it, and store
- * the text in `apply`. With several fields, the text that was changed last comes last. Numbers and
- * sliders work the same way. Turn `autoComplete` off, or the browser can put an old value back
- * after a reload, which looks like early typing.
+ * the text in `apply`. With several fields, the text that was changed last comes last. Numbers,
+ * sliders and dropdowns work the same way. Turn `autoComplete` off, or the browser can put an old
+ * value back after a reload, which looks like early typing.
  */
 export function useEarlyTyping(
   ref: RefObject<HTMLElement | null>,

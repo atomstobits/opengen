@@ -417,3 +417,289 @@ test('a number that the browser puts back after a reload is not taken for an ear
   await expect(limits(page)).not.toContainText('Cap');
   await expect(cap(page)).toHaveValue('');
 });
+
+const choice = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+
+/** Chooses in the page's dropdowns before any of its scripts have run. */
+async function chooseBeforeScripts(page: Page, path: string, choices: Record<string, string>) {
+  const resume = await holdScripts(page);
+  try {
+    await page.goto(path, { waitUntil: 'commit' });
+    for (const [label, value] of Object.entries(choices)) {
+      await choice(page, label).waitFor({ state: 'attached' });
+      if (!(await choice(page, label).isVisible())) await advanced(page).click();
+      await choice(page, label).selectOption(value);
+    }
+  } finally {
+    resume();
+  }
+}
+
+async function expectChoices(page: Page, choices: Record<string, string>) {
+  for (const [label, value] of Object.entries(choices))
+    await expect(choice(page, label)).toHaveValue(value);
+}
+
+for (const { state, session } of [
+  { state: 'signed-out', session: signedOut },
+  { state: 'signed-in', session: signedIn },
+])
+  for (const { path, choices } of [
+    { path: playground, choices: { Duration: '8', Resolution: '1080p', 'Aspect ratio': '9:16' } },
+    {
+      path: playground,
+      choices: { 'Endpoint region': 'ap-southeast-1', 'Smart routing priority': 'speed' },
+    },
+    { path: gptImage, choices: { Quality: '', 'Output format': 'webp' } },
+    { path: '/playground?model=elevenlabs%2Feleven-v3', choices: { Voice: 'Sarah' } },
+    {
+      path: playground + '&operation=image-to-video',
+      choices: { 'First frame source': 'owned', Duration: '8' },
+    },
+  ])
+    test(`a ${state} Playground keeps early choices: ${Object.keys(choices).join(', ')}${
+      path === playground ? '' : ' on ' + path.split('%2F')[1]
+    }`, async ({ page }) => {
+      await withSession(page, session);
+      await chooseBeforeScripts(page, path, choices);
+      if (session === signedIn) await expect(connected(page)).toBeVisible();
+      await hydrated(limits(page));
+      // An edit draws the form again, so the dropdowns show what the page would generate.
+      await limits(page).click();
+      await cap(page).fill('7');
+      await expect(limits(page)).toContainText('Cap $7');
+      await expectChoices(page, choices);
+    });
+
+for (const { source, address, box } of [
+  { source: 'url', address: 'https://example.com/boat.png', box: 'First frame URL' },
+  { source: 'owned', address: 'inputs/boat.png', box: 'First frame owned input key' },
+])
+  test(`an image address typed before hydration stays with its source: ${source}`, async ({
+    page,
+  }) => {
+    await withSession(page, signedIn);
+    const early = page.getByLabel('First frame URL', { exact: true });
+    await typeBeforeScripts(page, playground + '&operation=image-to-video', early, async () => {
+      if (source !== 'url') await choice(page, 'First frame source').selectOption(source);
+      await early.fill(address);
+    });
+    await expect(connected(page)).toBeVisible();
+    await expectChoices(page, { 'First frame source': source });
+    await expect(page.getByLabel(box, { exact: true })).toHaveValue(address);
+    await expect.poll(() => savedDraft(page)).toContain(address);
+  });
+
+test('a choice stays when it makes React take over the form', async ({ page }) => {
+  await withSession(page, signedIn);
+  // React takes over a part of the page as soon as somebody uses it, before it passes the event on.
+  // This chooses right after the code of the form has loaded and listens for early typing.
+  await page.addInitScript(() => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      const region = document.querySelector<HTMLSelectElement>('[aria-label="Endpoint region"]')!;
+      region.value = 'ap-southeast-1';
+      region.dispatchEvent(new Event('input', { bubbles: true }));
+      region.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const listen = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type, listener, options) {
+      // React's own listeners are bound functions.
+      const own = typeof listener === 'function' && !listener.name.startsWith('bound ');
+      if (type === 'keyup' && options === true && own) port2.postMessage(null);
+      listen.call(this, type, listener, options);
+    };
+  });
+  await chooseBeforeScripts(page, playground, { Duration: '8' });
+  await expect(connected(page)).toBeVisible();
+  await expectChoices(page, { Duration: '8', 'Endpoint region': 'ap-southeast-1' });
+  await expect.poll(() => savedDraft(page)).toContain('"endpointRegions":["ap-southeast-1"]');
+});
+
+test('early choices replace only these choices of a saved draft', async ({ page }) => {
+  await withSession(page, signedIn);
+  await page.goto(playground);
+  await expect(connected(page)).toBeVisible();
+  await prompt(page).fill('A long saved prompt');
+  await choice(page, 'Duration').selectOption('8');
+  await choice(page, 'Resolution').selectOption('1080p');
+  await choice(page, 'Smart routing priority').selectOption('speed');
+  await expect.poll(() => savedDraft(page)).toContain('"preference":"speed"');
+
+  await chooseBeforeScripts(page, playground, {
+    'Aspect ratio': '9:16',
+    Resolution: '480p',
+    'Endpoint region': 'ap-southeast-1',
+  });
+  await expect(connected(page)).toBeVisible();
+  await expect(prompt(page)).toHaveValue('A long saved prompt');
+  await expectChoices(page, {
+    Duration: '8',
+    Resolution: '480p',
+    'Aspect ratio': '9:16',
+    'Endpoint region': 'ap-southeast-1',
+    'Provider route': 'auto',
+    'Smart routing priority': 'speed',
+  });
+  await expect.poll(() => savedDraft(page)).toContain('"endpointRegions":["ap-southeast-1"]');
+  const draft = await savedDraft(page);
+  expect(draft).toContain('"duration":8');
+  expect(draft).toContain('"resolution":"480p"');
+});
+
+test('an early resolution replaces the exact size of a saved draft', async ({ page }) => {
+  await withSession(page, signedIn);
+  await page.goto(gptImage);
+  await expect(connected(page)).toBeVisible();
+  await prompt(page).fill('A long saved prompt');
+  await advanced(page).click();
+  await page.getByLabel('Width (px)', { exact: true }).fill('1280');
+  await page.getByLabel('Height (px)', { exact: true }).fill('720');
+  await expect.poll(() => savedDraft(page)).toContain('"size":{"width":1280,"height":720}');
+
+  await chooseBeforeScripts(page, gptImage, { Resolution: '2K' });
+  await expect(connected(page)).toBeVisible();
+  await expect.poll(() => savedDraft(page)).toContain('"resolution":"2K"');
+  expect(await savedDraft(page)).not.toContain('"size"');
+});
+
+const wanIn = (region: string) => `alibaba/${region}/wan-3.0`;
+
+for (const { name, choices, result } of [
+  {
+    name: 'an early provider replaces the provider and region',
+    choices: { 'Provider route': wanIn('us-east-1') },
+    result: { 'Provider route': wanIn('us-east-1'), 'Endpoint region': 'us-east-1' },
+  },
+  {
+    name: 'an early region replaces the provider',
+    choices: { 'Endpoint region': 'eu-central-1' },
+    result: { 'Provider route': 'auto', 'Endpoint region': 'eu-central-1' },
+  },
+])
+  test(`${name} of a saved draft, but no other limit`, async ({ page }) => {
+    await withSession(page, signedIn);
+    await page.goto(playground);
+    await expect(connected(page)).toBeVisible();
+    await prompt(page).fill('A long saved prompt');
+    await choice(page, 'Endpoint region').selectOption('ap-northeast-1');
+    await choice(page, 'Provider route').selectOption(wanIn('ap-northeast-1'));
+    await expect.poll(() => savedDraft(page)).toContain(`"routeId":"${wanIn('ap-northeast-1')}"`);
+    await page.evaluate(() => {
+      for (const [key, value] of Object.entries(sessionStorage))
+        if (value.includes('"routing":{'))
+          sessionStorage.setItem(
+            key,
+            value.replace('"routing":{', '"routing":{"authorOnly":true,'),
+          );
+    });
+
+    await chooseBeforeScripts(page, playground, choices);
+    await expect(connected(page)).toBeVisible();
+    await expect(prompt(page)).toHaveValue('A long saved prompt');
+    await expectChoices(page, result);
+    // The saved region would leave no provider for this choice.
+    await expect.poll(() => savedDraft(page)).not.toContain('ap-northeast-1"]');
+    expect(await savedDraft(page)).toContain('"authorOnly":true');
+  });
+
+test('the later of an early region and an early provider wins', async ({ page }) => {
+  await withSession(page, signedIn);
+  await chooseBeforeScripts(page, playground, {
+    'Endpoint region': 'ap-northeast-1',
+    'Provider route': wanIn('us-east-1'),
+  });
+  await expect(connected(page)).toBeVisible();
+  await expectChoices(page, {
+    'Provider route': wanIn('us-east-1'),
+    'Endpoint region': 'us-east-1',
+  });
+  await expect.poll(() => savedDraft(page)).toContain(`"routeId":"${wanIn('us-east-1')}"`);
+  expect(await savedDraft(page)).not.toContain('ap-northeast-1"]');
+});
+
+test('an early provider leaves the sample of the Playground in place', async ({ page }) => {
+  await withSession(page, signedIn);
+  const provider = 'fal-undisclosed/kling-kling-image-4.0';
+  let sample = '';
+  await typeBeforeScripts(page, '/playground', prompt(page), async () => {
+    sample = await prompt(page).inputValue();
+    await choice(page, 'Provider route').selectOption(provider);
+  });
+  expect(sample).not.toBe('');
+  await expect(connected(page)).toBeVisible();
+  await expectChoices(page, { 'Provider route': provider, 'Aspect ratio': '3:2' });
+  await expect(prompt(page)).toHaveValue(sample);
+});
+
+for (const { name, choices } of [
+  { name: 'provider', choices: { 'Provider route': wanIn('us-east-1'), Duration: '2' } },
+  { name: 'duration', choices: { Duration: '8' } },
+])
+  test(`an early ${name} leaves the prompt and settings of a preset link in place`, async ({
+    page,
+  }) => {
+    const preset =
+      playground +
+      '&operation=text-to-video&route=pika-undisclosed%2Falibaba-wan-3.0&sample=v1%3A480p%3A2%3A%3A';
+    await withSession(page, signedIn);
+    await page.goto(preset);
+    await expect(connected(page)).toBeVisible();
+    await expect(prompt(page)).not.toHaveValue('');
+    await expectChoices(page, { Resolution: '480p', Duration: '2' });
+    const sample = await prompt(page).inputValue();
+    await page.evaluate(() => sessionStorage.clear());
+    await page.evaluate(() => localStorage.clear());
+
+    await chooseBeforeScripts(page, preset, choices);
+    await expect(connected(page)).toBeVisible();
+    await expect(prompt(page)).toHaveValue(sample);
+    await expectChoices(page, { Resolution: '480p', ...choices });
+  });
+
+test('an early edit of the sample keeps the settings of a saved draft', async ({ page }) => {
+  await withSession(page, signedIn);
+  await page.goto('/playground');
+  await expect(connected(page)).toBeVisible();
+  await prompt(page).fill('A long saved prompt');
+  await choice(page, 'Resolution').selectOption('4K');
+  await choice(page, 'Aspect ratio').selectOption('9:16');
+  await expect.poll(() => savedDraft(page)).toContain('"aspectRatio":"9:16"');
+
+  await typeBeforeScripts(page, '/playground', prompt(page), async () => {
+    await prompt(page).fill('A new idea');
+    await choice(page, 'Aspect ratio').selectOption('1:1');
+  });
+  await expect(connected(page)).toBeVisible();
+  await expect(prompt(page)).toHaveValue('A new idea');
+  await expectChoices(page, { Resolution: '4K', 'Aspect ratio': '1:1' });
+});
+
+test('early choices never reach the next account', async ({ page }) => {
+  const session = await withSession(page, signedIn);
+  await chooseBeforeScripts(page, playground, { Duration: '8', 'Smart routing priority': 'speed' });
+  await expect(connected(page)).toBeVisible();
+  await expectChoices(page, { Duration: '8', 'Smart routing priority': 'speed' });
+  session.change({
+    ...signedIn,
+    workspaceId: 'fixture-workspace-b',
+    recoveryScope: 'fixture-identity-b',
+  });
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('opengen:session-changed')));
+  await expect(connected(page)).toContainText('fixture-workspace-b');
+  await expectChoices(page, { Duration: '5', 'Smart routing priority': 'cost' });
+});
+
+test('a choice that the browser puts back after a reload is not taken for an early one', async ({
+  page,
+}) => {
+  await withSession(page, signedOut);
+  await page.goto(playground);
+  await hydrated(choice(page, 'Duration'));
+  await choice(page, 'Duration').selectOption('8');
+  await choice(page, 'Smart routing priority').selectOption('speed');
+  await page.reload();
+  await hydrated(choice(page, 'Duration'));
+  await prompt(page).fill('A paper sailboat');
+  await expectChoices(page, { Duration: '5', 'Smart routing priority': 'cost' });
+});
