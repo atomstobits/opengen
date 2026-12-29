@@ -70,6 +70,29 @@ describe('outbound webhook security contracts', () => {
         .address,
     ).toBe('1.1.1.1');
   });
+
+  it('prefers verified IPv4 over IPv6 on dual-stack hosts while supporting IPv6-only hosts and still rejecting mixed private addresses', async () => {
+    const dualStack = await resolvePublicTarget(
+      'https://rr1.googlevideo.example/video',
+      async () => [
+        { address: '2607:f8b0:4007:1d::6', family: 6 },
+        { address: '173.194.26.38', family: 4 },
+      ],
+    );
+    expect(dualStack.address).toEqual({ address: '173.194.26.38', family: 4 });
+
+    const ipv6Only = await resolvePublicTarget('https://v6only.example/video', async () => [
+      { address: '2606:4700:4700::1111', family: 6 },
+    ]);
+    expect(ipv6Only.address).toEqual({ address: '2606:4700:4700::1111', family: 6 });
+
+    await expect(
+      resolvePublicTarget('https://mixed-v6.example/video', async () => [
+        { address: '173.194.26.38', family: 4 },
+        { address: 'fd00::1', family: 6 },
+      ]),
+    ).rejects.toThrow(/public/);
+  });
 });
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
