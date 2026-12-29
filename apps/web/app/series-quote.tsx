@@ -15,7 +15,7 @@ import { useAgentSetup } from './agent-setup';
 import { ModelIcon, ProviderIcon, McpIcon } from './brand-icons';
 import { trackClientEvent } from './edition-analytics';
 import { buildLoginHref, useHeaderSession } from './header-session';
-import { buildSeriesHeroSignupState } from './series-signup-cta';
+import { buildSeriesHeroSignupState, resolveSeriesPlaygroundHref } from './series-signup-cta';
 import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
 import { Icon } from './ui';
 import {
@@ -580,7 +580,7 @@ export function QuickEstimate({ usualVideoPrice }: { usualVideoPrice?: string })
 }
 
 export function SeriesSignup() {
-  const { seriesId, modelId, quote, openAgentSetup } = useSeriesQuote();
+  const { seriesId, modelId, operation, quote, openAgentSetup } = useSeriesQuote();
   const headerSession = useHeaderSession();
   const initialSignup = usePublicSignup();
   const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
@@ -589,14 +589,16 @@ export function SeriesSignup() {
   const checkingAuthority = Boolean(headerSession?.checkingAuthority);
   const authenticated = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const targetReturnTo = quote
-    ? samplePlaygroundHref(
-        quote.model.id,
-        playgroundRoute(quote, matchOffer).id,
-        quote.model.operation,
-        quote.preset,
-      )
-    : playgroundHref(modelId);
+  const hasOperationMismatch = Boolean(
+    operation && (!quote || operation !== quote.model.operation),
+  );
+  const targetModelId = hasOperationMismatch ? modelId : (quote?.model.id ?? modelId);
+  const targetReturnTo = resolveSeriesPlaygroundHref({
+    modelId,
+    operation,
+    quote,
+    matchOffer,
+  });
   const cta = buildSeriesHeroSignupState({
     edition: webEditionClient.edition,
     authenticated,
@@ -631,8 +633,8 @@ export function SeriesSignup() {
               trackClientEvent('series_cta_clicked', {
                 cta: primaryCtaKey,
                 surface: 'hero',
-                series_id: seriesId ?? modelId,
-                model_id: quote?.model.id ?? modelId,
+                series_id: seriesId ?? targetModelId,
+                model_id: targetModelId,
                 signed_in: false,
               })
             }
@@ -648,8 +650,8 @@ export function SeriesSignup() {
               trackClientEvent('series_cta_clicked', {
                 cta: 'connect_mcp',
                 surface: 'hero',
-                series_id: seriesId ?? modelId,
-                model_id: quote?.model.id ?? modelId,
+                series_id: seriesId ?? targetModelId,
+                model_id: targetModelId,
                 signed_in: false,
               });
               openAgentSetup(event.currentTarget, false, 'workspace');

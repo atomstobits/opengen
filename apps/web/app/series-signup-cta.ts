@@ -1,4 +1,7 @@
+import type { Operation } from '@media-router/contracts';
 import type { PublicSignup, WebPromotionBannerSummary } from './edition-contract';
+import { playgroundHref, samplePlaygroundHref } from './links';
+import { playgroundRoute, type Estimate } from './series-estimates';
 
 export interface SeriesHeroSignupLabels {
   readonly signup: string;
@@ -80,4 +83,34 @@ export function buildSeriesHeroSignupState(input: SeriesHeroSignupInput): Series
     offer,
     showSignupNote: true,
   };
+}
+
+/**
+ * Resolves the Playground target URL for series CTAs, honoring a non-default selected
+ * `operation` (such as `?operation=image-to-video`) instead of silently falling back
+ * to the default text-only sample quote.
+ */
+export function resolveSeriesPlaygroundHref({
+  modelId,
+  operation,
+  quote,
+  matchOffer,
+}: {
+  modelId: string;
+  operation?: Operation;
+  quote?: Estimate;
+  matchOffer?: Parameters<typeof playgroundRoute>[1];
+}): string {
+  if (operation && (!quote || operation !== quote.model.operation)) {
+    return playgroundHref(modelId, undefined, operation);
+  }
+  if (quote) {
+    return samplePlaygroundHref(
+      quote.model.id,
+      playgroundRoute(quote, matchOffer).id,
+      quote.model.operation,
+      quote.preset,
+    );
+  }
+  return playgroundHref(modelId, undefined, operation);
 }

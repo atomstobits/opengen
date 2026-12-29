@@ -6,9 +6,7 @@ import { VariantLink, useSeriesQuote } from './series-quote';
 import { McpIcon } from './brand-icons';
 import { trackClientEvent } from './edition-analytics';
 import { buildLoginHref, useHeaderSession } from './header-session';
-import { playgroundHref, samplePlaygroundHref } from './links';
-import { playgroundRoute } from './series-estimates';
-import { buildSeriesHeroSignupState } from './series-signup-cta';
+import { buildSeriesHeroSignupState, resolveSeriesPlaygroundHref } from './series-signup-cta';
 import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
 import { Icon } from './ui';
 
@@ -25,7 +23,7 @@ export function SeriesSidebar({
   exampleCount: number;
   variants: readonly { id: string; name: string }[];
 }) {
-  const { seriesId, modelId, quote, lowest, openAgentSetup } = useSeriesQuote();
+  const { seriesId, modelId, operation, quote, lowest, openAgentSetup } = useSeriesQuote();
   const headerSession = useHeaderSession();
   const initialSignup = usePublicSignup();
   const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
@@ -35,15 +33,16 @@ export function SeriesSidebar({
   const authenticated = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
   const activeQuote = quote ?? lowest;
-  const activeModelId = activeQuote?.model.id ?? modelId;
-  const activePlaygroundHref = activeQuote
-    ? samplePlaygroundHref(
-        activeQuote.model.id,
-        playgroundRoute(activeQuote, matchOffer).id,
-        activeQuote.model.operation,
-        activeQuote.preset,
-      )
-    : playgroundHref(activeModelId);
+  const hasOperationMismatch = Boolean(
+    operation && (!activeQuote || operation !== activeQuote.model.operation),
+  );
+  const activeModelId = hasOperationMismatch ? modelId : (activeQuote?.model.id ?? modelId);
+  const activePlaygroundHref = resolveSeriesPlaygroundHref({
+    modelId,
+    operation,
+    quote: activeQuote,
+    matchOffer,
+  });
   const signupCta = buildSeriesHeroSignupState({
     edition: webEditionClient.edition,
     authenticated,

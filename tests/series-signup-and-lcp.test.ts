@@ -5,9 +5,17 @@ import { catalog, getModel, getModelRoutes } from '@media-router/catalog';
 import { buildModelConnectGuide } from '@media-router/docs';
 import { GET as getModelConnect } from '../apps/web/app/api/model-connect/route';
 import { GET as getDocsPriceModels } from '../apps/web/app/docs/price-models.json/route';
-import { docsInitialPriceModels, docsPriceModels } from '../apps/web/app/home-price-data';
+import {
+  docsInitialPriceModels,
+  docsPriceModels,
+  seriesPriceModels,
+} from '../apps/web/app/home-price-data';
 import { sliceCatalogForModels } from '../apps/web/app/catalog-slice';
-import { buildSeriesHeroSignupState } from '../apps/web/app/series-signup-cta';
+import { cheapest } from '../apps/web/app/series-estimates';
+import {
+  buildSeriesHeroSignupState,
+  resolveSeriesPlaygroundHref,
+} from '../apps/web/app/series-signup-cta';
 import type { WebPromotionBannerSummary } from '../apps/web/app/edition-contract';
 
 const webAppDir = join(import.meta.dirname, '..', 'apps', 'web', 'app');
@@ -186,6 +194,29 @@ describe('Series hero free sign-up CTA state', () => {
     expect(previewOriginFallback.href).toBe(
       'https://opengen.dev/auth/login?returnTo=%2Fplayground',
     );
+  });
+
+  it('preserves a non-default selected operation in Playground/signup URLs instead of falling back to the text sample', () => {
+    const [seedance] = seriesPriceModels(['bytedance/seedance-2.5']);
+    expect(seedance).toBeDefined();
+    const quote = cheapest(seedance!)!;
+    expect(quote.model.operation).toBe('text-to-video');
+
+    const mismatched = resolveSeriesPlaygroundHref({
+      modelId: 'bytedance/seedance-2.5',
+      operation: 'image-to-video',
+      quote,
+    });
+    expect(mismatched).toBe('/playground?model=bytedance%2Fseedance-2.5&operation=image-to-video');
+
+    const matching = resolveSeriesPlaygroundHref({
+      modelId: 'bytedance/seedance-2.5',
+      operation: 'text-to-video',
+      quote,
+    });
+    expect(matching).toContain('operation=text-to-video');
+    expect(matching).toContain('route=');
+    expect(matching).toContain('sample=');
   });
 });
 
