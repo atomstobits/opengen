@@ -216,7 +216,7 @@ export const runSync = async (): Promise<void> => {
     nextStateComment,
   );
 
-  await client.createCheckRun(snapshot.headSha, evaluation.readyCheck, config.runUrl);
+  await client.reportReadyStatus(snapshot.headSha, evaluation.readyCheck, config.runUrl);
   await appendGitHubOutput('base_ref', snapshot.baseRefName);
 
   process.stdout.write(`${evaluation.status}\n`);
