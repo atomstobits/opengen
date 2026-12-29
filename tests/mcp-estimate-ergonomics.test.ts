@@ -653,4 +653,473 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       await pg.close();
     }
   }, 30_000);
+
+  it('canonicalizes duration strings, outputFormat/codec/enum casing, resolution without p, aspectRatio separators, size strings, and operation underscores', () => {
+    const normalizedVideo = parseGenerationRequest({
+      modelId: ' bytedance/seedance-2.5 ',
+      operation: 'text_to_video',
+      input: {
+        prompt: 'Golden hour coastline',
+        duration: '5s',
+        resolution: '720',
+        aspectRatio: '16x9',
+        codec: 'h264',
+        bitrateMode: 'Standard',
+      },
+    });
+    expect(normalizedVideo.modelId).toBe('bytedance/seedance-2.5');
+    expect(normalizedVideo.operation).toBe('text-to-video');
+    expect(normalizedVideo.input).toMatchObject({
+      duration: 5,
+      resolution: '720p',
+      aspectRatio: '16:9',
+      codec: 'H264',
+      bitrateMode: 'standard',
+    });
+
+    const normalizedAutoDuration = parseGenerationRequest({
+      modelId: 'bytedance/seedance-2.5',
+      operation: 'Text-to-Video',
+      input: { prompt: 'Ocean mist', duration: ' Auto ', aspectRatio: '16/9' },
+    });
+    expect(normalizedAutoDuration.input).toMatchObject({
+      duration: 'auto',
+      aspectRatio: '16:9',
+    });
+
+    const normalizedImage = parseGenerationRequest({
+      modelId: 'openai/gpt-image-2.5-flare',
+      operation: 'text_to_image',
+      input: {
+        prompt: 'Ceramic bowl',
+        size: '1024x1024',
+        outputFormat: 'JPG',
+        background: 'Opaque',
+        quality: 'High',
+      },
+    });
+    expect(normalizedImage.input).toMatchObject({
+      size: { width: 1024, height: 1024 },
+      outputFormat: 'jpeg',
+      background: 'opaque',
+      quality: 'high',
+    });
+
+    // Legacy canonical alias fal/h3-max also canonicalizes resolution casing cleanly.
+    const normalizedAlias = parseGenerationRequest({
+      modelId: ' fal/h3-max ',
+      operation: 'text-to-video',
+      input: { prompt: 'Cloud timelapse', resolution: '768P', duration: '6 seconds' },
+    });
+    expect(normalizedAlias.modelId).toBe('minimax/h3-max');
+    expect(normalizedAlias.input).toMatchObject({ resolution: '768p', duration: 6 });
+
+    // Unsupported numeric resolution without "p" stays rejected with exact received value.
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'minimax/h3',
+        operation: 'text-to-video',
+        input: { prompt: 'Test', resolution: '1080', duration: 5 },
+      }),
+    ).toThrow(/received: 1080/);
+  });
+
+  it('reduces MCP estimate_cost errors via catalog aliases, routeId-only quotes, dry-run text defaults, actionable route_model_mismatch, and multi-variant get_model labels', async () => {
+    const telemetryEvents: Array<{ name: string; properties?: Record<string, unknown> }> = [];
+    const app = await buildApp({
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+      extensions: [
+        {
+          id: 'telemetry-capture',
+          onTelemetryEvent: (event) => telemetryEvents.push(event),
+        },
+      ],
+    });
+
+    const callReadonly = async (name: string, args: Record<string, unknown>) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/mcp/readonly',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().result;
+    };
+
+    try {
+      // 1. Confirmed exact catalog aliases work on estimate_cost (single & batch), and success text is compact plain text.
+      const byAlias = await callReadonly('estimate_cost', {
+        modelId: 'gpt-image-2',
+        operation: 'text-to-image',
+        input: { resolution: '1K' },
+      });
+      expect(byAlias.isError).not.toBe(true);
+      expect(byAlias.structuredContent.modelId).toBe('openai/gpt-image-2');
+      expect(byAlias.content[0].text).not.toMatch(/^\s*\{/);
+      expect(byAlias.content[0].text).toContain('openai/gpt-image-2 text-to-image');
+
+      // 2. Omitted input on fixed-price text operation succeeds as a default dry-run quote.
+      const defaultQuote = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.6',
+        operation: 'text-to-video',
+      });
+      expect(defaultQuote.isError).not.toBe(true);
+      expect(defaultQuote.structuredContent.modelId).toBe('bytedance/seedance-2.6');
+      expect(defaultQuote.structuredContent.recommendedMaxCostMicros).toBeGreaterThan(0);
+
+      // 2b. Single-request MCP normalizes underscore/mixed-case operation spellings before enum validation.
+      const underscoreOp = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.6',
+        operation: 'text_to_video',
+        input: { duration: '5s', resolution: '720' },
+      });
+      expect(underscoreOp.isError).not.toBe(true);
+      expect(underscoreOp.structuredContent.operation).toBe('text-to-video');
+
+      const mixedCaseOp = await callReadonly('estimate_cost', {
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'Text-to-Image',
+        input: { resolution: '2k' },
+      });
+      expect(mixedCaseOp.isError).not.toBe(true);
+      expect(mixedCaseOp.structuredContent.operation).toBe('text-to-image');
+
+      // Explicit empty prompt still fails validation (never masks deliberate empty prompts), and TTS still requires prompt.
+      const emptyPrompt = await callReadonly('estimate_cost', {
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'text-to-image',
+        input: { prompt: '' },
+      });
+      expect(emptyPrompt.isError).toBe(true);
+      expect(emptyPrompt.structuredContent.error.code).toBe('invalid_generation');
+
+      const ttsNoPrompt = await callReadonly('estimate_cost', {
+        modelId: 'minimax/speech-2.8-hd',
+        operation: 'text-to-speech',
+        input: {},
+      });
+      expect(ttsNoPrompt.isError).toBe(true);
+      expect(ttsNoPrompt.structuredContent.error.code).toBe('invalid_generation');
+
+      // 3. routeId-only estimate_cost infers modelId and emits resolved model_id telemetry.
+      telemetryEvents.length = 0;
+      const byRouteOnly = await callReadonly('estimate_cost', {
+        routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
+        operation: 'text-to-video',
+        input: { duration: '5s', resolution: '720' },
+      });
+      expect(byRouteOnly.isError).not.toBe(true);
+      expect(byRouteOnly.structuredContent.modelId).toBe('bytedance/seedance-2.5');
+      expect(
+        byRouteOnly.structuredContent.candidates.map((c: { routeId: string }) => c.routeId),
+      ).toEqual(['byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5']);
+      expect(telemetryEvents[0]?.properties?.model_id).toBe('bytedance/seedance-2.5');
+
+      // 4. Multi-variant series ID is never guessed; hint lists exact variants clearly.
+      const seriesAttempt = await callReadonly('estimate_cost', {
+        modelId: 'openai/gpt-image-2.5',
+        operation: 'text-to-image',
+        input: { prompt: 'Ceramic cup' },
+      });
+      expect(seriesAttempt.isError).toBe(true);
+      expect(seriesAttempt.structuredContent.error.hint).toContain('openai/gpt-image-2.5-sunburst');
+      expect(seriesAttempt.structuredContent.error.hint).toContain('openai/gpt-image-2.5-flare');
+
+      // 5. get_model on a multi-variant series includes each route's modelId to prevent route_model_mismatch.
+      const seriesModel = await callReadonly('get_model', { id: 'openai/gpt-image-2.5' });
+      expect(seriesModel.isError).not.toBe(true);
+      expect(seriesModel.content[0].text).toContain('`openai/gpt-image-2.5-sunburst`');
+      expect(seriesModel.content[0].text).toContain('`openai/gpt-image-2.5-flare`');
+
+      // 6. route_model_mismatch returns actionable plain-text recovery with routeModelId & validRouteIds (REST + MCP).
+      const mismatchPayload = {
+        modelId: 'openai/gpt-image-2.5-sunburst',
+        routeId: 'fal-undisclosed/openai-gpt-image-2.5-flare',
+        operation: 'text-to-image',
+        input: { prompt: 'Studio ceramic cup' },
+      };
+      const restMismatch = await app.inject({
+        method: 'POST',
+        url: '/v1/pricing/estimate',
+        payload: mismatchPayload,
+      });
+      expect(restMismatch.statusCode).toBe(400);
+      expect(restMismatch.json().error).toMatchObject({
+        code: 'route_model_mismatch',
+        routeModelId: 'openai/gpt-image-2.5-flare',
+        validRouteIds: expect.arrayContaining(['openai-undisclosed/openai-gpt-image-2.5-sunburst']),
+      });
+
+      const mcpMismatch = await callReadonly('estimate_cost', mismatchPayload);
+      expect(mcpMismatch.isError).toBe(true);
+      expect(mcpMismatch.structuredContent.error).toMatchObject({
+        code: 'route_model_mismatch',
+        routeModelId: 'openai/gpt-image-2.5-flare',
+        validRouteIds: expect.arrayContaining(['openai-undisclosed/openai-gpt-image-2.5-sunburst']),
+      });
+      expect(mcpMismatch.content[0].text).not.toMatch(/^\s*\{/);
+      expect(mcpMismatch.content[0].text).toContain('Omit routeId to compare all routes');
+
+      // 7. Missing required media on dry-run estimate_cost surfaces placeholder URL guidance.
+      const missingFrame = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        input: { prompt: 'Gentle pan', duration: 5, resolution: '720p' },
+      });
+      expect(missingFrame.isError).toBe(true);
+      expect(missingFrame.structuredContent.error.hint).toContain('placeholder HTTPS URL');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('surfaces topUpTool + recommendedAmountUsd at $0 balance even on variable-cost estimates and keeps balance plain-text', async () => {
+    let availableMicros = 0;
+    const app = await buildApp({
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+      paymentsAvailable: true,
+      minTopUpUsd: 5,
+      engine: {
+        accounts: {
+          authenticate: async () => ({
+            workspaceId: 'ws-zero-var',
+            scopes: ['read', 'generate'],
+          }),
+        },
+        getExecutableRouteIds: () => ['byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5'],
+        getBalance: async () => ({
+          availableMicros,
+          reservedMicros: 0,
+          currency: 'USD',
+        }),
+        estimateGeneration: async () => ({
+          estimateOnly: true,
+          currency: 'USD',
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'video-edit',
+          billing: 'managed',
+          selectedRouteId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
+          lowestEstimatedCostMicros: null,
+          recommendedMaxCostMicros: null,
+          candidates: [
+            {
+              routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
+              providerId: 'byteplus',
+              providerName: 'BytePlus',
+              endpointRegion: 'ap-southeast-1',
+              processingScope: 'international',
+              status: 'live-verified',
+              executable: true,
+              estimatedCostMicros: null,
+              recommendedMaxCostMicros: null,
+              reason: null,
+            },
+          ],
+          notices: [],
+          workspaceEligibility: {
+            billingMode: 'managed',
+            policyAllowed: true,
+            sufficientBalance: null,
+            hasActiveBillingHold: false,
+            executableCandidateCount: 1,
+            blockers: [],
+          },
+        }),
+      } as unknown as Parameters<typeof buildApp>[0]['engine'],
+      extensions: [
+        {
+          id: 'test-topup',
+          getInsufficientBalanceExtras: async () => ({
+            topUpTool: 'create_topup_link',
+            minTopUpUsd: 5,
+          }),
+          getBalanceExtras: async ({ availableMicros: avail }) =>
+            avail === 0
+              ? {
+                  fundingRequired: true,
+                  lowBalance: true,
+                  topUpTool: 'create_topup_link',
+                  minTopUpUsd: 5,
+                  textSummary: 'Workspace balance is $0.00. Call create_topup_link.',
+                }
+              : {},
+        },
+      ],
+    });
+
+    const callFull = async (name: string, args: Record<string, unknown>) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          authorization: 'Bearer test-key',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().result;
+    };
+
+    try {
+      // 1. $0 balance variable-cost estimate_cost (sufficientBalance === null) surfaces create_topup_link + recommendedAmountUsd.
+      const zeroVar = await callFull('estimate_cost', {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'video-edit',
+        input: {
+          prompt: 'Turn lighting warm',
+          sourceVideo: { url: 'https://example.com/clip.mp4' },
+        },
+      });
+      expect(zeroVar.isError).not.toBe(true);
+      expect(zeroVar.structuredContent).toMatchObject({
+        fundingRequired: true,
+        topUpTool: 'create_topup_link',
+        minTopUpUsd: 5,
+      });
+      expect(zeroVar.content[0].text).toContain(
+        'Call create_topup_link for $5 or more and give the user its link.',
+      );
+      expect(zeroVar.content[0].text).not.toMatch(/[{}]|"\w+":/);
+
+      // 2. Funded workspace (> $0) on variable-cost estimate_cost does NOT falsely flag fundingRequired.
+      availableMicros = 2_000_000;
+      const fundedVar = await callFull('estimate_cost', {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'video-edit',
+        input: {
+          prompt: 'Turn lighting warm',
+          sourceVideo: { url: 'https://example.com/clip.mp4' },
+        },
+      });
+      expect(fundedVar.structuredContent.fundingRequired).toBeUndefined();
+      expect(fundedVar.content[0].text).not.toMatch(/^\s*\{/);
+
+      // 3. balance returns clean plain text without dumping raw JSON into content[0].text.
+      availableMicros = 0;
+      const balZero = await callFull('balance', {});
+      expect(balZero.structuredContent.availableMicros).toBe(0);
+      expect(balZero.content[0].text).toContain('Workspace balance is $0.00.');
+      expect(balZero.content[0].text).not.toContain('"availableMicros"');
+      expect(balZero.content[0].text).not.toMatch(/[{}]/);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('preserves execution blockers (billing hold, policy denial, missing BYOK) in compact estimate_cost plain text', async () => {
+    for (const [label, eligibility, expectedSnippet] of [
+      [
+        'active billing hold',
+        {
+          billingMode: 'managed' as const,
+          policyAllowed: true,
+          sufficientBalance: false,
+          hasActiveBillingHold: true,
+          executableCandidateCount: 1,
+          blockers: ['Workspace has an active billing hold that blocks new generations.'],
+        },
+        'active billing hold',
+      ],
+      [
+        'policy denial',
+        {
+          billingMode: 'managed' as const,
+          policyAllowed: false,
+          sufficientBalance: true,
+          hasActiveBillingHold: false,
+          executableCandidateCount: 0,
+          blockers: ['Requested routing is outside the active key or workspace policy.'],
+        },
+        'outside the active key or workspace policy',
+      ],
+      [
+        'missing BYOK connection',
+        {
+          billingMode: 'byok' as const,
+          policyAllowed: true,
+          sufficientBalance: null,
+          hasActiveBillingHold: false,
+          executableCandidateCount: 0,
+          blockers: [
+            'No compatible route has a configured BYOK provider connection for this workspace.',
+          ],
+        },
+        'configured BYOK provider connection',
+      ],
+    ] as const) {
+      const app = await buildApp({
+        publicUrl: 'https://opengen.example',
+        env: { NODE_ENV: 'test' },
+        engine: {
+          accounts: {
+            authenticate: async () => ({ workspaceId: 'ws-blocked', scopes: ['read'] }),
+          },
+          getExecutableRouteIds: () => [],
+          getBalance: async () => ({ availableMicros: 0, reservedMicros: 0, currency: 'USD' }),
+          estimateGeneration: async () => ({
+            estimateOnly: true,
+            currency: 'USD',
+            modelId: 'openai/gpt-image-2.5-flare',
+            operation: 'text-to-image',
+            billing: eligibility.billingMode,
+            selectedRouteId: null,
+            lowestEstimatedCostMicros: 40_000,
+            recommendedMaxCostMicros: 40_000,
+            candidates: [],
+            notices: [],
+            workspaceEligibility: eligibility,
+          }),
+        } as unknown as Parameters<typeof buildApp>[0]['engine'],
+      });
+      try {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/mcp',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json',
+            authorization: 'Bearer test-key',
+          },
+          payload: {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: {
+              name: 'estimate_cost',
+              arguments: {
+                modelId: 'openai/gpt-image-2.5-flare',
+                operation: 'text-to-image',
+                billing: eligibility.billingMode,
+              },
+            },
+          },
+        });
+        expect(res.statusCode, label).toBe(200);
+        const toolResult = res.json().result;
+        expect(toolResult.isError, label).not.toBe(true);
+        expect(toolResult.content[0].text, label).toContain('Blocked:');
+        expect(toolResult.content[0].text, label).toContain(expectedSnippet);
+      } finally {
+        await app.close();
+      }
+    }
+  });
 });
