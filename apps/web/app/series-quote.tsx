@@ -15,7 +15,12 @@ import { useAgentSetup } from './agent-setup';
 import { ModelIcon, ProviderIcon, McpIcon } from './brand-icons';
 import { trackClientEvent } from './edition-analytics';
 import { buildLoginHref, useHeaderSession } from './header-session';
-import { buildSeriesHeroSignupState, resolveSeriesPlaygroundHref } from './series-signup-cta';
+import {
+  buildSeriesHeroSignedInState,
+  buildSeriesHeroSignupState,
+  isSeriesEstimateFreeOffer,
+  resolveSeriesPlaygroundHref,
+} from './series-signup-cta';
 import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
 import { Icon } from './ui';
 import {
@@ -596,6 +601,12 @@ export function SeriesSignup() {
     quote,
     matchOffer,
   });
+  const currentModelHasFreeOffer = isSeriesEstimateFreeOffer({
+    modelId,
+    operation,
+    quote,
+    matchOffer,
+  });
   const cta = buildSeriesHeroSignupState({
     edition: webEditionClient.edition,
     authenticated,
@@ -612,14 +623,36 @@ export function SeriesSignup() {
       apiKey: 'Get free API key',
     },
   });
+  const signedInCta = buildSeriesHeroSignedInState({
+    edition: webEditionClient.edition,
+    authenticated,
+    checkingAuthority,
+    playgroundHref: targetReturnTo,
+    currentModelHasFreeOffer,
+    promotionBanner,
+    promotionsPending,
+    balanceMicros: headerSession?.balance?.availableMicros ?? null,
+    balanceStatus: headerSession?.balanceStatus ?? 'idle',
+  });
   const primaryCtaKey = cta.offer
     ? 'sign_up_free'
     : webEditionClient.edition === 'ee' && !oidcDisabled
       ? 'sign_up'
       : 'get_api_key';
+  const stateAttr = cta.visible ? 'signed-out' : signedInCta.visible ? 'signed-in' : 'checking';
+  const reserveNoteSlot =
+    cta.showSignupNote ||
+    signedInCta.showNoteSlot ||
+    (stateAttr === 'checking' && webEditionClient.edition === 'ee');
+  const freeUnitsLabel = `${signedInCta.freeRemainingUnits} free ${signedInCta.freeRemainingUnits === 1 ? 'generation' : 'generations'}`;
   return (
-    <div className="series-hero-cta" aria-hidden={!cta.visible || undefined}>
-      {cta.visible && (
+    <div
+      className="series-hero-cta"
+      data-state={stateAttr}
+      data-note-slot={reserveNoteSlot ? 'true' : 'false'}
+      aria-hidden={(!cta.visible && !signedInCta.visible) || undefined}
+    >
+      {cta.visible ? (
         <>
           <a
             className="button button-dark series-signup-cta"
@@ -659,7 +692,114 @@ export function SeriesSignup() {
           </button>
           {cta.showSignupNote && <SignupNote offer={cta.offer} />}
         </>
-      )}
+      ) : signedInCta.visible ? (
+        <>
+          <a
+            className="button button-dark series-signup-cta"
+            href={signedInCta.primaryHref}
+            rel="nofollow"
+            data-testid="series-hero-playground"
+            onClick={() =>
+              trackClientEvent('series_cta_clicked', {
+                cta: signedInCta.primaryCtaKey,
+                surface: 'hero',
+                series_id: seriesId ?? targetModelId,
+                model_id: targetModelId,
+                signed_in: true,
+              })
+            }
+          >
+            {signedInCta.primaryLabel} <Icon name="arrow" size={16} />
+          </a>
+          <button
+            type="button"
+            className="button button-outline series-connect-cta"
+            aria-haspopup="dialog"
+            data-testid="series-hero-connect-mcp"
+            onClick={(event) => {
+              trackClientEvent('series_cta_clicked', {
+                cta: 'connect_mcp',
+                surface: 'hero',
+                series_id: seriesId ?? targetModelId,
+                model_id: targetModelId,
+                signed_in: true,
+              });
+              openAgentSetup(event.currentTarget, false, 'workspace');
+            }}
+          >
+            <McpIcon size={15} />
+            Connect Claude / ChatGPT
+          </button>
+          {signedInCta.showNoteSlot && (
+            <span className="generation-signup-note" data-testid="series-hero-signedin-note">
+              {signedInCta.noteKind === 'free_current' ? (
+                <>{freeUnitsLabel} ready · No card needed</>
+              ) : signedInCta.noteKind === 'free_other' && signedInCta.freeOfferHref ? (
+                <a
+                  className="series-hero-note-link"
+                  href={signedInCta.freeOfferHref}
+                  rel="nofollow"
+                  title={signedInCta.freeOfferHeadline ?? `${freeUnitsLabel} ready`}
+                  data-testid="series-hero-free-offer"
+                  onClick={() =>
+                    trackClientEvent('series_cta_clicked', {
+                      cta: 'open_free_playground',
+                      surface: 'hero',
+                      series_id: seriesId ?? targetModelId,
+                      model_id: targetModelId,
+                      signed_in: true,
+                    })
+                  }
+                >
+                  {freeUnitsLabel} ready · Try free →
+                </a>
+              ) : signedInCta.noteKind === 'zero_balance' ? (
+                <>
+                  <a
+                    className="series-hero-note-link"
+                    href="/app/providers"
+                    rel="nofollow"
+                    data-testid="series-hero-byok-link"
+                    onClick={() =>
+                      trackClientEvent('series_cta_clicked', {
+                        cta: 'open_byok',
+                        surface: 'hero',
+                        series_id: seriesId ?? targetModelId,
+                        model_id: targetModelId,
+                        signed_in: true,
+                      })
+                    }
+                  >
+                    Use own key (BYOK)
+                  </a>
+                  <span className="series-hero-note-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <a
+                    className="series-hero-note-link"
+                    href={signedInCta.billingHref}
+                    rel="nofollow"
+                    data-testid="series-hero-billing-link"
+                    onClick={() =>
+                      trackClientEvent('series_cta_clicked', {
+                        cta: 'add_credit',
+                        surface: 'hero',
+                        series_id: seriesId ?? targetModelId,
+                        model_id: targetModelId,
+                        signed_in: true,
+                      })
+                    }
+                  >
+                    Add credit
+                  </a>
+                </>
+              ) : (
+                <>Pay-as-you-go · No subscription</>
+              )}
+            </span>
+          )}
+        </>
+      ) : null}
     </div>
   );
 }

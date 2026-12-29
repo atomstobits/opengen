@@ -1264,12 +1264,14 @@ test('series pages hide Get free API key signup ingress when signed in and prefi
   await page.keyboard.press('Escape');
   await expect(page.locator('dialog.agent-dialog')).not.toBeVisible();
 
-  // Signed-in visitors see zero signup ingress while TryActionGroup and sidebar Playground CTA stay visible.
+  // Signed-in visitors see zero signup ingress while hero Playground CTA, TryActionGroup, and sidebar Playground CTA stay visible.
   authenticated = true;
   await page.goto('/bytedance/seedance-2.5');
   await expect(page.getByRole('link', { name: /Get free API key/ })).toHaveCount(0);
   await expect(page.getByTestId('series-pricing-cta')).toHaveCount(0);
   await expect(page.getByTestId('series-hero-reassurance')).toHaveCount(0);
+  await expect(page.getByTestId('series-hero-playground')).toBeVisible();
+  await expect(page.getByTestId('series-hero-connect-mcp')).toBeVisible();
   await expect(page.getByTestId('series-sidebar-signup')).toHaveCount(0);
   await expect(page.getByTestId('series-sidebar-playground')).toBeVisible();
   await expect(page.locator('#estimate').getByRole('link', { name: 'Playground' })).toBeVisible();
@@ -1779,4 +1781,171 @@ test('blocked clipboard exposes the exact route ID for manual copying only after
       field.value.slice(field.selectionStart!, field.selectionEnd!),
     ),
   ).toBe(id);
+});
+
+test('mobile signed-in series page keeps zero-CLS hero CTAs and exposes Playground, free-offer, and BYOK paths', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    (window as unknown as { __clsTotal: number }).__clsTotal = 0;
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        const shift = entry as PerformanceEntry & { hadRecentInput?: boolean; value?: number };
+        if (!shift.hadRecentInput && typeof shift.value === 'number') {
+          (window as unknown as { __clsTotal: number }).__clsTotal += shift.value;
+        }
+      }
+    }).observe({ type: 'layout-shift', buffered: true });
+  });
+
+  let promoMode: 'email-otp' | 'google-free' = 'email-otp';
+  await page.route('**/api/session', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await route.fulfill({
+      json: {
+        authenticated: true,
+        workspaceId: 'user-mobile-cls-test',
+        recoveryScope: 'user-mobile-cls-test',
+        scopes: ['read', 'generate'],
+        role: 'owner',
+        oidcEnabled: true,
+        profile: { email: 'tester@example.com' },
+      },
+    });
+  });
+  await page.route('**/api/balance', (route) =>
+    route.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+  );
+  await page.route('**/api/promotions', (route) =>
+    route.fulfill({
+      json: {
+        data:
+          promoMode === 'google-free'
+            ? {
+                enabled: true,
+                authenticated: true,
+                promotions: [
+                  {
+                    id: 'kling-image-4-new-user-free',
+                    kind: 'free-generations',
+                    title: '2 free Kling Image 4 generations',
+                    badgeLabel: '2 FREE',
+                    targetLabel: 'Kling Image 4 · Official Kling AI',
+                    description: '2 free generations.',
+                    audience: 'new-verified-user',
+                    discountPercent: 100,
+                    discountBps: 10000,
+                    quotaLimit: 2,
+                    allowedAuthProviders: ['google', 'github'],
+                    matcher: {
+                      deploymentIds: ['kling-ap-southeast-1'],
+                      modalities: ['image'],
+                      modelIdSubstrings: ['image-4'],
+                      officialOnly: true,
+                    },
+                    matchedRouteIds: ['kling-ap-southeast-1/kling-kling-image-4.0'],
+                    matchedModelIds: ['kling/kling-image-4.0'],
+                    ctaHref: '/kling/kling-image-4',
+                    userEligibility: {
+                      eligible: true,
+                      reason: 'eligible',
+                      quotaLimit: 2,
+                      usedUnits: 0,
+                      reservedUnits: 0,
+                      remainingUnits: 2,
+                    },
+                  },
+                ],
+                banner: {
+                  campaignKey: 'kling-image-4-new-user-free',
+                  eyebrow: '2/2 FREE LEFT',
+                  headline: '2 free Kling Image 4 · Official Kling AI generations ready',
+                  detail: 'Auto-applied at $0 across Playground, API & MCP.',
+                  ctaLabel: 'Generate free',
+                  ctaHref: '/kling/kling-image-4',
+                  requiresSignUp: false,
+                  freeRemainingUnits: 2,
+                  freeQuotaLimit: 2,
+                },
+              }
+            : {
+                enabled: true,
+                authenticated: true,
+                promotions: [
+                  {
+                    id: 'kling-image-4-new-user-free',
+                    kind: 'free-generations',
+                    title: '2 free Kling Image 4 generations',
+                    badgeLabel: '2 FREE',
+                    targetLabel: 'Kling Image 4 · Official Kling AI',
+                    description: '2 free generations.',
+                    audience: 'new-verified-user',
+                    discountPercent: 100,
+                    discountBps: 10000,
+                    quotaLimit: 2,
+                    allowedAuthProviders: ['google', 'github'],
+                    matcher: {
+                      deploymentIds: ['kling-ap-southeast-1'],
+                      modalities: ['image'],
+                      modelIdSubstrings: ['image-4'],
+                      officialOnly: true,
+                    },
+                    matchedRouteIds: ['kling-ap-southeast-1/kling-kling-image-4.0'],
+                    matchedModelIds: ['kling/kling-image-4.0'],
+                    ctaHref: '/kling/kling-image-4',
+                    userEligibility: {
+                      eligible: false,
+                      reason: 'unsupported-auth-method',
+                      quotaLimit: 2,
+                      usedUnits: 0,
+                      reservedUnits: 0,
+                      remainingUnits: 0,
+                    },
+                  },
+                ],
+                banner: null,
+              },
+      },
+    }),
+  );
+
+  await page.goto('/google/gemini-omni-1.2-flash');
+  await expect(page.getByTestId('series-hero-reassurance')).toHaveCount(0);
+  const heroPlayground = page.getByTestId('series-hero-playground');
+  await expect(heroPlayground).toBeVisible();
+  await expect(heroPlayground).toHaveAttribute('href', /model=google%2Fgemini-omni-1\.2-flash/);
+  await expect(page.getByTestId('series-hero-connect-mcp')).toBeVisible();
+  if (isEe) {
+    await expect(page.getByTestId('series-hero-byok-link')).toHaveAttribute(
+      'href',
+      '/app/providers',
+    );
+    await expect(page.getByTestId('series-hero-billing-link')).toHaveAttribute(
+      'href',
+      /^\/billing\?topup=1&returnTo=%2Fplayground/,
+    );
+  }
+  await page.waitForTimeout(300);
+  const emailOtpCls = await page.evaluate(
+    () => (window as unknown as { __clsTotal: number }).__clsTotal,
+  );
+  expect(emailOtpCls).toBeLessThan(0.05);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  if (isEe) {
+    promoMode = 'google-free';
+    await page.goto('/google/gemini-omni-1.2-flash');
+    await expect(page.getByTestId('series-hero-playground')).toBeVisible();
+    await expect(page.getByTestId('series-hero-free-offer')).toBeVisible();
+    await expect(page.getByTestId('series-hero-free-offer')).toHaveAttribute(
+      'href',
+      /\/playground\?model=kling%2Fkling-image-4\.0/,
+    );
+    await page.waitForTimeout(300);
+    const freeCls = await page.evaluate(
+      () => (window as unknown as { __clsTotal: number }).__clsTotal,
+    );
+    expect(freeCls).toBeLessThan(0.05);
+  }
 });
