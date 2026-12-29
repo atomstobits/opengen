@@ -2,8 +2,8 @@ name: Engineer Harness Base Edit
 
 # SECURITY: Lightweight unprivileged signal workflow for pull request base-branch edits.
 # Keeping `pull_request_target: [edited]` out of `engineer-harness.yml` prevents non-base
-# title/body edits (e.g. review bot summaries) from creating a newer skipped `Engineer Harness`
-# check suite that shadows the required `engineer-harness/ready` check run on the PR head SHA.
+# title/body edits (e.g. review bot summaries) from starting a skipped `Engineer Harness` run each
+# time. `engineer-harness/ready` itself is a commit status, so a newer run can no longer hide it.
 # Because `pull_request_target` runs against the default branch, persist the retargeted PR
 # number in a strictly validated artifact so `engineer-harness.yml` never relies on
 # `workflow_run.head_sha` or `workflow_run.pull_requests` to identify the pull request.

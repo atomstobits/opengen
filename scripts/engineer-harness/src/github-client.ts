@@ -490,6 +490,21 @@ const needsReviewPermissionCheck = (review: PullRequestReview, headSha: string):
   review.state === 'APPROVED' &&
   review.commitOid === headSha;
 
+// GitHub refuses a longer description.
+const MAX_STATUS_DESCRIPTION_LENGTH = 140;
+
+const truncateStatusDescription = (description: string): string =>
+  description.length <= MAX_STATUS_DESCRIPTION_LENGTH
+    ? description
+    : `${description.slice(0, MAX_STATUS_DESCRIPTION_LENGTH - 1)}…`;
+
+const getCommitStatusState = (plan: ReadyCheckPlan): 'pending' | 'success' | 'failure' => {
+  if (plan.status === 'in_progress') {
+    return 'pending';
+  }
+  return plan.conclusion === 'success' ? 'success' : 'failure';
+};
+
 export class GitHubClient {
   private readonly owner: string;
   private readonly repo: string;
@@ -738,29 +753,25 @@ export class GitHubClient {
     }
   }
 
-  public async createCheckRun(
+  /**
+   * Reports readiness as a commit status. Do not post a check run instead: one made with
+   * `GITHUB_TOKEN` lands on any older workflow run of the commit, and GitHub ignores it as soon as
+   * that workflow has a newer run (a draft marked ready, a reopened pull request). Do not post both
+   * either, because a check run and a status with the same name must then both pass.
+   */
+  public async reportReadyStatus(
     headSha: string,
     plan: ReadyCheckPlan,
-    detailsUrl: string | null,
+    targetUrl: string | null,
   ): Promise<void> {
-    const requestBody = {
-      name: ENGINEER_HARNESS_READY_CHECK,
-      head_sha: headSha,
-      status: plan.status,
-      conclusion: plan.status === 'completed' ? plan.conclusion : undefined,
-      details_url: detailsUrl ?? undefined,
-      output: {
-        title: plan.title,
-        summary: plan.summary,
-      },
-    };
-
-    await this.requestJson(`/repos/${this.owner}/${this.repo}/check-runs`, {
+    await this.requestJson(`/repos/${this.owner}/${this.repo}/statuses/${headSha}`, {
       method: 'POST',
-      body: JSON.stringify(requestBody),
-      headers: {
-        Accept: 'application/vnd.github+json',
-      },
+      body: JSON.stringify({
+        context: ENGINEER_HARNESS_READY_CHECK,
+        state: getCommitStatusState(plan),
+        description: truncateStatusDescription(`${plan.title}: ${plan.summary}`),
+        target_url: targetUrl ?? undefined,
+      }),
     });
   }
 
