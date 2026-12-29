@@ -679,6 +679,7 @@ function renderCompactModelText(params: {
   if (params.pricing.length > 0) {
     lines.push('', '## Routes & Starting Prices');
     const routesById = new Map(params.routes.map((route) => [route.id, route]));
+    const showModelId = Boolean(params.models && params.models.length > 1);
     for (const entry of params.pricing.slice(0, 12)) {
       const priceLabel =
         entry.startingRateMicros !== null && entry.startingRateUnit !== null
@@ -696,9 +697,13 @@ function renderCompactModelText(params: {
             : 'unknown';
       const { privacyDisclosure: priv, retirement } = routesById.get(entry.routeId) ?? {};
       const zdr = priv ? `ZDR=${priv.zeroDataRetention ?? 'unknown'}` : '';
-      lines.push(
-        `- \`${entry.routeId}\` (${entry.providerName}, ${entry.endpointRegion}, ${entry.status}): ${priceLabel}${zdr ? ` · ${zdr}` : ''}`,
-      );
+      const routeMeta = [
+        ...(showModelId ? [`\`${entry.modelId}\``] : []),
+        entry.providerName,
+        entry.endpointRegion,
+        entry.status,
+      ].join(', ');
+      lines.push(`- \`${entry.routeId}\` (${routeMeta}): ${priceLabel}${zdr ? ` · ${zdr}` : ''}`);
       // The end of the whole model is in the notes at the top.
       if (retirement?.scope === 'route') lines.push(`  ${routeRetirementNotice(retirement)}`);
     }
@@ -2096,7 +2101,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 : (name === 'get_model' || name === 'estimate_cost') &&
                     typeof rawInput?.id === 'string'
                   ? rawInput.id
-                  : null;
+                  : name === 'estimate_cost' && typeof rawInput?.routeId === 'string'
+                    ? rawInput.routeId
+                    : null;
           const modelId = resolveTelemetryModelId(rawModel);
           const isUiPoll = name === 'job_get' && rawInput?.uiPoll === true;
           const emitToolEvent = async (
@@ -2671,6 +2678,25 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             };
             return {
               ...compactResult(fundingPayload, enrichedMessage),
+              isError: true,
+            };
+          }
+          if (
+            response.statusCode >= 400 &&
+            body &&
+            typeof body === 'object' &&
+            !Array.isArray(body) &&
+            typeof (body as { error?: { code?: unknown } }).error?.code === 'string' &&
+            typeof (body as { error?: { message?: unknown } }).error?.message === 'string' &&
+            [
+              'route_model_mismatch',
+              'no_matching_route',
+              'model_not_found',
+              'continuation_route_mismatch',
+            ].includes((body as { error: { code: string } }).error.code)
+          ) {
+            return {
+              ...compactResult(body, (body as { error: { message: string } }).error.message),
               isError: true,
             };
           }
@@ -3455,30 +3481,65 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         estimate: PricingEstimateResponse | PricingEstimateBatchResponse,
       ) => {
         const eligibility = estimate.workspaceEligibility;
+        const batch = 'estimates' in estimate;
+        const isManagedActionable = batch
+          ? Boolean(
+              eligibility &&
+              !eligibility.hasActiveBillingHold &&
+              estimate.workspaceEligibility?.allPolicyAllowed &&
+              estimate.workspaceEligibility.allExecutable &&
+              estimate.estimates.some(
+                (item) => item.workspaceEligibility?.billingMode === 'managed',
+              ),
+            )
+          : Boolean(
+              eligibility &&
+              !eligibility.hasActiveBillingHold &&
+              estimate.workspaceEligibility?.billingMode === 'managed' &&
+              estimate.workspaceEligibility.policyAllowed &&
+              estimate.workspaceEligibility.executableCandidateCount > 0,
+            );
+        if (mode !== 'full' || !isManagedActionable) {
+          return undefined;
+        }
+        const isFreeEstimate = batch
+          ? estimate.estimates.every((item) => item.recommendedMaxCostMicros === 0)
+          : estimate.recommendedMaxCostMicros === 0 ||
+            estimate.candidates.some(
+              (candidate) => candidate.executable && candidate.estimatedCostMicros === 0,
+            );
         if (
-          mode !== 'full' ||
-          eligibility?.sufficientBalance !== false ||
-          eligibility.hasActiveBillingHold ||
-          !('estimates' in estimate
-            ? estimate.workspaceEligibility?.allPolicyAllowed &&
-              estimate.workspaceEligibility.allExecutable
-            : estimate.workspaceEligibility?.policyAllowed &&
-              estimate.workspaceEligibility.executableCandidateCount > 0)
+          eligibility?.sufficientBalance !== false &&
+          (eligibility?.sufficientBalance !== null || isFreeEstimate)
         ) {
           return undefined;
         }
+
+        const balance = (await invoke('balance.get', {})).structuredContent as
+          { availableMicros?: unknown } | undefined;
+        const availableMicros =
+          typeof balance?.availableMicros === 'number' && Number.isFinite(balance.availableMicros)
+            ? balance.availableMicros
+            : undefined;
+        // When the upper bound is unknown (sufficientBalance === null), only advise top-up at $0.
+        if (eligibility?.sufficientBalance === null && availableMicros !== 0) {
+          return undefined;
+        }
+
         const { freeNote, topUpTool, billingUrl, minTopUpUsd, freeOffer } = await creditAdvice();
         if (typeof topUpTool !== 'string' && typeof billingUrl !== 'string') return undefined;
 
-        const batch = 'estimates' in estimate;
         const neededMicros = batch
-          ? estimate.estimates
-              .filter((item) => item.workspaceEligibility?.billingMode === 'managed')
-              .reduce((sum, item) => sum + (item.recommendedMaxCostMicros ?? 0), 0)
+          ? estimate.estimates.every(
+              (item) =>
+                item.workspaceEligibility?.billingMode !== 'managed' ||
+                typeof item.recommendedMaxCostMicros === 'number',
+            )
+            ? estimate.estimates
+                .filter((item) => item.workspaceEligibility?.billingMode === 'managed')
+                .reduce((sum, item) => sum + (item.recommendedMaxCostMicros ?? 0), 0)
+            : null
           : estimate.recommendedMaxCostMicros;
-        const balance = (await invoke('balance.get', {})).structuredContent as
-          { availableMicros?: unknown } | undefined;
-        const availableMicros = balance?.availableMicros;
         const shortfallMicros =
           typeof neededMicros === 'number' &&
           typeof availableMicros === 'number' &&
@@ -3494,7 +3555,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           freeOffer,
           steps: [
             shortfallMicros === undefined
-              ? `The workspace has too little credit for ${batch ? 'these requests' : 'this request'}.`
+              ? availableMicros === 0
+                ? `The workspace has $0.00 available and ${batch ? 'these managed requests require' : 'this managed request requires'} prepaid credit.`
+                : `The workspace has too little credit for ${batch ? 'these requests' : 'this request'}.`
               : `${batch ? 'These requests' : 'This request'} can hold up to ${formatMcpMicros(neededMicros!)} and the workspace has ${formatMcpMicros(availableMicros as number)} available, so ${batch ? 'they need' : 'it needs'} ${formatMcpMicros(shortfallMicros)} more.`,
             typeof topUpTool === 'string'
               ? `Call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
@@ -3510,12 +3573,19 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         };
       };
 
-      /** Adds how to top up to an estimate that only missing credit stops. */
+      /** Adds compact plain-text lines and top-up guidance to an estimate response. */
       const withTopUpOffer = async (response: CallToolResult): Promise<CallToolResult> => {
         const estimate = response.structuredContent as
           PricingEstimateResponse | PricingEstimateBatchResponse | undefined;
-        const advice = !response.isError && estimate ? await topUpAdvice(estimate) : undefined;
-        if (!estimate || !advice) return response;
+        if (response.isError || !estimate) return response;
+        const lines =
+          'estimates' in estimate
+            ? estimate.estimates.map((item, index) => `${index + 1}. ${estimateLine(item)}`)
+            : [estimateLine(estimate)];
+        const advice = await topUpAdvice(estimate);
+        if (!advice) {
+          return compactResult({ ...estimate }, lines.join('\n'));
+        }
         const nextAction = [...advice.steps, advice.freeNote]
           .filter((part) => typeof part === 'string' && part.trim())
           .join(' ');
@@ -3525,10 +3595,6 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           ...(advice.freeOffer !== undefined ? { freeOffer: advice.freeOffer } : {}),
           nextAction,
         };
-        const lines =
-          'estimates' in estimate
-            ? estimate.estimates.map((item, index) => `${index + 1}. ${estimateLine(item)}`)
-            : [estimateLine(estimate)];
         return compactResult(funded, [...lines, nextAction].join('\n'));
       };
 
@@ -3744,6 +3810,74 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           },
         },
         async (args) => {
+          const DRY_RUN_PLACEHOLDER_PROMPT_OPS = new Set<string>([
+            'text-to-image',
+            'text-to-video',
+            'text-to-3d',
+            'world-session',
+          ]);
+          const resolveExactModelAlias = (rawId: string): string => {
+            const canonical = canonicalModelId(rawId);
+            const exact = catalog.models.find(
+              (item) => item.id === canonical || item.aliases.includes(rawId),
+            );
+            if (exact) return exact.id;
+            const lower = rawId.toLowerCase();
+            const ciExact = catalog.models.find(
+              (item) =>
+                item.id.toLowerCase() === lower ||
+                item.aliases.some((alias) => alias.toLowerCase() === lower),
+            );
+            return ciExact ? ciExact.id : rawId;
+          };
+          const normalizeDryRunEstimateEntry = (
+            entry: Record<string, unknown>,
+          ): Record<string, unknown> => {
+            const next: Record<string, unknown> = { ...entry };
+            const rawRouteId = typeof next.routeId === 'string' ? next.routeId.trim() : '';
+            if (rawRouteId) next.routeId = rawRouteId;
+            if (typeof next.modelId === 'string' && next.modelId.trim()) {
+              next.modelId = resolveExactModelAlias(next.modelId.trim());
+            } else if (rawRouteId) {
+              const resolved = resolveRoute(rawRouteId);
+              if (resolved) {
+                next.modelId = resolved.route.modelId;
+                if (next.operation === undefined && resolved.alias?.operation) {
+                  next.operation = resolved.alias.operation;
+                }
+              }
+            }
+            const normalized = normalizeGenerationInputRaw(next) as Record<string, unknown>;
+            const modelId = typeof normalized.modelId === 'string' ? normalized.modelId : '';
+            const operation = typeof normalized.operation === 'string' ? normalized.operation : '';
+            if (modelId && operation) {
+              const matchedProfile = generationProfiles(modelId).find(
+                (profile) => profile.operation === operation,
+              );
+              const rawInput = normalized.input;
+              if (rawInput === undefined) {
+                normalized.input =
+                  matchedProfile?.promptRequired && DRY_RUN_PLACEHOLDER_PROMPT_OPS.has(operation)
+                    ? { prompt: 'Dry-run cost estimate' }
+                    : {};
+              } else if (
+                rawInput &&
+                typeof rawInput === 'object' &&
+                !Array.isArray(rawInput) &&
+                (rawInput as Record<string, unknown>).prompt === undefined &&
+                !(rawInput as Record<string, unknown>).draftJobId &&
+                matchedProfile?.promptRequired &&
+                DRY_RUN_PLACEHOLDER_PROMPT_OPS.has(operation)
+              ) {
+                normalized.input = {
+                  ...(rawInput as Record<string, unknown>),
+                  prompt: 'Dry-run cost estimate',
+                };
+              }
+            }
+            return normalized;
+          };
+
           if (args.requests !== undefined) {
             if (
               args.modelId !== undefined ||
@@ -3764,7 +3898,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const normalizedRequests: Record<string, unknown>[] = [];
             for (const [index, entry] of args.requests.entries()) {
               if (!('id' in entry) || entry.id === undefined) {
-                normalizedRequests.push(entry);
+                normalizedRequests.push(normalizeDryRunEstimateEntry(entry));
                 continue;
               }
               if (typeof entry.id !== 'string' || !entry.id.trim()) {
@@ -3782,7 +3916,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 }
               }
               const { id: _entryAliasId, ...restEntry } = entry;
-              normalizedRequests.push({ ...restEntry, modelId: trimmedEntryId });
+              normalizedRequests.push(
+                normalizeDryRunEstimateEntry({ ...restEntry, modelId: trimmedEntryId }),
+              );
             }
             return withTopUpOffer(
               await executeOperation(
@@ -3808,13 +3944,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           }
           const resolvedModelId = trimmedModelId || trimmedId;
           const { id: _aliasId, ...restArgs } = args;
-          const normalizedArgs = resolvedModelId
-            ? { ...restArgs, modelId: resolvedModelId }
-            : restArgs;
-          if (!resolvedModelId || !args.operation || !args.input) {
+          const normalizedArgs = normalizeDryRunEstimateEntry(
+            resolvedModelId ? { ...restArgs, modelId: resolvedModelId } : restArgs,
+          );
+          if (!normalizedArgs.modelId || !normalizedArgs.operation) {
             const hint = buildGenerationValidationHint('pricing.estimate', normalizedArgs);
             const message =
-              'Single-request estimate_cost requires modelId (or id), operation, and input (or pass requests[] for batch mode).';
+              'Single-request estimate_cost requires modelId (or id, or a valid routeId) and operation (or pass requests[] for batch mode).';
             const text = hint.hint ? `${message} ${hint.hint}` : message;
             return {
               ...compactResult(
@@ -3998,9 +4134,27 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     })()
                   : null;
             if (leadSummary) {
-              return compactResult(payload, `${leadSummary}\n\n${JSON.stringify(payload)}`);
+              return compactResult(
+                payload,
+                [leadSummary, ...(workspaceId ? [`Workspace: ${workspaceId}`] : [])].join('\n'),
+              );
             }
-            return result(payload);
+            const availLabel = formatMcpMicros(availableMicros ?? 0);
+            const reservedLabel =
+              reservedMicros && reservedMicros > 0
+                ? ` (${formatMcpMicros(reservedMicros)} reserved)`
+                : '';
+            const extraAction =
+              typeof payload.nextAction === 'string' && payload.nextAction.trim().length > 0
+                ? ` ${payload.nextAction.trim()}`
+                : '';
+            return compactResult(
+              payload,
+              [
+                `Workspace balance: ${availLabel} available${reservedLabel}.${extraAction}`,
+                ...(workspaceId ? [`Workspace: ${workspaceId}`] : []),
+              ].join('\n'),
+            );
           },
         );
 

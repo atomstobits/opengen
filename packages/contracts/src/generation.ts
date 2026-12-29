@@ -1868,56 +1868,191 @@ export function canonicalizeGenerationResolution(
   return canonicalizeAllowedValue(resolution, definition?.capabilities.resolutions);
 }
 
+const CANONICAL_OPERATION_SET = new Set<string>(generationOperations);
+
+const OUTPUT_FORMAT_ALIASES: Readonly<Record<string, string>> = {
+  png: 'png',
+  jpg: 'jpeg',
+  jpeg: 'jpeg',
+  webp: 'webp',
+  mp4: 'mp4',
+  mp3: 'mp3',
+  wav: 'wav',
+  glb: 'glb',
+};
+
+const CODEC_ALIASES: Readonly<Record<string, string>> = {
+  auto: 'auto',
+  h264: 'H264',
+  h265: 'H265',
+};
+
+const LOWERCASE_ENUM_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  background: ['auto', 'opaque', 'transparent'],
+  complexity: ['low', 'medium', 'high'],
+  thinkingLevel: ['minimal', 'medium', 'high'],
+  bitrateMode: ['standard', 'high'],
+  geometryQuality: ['draft', 'standard', 'high', 'ultra'],
+  topology: ['triangle', 'quad'],
+  symmetry: ['off', 'auto', 'on'],
+  pose: ['default', 'a-pose', 't-pose'],
+  promptExpansion: ['disabled', 'none', 'balanced', 'quality', 'standard', 'fast'],
+};
+
+function canonicalizeOperationName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || CANONICAL_OPERATION_SET.has(trimmed)) return trimmed || raw;
+  const candidate = trimmed.toLowerCase().replace(/[_\s]+/g, '-');
+  return CANONICAL_OPERATION_SET.has(candidate) ? candidate : raw;
+}
+
+function canonicalizeResolutionValue(
+  value: string,
+  allowed: readonly string[] | undefined,
+): string {
+  if (!allowed?.length) return value;
+  const direct = canonicalizeAllowedValue(value, allowed);
+  if (direct !== value || allowed.includes(value)) return direct;
+  const trimmed = value.trim();
+  if (/^\d{3,4}$/.test(trimmed)) {
+    const withP = `${trimmed}p`;
+    const matched = allowed.find((candidate) => candidate.toLowerCase() === withP);
+    if (matched) return matched;
+  }
+  return value;
+}
+
+function canonicalizeAspectRatioValue(
+  value: string,
+  allowed: readonly string[] | undefined,
+): string {
+  if (!allowed?.length) return value;
+  const direct = canonicalizeAllowedValue(value, allowed);
+  if (direct !== value || allowed.includes(value)) return direct;
+  const trimmed = value.trim();
+  const sepMatch = /^(\d+(?:\.\d+)?)\s*[x×/]\s*(\d+(?:\.\d+)?)$/i.exec(trimmed);
+  if (sepMatch) {
+    const colon = `${sepMatch[1]}:${sepMatch[2]}`;
+    const matched = allowed.find((candidate) => candidate.toLowerCase() === colon.toLowerCase());
+    if (matched) return matched;
+  }
+  return value;
+}
+
+function canonicalizeDurationValue(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed) return value;
+  if (trimmed.toLowerCase() === 'auto') return 'auto';
+  const match = /^(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)?$/i.exec(trimmed);
+  if (!match) return value;
+  const numeric = Number(match[1]);
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : value;
+}
+
+function canonicalizeSizeValue(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const match = /^\s*(\d{2,5})\s*[x×]\s*(\d{2,5})\s*$/i.exec(value);
+  if (!match) return value;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
+    return value;
+  }
+  return { width, height };
+}
+
 export function normalizeGenerationInputRaw(value: unknown): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   const record = value as Record<string, unknown>;
   const rawModelId = typeof record.modelId === 'string' ? record.modelId : '';
+  const trimmedModelId = rawModelId.trim();
+  const canonicalId = trimmedModelId ? canonicalModelId(trimmedModelId) : '';
   const rawOperation = typeof record.operation === 'string' ? record.operation : '';
+  const canonicalOp = rawOperation ? canonicalizeOperationName(rawOperation) : '';
   const rawInput = record.input;
+
+  let nextRecord: Record<string, unknown> | undefined;
+  if (trimmedModelId && trimmedModelId !== rawModelId) {
+    nextRecord = { ...record, modelId: trimmedModelId };
+  }
+  if (canonicalOp && canonicalOp !== rawOperation) {
+    nextRecord = { ...(nextRecord ?? record), operation: canonicalOp };
+  }
+  if (typeof record.routeId === 'string' && record.routeId.trim() !== record.routeId) {
+    nextRecord = { ...(nextRecord ?? record), routeId: record.routeId.trim() };
+  }
+
   if (
-    !rawModelId ||
-    !rawOperation ||
+    !canonicalId ||
+    !canonicalOp ||
     !rawInput ||
     typeof rawInput !== 'object' ||
     Array.isArray(rawInput)
   ) {
-    return value;
+    return nextRecord ?? value;
   }
-  const definition = getGenerationDefinition(rawModelId, rawOperation as Operation);
-  if (!definition) return value;
+  const definition = getGenerationDefinition(canonicalId, canonicalOp as Operation);
+  if (!definition) return nextRecord ?? value;
+  const acceptedFields = new Set<string>([
+    ...definition.commonArguments,
+    ...definition.modelSpecificArguments,
+  ]);
   const inputRecord = rawInput as Record<string, unknown>;
   let nextInput: Record<string, unknown> | undefined;
-  if (typeof inputRecord.resolution === 'string') {
-    const canonical = canonicalizeAllowedValue(
-      inputRecord.resolution,
-      definition.capabilities.resolutions,
-    );
-    if (canonical !== inputRecord.resolution) {
-      nextInput = { ...(nextInput ?? inputRecord), resolution: canonical };
+  const setField = (key: string, nextVal: unknown) => {
+    if (nextVal !== inputRecord[key]) {
+      nextInput = { ...(nextInput ?? inputRecord), [key]: nextVal };
     }
+  };
+  if (typeof inputRecord.resolution === 'string') {
+    setField(
+      'resolution',
+      canonicalizeResolutionValue(inputRecord.resolution, definition.capabilities.resolutions),
+    );
   }
   if (typeof inputRecord.quality === 'string') {
-    const canonical = canonicalizeAllowedValue(
-      inputRecord.quality,
-      definition.capabilities.quality,
+    setField(
+      'quality',
+      canonicalizeAllowedValue(inputRecord.quality, definition.capabilities.quality),
     );
-    if (canonical !== inputRecord.quality) {
-      nextInput = { ...(nextInput ?? inputRecord), quality: canonical };
-    }
   }
   if (typeof inputRecord.aspectRatio === 'string') {
-    const canonical = canonicalizeAllowedValue(
-      inputRecord.aspectRatio,
-      definition.capabilities.aspectRatios,
+    setField(
+      'aspectRatio',
+      canonicalizeAspectRatioValue(inputRecord.aspectRatio, definition.capabilities.aspectRatios),
     );
-    if (canonical !== inputRecord.aspectRatio) {
-      nextInput = { ...(nextInput ?? inputRecord), aspectRatio: canonical };
+  }
+  if (typeof inputRecord.duration === 'string') {
+    setField('duration', canonicalizeDurationValue(inputRecord.duration));
+  }
+  if (typeof inputRecord.size === 'string' && acceptedFields.has('size')) {
+    const parsedSize = canonicalizeSizeValue(inputRecord.size);
+    if (parsedSize !== inputRecord.size) {
+      setField('size', parsedSize);
     }
   }
-  if (!nextInput) return value;
+  if (typeof inputRecord.outputFormat === 'string') {
+    const mapped = OUTPUT_FORMAT_ALIASES[inputRecord.outputFormat.trim().toLowerCase()];
+    if (mapped) setField('outputFormat', mapped);
+  }
+  if (typeof inputRecord.codec === 'string') {
+    const mapped = CODEC_ALIASES[inputRecord.codec.trim().toLowerCase()];
+    if (mapped) setField('codec', mapped);
+  }
+  for (const [field, allowedValues] of Object.entries(LOWERCASE_ENUM_FIELDS)) {
+    const rawVal = inputRecord[field];
+    if (typeof rawVal === 'string') {
+      const lowered = rawVal.trim().toLowerCase();
+      if (allowedValues.includes(lowered)) {
+        setField(field, lowered);
+      }
+    }
+  }
+  if (!nextInput && !nextRecord) return value;
   return {
-    ...record,
-    input: nextInput,
+    ...(nextRecord ?? record),
+    ...(nextInput ? { input: nextInput } : {}),
   };
 }
 
