@@ -589,10 +589,7 @@ export function SeriesSignup() {
   const checkingAuthority = Boolean(headerSession?.checkingAuthority);
   const authenticated = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const hasOperationMismatch = Boolean(
-    operation && (!quote || operation !== quote.model.operation),
-  );
-  const targetModelId = hasOperationMismatch ? modelId : (quote?.model.id ?? modelId);
+  const targetModelId = modelId;
   const targetReturnTo = resolveSeriesPlaygroundHref({
     modelId,
     operation,

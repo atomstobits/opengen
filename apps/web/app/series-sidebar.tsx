@@ -32,15 +32,11 @@ export function SeriesSidebar({
   const checkingAuthority = Boolean(headerSession?.checkingAuthority);
   const authenticated = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const activeQuote = quote ?? lowest;
-  const hasOperationMismatch = Boolean(
-    operation && (!activeQuote || operation !== activeQuote.model.operation),
-  );
-  const activeModelId = hasOperationMismatch ? modelId : (activeQuote?.model.id ?? modelId);
+  const activeModelId = modelId;
   const activePlaygroundHref = resolveSeriesPlaygroundHref({
     modelId,
     operation,
-    quote: activeQuote,
+    quote,
     matchOffer,
   });
   const signupCta = buildSeriesHeroSignupState({

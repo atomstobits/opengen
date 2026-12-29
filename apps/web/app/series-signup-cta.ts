@@ -101,15 +101,16 @@ export function resolveSeriesPlaygroundHref({
   quote?: Estimate;
   matchOffer?: Parameters<typeof playgroundRoute>[1];
 }): string {
-  if (operation && (!quote || operation !== quote.model.operation)) {
+  const matchingQuote = quote && quote.model.id === modelId ? quote : undefined;
+  if (operation && (!matchingQuote || operation !== matchingQuote.model.operation)) {
     return playgroundHref(modelId, undefined, operation);
   }
-  if (quote) {
+  if (matchingQuote) {
     return samplePlaygroundHref(
-      quote.model.id,
-      playgroundRoute(quote, matchOffer).id,
-      quote.model.operation,
-      quote.preset,
+      matchingQuote.model.id,
+      playgroundRoute(matchingQuote, matchOffer).id,
+      matchingQuote.model.operation,
+      matchingQuote.preset,
     );
   }
   return playgroundHref(modelId, undefined, operation);

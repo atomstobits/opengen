@@ -217,6 +217,21 @@ describe('Series hero free sign-up CTA state', () => {
     expect(matching).toContain('operation=text-to-video');
     expect(matching).toContain('route=');
     expect(matching).toContain('sample=');
+
+    // When a selected variant has no text-only sample quote (or quote belongs to another variant),
+    // never substitute another variant's quote.
+    expect(
+      resolveSeriesPlaygroundHref({
+        modelId: 'xai/grok-imagine-video',
+        quote: undefined,
+      }),
+    ).toBe('/playground?model=xai%2Fgrok-imagine-video');
+    expect(
+      resolveSeriesPlaygroundHref({
+        modelId: 'xai/grok-imagine-video',
+        quote,
+      }),
+    ).toBe('/playground?model=xai%2Fgrok-imagine-video');
   });
 });
 
@@ -311,7 +326,9 @@ describe('Series page Desktop LCP, CSS, and RSC payload hygiene', () => {
     expect(seriesSidebarSrc).toContain('data-testid="series-sidebar-signup"');
     expect(seriesSidebarSrc).toContain('data-testid="series-sidebar-connect-mcp"');
     expect(seriesSidebarSrc).toContain("trackClientEvent('series_cta_clicked'");
-    expect(globalsCss).toMatch(/\.series-sidebar-cta\s*\{/);
+    expect(seriesSidebarSrc).not.toContain('quote ?? lowest');
+    expect(globalsCss).toMatch(/\.series-sidebar-list\s*\{[^}]*overflow-y:\s*auto;/s);
+    expect(globalsCss).toMatch(/\.series-sidebar-cta\s*\{[^}]*flex-shrink:\s*0;/s);
   });
 
   it('keeps /docs SSR payloads lean by lazily loading full PriceLab catalog and fetching remote page Markdown on demand', async () => {
