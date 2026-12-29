@@ -759,7 +759,12 @@ describe('Durable managed route/supply cooldowns & bounded pre-acceptance failov
     const pool = createSerializedPglitePool(pg);
     const storage = privateStorageFixture();
 
-    let googleBehavior: 'auth_error' | 'immediate_auth_error' | 'succeed' = 'auth_error';
+    let googleBehavior:
+      | 'auth_error'
+      | 'immediate_auth_error'
+      | 'immediate_unverified_auth_error'
+      | 'post_accept_poll_auth_error'
+      | 'succeed' = 'auth_error';
     const attempts: string[] = [];
     const byokFetchUrls: string[] = [];
 
@@ -809,19 +814,57 @@ describe('Durable managed route/supply cooldowns & bounded pre-acceptance failov
             },
           };
         }
+        if (googleBehavior === 'immediate_unverified_auth_error') {
+          return {
+            immediateResult: {
+              status: 'failed',
+              failureCategory: 'technical',
+              verifiedZeroBill: false,
+              billedCostMicros: 50_400,
+              error: 'Ambiguous auth rejection after billing.',
+              structuredError: {
+                code: 'provider_failed',
+                category: 'technical',
+                message: 'The provider rejected authentication for this route connection.',
+                retryable: false,
+                recovery: 'operator',
+                providerCode: 'authentication_error',
+              },
+            },
+          };
+        }
         return { upstreamId: `google-ok-${attempts.length}` };
       },
-      poll: async () => ({
-        status: 'succeeded',
-        billedCostMicros: 50_400,
-        outputs: [
-          {
-            url: 'https://google.example.com/ok.png',
-            mediaType: 'image/png',
-            fidelity: 'unverified',
-          },
-        ],
-      }),
+      poll: async () => {
+        if (googleBehavior === 'post_accept_poll_auth_error') {
+          return {
+            status: 'failed',
+            failureCategory: 'technical',
+            verifiedZeroBill: false,
+            billedCostMicros: 0,
+            error: 'Upstream poll reported authentication error after acceptance.',
+            structuredError: {
+              code: 'provider_failed',
+              category: 'technical',
+              message: 'The provider rejected authentication for this route connection.',
+              retryable: false,
+              recovery: 'operator',
+              providerCode: 'authentication_error',
+            },
+          };
+        }
+        return {
+          status: 'succeeded',
+          billedCostMicros: 50_400,
+          outputs: [
+            {
+              url: 'https://google.example.com/ok.png',
+              mediaType: 'image/png',
+              fidelity: 'unverified',
+            },
+          ],
+        };
+      },
     };
 
     const replicateAdapter: ProviderAdapter = {
@@ -1052,7 +1095,60 @@ describe('Durable managed route/supply cooldowns & bounded pre-acceptance failov
         [],
       );
 
-      // 6. Auto-heal: once Google accepts a managed submission, supply:operator:GEMINI_API_KEY clears immediately!
+      // 6. Post-acceptance poll auth failures & unverified non-zero-bill immediate auth failures MUST NOT cool down supply or fail over!
+      await pool.query('DELETE FROM mr_managed_route_cooldowns');
+      googleBehavior = 'post_accept_poll_auth_error';
+      attempts.length = 0;
+      const postAcceptAuthJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'auth-cd-post-accept-no-cooldown',
+        input: {
+          ...nano3Input,
+          maxCostMicros: 150_000,
+          routing: { providerIds: ['google', 'fal'] },
+        },
+      });
+      await engine.workOnce(); // accepted with upstreamId -> running
+      await engine.workOnce(); // poll reports authentication_error -> terminal failed, no cooldown
+      const postAcceptFinal = await engine.getJob(ws, postAcceptAuthJob.id);
+      expect(postAcceptFinal).toMatchObject({
+        status: 'failed',
+        attemptCount: 1,
+        routeId: 'google-undisclosed/google-nano-banana-3',
+      });
+      expect(attempts).toEqual(['google:google-undisclosed/google-nano-banana-3']);
+      expect((await pool.query('SELECT scope_key FROM mr_managed_route_cooldowns')).rows).toEqual(
+        [],
+      );
+      expect((await engine.estimateGeneration(nanoPro4kInput)).selectedRouteId).toBe(
+        'google-undisclosed/google-nano-banana-pro',
+      );
+
+      googleBehavior = 'immediate_unverified_auth_error';
+      attempts.length = 0;
+      const unverifiedImmediateAuthJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'auth-cd-unverified-immediate-no-cooldown',
+        input: {
+          ...nano3Input,
+          maxCostMicros: 150_000,
+          routing: { providerIds: ['google', 'fal'] },
+        },
+      });
+      await engine.workOnce();
+      const unverifiedFinal = await engine.getJob(ws, unverifiedImmediateAuthJob.id);
+      expect(unverifiedFinal).toMatchObject({
+        status: 'failed',
+        attemptCount: 1,
+        routeId: 'google-undisclosed/google-nano-banana-3',
+        settledMicros: 50_400,
+      });
+      expect(attempts).toEqual(['google:google-undisclosed/google-nano-banana-3']);
+      expect((await pool.query('SELECT scope_key FROM mr_managed_route_cooldowns')).rows).toEqual(
+        [],
+      );
+
+      // 7. Auto-heal: once Google accepts a managed submission, supply:operator:GEMINI_API_KEY clears immediately!
       await pool.query(
         `INSERT INTO mr_managed_route_cooldowns(scope_key, scope_kind, provider_code, consecutive_rejections, cooldown_until)
          VALUES('supply:operator:GEMINI_API_KEY', 'supply', 'authentication_error', 1, now() + interval '15 minutes')`,
