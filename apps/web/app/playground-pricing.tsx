@@ -1145,6 +1145,7 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
       pricingInput,
     ],
   );
+  const startedPrices = useScheduledPrices();
   const {
     priceRoutes,
     displayRoute,
@@ -1206,7 +1207,9 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
         : undefined,
       displayResolved: chosen ? findPlaygroundRate(chosen, model, pricingDraft) : undefined,
     };
-  }, [model, routes, catalog, pricingDraft, active?.id]);
+    // `startedPrices` stands for the clock, which publishedPricing getters read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model, routes, catalog, pricingDraft, active?.id, startedPrices]);
 
   const detailsSummary =
     !displayRoute && priceRoutes.length > 1
@@ -1217,7 +1220,6 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
   const publicSignup = usePublicSignup();
   const liveBanner = webEditionClient.usePromotionBanner?.() ?? null;
   const promotionBanner = promotionsPending ? publicSignup?.offer : liveBanner;
-  const startedPrices = useScheduledPrices();
   const costSummary = useMemo(
     () =>
       computePlaygroundCostSummary({

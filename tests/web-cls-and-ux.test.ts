@@ -536,19 +536,23 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     // Sibling subtrees that do not depend on keystroke prompt text stay memoized and receive stable props.
     expect(selectorsTsx).toMatch(/export const PlaygroundModelSelector = memo\(/);
     expect(selectorsTsx).toContain('const deferredQuery = useDeferredValue(query);');
+    expect(selectorsTsx).toContain('query === deferredQuery');
     expect(operationsTsx).toMatch(/export const PlaygroundOperationSelector = memo\(/);
     expect(exampleRowTsx).toMatch(/export const ExampleRow = memo\(/);
     expect(galleryTsx).toMatch(/export const ExampleGallery = memo\(/);
     expect(pricingTsx).toMatch(/export const PlaygroundPricing = memo\(/);
     expect(appTsx).toContain('startTransition(() => {');
 
-    // PlaygroundPricing hoists deferred pricingDraft ahead of routeSupportsDraft/findPlaygroundRate/offers memos.
+    // PlaygroundPricing hoists deferred pricingDraft and scheduled-price clock ahead of routeSupportsDraft/findPlaygroundRate/offers memos.
     const pricingDraftIdx = pricingTsx.indexOf('const pricingDraft = useMemo<GenerateInput>(');
     const routeSupportsIdx = pricingTsx.indexOf(
       'routeSupportsDraft(route, model.id, pricingDraft)',
     );
     expect(pricingDraftIdx).toBeGreaterThan(-1);
     expect(routeSupportsIdx).toBeGreaterThan(pricingDraftIdx);
+    expect(pricingTsx).toContain(
+      '[model, routes, catalog, pricingDraft, active?.id, startedPrices]',
+    );
 
     // CanonicalControls memoizes getGenerationDefinition and reference prompt tag calculations.
     expect(controlsTsx).toContain(

@@ -1812,13 +1812,15 @@ export function Playground({
     let receipts: ReturnType<typeof readSubmissionReceipts> = [];
     let hasResult = false;
     try {
-      if (context && loadedKey === contextKey) {
-        receipts = readSubmissionReceipts(sessionStorage, context);
-      }
-      if (job) {
-        const resultContext = recoveryContext(session, job.input.modelId, job.input.operation);
-        if (resultContext)
-          hasResult = !!findSubmissionForJob(sessionStorage, resultContext, job.id);
+      if (typeof sessionStorage !== 'undefined') {
+        if (context && loadedKey === contextKey) {
+          receipts = readSubmissionReceipts(sessionStorage, context);
+        }
+        if (job) {
+          const resultContext = recoveryContext(session, job.input.modelId, job.input.operation);
+          if (resultContext)
+            hasResult = !!findSubmissionForJob(sessionStorage, resultContext, job.id);
+        }
       }
     } catch {
       // Generation still checks that its key survives a private storage write.
