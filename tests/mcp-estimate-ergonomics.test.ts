@@ -777,6 +777,23 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       expect(defaultQuote.structuredContent.modelId).toBe('bytedance/seedance-2.6');
       expect(defaultQuote.structuredContent.recommendedMaxCostMicros).toBeGreaterThan(0);
 
+      // 2b. Single-request MCP normalizes underscore/mixed-case operation spellings before enum validation.
+      const underscoreOp = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.6',
+        operation: 'text_to_video',
+        input: { duration: '5s', resolution: '720' },
+      });
+      expect(underscoreOp.isError).not.toBe(true);
+      expect(underscoreOp.structuredContent.operation).toBe('text-to-video');
+
+      const mixedCaseOp = await callReadonly('estimate_cost', {
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'Text-to-Image',
+        input: { resolution: '2k' },
+      });
+      expect(mixedCaseOp.isError).not.toBe(true);
+      expect(mixedCaseOp.structuredContent.operation).toBe('text-to-image');
+
       // Explicit empty prompt still fails validation (never masks deliberate empty prompts), and TTS still requires prompt.
       const emptyPrompt = await callReadonly('estimate_cost', {
         modelId: 'openai/gpt-image-2.5-flare',
@@ -1004,6 +1021,105 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       expect(balZero.content[0].text).not.toMatch(/[{}]/);
     } finally {
       await app.close();
+    }
+  });
+
+  it('preserves execution blockers (billing hold, policy denial, missing BYOK) in compact estimate_cost plain text', async () => {
+    for (const [label, eligibility, expectedSnippet] of [
+      [
+        'active billing hold',
+        {
+          billingMode: 'managed' as const,
+          policyAllowed: true,
+          sufficientBalance: false,
+          hasActiveBillingHold: true,
+          executableCandidateCount: 1,
+          blockers: ['Workspace has an active billing hold that blocks new generations.'],
+        },
+        'active billing hold',
+      ],
+      [
+        'policy denial',
+        {
+          billingMode: 'managed' as const,
+          policyAllowed: false,
+          sufficientBalance: true,
+          hasActiveBillingHold: false,
+          executableCandidateCount: 0,
+          blockers: ['Requested routing is outside the active key or workspace policy.'],
+        },
+        'outside the active key or workspace policy',
+      ],
+      [
+        'missing BYOK connection',
+        {
+          billingMode: 'byok' as const,
+          policyAllowed: true,
+          sufficientBalance: null,
+          hasActiveBillingHold: false,
+          executableCandidateCount: 0,
+          blockers: [
+            'No compatible route has a configured BYOK provider connection for this workspace.',
+          ],
+        },
+        'configured BYOK provider connection',
+      ],
+    ] as const) {
+      const app = await buildApp({
+        publicUrl: 'https://opengen.example',
+        env: { NODE_ENV: 'test' },
+        engine: {
+          accounts: {
+            authenticate: async () => ({ workspaceId: 'ws-blocked', scopes: ['read'] }),
+          },
+          getExecutableRouteIds: () => [],
+          getBalance: async () => ({ availableMicros: 0, reservedMicros: 0, currency: 'USD' }),
+          estimateGeneration: async () => ({
+            estimateOnly: true,
+            currency: 'USD',
+            modelId: 'openai/gpt-image-2.5-flare',
+            operation: 'text-to-image',
+            billing: eligibility.billingMode,
+            selectedRouteId: null,
+            lowestEstimatedCostMicros: 40_000,
+            recommendedMaxCostMicros: 40_000,
+            candidates: [],
+            notices: [],
+            workspaceEligibility: eligibility,
+          }),
+        } as unknown as Parameters<typeof buildApp>[0]['engine'],
+      });
+      try {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/mcp',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json',
+            authorization: 'Bearer test-key',
+          },
+          payload: {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: {
+              name: 'estimate_cost',
+              arguments: {
+                modelId: 'openai/gpt-image-2.5-flare',
+                operation: 'text-to-image',
+                billing: eligibility.billingMode,
+              },
+            },
+          },
+        });
+        expect(res.statusCode, label).toBe(200);
+        const toolResult = res.json().result;
+        expect(toolResult.isError, label).not.toBe(true);
+        expect(toolResult.content[0].text, label).toContain('Blocked:');
+        expect(toolResult.content[0].text, label).toContain(expectedSnippet);
+      } finally {
+        await app.close();
+      }
     }
   });
 });

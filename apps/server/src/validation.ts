@@ -1,5 +1,6 @@
 // REST, MCP and OpenAPI use the same canonical schema registry.
 export {
+  canonicalizeGenerationOperation,
   canonicalizeGenerationResolution,
   generationSchema,
   normalizeGenerationInputRaw,

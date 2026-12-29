@@ -1899,7 +1899,7 @@ const LOWERCASE_ENUM_FIELDS: Readonly<Record<string, readonly string[]>> = {
   promptExpansion: ['disabled', 'none', 'balanced', 'quality', 'standard', 'fast'],
 };
 
-function canonicalizeOperationName(raw: string): string {
+export function canonicalizeGenerationOperation(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed || CANONICAL_OPERATION_SET.has(trimmed)) return trimmed || raw;
   const candidate = trimmed.toLowerCase().replace(/[_\s]+/g, '-');
@@ -1969,7 +1969,7 @@ export function normalizeGenerationInputRaw(value: unknown): unknown {
   const trimmedModelId = rawModelId.trim();
   const canonicalId = trimmedModelId ? canonicalModelId(trimmedModelId) : '';
   const rawOperation = typeof record.operation === 'string' ? record.operation : '';
-  const canonicalOp = rawOperation ? canonicalizeOperationName(rawOperation) : '';
+  const canonicalOp = rawOperation ? canonicalizeGenerationOperation(rawOperation) : '';
   const rawInput = record.input;
 
   let nextRecord: Record<string, unknown> | undefined;

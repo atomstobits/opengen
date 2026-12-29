@@ -124,7 +124,12 @@ import {
   type ServerRouteOffer,
 } from './extensions.js';
 import { withinTime } from './within-time.js';
-import { acceptedJobMessage, generationSchema, normalizeGenerationInputRaw } from './validation.js';
+import {
+  acceptedJobMessage,
+  canonicalizeGenerationOperation,
+  generationSchema,
+  normalizeGenerationInputRaw,
+} from './validation.js';
 import {
   mediaCheckScriptSchema,
   mediaDiffSchema,
@@ -3573,7 +3578,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         };
       };
 
-      /** Adds compact plain-text lines and top-up guidance to an estimate response. */
+      /** Adds compact plain-text lines, blockers, and top-up guidance to an estimate response. */
       const withTopUpOffer = async (response: CallToolResult): Promise<CallToolResult> => {
         const estimate = response.structuredContent as
           PricingEstimateResponse | PricingEstimateBatchResponse | undefined;
@@ -3584,7 +3589,14 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             : [estimateLine(estimate)];
         const advice = await topUpAdvice(estimate);
         if (!advice) {
-          return compactResult({ ...estimate }, lines.join('\n'));
+          const rawBlockers = estimate.workspaceEligibility?.blockers ?? [];
+          const blockers = [...new Set(rawBlockers)]
+            .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+            .slice(0, 4)
+            .map((item) => item.trim().slice(0, 240));
+          const summaryLines =
+            blockers.length > 0 ? [...lines, `Blocked: ${blockers.join(' ')}`] : lines;
+          return compactResult({ ...estimate }, summaryLines.join('\n'));
         }
         const nextAction = [...advice.steps, advice.freeNote]
           .filter((part) => typeof part === 'string' && part.trim())
@@ -3751,7 +3763,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Estimate Generation Cost'),
           description:
-            'Stateless dry-run cost and route-eligibility estimator for either a single generation request ({ modelId (or id), operation, input, ... }) or a batch of 1–20 requests ({ requests: [...] }, ideal for multi-shot video plans). Computes per-route estimatedCostMicros, recommendedMaxCostMicros, aggregate batch totals (keeping unknown totals null), and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
+            'Stateless dry-run cost and route-eligibility estimator for either a single generation request ({ modelId (or id, or routeId), operation, input?, ... }) or a batch of 1–20 requests ({ requests: [...] }, ideal for multi-shot video plans). Accepts confirmed exact catalog aliases (matching get_model) and infers modelId when only routeId is provided. For dry-run estimates only (never generate), input may be omitted for default settings and prompt may be omitted on fixed-price text operations (text-to-image, text-to-video, text-to-3d, world-session); character-priced audio and media-input operations still require their inputs. Computes per-route estimatedCostMicros, recommendedMaxCostMicros, aggregate batch totals (keeping unknown totals null), and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
           inputSchema: {
             modelId: z
               .string()
@@ -3759,7 +3771,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .max(160)
               .optional()
               .describe(
-                'Exact model ID (single-request mode; alias: id; omit when passing requests[]).',
+                'Exact model ID or confirmed catalog alias (single-request mode; alias: id; may be omitted if routeId is provided; omit when passing requests[]).',
               ),
             id: z
               .string()
@@ -3777,16 +3789,23 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             operation: generationSchema.shape.operation
               .optional()
               .describe(
-                'Exact generation operation (single-request mode; omit when passing requests[]).',
+                'Exact generation operation (single-request mode; may be inferred from an operation-bound route alias; omit when passing requests[]).',
               ),
             input: z
               .looseObject({})
               .optional()
               .describe(
-                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, geometryQuality, pbr, maxDurationSeconds, ... }; single-request mode). Optional provider watermarks default to off.',
+                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, geometryQuality, pbr, maxDurationSeconds, ... }; single-request mode; optional for default dry-run estimates on fixed-price text operations, never omitted on generate). Optional provider watermarks default to off.',
               ),
             billing: z.enum(['managed', 'byok']).optional().describe('Billing mode.'),
-            routeId: z.string().min(1).max(200).optional().describe('Optional pinned route ID.'),
+            routeId: z
+              .string()
+              .min(1)
+              .max(200)
+              .optional()
+              .describe(
+                'Optional pinned route ID (when modelId/id is omitted on estimate_cost, infers the route’s exact modelId).',
+              ),
             routing: z
               .looseObject({})
               .optional()
@@ -3805,7 +3824,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .max(20)
               .optional()
               .describe(
-                'Batch mode: array of 1–20 canonical generation request objects ({ modelId (or id), operation, input, billing?, routeId?, routing?, maxCostMicros? }). Mutually exclusive with top-level modelId/id/operation/input.',
+                'Batch mode: array of 1–20 canonical generation request objects ({ modelId (or id, or routeId), operation, input?, billing?, routeId?, routing?, maxCostMicros? }). Mutually exclusive with top-level single-request fields.',
               ),
           },
         },
@@ -5652,9 +5671,54 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           normalizedAccept,
           abortController.signal,
         );
+        const OPERATION_NORMALIZED_TOOLS = new Set([
+          'estimate_cost',
+          'generate',
+          'get_model',
+          'find_models',
+        ]);
+        const normalizeMcpToolMessage = (message: unknown): unknown => {
+          if (!message || typeof message !== 'object' || Array.isArray(message)) return message;
+          const record = message as Record<string, unknown>;
+          if (
+            record.method !== 'tools/call' ||
+            !record.params ||
+            typeof record.params !== 'object' ||
+            Array.isArray(record.params)
+          ) {
+            return message;
+          }
+          const params = record.params as Record<string, unknown>;
+          if (
+            typeof params.name !== 'string' ||
+            !OPERATION_NORMALIZED_TOOLS.has(params.name) ||
+            !params.arguments ||
+            typeof params.arguments !== 'object' ||
+            Array.isArray(params.arguments)
+          ) {
+            return message;
+          }
+          const toolArgs = params.arguments as Record<string, unknown>;
+          if (typeof toolArgs.operation !== 'string') return message;
+          const canonicalOp = canonicalizeGenerationOperation(toolArgs.operation);
+          if (canonicalOp === toolArgs.operation) return message;
+          return {
+            ...record,
+            params: {
+              ...params,
+              arguments: {
+                ...toolArgs,
+                operation: canonicalOp,
+              },
+            },
+          };
+        };
+        const normalizedRequestBody = Array.isArray(request.body)
+          ? request.body.map(normalizeMcpToolMessage)
+          : normalizeMcpToolMessage(request.body);
         const requestOptions =
-          request.body === undefined ? undefined : { parsedBody: request.body };
-        const legacy = await isLegacyRequest(webRequest, request.body);
+          normalizedRequestBody === undefined ? undefined : { parsedBody: normalizedRequestBody };
+        const legacy = await isLegacyRequest(webRequest, normalizedRequestBody);
 
         if (legacy) {
           if (hasUnsupportedMcpProtocolVersion(request.headers['mcp-protocol-version'])) {
@@ -5679,7 +5743,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 id: null,
               });
           }
-          const unknownToolError = buildUnknownToolJsonRpcError(request.body, registeredToolNames);
+          const unknownToolError = buildUnknownToolJsonRpcError(
+            normalizedRequestBody,
+            registeredToolNames,
+          );
           if (unknownToolError) {
             if (canonicalLinkHeader) {
               reply.header('Link', canonicalLinkHeader);
