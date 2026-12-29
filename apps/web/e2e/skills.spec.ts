@@ -990,13 +990,61 @@ test.describe('Reverse Video', () => {
     await expect(tryFrames).toBeVisible();
     await tryFrames.click();
     await expect(page).toHaveURL(
-      /\/playground\?model=kling%2Fkling-image-4\.0&operation=text-to-image/,
+      /\/playground\?model=kling%2Fkling-image-4\.0&operation=text-to-image&route=kling-ap-southeast-1%2Fkling-kling-image-4\.0/,
     );
     const raw = await page.evaluate(() =>
       sessionStorage.getItem('opengen.playground.v1:prompt-prefill'),
     );
     expect(raw).toContain('Midnight neon coffee launch');
     expect(raw).toContain('kling/kling-image-4.0');
+    expect(raw).toContain('kling-ap-southeast-1/kling-kling-image-4.0');
+    expect(raw).toContain('reverse-video-preview');
+  });
+
+  test('translates opaque input_preparation_failed URL inspect errors and offers retry, upload, sample, and free preview recovery', async ({
+    page,
+  }) => {
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({
+        json: {
+          authenticated: true,
+          oidcEnabled: true,
+          workspaceId: 'ws-inspect-recover',
+          recoveryScope: 'scope-inspect-recover',
+          scopes: ['read', 'generate'],
+          role: 'owner',
+        },
+      }),
+    );
+    await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+    await page.route('**/api/balance', (r) =>
+      r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+    );
+    await page.route('**/api/assets', (r) =>
+      r.fulfill({
+        status: 422,
+        json: {
+          error: {
+            code: 'input_preparation_failed',
+            message: 'Input preparation failed. No generation was admitted.',
+          },
+        },
+      }),
+    );
+
+    await page.goto('/skills/reverse-video');
+    await page
+      .getByLabel('Source video URL or social post link')
+      .fill('https://www.youtube.com/watch?v=jNQXAC9IVRw');
+    await page.getByRole('button', { name: 'Inspect clip free' }).click();
+
+    const alert = page.locator('#composer [role="alert"]');
+    await expect(alert).toContainText('Could not download this video link automatically');
+    await expect(alert).not.toContainText('No generation was admitted');
+    await expect(alert.getByRole('button', { name: /Upload video file/ })).toBeVisible();
+    await expect(alert.getByRole('button', { name: 'Retry link' })).toBeVisible();
+    await expect(alert.getByRole('button', { name: 'Try 2 free preview frames' })).toBeVisible();
   });
 
   for (const [label, viewport] of [

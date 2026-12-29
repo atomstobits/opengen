@@ -114,6 +114,48 @@ it('matches a homepage preset only to the selected route and drops untrusted set
   expect(consumePlaygroundPrefill(modelId, operation, storage, 'pinned')).toBeNull();
 });
 
+it('preserves allowlisted reverse-video-preview source tag and drops arbitrary untrusted sources', () => {
+  const storage = new MemoryStorage();
+  const routeId = 'kling-ap-southeast-1/kling-kling-image-4.0';
+  writePlaygroundPrefill(
+    {
+      modelId: 'kling/kling-image-4.0',
+      operation: 'text-to-image',
+      prompt: 'Midnight coffee frame',
+      settings: { routeId },
+      source: 'reverse-video-preview',
+    },
+    storage,
+  );
+  expect(
+    consumePlaygroundPrefill('kling/kling-image-4.0', 'text-to-image', storage, routeId),
+  ).toEqual({
+    modelId: 'kling/kling-image-4.0',
+    operation: 'text-to-image',
+    prompt: 'Midnight coffee frame',
+    settings: { routeId },
+    source: 'reverse-video-preview',
+  });
+
+  // Tampered or unknown source tags are ignored.
+  storage.setItem(
+    PLAYGROUND_PREFILL_KEY,
+    JSON.stringify({
+      version: 1,
+      savedAt: Date.now(),
+      modelId: 'kling/kling-image-4.0',
+      operation: 'text-to-image',
+      prompt: 'Tampered source',
+      source: 'injected-banner',
+    }),
+  );
+  expect(consumePlaygroundPrefill('kling/kling-image-4.0', 'text-to-image', storage)).toEqual({
+    modelId: 'kling/kling-image-4.0',
+    operation: 'text-to-image',
+    prompt: 'Tampered source',
+  });
+});
+
 describe('inline docs editor to Playground', () => {
   const session = {
     authenticated: true,

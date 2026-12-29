@@ -116,7 +116,11 @@ export async function resolvePublicTarget(
     throw new PublicTargetRejectedError(
       `The ${label.toLowerCase()} destination does not resolve exclusively to public addresses.`,
     );
-  return { url, address: addresses[0]! };
+  // Prefer verified IPv4 over IPv6 on dual-stack hosts so IPv4-only runtimes (e.g. Cloud Run
+  // fetching dual-stack video CDNs such as googlevideo.com) do not fail with ENETUNREACH on an
+  // AAAA-first DNS answer while IPv6-only public destinations continue working normally.
+  const preferred = addresses.find((entry) => entry.family === 4) ?? addresses[0]!;
+  return { url, address: preferred };
 }
 
 export function normalizeRequestHeaders(headers: HeadersInit | undefined): Record<string, string> {

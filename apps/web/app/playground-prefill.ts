@@ -6,10 +6,14 @@ export const PLAYGROUND_PREFILL_KEY = 'opengen.playground.v1:prompt-prefill';
 const PLAYGROUND_PREFILL_TTL_MS = 15 * 60 * 1000;
 const MAX_PREFILL_PROMPT_LENGTH = 8_000;
 
+export type PlaygroundPrefillSource = 'reverse-video-preview';
+
 export interface PlaygroundPromptPrefill {
   modelId: string;
   operation?: Operation;
   prompt: string;
+  /** Allowlisted origin tag for orientation copy in Playground. Never arbitrary storage text. */
+  source?: PlaygroundPrefillSource;
   /** From an example that has a script instead of a prompt. Never read from storage. */
   script?: string;
   settings?: {
@@ -20,6 +24,10 @@ export interface PlaygroundPromptPrefill {
     audio?: boolean;
     quality?: string;
   };
+}
+
+function parsePrefillSource(value: unknown): PlaygroundPrefillSource | undefined {
+  return value === 'reverse-video-preview' ? 'reverse-video-preview' : undefined;
 }
 
 // Only these public sample controls may accompany a prompt. Never carry
@@ -92,6 +100,7 @@ export function writePlaygroundPrefill(
       return;
     }
     const modelId = canonicalModelId(prefill.modelId);
+    const source = parsePrefillSource(prefill.source);
     storage.setItem(
       PLAYGROUND_PREFILL_KEY,
       JSON.stringify({
@@ -99,6 +108,7 @@ export function writePlaygroundPrefill(
         savedAt: Date.now(),
         modelId,
         ...(prefill.operation ? { operation: prefill.operation } : {}),
+        ...(source ? { source } : {}),
         prompt,
         settings: sampleSettings(prefill.settings),
       }),
@@ -155,6 +165,7 @@ export function consumePlaygroundPrefill(
     if (typeof savedOperation === 'string' && savedOperation !== operation) return null;
     const settings = sampleSettings('settings' in parsed ? parsed.settings : undefined);
     if (settings && settings.routeId !== routeId) return null;
+    const source = parsePrefillSource('source' in parsed ? parsed.source : undefined);
     const prompt = (parsed as { prompt: string }).prompt.trim().slice(0, MAX_PREFILL_PROMPT_LENGTH);
     storage.removeItem(PLAYGROUND_PREFILL_KEY);
     if (!prompt) return null;
@@ -162,6 +173,7 @@ export function consumePlaygroundPrefill(
       modelId: savedModelId,
       ...(settings ? { settings } : {}),
       ...(typeof savedOperation === 'string' ? { operation: savedOperation as Operation } : {}),
+      ...(source ? { source } : {}),
       prompt,
     };
   } catch {

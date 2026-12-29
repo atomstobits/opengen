@@ -77,6 +77,14 @@ function isInspectResult(value: MediaTask['result']): value is InspectVideoResul
   );
 }
 
+function formatInspectErrorMessage(message: string, code?: string): string {
+  const trimmed = message.trim();
+  if (code === 'input_preparation_failed' || /No generation was admitted/i.test(trimmed)) {
+    return 'Could not download this video link automatically (it may be private, region-locked, over 100 MB, or blocked by the host). Upload the clip directly (10 free), try a sample clip, or paste a direct MP4/MOV/WebM link.';
+  }
+  return trimmed || 'Could not inspect this clip right now.';
+}
+
 export function ReverseVideoInspector({
   sourceMode,
   sourceUrl,
@@ -85,6 +93,8 @@ export function ReverseVideoInspector({
   loginHref,
   onSignInToInspect,
   onInspected,
+  onTryExample,
+  onTryFreePreview,
 }: {
   sourceMode: 'url' | 'attachment' | 'local';
   sourceUrl: string;
@@ -93,6 +103,8 @@ export function ReverseVideoInspector({
   loginHref: string;
   onSignInToInspect: (event: React.MouseEvent<HTMLAnchorElement>) => void;
   onInspected: (summary: InspectedClipSummary | null) => void;
+  onTryExample?: () => void;
+  onTryFreePreview?: (placement: 'inspector_ready' | 'inspector_error') => void;
 }) {
   const { session, checkingAuthority } = useHeaderSession();
   const signedIn = Boolean(session?.authenticated && session.workspaceId);
@@ -429,7 +441,10 @@ export function ReverseVideoInspector({
       setPhase('error');
       setErrorCode(code);
       setErrorMessage(
-        error instanceof Error ? error.message : 'Could not resume video inspection right now.',
+        formatInspectErrorMessage(
+          error instanceof Error ? error.message : 'Could not resume video inspection right now.',
+          code,
+        ),
       );
       trackClientEvent('skills_inspect_failed', {
         input_kind: existing.inputKind,
@@ -566,7 +581,10 @@ export function ReverseVideoInspector({
       setPhase('error');
       setErrorCode(code);
       setErrorMessage(
-        error instanceof Error ? error.message : 'Could not inspect this clip right now.',
+        formatInspectErrorMessage(
+          error instanceof Error ? error.message : 'Could not inspect this clip right now.',
+          code,
+        ),
       );
       trackClientEvent('skills_inspect_failed', {
         input_kind: 'url',
@@ -658,7 +676,10 @@ export function ReverseVideoInspector({
         setPhase('error');
         setErrorCode(code);
         setErrorMessage(
-          error instanceof Error ? error.message : 'Could not upload and inspect this clip.',
+          formatInspectErrorMessage(
+            error instanceof Error ? error.message : 'Could not upload and inspect this clip.',
+            code,
+          ),
         );
         trackClientEvent('skills_inspect_failed', {
           input_kind: 'upload',
@@ -852,6 +873,29 @@ export function ReverseVideoInspector({
                     >
                       Upload video file (10 free)
                     </button>
+                    {hasValidUrl && !busy && (
+                      <button
+                        type="button"
+                        className={styles.ghostBtn}
+                        onClick={() => void inspectUrl()}
+                      >
+                        Retry link
+                      </button>
+                    )}
+                    {onTryExample && (
+                      <button type="button" className={styles.ghostBtn} onClick={onTryExample}>
+                        Try a sample clip
+                      </button>
+                    )}
+                    {onTryFreePreview && errorCode !== 'funded_workspace_required' && (
+                      <button
+                        type="button"
+                        className={styles.ghostBtn}
+                        onClick={() => onTryFreePreview('inspector_error')}
+                      >
+                        Try 2 free preview frames
+                      </button>
+                    )}
                     {errorCode === 'funded_workspace_required' && isEe && (
                       <a href="/billing" className={styles.inlineLink}>
                         Add workspace credit →
@@ -943,6 +987,22 @@ export function ReverseVideoInspector({
                       Ready private asset: <code>{inspectedAssetKey}</code>
                     </p>
                   )}
+
+                  <div className={styles.readyActions}>
+                    <a href="#handoff" className={styles.primaryBtn}>
+                      Continue to agent setup <Icon name="arrow" size={14} />
+                    </a>
+                    {onTryFreePreview && (
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        onClick={() => onTryFreePreview('inspector_ready')}
+                      >
+                        <Icon name="spark" size={14} />
+                        Try 2 free still frames ($0)
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </>
