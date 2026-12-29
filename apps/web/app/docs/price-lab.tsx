@@ -69,6 +69,7 @@ export function PriceLab({
     fullCatalogUrl ? 'idle' : 'loaded',
   );
   const fullCatalogAbortRef = useRef<AbortController | null>(null);
+  const prevFullCatalogUrlRef = useRef(fullCatalogUrl);
   const userInteractedRef = useRef(false);
   const resolvedSearchRef = useRef<string | undefined>(undefined);
   const [quote, setQuote] = useState(() => {
@@ -82,9 +83,18 @@ export function PriceLab({
   const details = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    setCatalogModels(models);
-    fullCatalogStatusRef.current = fullCatalogUrl ? 'idle' : 'loaded';
-    resolvedSearchRef.current = undefined;
+    if (prevFullCatalogUrlRef.current !== fullCatalogUrl) {
+      prevFullCatalogUrlRef.current = fullCatalogUrl;
+      fullCatalogAbortRef.current?.abort();
+      fullCatalogAbortRef.current = null;
+      fullCatalogStatusRef.current = fullCatalogUrl ? 'idle' : 'loaded';
+      resolvedSearchRef.current = undefined;
+      setCatalogModels(models);
+      return;
+    }
+    if (!fullCatalogUrl) {
+      setCatalogModels(models);
+    }
   }, [models, fullCatalogUrl]);
 
   const ensureFullCatalog = useCallback(() => {
