@@ -239,18 +239,23 @@ function hasLoginStartCookie(cookieHeader: string | null | undefined): boolean {
 
 function hasSameOriginLoginNavigationHint(request: Request): boolean {
   const fetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase();
-  if (fetchSite === 'same-origin') return true;
+  if (fetchSite && fetchSite !== 'same-origin') return false;
+  const fetchMode = request.headers.get('sec-fetch-mode')?.trim().toLowerCase();
+  if (fetchMode && fetchMode !== 'navigate') return false;
   const referer = request.headers.get('referer');
-  if (!referer) return false;
-  try {
-    const parsedReferer = new URL(referer);
-    const parsedRequest = new URL(request.url);
-    return (
-      parsedReferer.origin === parsedRequest.origin && parsedReferer.pathname === '/auth/login'
-    );
-  } catch {
-    return false;
+  if (referer) {
+    try {
+      const parsedReferer = new URL(referer);
+      const parsedRequest = new URL(request.url);
+      return (
+        parsedReferer.origin === parsedRequest.origin && parsedReferer.pathname === '/auth/login'
+      );
+    } catch {
+      return false;
+    }
   }
+  // When privacy settings strip Referer, require an explicit same-origin document navigation.
+  return fetchSite === 'same-origin' && fetchMode === 'navigate';
 }
 
 export function isKnownAuthCrawlerUserAgent(userAgent: string | null | undefined): boolean {

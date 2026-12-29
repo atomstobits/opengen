@@ -905,6 +905,36 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
     }
     expect(calls).toHaveLength(0);
 
+    // Cookieless same-origin non-/auth/login or non-navigate requests (e.g., CORS or /playground referer) are also blocked with 403.
+    for (const headers of [
+      {
+        'user-agent': 'Mozilla/5.0 Chrome/157.0.0.0 Safari/537.36',
+        'sec-fetch-site': 'same-origin',
+        'sec-fetch-mode': 'cors',
+        referer: 'https://opengen.example/playground',
+      },
+      {
+        'user-agent': 'Mozilla/5.0 Chrome/157.0.0.0 Safari/537.36',
+        'sec-fetch-site': 'same-origin',
+        'sec-fetch-mode': 'navigate',
+        referer: 'https://opengen.example/playground',
+      },
+      {
+        'user-agent': 'Mozilla/5.0 Chrome/157.0.0.0 Safari/537.36',
+        'sec-fetch-site': 'same-origin',
+      },
+    ]) {
+      const rejected = await forward(
+        new Request('https://opengen.example/auth/start/google?t=expired', {
+          method: 'GET',
+          headers,
+        }),
+        '/auth/start/google?t=expired',
+      );
+      expect(rejected.status).toBe(403);
+    }
+    expect(calls).toHaveLength(0);
+
     // Same-origin browser navigation from /auth/login (even without cookies) forwards cleanly with user-agent & fetch metadata.
     const sameOriginNoCookie = await forward(
       new Request('https://opengen.example/auth/start/google?t=signed', {
@@ -927,6 +957,21 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
     expect(calls[0]!.headers.get('sec-fetch-dest')).toBe('document');
     expect(calls[0]!.headers.get('sec-fetch-user')).toBe('?1');
 
+    // Privacy browsers that strip Referer on same-origin navigate clicks still forward.
+    const strippedRefererNavigate = await forward(
+      new Request('https://opengen.example/auth/start/google?t=signed', {
+        method: 'GET',
+        headers: {
+          'user-agent': 'Mozilla/5.0 Chrome/157.0.0.0 Safari/537.36',
+          'sec-fetch-site': 'same-origin',
+          'sec-fetch-mode': 'navigate',
+        },
+      }),
+      '/auth/start/google?t=signed',
+    );
+    expect(strippedRefererNavigate.status).toBe(303);
+    expect(calls).toHaveLength(2);
+
     // Request carrying og_login_intent cookie forwards even when referer/sec-fetch-site are omitted (e.g. privacy browsers).
     const cookieOnly = await forward(
       new Request('https://opengen.example/auth/start/github?t=signed', {
@@ -939,7 +984,7 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
       '/auth/start/github?t=signed',
     );
     expect(cookieOnly.status).toBe(303);
-    expect(calls).toHaveLength(2);
-    expect(calls[1]!.headers.get('user-agent')).toBe('Mozilla/5.0 Safari/605.1.15');
+    expect(calls).toHaveLength(3);
+    expect(calls[2]!.headers.get('user-agent')).toBe('Mozilla/5.0 Safari/605.1.15');
   });
 });
