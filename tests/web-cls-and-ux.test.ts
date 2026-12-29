@@ -578,7 +578,8 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     // Reverse Video #handoff renders inline validation feedback with attempt counter and 1-click recovery beneath Copy MCP prompt.
     expect(skillsHomeTsx).toContain('data-testid="handoff-copy-error"');
     expect(skillsHomeTsx).toContain('data-attempt={errorAttempt}');
-    expect(skillsHomeTsx).toContain("onClick={() => change({ sourceMode: 'attachment' })}");
+    expect(skillsHomeTsx).toContain("change({ sourceMode: 'attachment' })");
+    expect(skillsHomeTsx).toContain('handoffCopyButton.current?.focus({ preventScroll: true })');
 
     // Multi-variant .model-series-header stretches model-series-primary-link across .model-series-summary while elevating kicker/summary links.
     expect(catalogViewTsx).toContain('<a className="model-series-primary-link" href={group.href}>');

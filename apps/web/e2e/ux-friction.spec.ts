@@ -185,9 +185,10 @@ test.describe('UX friction regressions (/skills, /contact, /playground, /bytedan
     await expect(handoffError).toHaveAttribute('data-attempt', '2');
     expect(writes).toHaveLength(0);
 
-    // Recovering directly from #handoff via "Attach clip in chat" lets Copy MCP prompt succeed immediately.
+    // Recovering directly from #handoff via "Attach clip in chat" preserves keyboard focus on Copy MCP prompt and lets it succeed immediately.
     await handoffError.getByRole('button', { name: 'Attach clip in chat' }).click();
     await expect(handoffError).toHaveCount(0);
+    await expect(copyBtn).toBeFocused();
     await copyBtn.click();
     await expect(handoff.getByRole('button', { name: /Copied/ })).toBeVisible();
     expect(writes).toHaveLength(1);

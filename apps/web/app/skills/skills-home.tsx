@@ -167,6 +167,7 @@ export function SkillsHome({
   const source = useRef<HTMLInputElement>(null);
   const direction = useRef<HTMLTextAreaElement>(null);
   const payload = useRef<HTMLTextAreaElement>(null);
+  const handoffCopyButton = useRef<HTMLButtonElement>(null);
   const turn = useRef(0);
   const setupUrl = '/docs/clients/' + client;
   const activeConnect = useMemo(
@@ -1067,6 +1068,7 @@ export function SkillsHome({
                 />
               </details>
               <button
+                ref={handoffCopyButton}
                 type="button"
                 disabled={!hydrated}
                 className={signup ? s.copy + ' ' + s.secondaryCopy : s.copy}
@@ -1086,11 +1088,23 @@ export function SkillsHome({
                     {error}
                   </p>
                   <div className={s.handoffRecovery}>
-                    <button type="button" onClick={() => change({ sourceMode: 'attachment' })}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        change({ sourceMode: 'attachment' });
+                        handoffCopyButton.current?.focus({ preventScroll: true });
+                      }}
+                    >
                       Attach clip in chat
                     </button>
                     {examples[0] && (
-                      <button type="button" onClick={() => useExample(examples[0]!, false)}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          useExample(examples[0]!, false);
+                          handoffCopyButton.current?.focus({ preventScroll: true });
+                        }}
+                      >
                         Try an example
                       </button>
                     )}
