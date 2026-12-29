@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { McpIcon, ProviderIcon, ModelIcon } from '../brand-icons';
 import type { HomeModel } from '../home-price-data';
 import {
@@ -50,9 +50,11 @@ function CodePreview({ text }: { text: string }) {
 
 export function PriceLab({
   models,
+  fullCatalogUrl,
   quickstart = false,
 }: {
   models: HomeModel[];
+  fullCatalogUrl?: string;
   quickstart?: boolean;
 }) {
   const origin = usePublicOrigin();
@@ -62,6 +64,14 @@ export function PriceLab({
     signedIn || (session && !session.oidcEnabled)
       ? '/app/keys'
       : buildLoginHref({ returnTo: '/app/keys' });
+  const [catalogModels, setCatalogModels] = useState<HomeModel[]>(models);
+  const fullCatalogStatusRef = useRef<'idle' | 'loading' | 'loaded'>(
+    fullCatalogUrl ? 'idle' : 'loaded',
+  );
+  const fullCatalogAbortRef = useRef<AbortController | null>(null);
+  const prevFullCatalogUrlRef = useRef(fullCatalogUrl);
+  const userInteractedRef = useRef(false);
+  const resolvedSearchRef = useRef<string | undefined>(undefined);
   const [quote, setQuote] = useState(() => {
     const initial = models.find((m) => m.id === modes[0][3]) ?? models[0];
     return initial && cheapest(initial);
@@ -71,13 +81,83 @@ export function PriceLab({
   const [panel, setPanel] = useState<Panel>(quickstart ? 'API request' : 'MCP prompt');
   const [lang, setLang] = useState<Language>('cURL');
   const details = useRef<HTMLDialogElement>(null);
+
   useEffect(() => {
-    let lastSearch: string | undefined;
-    const read = () => {
-      if (lastSearch === window.location.search) return;
-      lastSearch = window.location.search;
-      const query = new URLSearchParams(lastSearch);
-      const model = models.find((m) => m.id === query.get('variant'));
+    if (prevFullCatalogUrlRef.current !== fullCatalogUrl) {
+      prevFullCatalogUrlRef.current = fullCatalogUrl;
+      fullCatalogAbortRef.current?.abort();
+      fullCatalogAbortRef.current = null;
+      fullCatalogStatusRef.current = fullCatalogUrl ? 'idle' : 'loaded';
+      resolvedSearchRef.current = undefined;
+      setCatalogModels(models);
+      return;
+    }
+    if (!fullCatalogUrl) {
+      setCatalogModels(models);
+    }
+  }, [models, fullCatalogUrl]);
+
+  const ensureFullCatalog = useCallback(() => {
+    if (!fullCatalogUrl || fullCatalogStatusRef.current !== 'idle') return;
+    fullCatalogStatusRef.current = 'loading';
+    const controller = new AbortController();
+    fullCatalogAbortRef.current?.abort();
+    fullCatalogAbortRef.current = controller;
+    void fetch(fullCatalogUrl, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const loaded = (await response.json()) as HomeModel[];
+        if (!Array.isArray(loaded) || loaded.length === 0) {
+          throw new Error('Empty catalog response');
+        }
+        if (controller.signal.aborted || fullCatalogAbortRef.current !== controller) return;
+        fullCatalogAbortRef.current = null;
+        fullCatalogStatusRef.current = 'loaded';
+        setCatalogModels(loaded);
+      })
+      .catch(() => {
+        if (fullCatalogAbortRef.current === controller) {
+          fullCatalogAbortRef.current = null;
+          if (fullCatalogStatusRef.current === 'loading') {
+            fullCatalogStatusRef.current = 'idle';
+          }
+        }
+      });
+  }, [fullCatalogUrl]);
+
+  useEffect(() => {
+    return () => {
+      fullCatalogAbortRef.current?.abort();
+      fullCatalogAbortRef.current = null;
+      if (fullCatalogStatusRef.current === 'loading') {
+        fullCatalogStatusRef.current = 'idle';
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const read = (event?: Event) => {
+      const search = window.location.search;
+      // Same-page section jumps (#hash) emit popstate without changing location.search;
+      // never reset a user's edited sample when the query string is unchanged.
+      if (resolvedSearchRef.current === search) return;
+      const isPopState = event?.type === 'popstate';
+      if (isPopState) {
+        userInteractedRef.current = false;
+      }
+      const query = new URLSearchParams(search);
+      const requestedVariant = query.get('variant');
+      if (!requestedVariant) {
+        resolvedSearchRef.current = search;
+        return;
+      }
+      const model = catalogModels.find((m) => m.id === requestedVariant);
+      if (!model) {
+        ensureFullCatalog();
+        return;
+      }
+      resolvedSearchRef.current = search;
+      if (userInteractedRef.current && !isPopState) return;
       const q = resolveSampleQuote(model, query);
       if (q) {
         setQuote(q);
@@ -88,7 +168,21 @@ export function PriceLab({
     setReady(true);
     window.addEventListener('popstate', read);
     return () => window.removeEventListener('popstate', read);
-  }, [models]);
+  }, [catalogModels, ensureFullCatalog]);
+
+  useEffect(() => {
+    if (!fullCatalogUrl || fullCatalogStatusRef.current !== 'idle') return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(() => ensureFullCatalog(), { timeout: 2000 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => ensureFullCatalog(), 1200);
+    return () => window.clearTimeout(timer);
+  }, [fullCatalogUrl, ensureFullCatalog]);
   if (!quote)
     return (
       <p>
@@ -112,6 +206,7 @@ export function PriceLab({
   const href = `${modelUrl.pathname}${modelUrl.search}#connect`;
   function choose(next: Estimate | undefined, pin = false) {
     if (!next) return;
+    userInteractedRef.current = true;
     setQuote(next);
     setPinned(pin);
   }
@@ -122,6 +217,9 @@ export function PriceLab({
         aria-label="Compare provider prices"
         id="compare"
         data-testid="docs-price-lab"
+        onPointerEnter={ensureFullCatalog}
+        onFocusCapture={ensureFullCatalog}
+        onClickCapture={ensureFullCatalog}
       >
         <div className={styles.toolbar}>
           <h2>
@@ -142,7 +240,8 @@ export function PriceLab({
           <div className={styles.modes} role="group" aria-label="Media type" data-early-click>
             {modes.map(([op, label, icon, id]) => {
               const first =
-                models.find((m) => m.id === id) ?? models.find((m) => m.operation === op);
+                catalogModels.find((m) => m.id === id) ??
+                catalogModels.find((m) => m.operation === op);
               return (
                 first && (
                   <button
@@ -165,7 +264,7 @@ export function PriceLab({
               <ModelSelect
                 disabled={!ready}
                 model={model}
-                options={models.filter((m) => m.operation === model.operation)}
+                options={catalogModels.filter((m) => m.operation === model.operation)}
                 onChange={(m) => choose(cheapest(m))}
               />
               <label className={styles.settings}>

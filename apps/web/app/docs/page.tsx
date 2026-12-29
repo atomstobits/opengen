@@ -1,4 +1,4 @@
-import { docsPriceModels } from '../home-price-data';
+import { docsInitialPriceModels } from '../home-price-data';
 import { PriceLab } from './price-lab';
 import resources from './resources.module.css';
 import { DOC_PAGES, listDocsBySection, type DocPage } from '@media-router/docs';
@@ -6,7 +6,6 @@ import { webEdition } from '@opengen/web-edition';
 import { Footer } from '../ui';
 import { JsonLd, pageMetadata, siteOrigin } from '../seo';
 import { AgentPromptBox, CopyRemoteMarkdownButton } from './agent-prompt-box';
-import { renderDocsHubMarkdown } from '../agentic-markdown';
 import { buildCollectionPageJsonLd } from './docs-jsonld';
 import { DocsConversionStrip } from './docs-conversion-bridge';
 import { DocsShell } from './docs-shell';
@@ -101,12 +100,11 @@ export default function DocsPage() {
           </p>
           <DocsConversionStrip variant="hub" hasInlineCompare />
           <section id="workflows" aria-label="Choose your workflow">
-            <PriceLab models={docsPriceModels()} />
+            <PriceLab models={docsInitialPriceModels()} fullCatalogUrl="/docs/price-models.json" />
           </section>
           <AgentPromptBox
             prompt={HUB_AGENT_PROMPT}
             markdownUrl="/docs.md"
-            pageMarkdown={renderDocsHubMarkdown(origin)}
             label="OpenGen documentation hub agent prompt"
           />
 

@@ -1,15 +1,11 @@
 import { catalog, generationProfiles, listedModels, seriesHref } from '@media-router/catalog';
 import { lifecycleLabel } from '@media-router/contracts/route-helpers';
-import { docsPriceModels } from '../home-price-data';
+import { docsInitialPriceModels, docsPriceModels } from '../home-price-data';
 import { PriceLab } from './price-lab';
 import { GuidePicker, ModelDirectory } from './guide-picker';
 import { McpReference } from './reference';
 import resources from './resources.module.css';
-import {
-  getSupportedModelsForOperation,
-  renderDocPageMarkdown,
-  type DocPage,
-} from '@media-router/docs';
+import { getSupportedModelsForOperation, type DocPage } from '@media-router/docs';
 import { Footer } from '../ui';
 import { JsonLd, siteOrigin } from '../seo';
 import { AgentPromptBox } from './agent-prompt-box';
@@ -76,7 +72,6 @@ export function DocPageView({
   const cleanOrigin = origin.replace(/\/$/, '');
 
   const markdownUrl = `${page.frontmatter.path}.md`;
-  const pageMarkdown = renderDocPageMarkdown(page, origin);
 
   // The quickstart opens with its first section, the shortest way to an image. The price table
   // comes after it, because the sample there costs money.
@@ -159,7 +154,13 @@ export function DocPageView({
           {opening.length > 0 && (
             <MarkdownArticle page={{ ...page, blocks: opening }} origin={origin} />
           )}
-          {prices && <PriceLab models={docsPriceModels()} quickstart={slug === 'quickstart'} />}
+          {prices && (
+            <PriceLab
+              models={docsInitialPriceModels()}
+              fullCatalogUrl="/docs/price-models.json"
+              quickstart={slug === 'quickstart'}
+            />
+          )}
           {slug === 'models-and-catalog' && (
             <ModelDirectory
               options={listedModels().map((m) => ({
@@ -226,7 +227,6 @@ export function DocPageView({
               agentPrompt={{
                 prompt: page.frontmatter.agentPrompt,
                 markdownUrl,
-                pageMarkdown,
                 label: `${page.frontmatter.h1} agent prompt`,
               }}
             />
@@ -234,7 +234,6 @@ export function DocPageView({
             <AgentPromptBox
               prompt={page.frontmatter.agentPrompt}
               markdownUrl={markdownUrl}
-              pageMarkdown={pageMarkdown}
               label={`${page.frontmatter.h1} agent prompt`}
             />
           )}

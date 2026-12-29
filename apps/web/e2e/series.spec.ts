@@ -1242,22 +1242,36 @@ test('series pages hide Get free API key signup ingress when signed in and prefi
   );
 
   await page.goto('/bytedance/seedance-2.5');
-  await expect(page.getByRole('link', { name: /Get free API key/ })).toHaveCount(isEe ? 2 : 3);
+  await expect(page.getByRole('link', { name: /Get free API key/ })).toHaveCount(isEe ? 2 : 4);
   await expect(page.getByTestId('series-pricing-cta')).toHaveCount(0);
   await expect(page.getByTestId('series-hero-reassurance')).toBeVisible();
+  await expect(page.getByTestId('series-sidebar-cta')).toBeVisible();
+  await expect(page.getByTestId('series-sidebar-signup')).toBeVisible();
   if (isEe) {
     await expect(page.getByTestId('series-hero-reassurance')).toContainText(
+      /Sign up (?:free|for free generations)/,
+    );
+    await expect(page.getByTestId('series-sidebar-signup')).toContainText(
       /Sign up (?:free|for free generations)/,
     );
     await expect(page.locator('.series-hero')).toContainText('No card needed');
   }
 
-  // Signed-in visitors see zero signup ingress while TryActionGroup stays visible.
+  // Clicking Connect Claude / ChatGPT in the sticky desktop sidebar opens the single shared agent dialog.
+  await page.getByTestId('series-sidebar-connect-mcp').click();
+  await expect(page.locator('dialog.agent-dialog')).toHaveCount(1);
+  await expect(page.locator('dialog.agent-dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog.agent-dialog')).not.toBeVisible();
+
+  // Signed-in visitors see zero signup ingress while TryActionGroup and sidebar Playground CTA stay visible.
   authenticated = true;
   await page.goto('/bytedance/seedance-2.5');
   await expect(page.getByRole('link', { name: /Get free API key/ })).toHaveCount(0);
   await expect(page.getByTestId('series-pricing-cta')).toHaveCount(0);
   await expect(page.getByTestId('series-hero-reassurance')).toHaveCount(0);
+  await expect(page.getByTestId('series-sidebar-signup')).toHaveCount(0);
+  await expect(page.getByTestId('series-sidebar-playground')).toBeVisible();
   await expect(page.locator('#estimate').getByRole('link', { name: 'Playground' })).toBeVisible();
   await expect(page.locator('#estimate').getByRole('link', { name: 'MCP & API' })).toBeVisible();
 

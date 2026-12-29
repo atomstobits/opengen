@@ -4,8 +4,18 @@ import { describe, expect, it } from 'vitest';
 import { catalog, getModel, getModelRoutes } from '@media-router/catalog';
 import { buildModelConnectGuide } from '@media-router/docs';
 import { GET as getModelConnect } from '../apps/web/app/api/model-connect/route';
+import { GET as getDocsPriceModels } from '../apps/web/app/docs/price-models.json/route';
+import {
+  docsInitialPriceModels,
+  docsPriceModels,
+  seriesPriceModels,
+} from '../apps/web/app/home-price-data';
 import { sliceCatalogForModels } from '../apps/web/app/catalog-slice';
-import { buildSeriesHeroSignupState } from '../apps/web/app/series-signup-cta';
+import { cheapest } from '../apps/web/app/series-estimates';
+import {
+  buildSeriesHeroSignupState,
+  resolveSeriesPlaygroundHref,
+} from '../apps/web/app/series-signup-cta';
 import type { WebPromotionBannerSummary } from '../apps/web/app/edition-contract';
 
 const webAppDir = join(import.meta.dirname, '..', 'apps', 'web', 'app');
@@ -146,6 +156,82 @@ describe('Series hero free sign-up CTA state', () => {
       offer: null,
       showSignupNote: true,
     });
+
+    const modelTargeted = buildSeriesHeroSignupState({
+      edition: 'ee',
+      authenticated: false,
+      checkingAuthority: false,
+      oidcDisabled: false,
+      apiKeyHref: '/auth/login?returnTo=%2Fapp%2Fkeys',
+      defaultSignupHref: '/auth/login?returnTo=%2Fplayground%3Fmodel%3Dbytedance%252Fseedance-2.5',
+      initialSignup: {
+        href: '/auth/login?returnTo=%2Fplayground',
+        offer: null,
+      },
+      promotionBanner: null,
+      promotionsPending: false,
+      labels: LABELS,
+    });
+    expect(modelTargeted.href).toBe(
+      '/auth/login?returnTo=%2Fplayground%3Fmodel%3Dbytedance%252Fseedance-2.5',
+    );
+
+    const previewOriginFallback = buildSeriesHeroSignupState({
+      edition: 'ee',
+      authenticated: false,
+      checkingAuthority: false,
+      oidcDisabled: false,
+      apiKeyHref: '/auth/login?returnTo=%2Fapp%2Fkeys',
+      defaultSignupHref: '/auth/login?returnTo=%2Fplayground%3Fmodel%3Dbytedance%252Fseedance-2.5',
+      initialSignup: {
+        href: 'https://opengen.dev/auth/login?returnTo=%2Fplayground',
+        offer: null,
+      },
+      promotionBanner: null,
+      promotionsPending: false,
+      labels: LABELS,
+    });
+    expect(previewOriginFallback.href).toBe(
+      'https://opengen.dev/auth/login?returnTo=%2Fplayground',
+    );
+  });
+
+  it('preserves a non-default selected operation in Playground/signup URLs instead of falling back to the text sample', () => {
+    const [seedance] = seriesPriceModels(['bytedance/seedance-2.5']);
+    expect(seedance).toBeDefined();
+    const quote = cheapest(seedance!)!;
+    expect(quote.model.operation).toBe('text-to-video');
+
+    const mismatched = resolveSeriesPlaygroundHref({
+      modelId: 'bytedance/seedance-2.5',
+      operation: 'image-to-video',
+      quote,
+    });
+    expect(mismatched).toBe('/playground?model=bytedance%2Fseedance-2.5&operation=image-to-video');
+
+    const matching = resolveSeriesPlaygroundHref({
+      modelId: 'bytedance/seedance-2.5',
+      operation: 'text-to-video',
+      quote,
+    });
+    expect(matching).toContain('operation=text-to-video');
+    expect(matching).toContain('route=');
+    expect(matching).toContain('sample=');
+
+    // When a selected variant has no text-only sample quote (or quote belongs to another variant),
+    // never substitute another variant's quote.
+    expect(
+      resolveSeriesPlaygroundHref({
+        modelId: 'xai/grok-imagine-video',
+        quote: undefined,
+      }),
+    ).toBe('/playground?model=xai%2Fgrok-imagine-video');
+    expect(
+      resolveSeriesPlaygroundHref({
+        modelId: 'xai/grok-imagine-video',
+        quote,
+      }),
+    ).toBe('/playground?model=xai%2Fgrok-imagine-video');
   });
 });
 
@@ -233,5 +319,60 @@ describe('Series page Desktop LCP, CSS, and RSC payload hygiene', () => {
     expect(seriesConnectSrc).not.toContain('lastGuideRef');
     expect(seriesConnectSrc).toContain('{!activeGuide ? (');
     expect(seriesConnectSrc).toContain('{activeGuide && selectedCode && (');
+    expect(seriesConnectSrc).toContain("trackClientEvent('series_cta_clicked'");
+
+    const seriesSidebarSrc = readFileSync(join(webAppDir, 'series-sidebar.tsx'), 'utf8');
+    expect(seriesSidebarSrc).toContain('data-testid="series-sidebar-cta"');
+    expect(seriesSidebarSrc).toContain('data-testid="series-sidebar-signup"');
+    expect(seriesSidebarSrc).toContain('data-testid="series-sidebar-connect-mcp"');
+    expect(seriesSidebarSrc).toContain("trackClientEvent('series_cta_clicked'");
+    expect(seriesSidebarSrc).not.toContain('quote ?? lowest');
+    expect(globalsCss).toMatch(/\.series-sidebar-list\s*\{[^}]*overflow-y:\s*auto;/s);
+    expect(globalsCss).toMatch(/\.series-sidebar-cta\s*\{[^}]*flex-shrink:\s*0;/s);
+  });
+
+  it('keeps /docs SSR payloads lean by lazily loading full PriceLab catalog and fetching remote page Markdown on demand', async () => {
+    const initial = docsInitialPriceModels();
+    const full = docsPriceModels();
+    expect(new Set(initial.map((m) => m.operation))).toEqual(
+      new Set([
+        'text-to-image',
+        'text-to-video',
+        'text-to-audio',
+        'text-to-speech',
+        'text-to-3d',
+        'world-session',
+      ]),
+    );
+    expect(initial.length).toBe(6);
+    const initialBytes = Buffer.byteLength(JSON.stringify(initial), 'utf8');
+    const fullBytes = Buffer.byteLength(JSON.stringify(full), 'utf8');
+    expect(initialBytes).toBeLessThan(fullBytes * 0.2);
+
+    const res = getDocsPriceModels();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-robots-tag')).toBe('noindex');
+    expect(res.headers.get('cache-control')).toContain('public');
+    expect(await res.json()).toEqual(full);
+
+    const docsPages = [
+      join(webAppDir, 'docs', 'page.tsx'),
+      join(webAppDir, 'docs', 'doc-page-view.tsx'),
+      join(webAppDir, 'docs', 'api', 'page.tsx'),
+      join(webAppDir, 'docs', 'clients', 'page.tsx'),
+      join(webAppDir, 'docs', 'clients', '[client]', 'page.tsx'),
+    ];
+    for (const filePath of docsPages) {
+      const src = readFileSync(filePath, 'utf8');
+      expect(src, filePath).not.toContain('pageMarkdown=');
+      expect(src, filePath).not.toMatch(/pageMarkdown,/);
+    }
+
+    const docsHubSrc = readFileSync(join(webAppDir, 'docs', 'page.tsx'), 'utf8');
+    const docViewSrc = readFileSync(join(webAppDir, 'docs', 'doc-page-view.tsx'), 'utf8');
+    expect(docsHubSrc).toContain('docsInitialPriceModels()');
+    expect(docsHubSrc).toContain('fullCatalogUrl="/docs/price-models.json"');
+    expect(docViewSrc).toContain('docsInitialPriceModels()');
+    expect(docViewSrc).toContain('fullCatalogUrl="/docs/price-models.json"');
   });
 });

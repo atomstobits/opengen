@@ -4,7 +4,7 @@ import { AgentPromptBox } from '../agent-prompt-box';
 import { buildCollectionPageJsonLd } from '../docs-jsonld';
 import { renderInlineMarkdown } from '../markdown-article';
 import { RelatedArticles } from '../related-articles-list';
-import { buildClientsHubAgentPrompt, renderClientsHubMarkdown } from './client-markdown';
+import { buildClientsHubAgentPrompt } from './client-markdown';
 import {
   AGENT_EVIDENCE_DATE,
   AGENT_REVIEW_DATE,
@@ -123,7 +123,6 @@ export default function DocsClientsPage() {
         <AgentPromptBox
           prompt={buildClientsHubAgentPrompt()}
           markdownUrl="/docs/clients.md"
-          pageMarkdown={renderClientsHubMarkdown(origin)}
           label="OpenGen agent clients hub prompt"
         />
         <CopyBlock

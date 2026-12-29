@@ -1,4 +1,7 @@
+import type { Operation } from '@media-router/contracts';
 import type { PublicSignup, WebPromotionBannerSummary } from './edition-contract';
+import { playgroundHref, samplePlaygroundHref } from './links';
+import { playgroundRoute, type Estimate } from './series-estimates';
 
 export interface SeriesHeroSignupLabels {
   readonly signup: string;
@@ -67,7 +70,11 @@ export function buildSeriesHeroSignupState(input: SeriesHeroSignupInput): Series
   // SSR snapshot; an explicit negative result from live `/api/promotions` must win.
   const candidate = input.promotionsPending ? input.initialSignup?.offer : input.promotionBanner;
   const offer = isActiveGenerationOffer(candidate) ? candidate : null;
-  const href = offer?.ctaHref ?? input.initialSignup?.href ?? input.defaultSignupHref;
+  const previewFallbackHref = input.initialSignup?.href?.startsWith('https://')
+    ? input.initialSignup.href
+    : undefined;
+  const href =
+    offer?.ctaHref ?? previewFallbackHref ?? input.defaultSignupHref ?? input.initialSignup?.href;
   return {
     visible: true,
     label: offer ? input.labels.generationSignup : input.labels.signup,
@@ -76,4 +83,35 @@ export function buildSeriesHeroSignupState(input: SeriesHeroSignupInput): Series
     offer,
     showSignupNote: true,
   };
+}
+
+/**
+ * Resolves the Playground target URL for series CTAs, honoring a non-default selected
+ * `operation` (such as `?operation=image-to-video`) instead of silently falling back
+ * to the default text-only sample quote.
+ */
+export function resolveSeriesPlaygroundHref({
+  modelId,
+  operation,
+  quote,
+  matchOffer,
+}: {
+  modelId: string;
+  operation?: Operation;
+  quote?: Estimate;
+  matchOffer?: Parameters<typeof playgroundRoute>[1];
+}): string {
+  const matchingQuote = quote && quote.model.id === modelId ? quote : undefined;
+  if (operation && (!matchingQuote || operation !== matchingQuote.model.operation)) {
+    return playgroundHref(modelId, undefined, operation);
+  }
+  if (matchingQuote) {
+    return samplePlaygroundHref(
+      matchingQuote.model.id,
+      playgroundRoute(matchingQuote, matchOffer).id,
+      matchingQuote.model.operation,
+      matchingQuote.preset,
+    );
+  }
+  return playgroundHref(modelId, undefined, operation);
 }

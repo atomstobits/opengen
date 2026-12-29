@@ -8,6 +8,8 @@ import { PlaygroundLink, useSeriesQuote } from './series-quote';
 import styles from './series-quote.module.css';
 import { ModelIcon, McpIcon } from './brand-icons';
 import { CopyForAgentButton } from './agent-copy-button';
+import { trackClientEvent } from './edition-analytics';
+import { useHeaderSession } from './header-session';
 import { SelectedVariantContext, useSelectedOperationParam } from './series-query-sync';
 import {
   CopyButton,
@@ -79,12 +81,17 @@ export function SeriesProviders({
 }) {
   const selectedVariant = useContext(SelectedVariantContext);
   const {
+    seriesId,
     quote,
     starts,
     choose,
     modelId: selectedId,
     operation: selectedOperation,
   } = useSeriesQuote();
+  const headerSession = useHeaderSession();
+  const signedIn = Boolean(
+    headerSession?.session?.authenticated && !headerSession?.checkingAuthority,
+  );
   const metrics = useRouteMetrics();
   const operationParam = useSelectedOperationParam();
   const [filter, setFilter] = useState<Operation | 'all'>('all');
@@ -242,7 +249,16 @@ export function SeriesProviders({
                     <a
                       className={styles.secondary}
                       href="#connect"
-                      onClick={() => choose(model.id, operation)}
+                      onClick={() => {
+                        choose(model.id, operation);
+                        trackClientEvent('series_cta_clicked', {
+                          cta: 'jump_connect',
+                          surface: 'variant_header',
+                          series_id: seriesId ?? model.id,
+                          model_id: model.id,
+                          signed_in: signedIn,
+                        });
+                      }}
                     >
                       <McpIcon size={15} />
                       MCP &amp; API
@@ -251,12 +267,23 @@ export function SeriesProviders({
                   {routes.length > 0 &&
                     available &&
                     (sample && operation === sample.model.operation ? (
-                      <PlaygroundLink quote={sample}>{tryLabel}</PlaygroundLink>
+                      <PlaygroundLink quote={sample} surface="variant_header" cta="try_model">
+                        {tryLabel}
+                      </PlaygroundLink>
                     ) : (
                       <a
                         className={styles.primary}
                         href={playgroundHref(model.id, undefined, operation)}
                         rel="nofollow"
+                        onClick={() =>
+                          trackClientEvent('series_cta_clicked', {
+                            cta: 'try_model',
+                            surface: 'variant_header',
+                            series_id: seriesId ?? model.id,
+                            model_id: model.id,
+                            signed_in: signedIn,
+                          })
+                        }
                       >
                         {tryLabel} <Icon name="arrow" size={14} />
                       </a>
