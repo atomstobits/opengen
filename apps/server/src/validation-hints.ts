@@ -4,6 +4,7 @@ import {
   closestModelIds,
   findRetiredModel,
   generationProfiles,
+  getModel,
   modelLifecycleNotice,
 } from '@media-router/catalog';
 
@@ -20,6 +21,29 @@ export interface GenerationValidationHint {
   acceptedInputFields?: string[];
   allowedValues?: GenerationAllowedValues;
   example?: unknown;
+}
+
+const DRY_RUN_MEDIA_FIELD_HINTS: Readonly<Record<string, string>> = {
+  'input.firstFrame':
+    'For a dry-run price check before uploading media, pass a placeholder HTTPS URL like { "url": "https://example.com/frame.png" } in input.firstFrame.',
+  'input.references':
+    'For a dry-run price check before uploading media, pass a placeholder HTTPS asset like [{ "type": "image", "asset": { "url": "https://example.com/input.png" } }] in input.references.',
+  'input.sourceVideo':
+    'For a dry-run price check before uploading media, pass a placeholder HTTPS URL like { "url": "https://example.com/clip.mp4" } in input.sourceVideo.',
+  'input.sourceMesh':
+    'For a dry-run price check before uploading media, pass a placeholder HTTPS URL like { "url": "https://example.com/mesh.glb" } in input.sourceMesh.',
+};
+
+function dryRunMediaHintForField(operationId: string, firstIssueField?: string): string {
+  if (
+    (operationId !== 'pricing.estimate' && operationId !== 'pricing.estimateBatch') ||
+    !firstIssueField
+  ) {
+    return '';
+  }
+  const normalizedField = firstIssueField.replace(/^requests\[\d+\]\./, '');
+  const tip = DRY_RUN_MEDIA_FIELD_HINTS[normalizedField];
+  return tip ? ` ${tip}` : '';
 }
 
 function formatDurationRange(duration: {
@@ -87,7 +111,8 @@ export function buildGenerationValidationHint(
   }
   const rawModelId = typeof candidate?.modelId === 'string' ? candidate.modelId.trim() : '';
   const rawOperation = typeof candidate?.operation === 'string' ? candidate.operation.trim() : '';
-  const canonicalId = rawModelId ? canonicalModelId(rawModelId) : '';
+  const matchedModel = rawModelId ? getModel(rawModelId) : undefined;
+  const canonicalId = matchedModel?.id ?? (rawModelId ? canonicalModelId(rawModelId) : '');
   const exampleOf = (modelId: string) => {
     const offered = generationProfiles(modelId);
     return (offered.find(({ operation }) => operation === rawOperation) ?? offered[0])?.examples
@@ -113,10 +138,12 @@ export function buildGenerationValidationHint(
       );
       const allowedValues = buildAllowedValues(capabilities, acceptedInputFields);
       const allowedSummary = allowedValues ? formatAllowedValuesSummary(allowedValues) : '';
+      const mediaTip = dryRunMediaHintForField(operationId, firstIssueField);
       return {
         hint:
           `Inspect "${canonicalId}" with get_model({ id: "${canonicalId}", operation: "${matchedProfile.operation}" }). Allowed input fields: ${acceptedInputFields.join(', ')}.` +
-          (allowedSummary ? ` Allowed values — ${allowedSummary}.` : ''),
+          (allowedSummary ? ` Allowed values — ${allowedSummary}.` : '') +
+          mediaTip,
         acceptedInputFields,
         ...(allowedValues ? { allowedValues } : {}),
         ...(matchedProfile.examples.request ? { example: matchedProfile.examples.request } : {}),

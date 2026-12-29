@@ -238,6 +238,7 @@ export class CatalogError extends Error {
   constructor(
     public readonly code: string,
     message: string,
+    public readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'CatalogError';
@@ -1293,11 +1294,27 @@ export function planGeneration(
   const resolvedPin = input.routeId ? resolveRoute(input.routeId, activeCatalog) : undefined;
   const pinnedRouteId = resolvedPin?.route.id ?? input.routeId;
   const pinnedAlias = resolvedPin?.alias;
-  if (input.routeId && resolvedPin?.route.modelId !== model.id)
-    throw new CatalogError(
-      'route_model_mismatch',
-      'The pinned route does not serve this exact model.',
+  if (input.routeId && resolvedPin?.route.modelId !== model.id) {
+    const activeModelRoutes = activeCatalog.routes.filter(
+      (route) => route.modelId === model.id && route.status !== 'retired',
     );
+    const opRoutes = activeModelRoutes.filter((route) =>
+      route.operations.includes(input.operation),
+    );
+    const validRouteIds = (opRoutes.length > 0 ? opRoutes : activeModelRoutes).map(
+      (route) => route.id,
+    );
+    const validRoutesNote = validRouteIds.length
+      ? ` Valid routes for "${model.id}" (${input.operation}): ${validRouteIds.join(', ')}. Omit routeId to compare all routes.`
+      : ` Omit routeId to compare all routes for "${model.id}".`;
+    const message = resolvedPin
+      ? `The pinned route "${input.routeId}" does not serve this exact model ("${model.id}"); it serves "${resolvedPin.route.modelId}".${validRoutesNote}`
+      : `The pinned route "${input.routeId}" does not serve this exact model ("${model.id}") and was not found in the catalog.${validRoutesNote}`;
+    throw new CatalogError('route_model_mismatch', message, {
+      ...(resolvedPin ? { routeModelId: resolvedPin.route.modelId } : {}),
+      ...(validRouteIds.length ? { validRouteIds } : {}),
+    });
+  }
   const eligible = activeCatalog.routes.filter((route) => {
     if (
       route.modelId !== model.id ||
