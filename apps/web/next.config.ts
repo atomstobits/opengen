@@ -1,6 +1,10 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { NextConfig } from 'next';
+import {
+  DISCOVERY_DYNAMIC_CDN_CACHE_CONTROL,
+  DISCOVERY_STATIC_CDN_CACHE_CONTROL,
+} from './app/discovery-cache';
 
 const eeWebBase = existsSync(path.resolve(__dirname, '../../ee/web/src/index.ts'))
   ? '../../ee/web/src'
@@ -294,6 +298,20 @@ const nextConfig: NextConfig = {
             value: buildPublicWebCsp({ allowGoogleWorldWs: true }),
           },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(self), geolocation=()' },
+        ],
+      },
+      {
+        source: '/robots.txt',
+        headers: [
+          { key: 'CDN-Cache-Control', value: DISCOVERY_STATIC_CDN_CACHE_CONTROL },
+          { key: 'Vercel-CDN-Cache-Control', value: DISCOVERY_STATIC_CDN_CACHE_CONTROL },
+        ],
+      },
+      {
+        source: '/sitemap.xml',
+        headers: [
+          { key: 'CDN-Cache-Control', value: DISCOVERY_DYNAMIC_CDN_CACHE_CONTROL },
+          { key: 'Vercel-CDN-Cache-Control', value: DISCOVERY_DYNAMIC_CDN_CACHE_CONTROL },
         ],
       },
       ...STATIC_PUBLIC_MEDIA_SOURCES.map((source) => ({

@@ -6,6 +6,7 @@ import {
   renderSkillsHubMarkdown,
 } from '../agentic-markdown';
 import { withModelShutdowns } from '../docs/model-shutdowns';
+import { discoveryCacheHeaders } from '../discovery-cache';
 import { siteOrigin } from '../origin';
 import { listPublishedMcpSkills } from '../skills/skill-catalog-ui';
 
@@ -41,7 +42,7 @@ ${skillsSummary}
   return new Response(text, {
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': snapshot ? 'public, max-age=0, must-revalidate' : 'public, max-age=300',
+      ...discoveryCacheHeaders(snapshot ? 'dynamic' : 'static'),
     },
   });
 }

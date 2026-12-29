@@ -1,4 +1,4 @@
-import type { ReverseVideoBriefState as Draft } from './skill-catalog-ui';
+import type { ReverseVideoBriefState as Draft } from './reverse-video-brief';
 import type { SkillsPath } from './example-paths';
 
 // Only the current tab can resume a draft. The nonce is separate from any

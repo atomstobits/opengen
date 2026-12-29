@@ -232,6 +232,83 @@ describe('Desktop CWV bundle & preload hygiene', () => {
         'public, max-age=86400, stale-while-revalidate=604800',
       );
     }
+
+    const robotsRule = rules.find((entry) => entry.source === '/robots.txt');
+    expect(robotsRule?.headers.find((h) => h.key === 'CDN-Cache-Control')?.value).toBe(
+      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+    );
+    expect(robotsRule?.headers.find((h) => h.key === 'Vercel-CDN-Cache-Control')?.value).toBe(
+      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+    );
+
+    const sitemapRule = rules.find((entry) => entry.source === '/sitemap.xml');
+    expect(sitemapRule?.headers.find((h) => h.key === 'CDN-Cache-Control')?.value).toBe(
+      'public, max-age=300, s-maxage=300, stale-while-revalidate=86400',
+    );
+    expect(sitemapRule?.headers.find((h) => h.key === 'Vercel-CDN-Cache-Control')?.value).toBe(
+      'public, max-age=300, s-maxage=300, stale-while-revalidate=86400',
+    );
+  });
+
+  it('keeps /skills client views zero-zod, split from unused playground CSS, LCP-prioritized, and ISR 3600s', async () => {
+    const { readFileSync } = await import('node:fs');
+    const path = await import('node:path');
+    const appDir = path.resolve(import.meta.dirname, '../apps/web/app');
+    const skillsPage = readFileSync(path.join(appDir, 'skills', 'page.tsx'), 'utf8');
+    const reverseVideoPage = readFileSync(
+      path.join(appDir, 'skills', 'reverse-video', 'page.tsx'),
+      'utf8',
+    );
+    const skillSlugPage = readFileSync(path.join(appDir, 'skills', '[slug]', 'page.tsx'), 'utf8');
+    const skillsHome = readFileSync(path.join(appDir, 'skills', 'skills-home.tsx'), 'utf8');
+    const inspector = readFileSync(
+      path.join(appDir, 'skills', 'reverse-video-inspector.tsx'),
+      'utf8',
+    );
+    const brief = readFileSync(path.join(appDir, 'skills', 'reverse-video-brief.ts'), 'utf8');
+    const examples = readFileSync(
+      path.join(appDir, 'skills', 'reverse-video-examples.tsx'),
+      'utf8',
+    );
+    const preview = readFileSync(path.join(appDir, 'skills', 'comparison-preview.tsx'), 'utf8');
+
+    expect(skillsPage).toContain('export const revalidate = 3600;');
+    expect(skillsPage).toContain('ReverseVideoLanding');
+    expect(skillsPage).not.toContain('SkillsLanding');
+    expect(reverseVideoPage).toContain('export const revalidate = 3600;');
+    expect(reverseVideoPage).toContain('ReverseVideoLanding');
+    expect(skillSlugPage).toContain('export const revalidate = 3600;');
+    expect(brief).toContain("from '@media-router/contracts/skills'");
+    expect(skillsHome).toContain("from './reverse-video-brief'");
+    expect(skillsHome).not.toContain("from './skill-catalog-ui'");
+    expect(inspector).toContain("from '../reference-upload-client'");
+    expect(inspector).not.toContain("from '../reference-upload'");
+    expect(examples).toContain("from './skills-showcase.module.css'");
+    expect(examples).toContain('priority={rowIndex === 0 && i === 0}');
+    expect(examples).toContain('new ResizeObserver(measureRows)');
+    expect(preview).toContain('startTransition');
+
+    const { GET: llmsFullGet } = await import('../apps/web/app/llms-full.txt/route');
+    const { webEdition } = await import('@opengen/web-edition');
+    const mutableEdition = webEdition as unknown as {
+      loadSkillExamples?: () => Promise<unknown[]>;
+    };
+    const origLoader = mutableEdition.loadSkillExamples;
+    mutableEdition.loadSkillExamples = async () => [];
+    try {
+      const dynamicFull = await llmsFullGet();
+      expect(dynamicFull.headers.get('cache-control')).toBe(
+        'public, max-age=60, s-maxage=300, stale-while-revalidate=86400',
+      );
+      expect(dynamicFull.headers.get('cdn-cache-control')).toBe(
+        'public, max-age=300, s-maxage=300, stale-while-revalidate=86400',
+      );
+      expect(dynamicFull.headers.get('vercel-cdn-cache-control')).toBe(
+        'public, max-age=300, s-maxage=300, stale-while-revalidate=86400',
+      );
+    } finally {
+      mutableEdition.loadSkillExamples = origLoader;
+    }
   });
 
   it('returns 404 no-store from generic /webhooks/[provider] in OSS edition when resolveWebhookPath is unset', async () => {

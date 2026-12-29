@@ -1,8 +1,8 @@
 import { canonicalUrl, pageMetadata } from '../seo';
 import { SKILLS_HUB_SEO } from './skill-catalog-ui';
-import { SkillsLanding } from './skills-landing';
+import { ReverseVideoLanding } from './reverse-video-landing';
 
-export const revalidate = 300;
+export const revalidate = 3600;
 
 export const metadata = pageMetadata({
   title: SKILLS_HUB_SEO.title,
@@ -18,5 +18,5 @@ export const metadata = pageMetadata({
 });
 
 export default function SkillsPage() {
-  return <SkillsLanding />;
+  return <ReverseVideoLanding />;
 }

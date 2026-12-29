@@ -1,6 +1,7 @@
 import { skillCatalog } from '@media-router/contracts';
 import { renderDocsLlmsIndex } from '@media-router/docs';
 import { agentClients } from '../clients/clients';
+import { discoveryCacheHeaders } from '../../discovery-cache';
 import { siteOrigin } from '../../origin';
 
 export function GET() {
@@ -46,7 +47,7 @@ ${skillCatalog
   return new Response(text, {
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'public, max-age=300',
+      ...discoveryCacheHeaders('static'),
     },
   });
 }

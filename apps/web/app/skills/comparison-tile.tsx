@@ -1,10 +1,10 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { SkillShowcaseExample } from '../edition-contract';
 import { watchPath, composerPath, sourceMetric, lengthLabel } from './example-paths';
 import { ComparisonPreview } from './comparison-preview';
 import { platformLabel, sharedExampleDuration, formatHandle } from './comparison-format';
-import styles from './skills-playground.module.css';
+import styles from './skills-showcase.module.css';
 
 function OriginalCount({ example }: { example: SkillShowcaseExample }) {
   const metric = sourceMetric(example);
@@ -54,11 +54,12 @@ export interface ReelItem {
 
 // Preserve the existing two-row reel. Each public example has a crawlable page.
 // Decorative repeat tiles stay out of the tab order and load only as they approach.
-export function ComparisonMasonryTile({
+export const ComparisonMasonryTile = memo(function ComparisonMasonryTile({
   item,
   onOpenDetail,
   onUseBrief,
   immediate,
+  priority = false,
   allowMotion,
   vertical = false,
   disabled = false,
@@ -67,12 +68,15 @@ export function ComparisonMasonryTile({
   onOpenDetail: (example: SkillShowcaseExample) => void;
   onUseBrief?: (example: SkillShowcaseExample) => void;
   immediate: boolean;
+  priority?: boolean;
   allowMotion: boolean;
   vertical?: boolean;
   disabled?: boolean;
 }) {
   const { example: ex, isClone } = item;
   const aspect = ex.source.aspectRatio;
+  const posterWidth = aspect === '16:9' ? 432 : aspect === '1:1' ? 288 : 162;
+  const posterHeight = 288;
   const metric = sourceMetric(ex);
   const el = useRef<HTMLElement>(null);
   const [near, setNear] = useState(immediate || vertical);
@@ -132,8 +136,10 @@ export function ComparisonMasonryTile({
                     <img
                       src={poster}
                       alt=""
+                      width={posterWidth}
+                      height={posterHeight}
                       loading={vertical && !immediate ? 'lazy' : 'eager'}
-                      fetchPriority={immediate ? 'high' : 'low'}
+                      fetchPriority={priority ? 'high' : 'low'}
                       decoding="async"
                       className={styles.tilePoster}
                     />
@@ -195,4 +201,4 @@ export function ComparisonMasonryTile({
       </div>
     </article>
   );
-}
+});

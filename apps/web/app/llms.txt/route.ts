@@ -10,6 +10,7 @@ import { listDocsBySection, renderWhenToUseOpenGenMarkdown } from '@media-router
 import { webEdition } from '@opengen/web-edition';
 import { mcpTools } from '../.well-known/discovery';
 import { CLI_NPM_PACKAGE_URL } from '../agentic-markdown';
+import { discoveryCacheHeaders } from '../discovery-cache';
 import { agentClients } from '../docs/clients/clients';
 import { seriesLifecycleLabel } from '../model-groups';
 import { canonicalUrl, siteOrigin } from '../seo';
@@ -184,7 +185,7 @@ Use the operator's configured gateway for REST or MCP. Discovery is read-only. P
   return new Response(text, {
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'public, max-age=300',
+      ...discoveryCacheHeaders('static'),
     },
   });
 }

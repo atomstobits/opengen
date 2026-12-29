@@ -5,13 +5,17 @@ export function markdownResponse(
   method: string,
   status: number,
   cacheControl: string,
-  options?: { canonicalPath?: string; noindex?: boolean },
+  options?: { canonicalPath?: string; noindex?: boolean; cdnCacheControl?: string },
 ): NextResponse {
   const headers = new Headers({
     'Content-Type': 'text/markdown; charset=utf-8',
     Vary: 'Accept',
     'Cache-Control': cacheControl,
   });
+  if (options?.cdnCacheControl) {
+    headers.set('CDN-Cache-Control', options.cdnCacheControl);
+    headers.set('Vercel-CDN-Cache-Control', options.cdnCacheControl);
+  }
   if (options?.canonicalPath) {
     headers.set('Link', `<${canonicalUrl(options.canonicalPath)}>; rel="canonical"`);
   }

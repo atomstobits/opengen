@@ -21,7 +21,7 @@ import {
 } from '../../../example-paths';
 import g from '../../../skill-rail.module.css';
 type Props = { params: Promise<{ slug: string; id: string }> };
-export const revalidate = 300;
+export const revalidate = 3600;
 export function generateStaticParams() {
   return publishedExamples().map((ex) => ({ slug: 'reverse-video', id: ex.id }));
 }

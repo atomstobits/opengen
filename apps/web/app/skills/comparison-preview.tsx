@@ -1,11 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { startTransition, useEffect, useRef, useState, type RefObject } from 'react';
 import type { SkillShowcaseExample } from '../edition-contract';
 import { attachSyncedVideoPair } from './synced-video-pair';
 import s from './comparison-preview.module.css';
 
-// Let the document, fonts and first posters paint before adding any video traffic.
+// Let the document, fonts, first posters, and early taps finish before adding video traffic.
 export function usePreviewMotion() {
   const [autoplay, setAutoplay] = useState(false);
   const pausedByUser = useRef(false);
@@ -21,13 +21,35 @@ export function usePreviewMotion() {
     ).connection;
     const preference = () =>
       setAutoplay(!pausedByUser.current && !motion.matches && !connection?.saveData);
-    let frame: number;
-    const visibility = () => {
+    let frame = 0;
+    let idleId: number | null = null;
+    let fallbackTimer: number | null = null;
+    const cancelPending = () => {
       cancelAnimationFrame(frame);
+      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+        idleId = null;
+      }
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+    const markReady = () => {
+      idleId = null;
+      fallbackTimer = null;
+      startTransition(() => setReady(!document.hidden));
+    };
+    const visibility = () => {
+      cancelPending();
       if (document.hidden) setReady(false);
       else if (document.readyState === 'complete') {
         frame = requestAnimationFrame(() => {
-          frame = requestAnimationFrame(() => setReady(!document.hidden));
+          if (typeof window.requestIdleCallback === 'function') {
+            idleId = window.requestIdleCallback(markReady, { timeout: 600 });
+          } else {
+            fallbackTimer = window.setTimeout(markReady, 120);
+          }
         });
       }
     };
@@ -38,7 +60,7 @@ export function usePreviewMotion() {
     window.addEventListener('load', visibility);
     document.addEventListener('visibilitychange', visibility);
     return () => {
-      cancelAnimationFrame(frame);
+      cancelPending();
       motion.removeEventListener('change', preference);
       connection?.removeEventListener?.('change', preference);
       window.removeEventListener('load', visibility);
@@ -82,7 +104,8 @@ export function useVisible(ref: RefObject<HTMLElement | null>) {
     const observer = new IntersectionObserver(
       (entries) => {
         const last = entries.at(-1);
-        setVisible(!!last?.isIntersecting && last.intersectionRatio >= 0.001);
+        const next = !!last?.isIntersecting && last.intersectionRatio >= 0.001;
+        startTransition(() => setVisible(next));
       },
       { threshold: 0.001 },
     );
