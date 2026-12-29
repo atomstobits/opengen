@@ -300,18 +300,34 @@ export function equivalentRequestFingerprints(
   return [...fingerprints];
 }
 
+export function readSubmissionReceipts(
+  storage: RecoveryStorage,
+  context: RecoveryContext,
+): readonly SubmissionReceipt[] {
+  return readRecovery(storage, context, 'submission', isSubmissionJournal)?.receipts ?? [];
+}
+
+export function matchSubmissionReceipt(
+  receipts: readonly SubmissionReceipt[],
+  fingerprint: string | readonly string[],
+): SubmissionReceipt | undefined {
+  if (!receipts.length) return undefined;
+  const accepted = Array.isArray(fingerprint) ? new Set(fingerprint) : null;
+  for (let index = receipts.length - 1; index >= 0; index -= 1) {
+    const receipt = receipts[index]!;
+    if (accepted ? accepted.has(receipt.fingerprint) : receipt.fingerprint === fingerprint) {
+      return receipt;
+    }
+  }
+  return undefined;
+}
+
 export function findSubmission(
   storage: RecoveryStorage,
   context: RecoveryContext,
   fingerprint: string | readonly string[],
 ): SubmissionReceipt | undefined {
-  const accepted = Array.isArray(fingerprint) ? new Set(fingerprint) : null;
-  return readRecovery(storage, context, 'submission', isSubmissionJournal)
-    ?.receipts.slice()
-    .reverse()
-    .find((receipt) =>
-      accepted ? accepted.has(receipt.fingerprint) : receipt.fingerprint === fingerprint,
-    );
+  return matchSubmissionReceipt(readSubmissionReceipts(storage, context), fingerprint);
 }
 
 export function findSubmissionForJob(

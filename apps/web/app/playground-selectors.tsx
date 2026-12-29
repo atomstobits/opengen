@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getModelProvider, getSeriesForModel } from '@media-router/catalog';
 import {
   isRetired,
@@ -42,7 +42,7 @@ type SelectorProps = {
   onSelectModel: (modelId: string) => void;
 };
 
-export function PlaygroundModelSelector(props: SelectorProps) {
+export const PlaygroundModelSelector = memo(function PlaygroundModelSelector(props: SelectorProps) {
   return (
     <>
       <ModelPicker {...props} />
@@ -52,7 +52,7 @@ export function PlaygroundModelSelector(props: SelectorProps) {
       />
     </>
   );
-}
+});
 
 function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
   const [open, setOpen] = useState(false);
@@ -106,21 +106,23 @@ function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
           haystack,
         } satisfies PickerEntry;
       })
-      .filter((entry) => entry.operations.length > 0)
+      .filter((entry) => entry.operations.length > 0);
+  }, [catalog]);
+
+  const deferredQuery = useDeferredValue(query);
+  const matches = useMemo(() => {
+    if (!open) return [];
+    const tokens = deferredQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return baseEntries
+      .filter((entry) => {
+        // A model can close while the page is open.
+        if (isRetired(entry.model) || entry.model.modality !== modality) return false;
+        return tokens.every((token) => entry.haystack.includes(token));
+      })
       .sort(
         (a, b) => Number(b.model.id === selectedModel.id) - Number(a.model.id === selectedModel.id),
       );
-  }, [catalog, selectedModel.id]);
-
-  const matches = useMemo(() => {
-    if (!open) return [];
-    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return baseEntries.filter((entry) => {
-      // A model can close while the page is open.
-      if (isRetired(entry.model) || entry.model.modality !== modality) return false;
-      return tokens.every((token) => entry.haystack.includes(token));
-    });
-  }, [open, baseEntries, modality, query]);
+  }, [open, baseEntries, modality, deferredQuery, selectedModel.id]);
 
   const closeMenu = (restoreFocus = false) => {
     setOpen(false);

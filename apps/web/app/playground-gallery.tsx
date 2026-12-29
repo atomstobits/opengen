@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { preload } from 'react-dom';
 import type { Model, Operation } from '@media-router/contracts';
 import { ModelIcon } from './brand-icons';
@@ -239,7 +239,7 @@ export function ExampleGallerySkeleton({ model }: { model: Model }) {
   );
 }
 
-export function ExampleGallery({
+export const ExampleGallery = memo(function ExampleGallery({
   example,
   examples,
   preview,
@@ -287,7 +287,7 @@ export function ExampleGallery({
       <PromptIdeas items={items} preview={preview} />
     </div>
   );
-}
+});
 
 export function PlaygroundExampleDialog({
   example,

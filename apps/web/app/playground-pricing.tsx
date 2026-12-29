@@ -5,7 +5,7 @@ import {
   buildPlaygroundSignInPresentation,
   type PlaygroundSignInAuthProviders,
 } from './playground-signin-state';
-import { useDeferredValue, useMemo, useRef, useState } from 'react';
+import { memo, useDeferredValue, useMemo, useRef, useState } from 'react';
 import { ModelIcon, ProviderIcon } from './brand-icons';
 import studio from './playground-studio.module.css';
 import {
@@ -1044,7 +1044,7 @@ function lowestPublishedStartingRate(
   return `${best.approximate ? '≈' : ''}${usd(best.usdMicros)}/${shortRateUnit(best.unit)}`;
 }
 
-export function PlaygroundPricing({
+export const PlaygroundPricing = memo(function PlaygroundPricing({
   catalog,
   model,
   routes,
@@ -1111,63 +1111,10 @@ export function PlaygroundPricing({
   const activeIdentity = active && routeIdentity(catalog, active, draft.operation, routes);
   const direct = draft.billing === 'byok';
   const seedAudioHold = !direct && model.id === 'bytedance/seed-audio-1.5';
-  const priceRoutes = eligibleReuseRoutes(
-    model,
-    routes,
-    catalog.deployments,
-    draft,
-    draft.operation,
-  ).filter(
-    (route) =>
-      route.status !== 'retired' &&
-      (!draft.routeId || route.id === draft.routeId) &&
-      routeSupportsDraft(route, model.id, draft),
-  );
-  const displayRoute =
-    priceRoutes.find((route) => route.id === active?.id) ??
-    (priceRoutes.length === 1 ? priceRoutes[0] : undefined);
-  const displayIdentity =
-    displayRoute && routeIdentity(catalog, displayRoute, draft.operation, routes);
-  const resolvedRates = priceRoutes.map((route) => findPlaygroundRate(route, model, draft));
-  const sources = priceRoutes.map((route, index) => {
-    const pricingSource = routePricingSourceForOperation(route, draft.operation);
-    const published = routePublishedPricingForOperation(route, draft.operation);
-    return resolvedRates[index]?.qualified
-      ? pricingSource.url
-      : (published?.source.url ?? pricingSource.url);
-  });
-  const priceSource = sources.every((url) => url === sources[0]) ? sources[0] : undefined;
-  const unit = resolvedRates[0]?.rate.unit;
-  const quality = resolvedRates[0]?.quality;
-  const comparable =
-    resolvedRates.length > 0 &&
-    resolvedRates.every(
-      (entry) => entry !== undefined && entry.rate.unit === unit && entry.quality === quality,
-    );
-  const approximateRange = comparable && resolvedRates.some((entry) => entry!.approximate);
-  const minimum = comparable
-    ? Math.min(...resolvedRates.map((entry) => entry!.rate.usdMicros))
-    : null;
-  const maximum = comparable
-    ? Math.max(...resolvedRates.map((entry) => entry!.rate.usdMicros))
-    : null;
-  const displayTariff = displayRoute
-    ? routePublishedPricingForOperation(displayRoute, draft.operation)
-    : undefined;
-  const displayResolved = displayRoute ? findPlaygroundRate(displayRoute, model, draft) : undefined;
-
-  const detailsSummary =
-    !displayRoute && priceRoutes.length > 1
-      ? `View ${priceRoutes.length} regional route prices`
-      : 'Pricing details';
-  const matchRoutePromotion = webEditionClient.useRoutePromotionMatcher?.();
-  const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
-  const publicSignup = usePublicSignup();
-  const liveBanner = webEditionClient.usePromotionBanner?.() ?? null;
-  const promotionBanner = promotionsPending ? publicSignup?.offer : liveBanner;
   // Defer free-text prompt fields via React `useDeferredValue` so typing never blocks keystroke
-  // INP while still recomputing exact token-billed image/video quotes, audio character estimates,
-  // prompt-length route limits, and `maxCostMicros` checks as soon as the keystroke paints.
+  // INP while still recomputing route eligibility, published rates, exact token-billed image/video
+  // quotes, audio character estimates, prompt-length limits, and `maxCostMicros` checks as soon
+  // as the keystroke paints.
   const { prompt: _p, negativePrompt: _np, systemPrompt: _sp, ...nonTextInput } = draft.input;
   const nonTextInputKey = JSON.stringify(nonTextInput);
   const deferredPrompt = useDeferredValue(draft.input.prompt);
@@ -1183,33 +1130,120 @@ export function PlaygroundPricing({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [nonTextInputKey, deferredPrompt, deferredNegativePrompt, deferredSystemPrompt],
   );
+  const pricingDraft = useMemo<GenerateInput>(
+    () => ({ ...draft, input: pricingInput }),
+    // Only recompute when pricing-relevant draft envelope fields or deferred pricingInput change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      draft.modelId,
+      draft.operation,
+      draft.routeId,
+      draft.billing,
+      draft.routing,
+      draft.previousJobId,
+      draft.maxCostMicros,
+      pricingInput,
+    ],
+  );
+  const {
+    priceRoutes,
+    displayRoute,
+    displayIdentity,
+    priceSource,
+    unit,
+    comparable,
+    approximateRange,
+    minimum,
+    maximum,
+    displayTariff,
+    displayResolved,
+  } = useMemo(() => {
+    const eligible = eligibleReuseRoutes(
+      model,
+      routes,
+      catalog.deployments,
+      pricingDraft,
+      pricingDraft.operation,
+    ).filter(
+      (route) =>
+        route.status !== 'retired' &&
+        (!pricingDraft.routeId || route.id === pricingDraft.routeId) &&
+        routeSupportsDraft(route, model.id, pricingDraft),
+    );
+    const chosen =
+      eligible.find((route) => route.id === active?.id) ??
+      (eligible.length === 1 ? eligible[0] : undefined);
+    const chosenIdentity = chosen && routeIdentity(catalog, chosen, pricingDraft.operation, routes);
+    const rates = eligible.map((route) => findPlaygroundRate(route, model, pricingDraft));
+    const srcs = eligible.map((route, index) => {
+      const pricingSource = routePricingSourceForOperation(route, pricingDraft.operation);
+      const published = routePublishedPricingForOperation(route, pricingDraft.operation);
+      return rates[index]?.qualified
+        ? pricingSource.url
+        : (published?.source.url ?? pricingSource.url);
+    });
+    const sharedSource = srcs.every((url) => url === srcs[0]) ? srcs[0] : undefined;
+    const firstUnit = rates[0]?.rate.unit;
+    const firstQuality = rates[0]?.quality;
+    const allComparable =
+      rates.length > 0 &&
+      rates.every(
+        (entry) =>
+          entry !== undefined && entry.rate.unit === firstUnit && entry.quality === firstQuality,
+      );
+    return {
+      priceRoutes: eligible,
+      displayRoute: chosen,
+      displayIdentity: chosenIdentity,
+      priceSource: sharedSource,
+      unit: firstUnit,
+      comparable: allComparable,
+      approximateRange: allComparable && rates.some((entry) => entry!.approximate),
+      minimum: allComparable ? Math.min(...rates.map((entry) => entry!.rate.usdMicros)) : null,
+      maximum: allComparable ? Math.max(...rates.map((entry) => entry!.rate.usdMicros)) : null,
+      displayTariff: chosen
+        ? routePublishedPricingForOperation(chosen, pricingDraft.operation)
+        : undefined,
+      displayResolved: chosen ? findPlaygroundRate(chosen, model, pricingDraft) : undefined,
+    };
+  }, [model, routes, catalog, pricingDraft, active?.id]);
+
+  const detailsSummary =
+    !displayRoute && priceRoutes.length > 1
+      ? `View ${priceRoutes.length} regional route prices`
+      : 'Pricing details';
+  const matchRoutePromotion = webEditionClient.useRoutePromotionMatcher?.();
+  const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
+  const publicSignup = usePublicSignup();
+  const liveBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const promotionBanner = promotionsPending ? publicSignup?.offer : liveBanner;
   const startedPrices = useScheduledPrices();
   const costSummary = useMemo(
     () =>
       computePlaygroundCostSummary({
         modelId: model.id,
-        operation: draft.operation,
+        operation: pricingDraft.operation,
         route: active,
         routes,
         input: pricingInput,
         catalog,
-        billing: draft.billing,
-        routing: draft.routing,
-        maxCostMicros: draft.maxCostMicros,
+        billing: pricingDraft.billing,
+        routing: pricingDraft.routing,
+        maxCostMicros: pricingDraft.maxCostMicros,
         metrics,
       }),
     // `startedPrices` stands for the clock, which the estimate reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       model.id,
-      draft.operation,
+      pricingDraft.operation,
       active,
       routes,
       pricingInput,
       catalog,
-      draft.billing,
-      draft.routing,
-      draft.maxCostMicros,
+      pricingDraft.billing,
+      pricingDraft.routing,
+      pricingDraft.maxCostMicros,
       metrics,
       startedPrices,
     ],
@@ -1222,61 +1256,76 @@ export function PlaygroundPricing({
       : undefined) ??
     displayRoute;
   const requestedCount =
-    typeof draft.input.count === 'number' &&
-    Number.isInteger(draft.input.count) &&
-    draft.input.count > 0
-      ? draft.input.count
+    typeof pricingDraft.input.count === 'number' &&
+    Number.isInteger(pricingDraft.input.count) &&
+    pricingDraft.input.count > 0
+      ? pricingDraft.input.count
       : 1;
-  const routesForDraft = eligibleReuseRoutes(
+  const offers = useMemo(() => {
+    const routesForDraft = eligibleReuseRoutes(
+      model,
+      routes,
+      catalog.deployments,
+      pricingDraft,
+      pricingDraft.operation,
+    ).filter(
+      (route) =>
+        (!pricingDraft.previousJobId && !pricingDraft.input.draftJobId) || route.id === active?.id,
+    );
+    return routesForDraft
+      .map((route) => {
+        const deployment = catalog.deployments.find((d) => d.id === route.deploymentId)!;
+        const identity = routeIdentity(catalog, route, pricingDraft.operation, routes);
+        const official = model.authorProviderIds.includes(deployment.providerId);
+        const target: WebRoutePromotionTarget = {
+          routeId: route.id,
+          modelId: model.id,
+          deploymentId: deployment.id,
+          providerId: deployment.providerId,
+          modality: model.modality,
+          operation: pricingDraft.operation,
+          official,
+          count: requestedCount,
+        };
+        const promotion = direct ? null : (matchRoutePromotion?.(target) ?? null);
+        const item = costSummary.estimates?.find((x) => x.routeId === route.id);
+        const list = item?.issue ? null : (item?.price ?? null);
+        const price =
+          promotion && list !== null ? applyWebPromotionDiscountMicros(list, promotion) : list;
+        const hold =
+          promotion && item?.hold != null
+            ? applyWebPromotionDiscountMicros(item.hold, promotion)
+            : item?.hold;
+        const eligible = item ? (item.eligible ?? (!item.issue && list !== null)) : false;
+        return {
+          routeId: route.id,
+          route,
+          identity,
+          official,
+          target,
+          promotion,
+          list,
+          price,
+          hold,
+          eligible,
+          issue: item?.issue,
+        };
+      })
+      .sort(
+        (a, b) =>
+          (a.price ?? Infinity) - (b.price ?? Infinity) || a.route.id.localeCompare(b.route.id),
+      );
+  }, [
     model,
     routes,
-    catalog.deployments,
-    draft,
-    draft.operation,
-  ).filter((route) => (!draft.previousJobId && !draft.input.draftJobId) || route.id === active?.id);
-  const offers = routesForDraft
-    .map((route) => {
-      const deployment = catalog.deployments.find((d) => d.id === route.deploymentId)!;
-      const identity = routeIdentity(catalog, route, draft.operation, routes);
-      const official = model.authorProviderIds.includes(deployment.providerId);
-      const target: WebRoutePromotionTarget = {
-        routeId: route.id,
-        modelId: model.id,
-        deploymentId: deployment.id,
-        providerId: deployment.providerId,
-        modality: model.modality,
-        operation: draft.operation,
-        official,
-        count: requestedCount,
-      };
-      const promotion = direct ? null : (matchRoutePromotion?.(target) ?? null);
-      const item = costSummary.estimates?.find((x) => x.routeId === route.id);
-      const list = item?.issue ? null : (item?.price ?? null);
-      const price =
-        promotion && list !== null ? applyWebPromotionDiscountMicros(list, promotion) : list;
-      const hold =
-        promotion && item?.hold != null
-          ? applyWebPromotionDiscountMicros(item.hold, promotion)
-          : item?.hold;
-      const eligible = item ? (item.eligible ?? (!item.issue && list !== null)) : false;
-      return {
-        routeId: route.id,
-        route,
-        identity,
-        official,
-        target,
-        promotion,
-        list,
-        price,
-        hold,
-        eligible,
-        issue: item?.issue,
-      };
-    })
-    .sort(
-      (a, b) =>
-        (a.price ?? Infinity) - (b.price ?? Infinity) || a.route.id.localeCompare(b.route.id),
-    );
+    catalog,
+    pricingDraft,
+    active?.id,
+    requestedCount,
+    direct,
+    matchRoutePromotion,
+    costSummary,
+  ]);
   const selected = selectPlaygroundOffer({
     offers,
     pinnedRouteId: active?.id,
@@ -2063,4 +2112,4 @@ export function PlaygroundPricing({
       )}
     </section>
   );
-}
+});
