@@ -900,6 +900,12 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
         path,
       );
       expect(blocked.status, path).toBe(403);
+      expect(await blocked.json()).toEqual({
+        error: {
+          code: 'origin_denied',
+          message: 'Sign-in continuation requires an active login session from /auth/login.',
+        },
+      });
       expect(blocked.headers.get('cache-control')).toBe('no-store');
       expect(blocked.headers.get('x-robots-tag')).toBe('noindex, nofollow');
     }
@@ -932,6 +938,7 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
         '/auth/start/google?t=expired',
       );
       expect(rejected.status).toBe(403);
+      expect(await rejected.json()).toMatchObject({ error: { code: 'origin_denied' } });
     }
     expect(calls).toHaveLength(0);
 
@@ -986,5 +993,53 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
     expect(cookieOnly.status).toBe(303);
     expect(calls).toHaveLength(3);
     expect(calls[2]!.headers.get('user-agent')).toBe('Mozilla/5.0 Safari/605.1.15');
+  });
+
+  it('recognizes configured OPENGEN_PUBLIC_URL /auth/login referers when Next.js internal request.url uses a different bind host', async () => {
+    const calls: Array<{ url: string; headers: Headers }> = [];
+    const forward = createForwarder({
+      env: {
+        MEDIA_ROUTER_API_URL: backend,
+        OPENGEN_PUBLIC_URL: 'http://127.0.0.1:4323',
+      },
+      transport: async () => 'gcp-id-token',
+      request: async (url, init) => {
+        calls.push({ url: String(url), headers: new Headers(init?.headers) });
+        return new Response(null, {
+          status: 303,
+          headers: { location: 'https://accounts.google.com/o/oauth2/v2/auth' },
+        });
+      },
+    });
+
+    // Next.js `next start --hostname 127.0.0.1` exposes `http://localhost:4323/...` in request.url
+    // while the browser sends `referer: http://127.0.0.1:4323/auth/login`.
+    const configuredOriginReferer = await forward(
+      new Request('http://localhost:4323/auth/start/oidc?t=signed', {
+        method: 'GET',
+        headers: {
+          'sec-fetch-site': 'same-origin',
+          referer: 'http://127.0.0.1:4323/auth/login',
+        },
+      }),
+      '/auth/start/oidc?t=signed',
+    );
+    expect(configuredOriginReferer.status).toBe(303);
+    expect(calls).toHaveLength(1);
+
+    // Untrusted external origins remain rejected at the edge with structured origin_denied.
+    const crossOriginReferer = await forward(
+      new Request('http://localhost:4323/auth/start/oidc?t=signed', {
+        method: 'GET',
+        headers: {
+          'sec-fetch-site': 'same-origin',
+          referer: 'https://attacker.example/auth/login',
+        },
+      }),
+      '/auth/start/oidc?t=signed',
+    );
+    expect(crossOriginReferer.status).toBe(403);
+    expect(await crossOriginReferer.json()).toMatchObject({ error: { code: 'origin_denied' } });
+    expect(calls).toHaveLength(1);
   });
 });

@@ -1,10 +1,14 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { NextConfig } from 'next';
-import {
-  DISCOVERY_DYNAMIC_CDN_CACHE_CONTROL,
-  DISCOVERY_STATIC_CDN_CACHE_CONTROL,
-} from './app/discovery-cache';
+
+// Keep in sync with `app/discovery-cache.ts` (asserted in tests/web-cwv-csp-bfcache.test.ts).
+// Avoid runtime local `.ts` imports in next.config.ts because Next.js transpiles it to CJS
+// (`next.config.compiled.js`) and `next start <dir>` from a parent workspace cannot require `.ts`.
+const DISCOVERY_STATIC_CDN_CACHE_CONTROL =
+  'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400';
+const DISCOVERY_DYNAMIC_CDN_CACHE_CONTROL =
+  'public, max-age=300, s-maxage=300, stale-while-revalidate=86400';
 
 const eeWebBase = existsSync(path.resolve(__dirname, '../../ee/web/src/index.ts'))
   ? '../../ee/web/src'
