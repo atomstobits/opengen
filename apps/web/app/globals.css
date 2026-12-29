@@ -1401,6 +1401,7 @@ body:has(
   background: var(--surface);
   color: var(--muted);
   font: 450 14px/1.5 var(--sans);
+  white-space: normal;
   text-shadow: none;
   text-align: left;
   box-shadow: 0 8px 28px #04130e70;
@@ -3466,6 +3467,12 @@ select option {
   min-height: 44px;
   margin: 0 0 18px;
 }
+.series-hero-cta[data-state='checking'] {
+  min-height: 44px;
+}
+.series-hero-cta[data-state='checking'][data-note-slot='true'] {
+  min-height: 82px;
+}
 .series-signup-cta,
 .series-connect-cta {
   min-height: 44px;
@@ -3484,8 +3491,30 @@ select option {
   border-color: var(--control-line-hover);
 }
 .series-hero-cta .generation-signup-note {
+  flex-basis: 100%;
   justify-content: flex-start;
-  min-height: 28px;
+  min-height: 30px;
+  gap: 6px;
+}
+.series-hero-cta [data-testid='series-hero-signedin-note'] {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.series-hero-note-link {
+  color: var(--ink);
+  font-weight: 560;
+  text-decoration: underline;
+  text-decoration-color: var(--control-line-hover);
+  text-underline-offset: 3px;
+}
+.series-hero-note-link:hover {
+  color: var(--accent, var(--ink));
+  text-decoration-color: currentColor;
+}
+.series-hero-note-sep {
+  color: var(--subtle);
 }
 .series-meta {
   display: flex;
@@ -3544,11 +3573,23 @@ select option {
     margin-bottom: 14px;
     gap: 6px 12px;
   }
+  .series-hero-cta[data-state='checking'] {
+    min-height: 90px;
+  }
+  .series-hero-cta[data-state='checking'][data-note-slot='true'] {
+    min-height: 126px;
+  }
   .series-signup-cta,
   .series-connect-cta {
+    width: 100%;
+    justify-content: center;
     min-height: 42px;
     padding: 0 15px;
     font-size: 14px;
+  }
+  .series-hero-cta .generation-signup-note {
+    min-height: 30px;
+    font-size: 13px;
   }
   .series-meta {
     font-size: 12px;

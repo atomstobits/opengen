@@ -6,7 +6,12 @@ import { VariantLink, useSeriesQuote } from './series-quote';
 import { McpIcon } from './brand-icons';
 import { trackClientEvent } from './edition-analytics';
 import { buildLoginHref, useHeaderSession } from './header-session';
-import { buildSeriesHeroSignupState, resolveSeriesPlaygroundHref } from './series-signup-cta';
+import {
+  buildSeriesHeroSignedInState,
+  buildSeriesHeroSignupState,
+  isSeriesEstimateFreeOffer,
+  resolveSeriesPlaygroundHref,
+} from './series-signup-cta';
 import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
 import { Icon } from './ui';
 
@@ -39,6 +44,12 @@ export function SeriesSidebar({
     quote,
     matchOffer,
   });
+  const currentModelHasFreeOffer = isSeriesEstimateFreeOffer({
+    modelId,
+    operation,
+    quote,
+    matchOffer,
+  });
   const signupCta = buildSeriesHeroSignupState({
     edition: webEditionClient.edition,
     authenticated,
@@ -54,6 +65,17 @@ export function SeriesSidebar({
       generationSignup: generationSignupLabel,
       apiKey: 'Get free API key',
     },
+  });
+  const signedInCta = buildSeriesHeroSignedInState({
+    edition: webEditionClient.edition,
+    authenticated,
+    checkingAuthority,
+    playgroundHref: activePlaygroundHref,
+    currentModelHasFreeOffer,
+    promotionBanner,
+    promotionsPending,
+    balanceMicros: headerSession?.balance?.availableMicros ?? null,
+    balanceStatus: headerSession?.balanceStatus ?? 'idle',
   });
   const sidebarSignupKey = signupCta.offer
     ? 'sign_up_free'
@@ -234,16 +256,16 @@ export function SeriesSidebar({
               </button>
               {signupCta.showSignupNote && <SignupNote offer={signupCta.offer} />}
             </>
-          ) : authenticated ? (
+          ) : signedInCta.visible ? (
             <>
               <a
                 className="button button-dark series-sidebar-primary"
-                href={activePlaygroundHref}
+                href={signedInCta.primaryHref}
                 rel="nofollow"
                 data-testid="series-sidebar-playground"
                 onClick={() =>
                   trackClientEvent('series_cta_clicked', {
-                    cta: 'open_playground',
+                    cta: signedInCta.primaryCtaKey,
                     surface: 'sidebar',
                     series_id: seriesId ?? activeModelId,
                     model_id: activeModelId,
@@ -251,7 +273,7 @@ export function SeriesSidebar({
                   })
                 }
               >
-                Open in Playground <Icon name="arrow" size={14} />
+                {signedInCta.primaryLabel} <Icon name="arrow" size={14} />
               </a>
               <button
                 type="button"
@@ -272,6 +294,28 @@ export function SeriesSidebar({
                 <McpIcon size={14} />
                 Connect Claude / ChatGPT
               </button>
+              {signedInCta.noteKind === 'free_other' && signedInCta.freeOfferHref && (
+                <span className="generation-signup-note">
+                  <a
+                    className="series-hero-note-link"
+                    href={signedInCta.freeOfferHref}
+                    rel="nofollow"
+                    title={signedInCta.freeOfferHeadline ?? undefined}
+                    onClick={() =>
+                      trackClientEvent('series_cta_clicked', {
+                        cta: 'open_free_playground',
+                        surface: 'sidebar',
+                        series_id: seriesId ?? activeModelId,
+                        model_id: activeModelId,
+                        signed_in: true,
+                      })
+                    }
+                  >
+                    {signedInCta.freeRemainingUnits} free{' '}
+                    {signedInCta.freeRemainingUnits === 1 ? 'generation' : 'generations'} ready →
+                  </a>
+                </span>
+              )}
             </>
           ) : null}
         </div>

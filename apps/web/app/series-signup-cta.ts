@@ -1,7 +1,7 @@
 import type { Operation } from '@media-router/contracts';
 import type { PublicSignup, WebPromotionBannerSummary } from './edition-contract';
 import { playgroundHref, samplePlaygroundHref } from './links';
-import { playgroundRoute, type Estimate } from './series-estimates';
+import { matchEstimateOffer, playgroundRoute, type Estimate } from './series-estimates';
 
 export interface SeriesHeroSignupLabels {
   readonly signup: string;
@@ -31,10 +31,96 @@ export interface SeriesHeroSignupState {
   readonly showSignupNote: boolean;
 }
 
+export interface SeriesHeroSignedInInput {
+  readonly edition: 'oss' | 'ee';
+  readonly authenticated: boolean;
+  readonly checkingAuthority: boolean;
+  readonly playgroundHref: string;
+  readonly currentModelHasFreeOffer: boolean;
+  readonly promotionBanner: WebPromotionBannerSummary | null;
+  readonly promotionsPending: boolean;
+  readonly balanceMicros: number | null;
+  readonly balanceStatus: 'idle' | 'loading' | 'ready' | 'unavailable';
+}
+
+export type SeriesHeroSignedInNoteKind =
+  'free_current' | 'free_other' | 'zero_balance' | 'standard' | 'none';
+
+export interface SeriesHeroSignedInState {
+  readonly visible: boolean;
+  readonly primaryLabel: string;
+  readonly primaryHref: string;
+  readonly primaryCtaKey: 'open_playground' | 'open_free_playground';
+  readonly showNoteSlot: boolean;
+  readonly noteKind: SeriesHeroSignedInNoteKind;
+  readonly freeRemainingUnits: number;
+  readonly freeOfferHref: string | null;
+  readonly freeOfferHeadline: string | null;
+  readonly billingHref: string;
+}
+
+const BLOCKED_OFFER_HREF_PREFIX = /^\/(?:api|auth|oauth|webhooks|v1|mcp|\.well-known)(?:\/|$)/i;
+
 function isActiveGenerationOffer(
   banner: WebPromotionBannerSummary | null | undefined,
 ): banner is WebPromotionBannerSummary & { freeQuotaLimit: number } {
   return Boolean(banner?.requiresSignUp && (banner.freeQuotaLimit ?? 0) > 0);
+}
+
+/**
+ * Validates that a signed-in promotion CTA destination is a safe same-origin relative path
+ * outside auth/API prefixes.
+ */
+export function resolveSafeSeriesOfferHref(raw?: string | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    /[\u0000-\u001f\u007f\\\t\n\r]/.test(trimmed)
+  ) {
+    return null;
+  }
+  const pathname = trimmed.split(/[?#]/)[0] ?? '';
+  if (/%(?:2f|5c|00|2e)/i.test(pathname)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed, 'https://opengen.invalid');
+  } catch {
+    return null;
+  }
+  if (
+    parsed.origin !== 'https://opengen.invalid' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.pathname !== pathname
+  ) {
+    return null;
+  }
+  if (BLOCKED_OFFER_HREF_PREFIX.test(parsed.pathname)) return null;
+  return trimmed;
+}
+
+/**
+ * Returns true when the currently selected series model/operation has an active signed-in
+ * free-generations promotion with remaining quota.
+ */
+export function isSeriesEstimateFreeOffer({
+  modelId,
+  operation,
+  quote,
+  matchOffer,
+}: {
+  modelId: string;
+  operation?: Operation;
+  quote?: Estimate;
+  matchOffer?: Parameters<typeof playgroundRoute>[1];
+}): boolean {
+  const matchingQuote = quote && quote.model.id === modelId ? quote : undefined;
+  if (!matchingQuote) return false;
+  if (operation && operation !== matchingQuote.model.operation) return false;
+  const matched = matchEstimateOffer(matchingQuote, matchOffer);
+  return Boolean(matched?.kind === 'free-generations' && (matched.remainingFreeUnits ?? 0) > 0);
 }
 
 /**
@@ -82,6 +168,79 @@ export function buildSeriesHeroSignupState(input: SeriesHeroSignupInput): Series
     nofollow: href.startsWith('/auth/login'),
     offer,
     showSignupNote: true,
+  };
+}
+
+/**
+ * Resolves the above-the-fold signed-in hero CTA state for `/[provider]/[series]` pages so
+ * authenticated visitors keep the same visual footprint (preventing Mobile & Desktop CLS when
+ * anonymous ISR HTML hydrates into a signed-in session) and get an immediate Playground /
+ * free-generations / BYOK path without hitting a bare `$0.00` wall.
+ */
+export function buildSeriesHeroSignedInState(
+  input: SeriesHeroSignedInInput,
+): SeriesHeroSignedInState {
+  const billingHref = `/billing?topup=1&returnTo=${encodeURIComponent(input.playgroundHref)}`;
+  if (input.checkingAuthority || !input.authenticated) {
+    return {
+      visible: false,
+      primaryLabel: '',
+      primaryHref: '',
+      primaryCtaKey: 'open_playground',
+      showNoteSlot: false,
+      noteKind: 'none',
+      freeRemainingUnits: 0,
+      freeOfferHref: null,
+      freeOfferHeadline: null,
+      billingHref,
+    };
+  }
+
+  const freeRemainingUnits =
+    input.promotionBanner &&
+    !input.promotionBanner.requiresSignUp &&
+    typeof input.promotionBanner.freeRemainingUnits === 'number' &&
+    Number.isFinite(input.promotionBanner.freeRemainingUnits) &&
+    input.promotionBanner.freeRemainingUnits > 0
+      ? Math.trunc(input.promotionBanner.freeRemainingUnits)
+      : 0;
+  const freeOfferHref =
+    freeRemainingUnits > 0 ? resolveSafeSeriesOfferHref(input.promotionBanner?.ctaHref) : null;
+  const freeOfferHeadline =
+    freeRemainingUnits > 0 && typeof input.promotionBanner?.headline === 'string'
+      ? input.promotionBanner.headline.trim() || null
+      : null;
+
+  const isFreeOnCurrentModel = freeRemainingUnits > 0 && input.currentModelHasFreeOffer;
+  const showNoteSlot = input.edition === 'ee';
+  let noteKind: SeriesHeroSignedInNoteKind = 'none';
+  if (showNoteSlot) {
+    if (isFreeOnCurrentModel) {
+      noteKind = 'free_current';
+    } else if (freeRemainingUnits > 0 && freeOfferHref) {
+      noteKind = 'free_other';
+    } else if (
+      input.balanceStatus === 'ready' &&
+      input.balanceMicros === 0 &&
+      !input.promotionsPending
+    ) {
+      noteKind = 'zero_balance';
+    } else {
+      noteKind = 'standard';
+    }
+  }
+
+  return {
+    visible: true,
+    primaryLabel: isFreeOnCurrentModel ? 'Generate free in Playground' : 'Open in Playground',
+    primaryHref: input.playgroundHref,
+    primaryCtaKey: isFreeOnCurrentModel ? 'open_free_playground' : 'open_playground',
+    showNoteSlot,
+    noteKind,
+    freeRemainingUnits,
+    freeOfferHref,
+    freeOfferHeadline,
+    billingHref,
   };
 }
 

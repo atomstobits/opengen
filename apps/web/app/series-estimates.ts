@@ -78,6 +78,47 @@ export function cheapest(model: HomeModel, presets = model.presets): Estimate | 
 }
 
 /**
+ * Builds the canonical promotion matcher target for a series sample quote route.
+ */
+export function routePromotionTarget(
+  model: HomeModel,
+  rate: HomeRate,
+): WebRoutePromotionTarget | null {
+  if (!rate.deployment) return null;
+  return {
+    routeId: rate.id,
+    modelId: model.id,
+    deploymentId: rate.deployment,
+    providerId: rate.provider,
+    modality:
+      model.unit === 'image'
+        ? 'image'
+        : model.operation === 'text-to-video'
+          ? 'video'
+          : model.operation === 'text-to-3d' || model.unit === 'model'
+            ? '3d'
+            : model.operation === 'world-session' || model.unit === 'session-second'
+              ? 'world'
+              : 'audio',
+    operation: model.operation,
+    official: rate.official,
+  };
+}
+
+/**
+ * Resolves the active promotion preview for the chosen route of a series sample quote.
+ */
+export function matchEstimateOffer(
+  estimate: Estimate,
+  matchOffer?: (target: WebRoutePromotionTarget) => WebRoutePromotionPreview | null,
+): WebRoutePromotionPreview | null {
+  if (!matchOffer) return null;
+  const chosen = playgroundRoute(estimate, matchOffer);
+  const target = routePromotionTarget(estimate.model, chosen);
+  return target ? matchOffer(target) : null;
+}
+
+/**
  * The route a Playground link should open for these settings: the cheapest one after any running
  * offer. A route the visitor picked over a cheaper one is kept.
  */
@@ -86,27 +127,9 @@ export function playgroundRoute(
   matchOffer?: (target: WebRoutePromotionTarget) => WebRoutePromotionPreview | null,
 ): HomeRate {
   if (!matchOffer || cost !== preset.quotes[0]?.[1]) return rate;
-  const offered = ({ id, provider, deployment, official }: HomeRate, list: number) => {
-    const offer = deployment
-      ? matchOffer({
-          routeId: id,
-          modelId: model.id,
-          deploymentId: deployment,
-          providerId: provider,
-          modality:
-            model.unit === 'image'
-              ? 'image'
-              : model.operation === 'text-to-video'
-                ? 'video'
-                : model.operation === 'text-to-3d' || model.unit === 'model'
-                  ? '3d'
-                  : model.operation === 'world-session' || model.unit === 'session-second'
-                    ? 'world'
-                    : 'audio',
-          operation: model.operation,
-          official,
-        })
-      : null;
+  const offered = (candidate: HomeRate, list: number) => {
+    const target = routePromotionTarget(model, candidate);
+    const offer = target ? matchOffer(target) : null;
     return offer ? applyWebPromotionDiscountMicros(list, offer) : list;
   };
   let best = { rate, cost: offered(rate, cost) };
