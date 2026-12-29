@@ -137,12 +137,14 @@ export function PriceLab({
 
   useEffect(() => {
     const read = (event?: Event) => {
+      const search = window.location.search;
+      // Same-page section jumps (#hash) emit popstate without changing location.search;
+      // never reset a user's edited sample when the query string is unchanged.
+      if (resolvedSearchRef.current === search) return;
       const isPopState = event?.type === 'popstate';
       if (isPopState) {
         userInteractedRef.current = false;
       }
-      const search = window.location.search;
-      if (!isPopState && resolvedSearchRef.current === search) return;
       const query = new URLSearchParams(search);
       const requestedVariant = query.get('variant');
       if (!requestedVariant) {
