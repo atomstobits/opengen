@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import { preload } from 'react-dom';
 import type { Model } from '@media-router/contracts';
 import { ModelIcon } from './brand-icons';
@@ -57,7 +58,7 @@ function ExampleCard({
 }
 
 /** Whole examples in one side-scrolling row. Wide screens use the gallery beside the form. */
-export function ExampleRow({
+export const ExampleRow = memo(function ExampleRow({
   model,
   examples,
   ideas,
@@ -133,4 +134,4 @@ export function ExampleRow({
       )}
     </section>
   );
-}
+});

@@ -5,8 +5,10 @@ import {
   clearRecovery,
   equivalentRequestFingerprints,
   findSubmission,
+  matchSubmissionReceipt,
   prepareSubmission,
   readRecovery,
+  readSubmissionReceipts,
   recordSubmissionJob,
   recordSubmissionRejection,
   recoveryContext,
@@ -412,5 +414,29 @@ describe('private playground browser recovery', () => {
       fingerprint: requestFingerprint(canonicalRequest),
       attemptAfter: 'job-legacy-1',
     });
+  });
+
+  it('reads submission receipts once and matches latest fingerprint in memory without extra storage reads', () => {
+    const storage = new MemoryStorage();
+    const firstFp = requestFingerprint(request);
+    const secondReq: GenerateInput = {
+      ...request,
+      input: { ...request.input, prompt: 'Second synthetic prompt.' },
+    };
+    const secondFp = requestFingerprint(secondReq);
+
+    const first = prepareSubmission(storage, context, request, () => 'sub-key-1');
+    expect(recordSubmissionJob(storage, context, first, 'job-1')).toBe(true);
+    const retry = prepareSubmission(storage, context, request, () => 'sub-key-2', 'job-1');
+    expect(retry.key).toBe('sub-key-2');
+
+    const receipts = readSubmissionReceipts(storage, context);
+    expect(receipts).toHaveLength(2);
+    expect(matchSubmissionReceipt(receipts, firstFp)).toMatchObject({ key: 'sub-key-2' });
+    expect(matchSubmissionReceipt(receipts, [secondFp, firstFp])).toMatchObject({
+      key: 'sub-key-2',
+    });
+    expect(matchSubmissionReceipt(receipts, secondFp)).toBeUndefined();
+    expect(matchSubmissionReceipt([], firstFp)).toBeUndefined();
   });
 });

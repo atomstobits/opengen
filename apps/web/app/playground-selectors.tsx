@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getModelProvider, getSeriesForModel } from '@media-router/catalog';
 import {
   isRetired,
@@ -36,13 +36,31 @@ const MODALITY_FILTERS: { id: ModalityFilter; label: string }[] = [
   { id: 'world', label: 'World' },
 ];
 
+function filterPickerEntries(
+  entries: readonly PickerEntry[],
+  modality: ModalityFilter,
+  rawQuery: string,
+  selectedModelId: string,
+): PickerEntry[] {
+  const tokens = rawQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return entries
+    .filter((entry) => {
+      // A model can close while the page is open.
+      if (isRetired(entry.model) || entry.model.modality !== modality) return false;
+      return tokens.every((token) => entry.haystack.includes(token));
+    })
+    .sort(
+      (a, b) => Number(b.model.id === selectedModelId) - Number(a.model.id === selectedModelId),
+    );
+}
+
 type SelectorProps = {
   catalog: Catalog;
   selectedModel: Model;
   onSelectModel: (modelId: string) => void;
 };
 
-export function PlaygroundModelSelector(props: SelectorProps) {
+export const PlaygroundModelSelector = memo(function PlaygroundModelSelector(props: SelectorProps) {
   return (
     <>
       <ModelPicker {...props} />
@@ -52,7 +70,7 @@ export function PlaygroundModelSelector(props: SelectorProps) {
       />
     </>
   );
-}
+});
 
 function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
   const [open, setOpen] = useState(false);
@@ -106,21 +124,14 @@ function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
           haystack,
         } satisfies PickerEntry;
       })
-      .filter((entry) => entry.operations.length > 0)
-      .sort(
-        (a, b) => Number(b.model.id === selectedModel.id) - Number(a.model.id === selectedModel.id),
-      );
-  }, [catalog, selectedModel.id]);
+      .filter((entry) => entry.operations.length > 0);
+  }, [catalog]);
 
+  const deferredQuery = useDeferredValue(query);
   const matches = useMemo(() => {
     if (!open) return [];
-    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return baseEntries.filter((entry) => {
-      // A model can close while the page is open.
-      if (isRetired(entry.model) || entry.model.modality !== modality) return false;
-      return tokens.every((token) => entry.haystack.includes(token));
-    });
-  }, [open, baseEntries, modality, query]);
+    return filterPickerEntries(baseEntries, modality, deferredQuery, selectedModel.id);
+  }, [open, baseEntries, modality, deferredQuery, selectedModel.id]);
 
   const closeMenu = (restoreFocus = false) => {
     setOpen(false);
@@ -298,9 +309,17 @@ function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
                     setActiveIndex((current) =>
                       matches.length ? (current - 1 + matches.length) % matches.length : 0,
                     );
-                  } else if (event.key === 'Enter' && matches[activeIndex]) {
-                    event.preventDefault();
-                    commitModel(matches[activeIndex].model.id);
+                  } else if (event.key === 'Enter') {
+                    const liveMatches =
+                      query === deferredQuery
+                        ? matches
+                        : filterPickerEntries(baseEntries, modality, query, selectedModel.id);
+                    const target =
+                      query === deferredQuery ? liveMatches[activeIndex] : liveMatches[0];
+                    if (target) {
+                      event.preventDefault();
+                      commitModel(target.model.id);
+                    }
                   }
                 }}
               />

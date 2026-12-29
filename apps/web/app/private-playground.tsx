@@ -152,6 +152,8 @@ import {
   recordSubmissionRejection,
   findSubmission,
   findSubmissionForJob,
+  readSubmissionReceipts,
+  matchSubmissionReceipt,
   type RecoveryContext,
 } from './playground-recovery';
 import styles from './private-playground.module.css';
@@ -1443,22 +1445,96 @@ export function Playground({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boundary, contextKey]);
 
+  const mountedRef = useRef(true);
+  const lastPersistedContextKeyRef = useRef<string | null>(null);
+  const pendingDraftPersistRef = useRef<{
+    timer: ReturnType<typeof setTimeout> | null;
+    flush: () => void;
+    cancel: () => void;
+  } | null>(null);
+  const pendingHandoffPersistRef = useRef<{
+    timer: ReturnType<typeof setTimeout> | null;
+    flush: () => void;
+    cancel: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const flushAll = () => {
+      pendingDraftPersistRef.current?.flush();
+      pendingHandoffPersistRef.current?.flush();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushAll();
+    };
+    window.addEventListener('pagehide', flushAll);
+    window.addEventListener('beforeunload', flushAll);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener('pagehide', flushAll);
+      window.removeEventListener('beforeunload', flushAll);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      flushAll();
+    };
+  }, []);
+
+  // Flush any pending draft write for the previous scope/operation before switching namespaces.
+  useEffect(() => {
+    return () => {
+      pendingDraftPersistRef.current?.flush();
+      lastPersistedContextKeyRef.current = null;
+    };
+  }, [boundary, contextKey]);
+
   useEffect(() => {
     if (!context || loadedKey !== contextKey) return;
-    try {
-      setStorageReady(writeRecovery(sessionStorage, context, 'draft', draft));
-    } catch {
-      setStorageReady(false);
-    }
-    try {
-      if (draft.input.prompt?.trim() || draft.input.script?.trim()) {
-        writeDraftBackup(localStorage, context, draft);
-      } else {
-        clearDraftBackup(localStorage, context);
+    const persistNow = () => {
+      try {
+        const ok = writeRecovery(sessionStorage, context, 'draft', draft);
+        if (mountedRef.current) setStorageReady(ok);
+      } catch {
+        if (mountedRef.current) setStorageReady(false);
       }
-    } catch {
-      // Optional localStorage backup; never blocks generation when restricted.
+      try {
+        if (draft.input.prompt?.trim() || draft.input.script?.trim()) {
+          writeDraftBackup(localStorage, context, draft);
+        } else {
+          clearDraftBackup(localStorage, context);
+        }
+      } catch {
+        // Optional localStorage backup; never blocks generation when restricted.
+      }
+    };
+    pendingDraftPersistRef.current?.cancel();
+    // Write once synchronously right after a namespace finishes loading so reloads and tests
+    // immediately observe the loaded draft, then debounce subsequent keystroke edits.
+    if (lastPersistedContextKeyRef.current !== contextKey) {
+      lastPersistedContextKeyRef.current = contextKey;
+      persistNow();
+      return;
     }
+    let active = true;
+    const entry = {
+      timer: null as ReturnType<typeof setTimeout> | null,
+      cancel() {
+        active = false;
+        if (entry.timer !== null) {
+          clearTimeout(entry.timer);
+          entry.timer = null;
+        }
+        if (pendingDraftPersistRef.current === entry) {
+          pendingDraftPersistRef.current = null;
+        }
+      },
+      flush() {
+        if (!active) return;
+        entry.cancel();
+        persistNow();
+      },
+    };
+    entry.timer = setTimeout(() => entry.flush(), 200);
+    pendingDraftPersistRef.current = entry;
   }, [draft, contextKey, loadedKey]);
 
   useEffect(() => {
@@ -1488,9 +1564,32 @@ export function Playground({
   }, [sessionResolved, session.authenticated, authorityPending, model.id, draft.operation]);
 
   useEffect(() => {
-    if (!sessionResolved || session.authenticated || authorityPending || !signedOutEdited.current)
+    if (!sessionResolved || session.authenticated || authorityPending || !signedOutEdited.current) {
+      pendingHandoffPersistRef.current?.cancel();
       return;
-    writeSignInHandoff(draft);
+    }
+    pendingHandoffPersistRef.current?.cancel();
+    let active = true;
+    const entry = {
+      timer: null as ReturnType<typeof setTimeout> | null,
+      cancel() {
+        active = false;
+        if (entry.timer !== null) {
+          clearTimeout(entry.timer);
+          entry.timer = null;
+        }
+        if (pendingHandoffPersistRef.current === entry) {
+          pendingHandoffPersistRef.current = null;
+        }
+      },
+      flush() {
+        if (!active) return;
+        entry.cancel();
+        writeSignInHandoff(draft);
+      },
+    };
+    entry.timer = setTimeout(() => entry.flush(), 200);
+    pendingHandoffPersistRef.current = entry;
   }, [draft, sessionResolved, session.authenticated, authorityPending]);
 
   useEffect(() => {
@@ -1705,27 +1804,38 @@ export function Playground({
     }
   }, [transferredDraft, resultKey, authorityPending]);
 
-  const { savedSubmission, hasResultSubmission } = useMemo(() => {
-    let saved: ReturnType<typeof findSubmission>;
+  const [receiptJournalRevision, setReceiptJournalRevision] = useState(0);
+  const bumpReceiptJournalRevision = () => {
+    if (mountedRef.current) setReceiptJournalRevision((rev) => rev + 1);
+  };
+  const { submissionReceipts, hasResultSubmission } = useMemo(() => {
+    let receipts: ReturnType<typeof readSubmissionReceipts> = [];
     let hasResult = false;
     try {
-      if (context && loadedKey === contextKey)
-        saved = findSubmission(
-          sessionStorage,
-          context,
-          equivalentRequestFingerprints(validRequest ?? draft, catalog),
-        );
-      if (job) {
-        const resultContext = recoveryContext(session, job.input.modelId, job.input.operation);
-        if (resultContext)
-          hasResult = !!findSubmissionForJob(sessionStorage, resultContext, job.id);
+      if (typeof sessionStorage !== 'undefined') {
+        if (context && loadedKey === contextKey) {
+          receipts = readSubmissionReceipts(sessionStorage, context);
+        }
+        if (job) {
+          const resultContext = recoveryContext(session, job.input.modelId, job.input.operation);
+          if (resultContext)
+            hasResult = !!findSubmissionForJob(sessionStorage, resultContext, job.id);
+        }
       }
     } catch {
       // Generation still checks that its key survives a private storage write.
     }
-    return { savedSubmission: saved, hasResultSubmission: hasResult };
+    return { submissionReceipts: receipts, hasResultSubmission: hasResult };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contextKey, loadedKey, fingerprint, job?.id, busy]);
+  }, [contextKey, loadedKey, job?.id, busy, receiptJournalRevision]);
+  const savedSubmission = useMemo(() => {
+    if (!submissionReceipts.length) return undefined;
+    return matchSubmissionReceipt(
+      submissionReceipts,
+      equivalentRequestFingerprints(validRequest ?? draft, catalog),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [submissionReceipts, fingerprint, catalog]);
   const pendingAttempt =
     newAttempt?.fingerprint === fingerprint &&
     (!savedSubmission || newAttempt.jobId === savedSubmission.jobId)
@@ -1752,6 +1862,7 @@ export function Playground({
   }, [fingerprint, jsonDirty, controlsValid, newAttempt]);
 
   async function submitGeneration() {
+    pendingDraftPersistRef.current?.flush();
     let data: GenerateInput;
     try {
       data = buildRequest();
@@ -1802,6 +1913,7 @@ export function Playground({
             existing ? pendingAttempt?.jobId : undefined,
             catalog,
           );
+      if (!recover) bumpReceiptJournalRevision();
       const path = recover
         ? receipt.jobId
           ? `/api/generations/${encodeURIComponent(receipt.jobId)}`
@@ -1833,6 +1945,7 @@ export function Playground({
           admissionRejections.has(rejectionKey) &&
           recordSubmissionRejection(sessionStorage, context, receipt)
         ) {
+          bumpReceiptJournalRevision();
           submissionSent = false;
           if (snapshot.version === live.current.version) {
             setNewAttempt(null);
@@ -1850,6 +1963,7 @@ export function Playground({
         operation: data.operation,
       });
       const saved = recordSubmissionJob(sessionStorage, context, receipt, next.id);
+      bumpReceiptJournalRevision();
       writeRecovery(sessionStorage, context, 'job', { id: next.id, fingerprint: requestHash });
       if (snapshot.boundary === live.current.boundary && epoch === resultEpoch.current) {
         writeRecovery(sessionStorage, context, 'last-result', resultReceipt(next));
@@ -1994,6 +2108,7 @@ export function Playground({
   const loginHref = buildLoginHref({ returnTo: selectionHref });
   const hasSignedOutDraft = Boolean(sanitizeSignedOutDraft(draft));
   const keepDraftForSignIn = () => {
+    pendingHandoffPersistRef.current?.cancel();
     if (authorityPending) return;
     const owner = draftOwner(session);
     const expired = expiredDraft.current;
@@ -2318,7 +2433,8 @@ export function Playground({
   useEffect(() => {
     if (!jsonDirty && controlsValid) setBlockedOperationChange(false);
   }, [jsonDirty, controlsValid]);
-  const handleOperationChange = (operation: Operation) => {
+  const handleOperationChangeRef = useRef<(operation: Operation) => void>(() => {});
+  handleOperationChangeRef.current = (operation: Operation) => {
     // Both the operation picker and asset shortcuts replace the current editor.
     if (jsonDirty || !controlsValid) {
       setBlockedOperationChange(true);
@@ -2400,8 +2516,13 @@ export function Playground({
       }
     }
   };
+  const handleOperationChange = useCallback(
+    (operation: Operation) => handleOperationChangeRef.current(operation),
+    [],
+  );
 
   const resetDraft = () => {
+    pendingDraftPersistRef.current?.cancel();
     const fresh = initialPlaygroundRequest(
       model,
       routes,
@@ -2431,7 +2552,10 @@ export function Playground({
 
   const canReadWorkspace = !authorityPending && !!context?.scopes.includes('read');
   const showResult = canReadWorkspace && !!job;
-  const modelOperations = sortOperations(routes.flatMap((route) => route.operations));
+  const modelOperations = useMemo(
+    () => sortOperations(routes.flatMap((route) => route.operations)),
+    [routes],
+  );
   const assetShortcuts = getAssetOperationShortcuts(model.id, draft.operation, modelOperations);
   const modelStarterExample = useMemo(
     () => getPlaygroundExample(model.id, draft.operation),
@@ -2484,7 +2608,10 @@ export function Playground({
     () => collectExamples(catalog, activeExamples),
     [catalog, activeExamples],
   );
-  const examples = matchingExamples(gallery, model.id, draft.operation);
+  const examples = useMemo(
+    () => matchingExamples(gallery, model.id, draft.operation),
+    [gallery, model.id, draft.operation],
+  );
   const [exampleId, setExampleId] = useState(initialExampleId);
   const exactExample = examples.find((item) => item.id === exampleId) ?? examples[0];
   const pendingExactExample = Boolean(
@@ -2677,7 +2804,8 @@ export function Playground({
   );
   const previewIdea = ideas.find((item) => item.example.id === previewId);
   const preview = previewIdea?.example ?? examples.find((item) => item.id === previewId);
-  const openPreview = (item: GalleryExample) => setPreviewId(item.id);
+  const openPreview = useCallback((item: GalleryExample) => setPreviewId(item.id), []);
+  const openIdeas = useCallback(() => setIdeasOpen(true), []);
   const suspendPreview = Boolean(preview || ideasOpen);
   const allowPrompt =
     !authorityPending &&
@@ -2699,7 +2827,8 @@ export function Playground({
     if (undo.full) setControlsRevision((revision) => revision + 1);
     setUndo(null);
   }
-  function applyPrompt(text: string, name: 'prompt' | 'script' = 'prompt') {
+  const applyPromptRef = useRef<(text: string, name?: 'prompt' | 'script') => void>(() => {});
+  applyPromptRef.current = (text: string, name: 'prompt' | 'script' = 'prompt') => {
     if (!allowPrompt || text === draft.input[name]) return;
     const applied = { ...draft, input: { ...draft.input, [name]: text } };
     setUndo({ boundary, applied, previous: draft, full: false });
@@ -2713,7 +2842,11 @@ export function Playground({
       field?.focus({ preventScroll: true });
       field?.scrollIntoView({ block: 'nearest' });
     });
-  }
+  };
+  const applyPrompt = useCallback(
+    (text: string, name: 'prompt' | 'script' = 'prompt') => applyPromptRef.current(text, name),
+    [],
+  );
   useEffect(() => {
     setUndo(null);
     setIdeasOpen(false);
@@ -3089,7 +3222,7 @@ export function Playground({
               examples={examples}
               ideas={ideas}
               preview={openPreview}
-              seeAll={() => setIdeasOpen(true)}
+              seeAll={openIdeas}
             />
             <div
               ref={inputForm}

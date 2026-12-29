@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { memo, useEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   operationLabels,
   routeDurationsForOperation,
@@ -376,7 +376,7 @@ function OperationHelp({
   );
 }
 
-export function PlaygroundOperationSelector(props: Props) {
+export const PlaygroundOperationSelector = memo(function PlaygroundOperationSelector(props: Props) {
   const [help, setHelp] = useState<Operation | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const { operations, value, onChange } = props;
@@ -433,4 +433,4 @@ export function PlaygroundOperationSelector(props: Props) {
       )}
     </div>
   );
-}
+});
