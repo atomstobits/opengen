@@ -235,6 +235,20 @@ describe('immutable public input download', () => {
     ).rejects.toThrow('Input media must resolve only to public HTTPS addresses.');
   });
 
+  it('prefers verified IPv4 on dual-stack video hosts when AAAA appears first in DNS answers', async () => {
+    reply([png], { 'content-type': 'image/png' });
+    const result = await readPublicInput(url, {
+      resolve: async () => [
+        { address: '2607:f8b0:4007:1d::6', family: 6 },
+        { address: '173.194.26.38', family: 4 },
+      ],
+    });
+    expect(result).toMatchObject({ mediaType: 'image/png', byteLength: png.length });
+    expect(transport.request).toHaveBeenCalledTimes(1);
+    const [, options] = transport.request.mock.calls[0]!;
+    expect(options).toMatchObject({ family: 4 });
+  });
+
   it('never follows redirects by default, including redirects to private targets', async () => {
     const response = reply([], { location: 'https://127.0.0.1/private' }, 302);
     await expect(readPublicInput(url, { resolve: publicDns })).rejects.toMatchObject({

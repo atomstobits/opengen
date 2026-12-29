@@ -231,6 +231,27 @@ const KNOWN_AUTH_CRAWLER_UA_PATTERN =
   /\b(?:googlebot|google-inspectiontool|google-extended|bingbot|applebot|applebot-extended|duckduckbot|duckassistbot|baiduspider|yandexbot|slurp|petalbot|bytespider|ahrefsbot|semrushbot|mj12bot|dotbot|barkrowler|dataforseobot|gptbot|oai-searchbot|chatgpt-user|claudebot|claude-web|claude-user|anthropic-ai|perplexitybot|perplexity-user|mistralai-user|amazonbot|meta-externalagent|meta-externalfetcher|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|telegrambot|pinterestbot|ccbot|screaming frog|sitebulb|seznambot|sogou|exabot|rogerbot|blexbot|prongbot|crawler|spider|scraper|bot)\b|\b[a-z0-9_-]+bot\/\d/i;
 const SPOOFED_ANCIENT_CHROMIUM_UA_PATTERN = /\b(?:Chrome|Chromium)\/(\d+)\./i;
 const MIN_HUMAN_CHROMIUM_MAJOR = 80;
+const LOGIN_START_COOKIE_PATTERN = /(?:^|;\s*)(?:og_login_intent|og_oidc|og_email_otp)=/;
+
+function hasLoginStartCookie(cookieHeader: string | null | undefined): boolean {
+  return typeof cookieHeader === 'string' && LOGIN_START_COOKIE_PATTERN.test(cookieHeader);
+}
+
+function hasSameOriginLoginNavigationHint(request: Request): boolean {
+  const fetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase();
+  if (fetchSite === 'same-origin') return true;
+  const referer = request.headers.get('referer');
+  if (!referer) return false;
+  try {
+    const parsedReferer = new URL(referer);
+    const parsedRequest = new URL(request.url);
+    return (
+      parsedReferer.origin === parsedRequest.origin && parsedReferer.pathname === '/auth/login'
+    );
+  } catch {
+    return false;
+  }
+}
 
 export function isKnownAuthCrawlerUserAgent(userAgent: string | null | undefined): boolean {
   if (typeof userAgent !== 'string' || !userAgent) return false;
@@ -446,6 +467,23 @@ export function createForwarder(
         { status: 403, headers },
       );
     }
+    if (
+      loginStart &&
+      request.method === 'GET' &&
+      !hasLoginStartCookie(request.headers.get('cookie')) &&
+      !hasSameOriginLoginNavigationHint(request)
+    ) {
+      return Response.json(
+        { error: 'Sign-in continuation requires an active login session from /auth/login.' },
+        {
+          status: 403,
+          headers: {
+            'Cache-Control': 'no-store',
+            'X-Robots-Tag': 'noindex, nofollow',
+          },
+        },
+      );
+    }
     const preflight = hooks?.preflightRequest?.({ request, path, pathname, env, unavailable });
     if (preflight) return preflight;
     const mcpPost = request.method === 'POST' && MCP_PATHS.has(pathname);
@@ -490,7 +528,7 @@ export function createForwarder(
               'mcp-method',
               'mcp-name',
               ...(loginNotice || loginStart || billingHandoff ? ['sec-purpose', 'purpose'] : []),
-              ...(loginNotice || billingHandoff
+              ...(loginNotice || loginStart || billingHandoff
                 ? [
                     'user-agent',
                     'accept-language',

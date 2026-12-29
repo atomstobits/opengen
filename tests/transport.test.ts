@@ -868,4 +868,78 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
       `${backend}/auth/login?returnTo=%2Fbilling`,
     ]);
   });
+
+  it('blocks cookieless non-same-origin link-harvester requests on /auth/start/* before forwarding and forwards user-agent/fetch-metadata on valid /auth/start/* navigations', async () => {
+    const calls: Array<{ url: string; headers: Headers }> = [];
+    const forward = createForwarder({
+      env: { MEDIA_ROUTER_API_URL: backend },
+      transport: async () => 'gcp-id-token',
+      request: async (url, init) => {
+        calls.push({ url: String(url), headers: new Headers(init?.headers) });
+        return new Response(null, {
+          status: 303,
+          headers: { location: 'https://accounts.google.com/o/oauth2/v2/auth' },
+        });
+      },
+    });
+
+    // Cookieless crawler with spoofed desktop UA and no same-origin /auth/login navigation signal is blocked with 403.
+    for (const path of [
+      '/auth/start/google?t=expired',
+      '/auth/start/github?t=expired',
+      '/auth/start/oidc?t=expired',
+    ]) {
+      const blocked = await forward(
+        new Request(`https://opengen.example${path}`, {
+          method: 'GET',
+          headers: {
+            'user-agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36',
+          },
+        }),
+        path,
+      );
+      expect(blocked.status, path).toBe(403);
+      expect(blocked.headers.get('cache-control')).toBe('no-store');
+      expect(blocked.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    }
+    expect(calls).toHaveLength(0);
+
+    // Same-origin browser navigation from /auth/login (even without cookies) forwards cleanly with user-agent & fetch metadata.
+    const sameOriginNoCookie = await forward(
+      new Request('https://opengen.example/auth/start/google?t=signed', {
+        method: 'GET',
+        headers: {
+          'user-agent': 'Mozilla/5.0 Chrome/157.0.0.0 Safari/537.36',
+          'sec-fetch-site': 'same-origin',
+          'sec-fetch-mode': 'navigate',
+          'sec-fetch-dest': 'document',
+          'sec-fetch-user': '?1',
+          referer: 'https://opengen.example/auth/login?returnTo=%2Fbilling',
+        },
+      }),
+      '/auth/start/google?t=signed',
+    );
+    expect(sameOriginNoCookie.status).toBe(303);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.headers.get('user-agent')).toBe('Mozilla/5.0 Chrome/157.0.0.0 Safari/537.36');
+    expect(calls[0]!.headers.get('sec-fetch-mode')).toBe('navigate');
+    expect(calls[0]!.headers.get('sec-fetch-dest')).toBe('document');
+    expect(calls[0]!.headers.get('sec-fetch-user')).toBe('?1');
+
+    // Request carrying og_login_intent cookie forwards even when referer/sec-fetch-site are omitted (e.g. privacy browsers).
+    const cookieOnly = await forward(
+      new Request('https://opengen.example/auth/start/github?t=signed', {
+        method: 'GET',
+        headers: {
+          cookie: 'og_login_intent=signed',
+          'user-agent': 'Mozilla/5.0 Safari/605.1.15',
+        },
+      }),
+      '/auth/start/github?t=signed',
+    );
+    expect(cookieOnly.status).toBe(303);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.headers.get('user-agent')).toBe('Mozilla/5.0 Safari/605.1.15');
+  });
 });

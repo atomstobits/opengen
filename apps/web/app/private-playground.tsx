@@ -1381,9 +1381,11 @@ export function Playground({
             }
             restoredNotice = handoff
               ? 'Your Playground draft was restored after sign-in. Review settings before generating.'
-              : prefill
-                ? `Your ${prefill.script ? 'script' : 'prompt'} was loaded into the draft. Review settings before generating.`
-                : 'Your private draft was restored for this identity, workspace and operation. Nothing has been submitted.';
+              : prefill?.source === 'reverse-video-preview'
+                ? '2 free preview frames ready on Kling Image 4 (Official Kling AI) — select Generate free below to test a still keyframe at $0. Full video generation uses credit or an MCP agent.'
+                : prefill
+                  ? `Your ${prefill.script ? 'script' : 'prompt'} was loaded into the draft. Review settings before generating.`
+                  : 'Your private draft was restored for this identity, workspace and operation. Nothing has been submitted.';
           }
         }
       } catch {
@@ -1572,7 +1574,9 @@ export function Playground({
     setDraft(updated);
     setJson(JSON.stringify(updated, null, 2));
     setNotice(
-      `${prefill.script ? 'Script' : 'Prompt'} loaded into the draft. Sign in to generate.`,
+      prefill.source === 'reverse-video-preview'
+        ? 'Preview frame prompt loaded for Kling Image 4 (Official Kling AI). Sign up free with Google or GitHub for 2 free preview frames at $0.'
+        : `${prefill.script ? 'Script' : 'Prompt'} loaded into the draft. Sign in to generate.`,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionResolved, session.authenticated, authorityPending, model.id, draft.operation]);
