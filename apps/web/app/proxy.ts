@@ -479,7 +479,12 @@ export function createForwarder(
       !hasSameOriginLoginNavigationHint(request)
     ) {
       return Response.json(
-        { error: 'Sign-in continuation requires an active login session from /auth/login.' },
+        {
+          error: {
+            code: 'origin_denied',
+            message: 'Sign-in continuation requires an active login session from /auth/login.',
+          },
+        },
         {
           status: 403,
           headers: {

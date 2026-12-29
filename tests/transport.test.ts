@@ -900,6 +900,7 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
         path,
       );
       expect(blocked.status, path).toBe(403);
+      expect(await blocked.json()).toMatchObject({ error: { code: 'origin_denied' } });
       expect(blocked.headers.get('cache-control')).toBe('no-store');
       expect(blocked.headers.get('x-robots-tag')).toBe('noindex, nofollow');
     }
@@ -932,6 +933,7 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
         '/auth/start/google?t=expired',
       );
       expect(rejected.status).toBe(403);
+      expect(await rejected.json()).toMatchObject({ error: { code: 'origin_denied' } });
     }
     expect(calls).toHaveLength(0);
 
