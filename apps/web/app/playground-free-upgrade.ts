@@ -66,7 +66,7 @@ export function buildFreeGenerationUpgradeBridge(
     badge,
     headline: 'Your free generation succeeded — unlock flagship video & image models',
     detail:
-      'Run Seedance 2.5, Kling 4.0, Nano Banana 3, and GPT Image 2 with prepaid credit — 0% direct markup, no monthly subscription.',
+      'Run Seedance 2.5, Kling 4.0, Nano Banana 3, and GPT Image 2.5 Flare with prepaid credit — 0% direct markup, no monthly subscription.',
     primaryLabel: 'Add prepaid credit',
     primaryHref: input.billingHref,
     secondaryLabel: 'Compare models',

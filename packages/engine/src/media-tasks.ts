@@ -112,17 +112,20 @@ interface MediaTaskRow {
 export class MediaTaskErrorResponse extends Error {
   public readonly retryAfterSeconds?: number;
   public readonly quota?: QuotaExceededDetails;
+  /** The message also names a way that costs nothing, so adding credit is only one of two. */
+  public readonly freeAlternative?: true;
 
   constructor(
     public readonly code: string,
     message: string,
     public readonly statusCode = 400,
-    details?: { retryAfterSeconds?: number; quota?: QuotaExceededDetails },
+    details?: { retryAfterSeconds?: number; quota?: QuotaExceededDetails; freeAlternative?: true },
   ) {
     super(message);
     this.name = 'MediaTaskErrorResponse';
     this.retryAfterSeconds = details?.retryAfterSeconds;
     this.quota = details?.quota;
+    this.freeAlternative = details?.freeAlternative;
   }
 }
 
@@ -305,6 +308,23 @@ function parseOptionalQuotaIntEnv(
     );
   }
   return parsed;
+}
+
+/** How many of its free inspections a workspace has used. One that never ran does not count. */
+export async function countInspections(
+  db: Pick<Pool, 'query'>,
+  workspaceId: string,
+): Promise<number> {
+  const used = await db.query<{ count: string | number }>(
+    `SELECT COUNT(*)::int AS count
+     FROM mr_media_tasks
+     WHERE workspace_id=$1
+       AND kind='inspect'
+       AND NOT (status = 'cancelled' AND attempt_count = 0)
+       AND NOT (status = 'failed' AND COALESCE(error->>'code', '') = 'video_too_long')`,
+    [workspaceId],
+  );
+  return Number(used.rows[0]?.count ?? 0);
 }
 
 export function readMediaTaskQuotaConfiguration(
@@ -1124,6 +1144,14 @@ export class MediaTaskService {
               402,
             );
           }
+          // First, because with no free check left a smaller request does not help either.
+          if ((await countInspections(db, workspaceId)) >= this.unfundedInspectLimit) {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add credit at /billing (or call create_topup_link in MCP) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,
+              402,
+            );
+          }
           if (
             inspectOverrides.explicitMaxDurationSeconds !== undefined &&
             inspectOverrides.explicitMaxDurationSeconds > this.unfundedInspectMaxDurationSeconds
@@ -1132,6 +1160,7 @@ export class MediaTaskService {
               'funded_workspace_required',
               `Free inspect_video previews on unfunded workspaces support maxDurationSeconds up to ${this.unfundedInspectMaxDurationSeconds}s. Lower maxDurationSeconds or add credit at /billing (or call create_topup_link in MCP) to inspect longer videos up to ${MAX_INSPECT_DURATION_SECONDS}s.`,
               402,
+              { freeAlternative: true },
             );
           }
           if (
@@ -1142,22 +1171,7 @@ export class MediaTaskService {
               'funded_workspace_required',
               `Free inspect_video previews on unfunded workspaces support maxFrames up to ${this.unfundedInspectMaxFrames}. Lower maxFrames or add credit at /billing (or call create_topup_link in MCP) to request up to 24 frames.`,
               402,
-            );
-          }
-          const unfundedCount = await db.query<{ count: string | number }>(
-            `SELECT COUNT(*)::int AS count
-           FROM mr_media_tasks
-           WHERE workspace_id=$1
-             AND kind='inspect'
-             AND NOT (status = 'cancelled' AND attempt_count = 0)
-             AND NOT (status = 'failed' AND COALESCE(error->>'code', '') = 'video_too_long')`,
-            [workspaceId],
-          );
-          if (Number(unfundedCount.rows[0]?.count ?? 0) >= this.unfundedInspectLimit) {
-            throw new MediaTaskErrorResponse(
-              'funded_workspace_required',
-              `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add credit at /billing (or call create_topup_link in MCP) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,
-              402,
+              { freeAlternative: true },
             );
           }
         }

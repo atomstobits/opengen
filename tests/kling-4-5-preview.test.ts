@@ -350,6 +350,32 @@ describe('Kling 4.5 Preview canonical contracts and per-route validation', () =>
         input: { prompt: '镜'.repeat(22_001), duration: 5, resolution: '1080p' },
       }),
     ).toThrow(GenerationValidationError);
+    // The limit in the message is the one for this mix of characters.
+    const refusedPrompt = (prompt: string) => {
+      try {
+        parseGenerationRequest({
+          modelId: MODEL_ID,
+          operation: 'text-to-video',
+          input: { prompt, duration: 5, resolution: '1080p' },
+        });
+      } catch (error) {
+        return (error as GenerationValidationError).issues[0];
+      }
+      return undefined;
+    };
+    expect(refusedPrompt('a'.repeat(52_001))).toMatchObject({ limit: 52_000, received: 52_001 });
+    expect(refusedPrompt('镜'.repeat(22_001))).toMatchObject({ limit: 22_000, received: 22_001 });
+    // An emoji is one character, not two.
+    expect(refusedPrompt('🎬'.repeat(22_001))).toMatchObject({ limit: 22_000, received: 22_001 });
+    for (const prompt of ['🎬'.repeat(27_000), '镜'.repeat(53_000)])
+      expect(refusedPrompt(prompt)).toMatchObject({
+        limit: 22_000,
+        received: [...prompt].length,
+      });
+    const mixed = refusedPrompt('a'.repeat(30_000) + '镜'.repeat(15_000))!;
+    expect(mixed.received).toBe(45_000);
+    expect(mixed.limit).toBe(35_750);
+    expect(refusedPrompt('aa镜'.repeat(Math.floor(35_750 / 3)))).toBeUndefined();
     expect(() =>
       parseGenerationRequest({
         modelId: MODEL_ID,

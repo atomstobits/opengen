@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { catalog } from '@media-router/catalog';
+import { modelLifecycles } from '@media-router/contracts';
 import type { AccountStore } from '@media-router/engine';
 import { buildApp, type EngineLike } from '../apps/server/src/app';
 import type { ServerExtension, ServerWorkspaceFreeOffer } from '../apps/server/src/extensions';
@@ -498,6 +500,86 @@ describe('what an assistant says after a result', () => {
     }
   });
 
+  it('names no model that is shutting down when it offers paid ones', async () => {
+    const leaving = catalog.models.filter(({ id }) => modelLifecycles[id]).map(({ name }) => name);
+    expect(leaving).toContain('GPT Image 2');
+    for (const nextAction of await nextActions({ job: result, own: usedUp })) {
+      const [, listed] = /such as (.+?) \(/.exec(nextAction!)!;
+      const named = listed!.split(/, | or /).filter(Boolean);
+      expect(named.length).toBeGreaterThan(2);
+      for (const name of named) {
+        expect(catalog.models.map((model) => model.name)).toContain(name);
+        expect(leaving).not.toContain(name);
+      }
+    }
+  });
+
+  it('offers paid models only to someone who wants them, and agrees on the amount first', async () => {
+    for (const nextAction of await nextActions({ job: result, own: usedUp })) {
+      const offer = nextAction!.slice(nextAction!.indexOf(usedUp.note) + usedUp.note.length);
+      expect(offer).toMatch(/^ Only if the user wants /);
+      expect(offer).toMatch(/agree on an amount \(\$10\+\)/);
+      expect(offer.search(/wait for a yes/i)).toBeGreaterThan(0);
+      expect(offer.search(/wait for a yes/i)).toBeLessThan(offer.indexOf('create_topup_link'));
+    }
+  });
+
+  it('names no top-up tool on the read-only connection, which does not have it', async () => {
+    server = await start({ job: result, own: usedUp });
+    const tools = (await server.rpc('tools/list', {}, '/mcp/readonly')).tools as { name: string }[];
+    expect(tools.map(({ name }) => name)).toContain('job_get');
+    expect(tools.map(({ name }) => name)).not.toContain('create_topup_link');
+    const reply = await server.call('job_get', { id }, '/mcp/readonly');
+    expect(reply.structuredContent.nextAction).toMatch(/it was free/);
+    expect(reply.structuredContent.nextAction).toContain(usedUp.note);
+    expect(JSON.stringify(reply)).not.toContain('create_topup_link');
+    expect(reply.structuredContent).not.toHaveProperty('topUpTool');
+  });
+
+  it('says that a result is missing when only some of them could be delivered', async () => {
+    const partial = {
+      ...result,
+      deliveryStatus: 'partial',
+      deliveryErrors: [{ index: 1, code: 'output_delivery_failed' }],
+    };
+    server = await start({ job: partial, own: usedUp });
+    for (const reply of [
+      await generate(server),
+      await server.call('job_get', { id }),
+      await server.call('job_preview', { id }),
+    ]) {
+      expect(reply.structuredContent.nextAction).toMatch(/it was free/);
+      expect(reply.structuredContent.nextAction).toMatch(/only some of the results/i);
+      expect(reply.structuredContent.nextAction).toContain('1 could not be delivered');
+      const [firstLine] = reply.content[0].text.split('\n');
+      expect(firstLine).toMatch(/only some of the results/i);
+      expect(firstLine).not.toMatch(/succeeded/);
+    }
+    await server.app.close();
+    for (const nextAction of await nextActions({ job: result, own: usedUp }))
+      expect(nextAction).not.toMatch(/only some/i);
+  });
+
+  it('says to look again while the rest is still being delivered', async () => {
+    // The first try for the second image failed, and another one follows by itself.
+    const delivering = {
+      ...result,
+      deliveryStatus: 'partial',
+      deliveryErrors: [{ index: 1, code: 'output_delivery_failed' }],
+      progress: {
+        phase: 'delivery',
+        percent: null,
+        source: 'gateway',
+        observedAt: result.updatedAt,
+      },
+    };
+    for (const nextAction of await nextActions({ job: delivering, own: usedUp })) {
+      expect(nextAction).toMatch(/still delivering the rest/i);
+      expect(nextAction).toMatch(/call job_get .*again/i);
+      expect(nextAction).not.toMatch(/could not be delivered/i);
+    }
+  });
+
   it('bridges free starter results to topUpTool only when paid credit is $0', async () => {
     server = await start({ job: result, own: usedUp, availableMicros: 0 });
     const unfundedReply = await generate(server);
@@ -528,7 +610,10 @@ describe('what an assistant says after a result', () => {
     for (const nextAction of await nextActions({ job: result, own: unknown })) {
       expect(nextAction).toMatch(/it was free/);
       expect(nextAction).not.toContain('could not check');
+      // Free ones may be left, so this is no moment to ask for money.
+      expect(nextAction).not.toContain('create_topup_link');
     }
+    expect((await generate(server!)).structuredContent).not.toHaveProperty('topUpTool');
   });
 
   it('still hands over a free result from a model or route that has left the catalog', async () => {

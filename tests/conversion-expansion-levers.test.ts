@@ -156,7 +156,7 @@ describe('Lever 3 — Playground Free-Starter Upgrade Bridge (buildFreeGeneratio
     expect(oneLeft.detail).toContain('Seedance 2.5');
     expect(oneLeft.detail).toContain('Kling 4.0');
     expect(oneLeft.detail).toContain('Nano Banana 3');
-    expect(oneLeft.detail).toContain('GPT Image 2');
+    expect(oneLeft.detail).toContain('GPT Image 2.5 Flare');
     expect(oneLeft.primaryHref).toBe('/billing?topup=1&returnTo=%2Fplayground');
 
     const zeroLeft = buildFreeGenerationUpgradeBridge({

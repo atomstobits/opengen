@@ -340,6 +340,164 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
           }),
         ]),
       });
+
+      // In a batch the reply names the wrong request, and explains that one and not the first.
+      const badSecond = await callReadonly({
+        requests: [
+          {
+            modelId: 'google/nano-banana-3',
+            operation: 'text-to-image',
+            input: { prompt: 'Shot 1', resolution: '2K' },
+          },
+          {
+            modelId: 'minimax/h3',
+            operation: 'text-to-video',
+            input: { prompt: 'Shot 2', resolution: '1080p', duration: 5 },
+          },
+        ],
+      });
+      expect(badSecond.isError).toBe(true);
+      expect(badSecond.structuredContent.error.issues[0]).toMatchObject({
+        code: 'unsupported_resolution',
+        field: 'requests[1].input.resolution',
+      });
+      expect(badSecond.structuredContent.error.message).toContain('requests[1].input.resolution');
+      expect(badSecond.structuredContent.error.hint).toContain('minimax/h3');
+      expect(badSecond.structuredContent.error.hint).not.toContain('google/nano-banana-3');
+      expect(badSecond.structuredContent.error.allowedValues.resolution).toContain('768p');
+
+      // The same words as over REST.
+      const badSecondRest = await app.inject({
+        method: 'POST',
+        url: '/v1/pricing/estimate/batch',
+        payload: {
+          requests: [
+            {
+              modelId: 'google/nano-banana-3',
+              operation: 'text-to-image',
+              input: { prompt: 'Shot 1', resolution: '2K' },
+            },
+            {
+              modelId: 'minimax/h3',
+              operation: 'text-to-video',
+              input: { prompt: 'Shot 2', resolution: '1080p', duration: 5 },
+            },
+          ],
+        },
+      });
+      expect(badSecondRest.json().error.issues).toEqual(badSecond.structuredContent.error.issues);
+
+      // A key that no model knows is found in its request too.
+      const unknownKey = await callReadonly({
+        requests: [
+          {
+            modelId: 'google/nano-banana-3',
+            operation: 'text-to-image',
+            input: { prompt: 'Shot 1' },
+          },
+          {
+            modelId: 'minimax/h3',
+            operation: 'text-to-video',
+            input: { prompt: 'Shot 2', notAField: true },
+          },
+        ],
+      });
+      expect(unknownKey.structuredContent.error.issues[0].field).toBe(
+        'requests[1].input.notAField',
+      );
+      expect(unknownKey.structuredContent.error.hint).toContain('minimax/h3');
+
+      // So does a request that is well formed but that no route can take.
+      const shot = {
+        modelId: 'google/nano-banana-3',
+        operation: 'text-to-image',
+        input: { prompt: 'Shot' },
+      };
+      for (const wrong of [{ routeId: 'nope' }, { routing: { providerIds: ['nope'] } }]) {
+        const noRoute = await callReadonly({ requests: [shot, { ...shot, ...wrong }] });
+        expect(noRoute.isError).toBe(true);
+        expect(noRoute.structuredContent.error.message).toMatch(/\(requests\[1\]\)$/);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('lists only the values that this exact request may use', async () => {
+    const app = await buildApp({ publicUrl: 'https://opengen.example', env: { NODE_ENV: 'test' } });
+    const image = { url: 'https://assets.example.invalid/frame.png' };
+    const video = { url: 'https://assets.example.invalid/clip.mp4' };
+    const refuse = async (payload: object) => {
+      const response = await app.inject({ method: 'POST', url: '/v1/pricing/estimate', payload });
+      expect(response.statusCode).toBe(400);
+      return response.json().error;
+    };
+    try {
+      for (const [operation, media] of [
+        ['video-extend', { sourceVideo: video }],
+        ['image-to-video', { firstFrame: image, lastFrame: image }],
+      ] as const) {
+        const error = await refuse({
+          modelId: 'google/gemini-omni-1.2-flash',
+          operation,
+          input: { prompt: 'Slow push in', duration: 12, ...media },
+        });
+        expect(error.issues[0], operation).toMatchObject({
+          code: 'unsupported_duration',
+          limit: '3–10',
+        });
+        expect(error.allowedValues.duration, operation).toMatch(/^3–10s/);
+        expect(error.hint, operation).not.toContain('15s');
+      }
+      // Without an end frame the longer range is right.
+      const plain = await refuse({
+        modelId: 'google/gemini-omni-1.2-flash',
+        operation: 'image-to-video',
+        input: { prompt: 'Slow push in', duration: 40, firstFrame: image },
+      });
+      expect(plain.allowedValues.duration).toMatch(/^3–15s/);
+
+      const grok = await refuse({
+        modelId: 'xai/grok-imagine-video-1.5',
+        operation: 'reference-to-video',
+        input: {
+          prompt: 'A walk through the market',
+          resolution: '1080p',
+          references: [{ type: 'image', asset: image }],
+        },
+      });
+      const resolutionIssue = grok.issues.find(
+        ({ field }: { field: string }) => field === 'input.resolution',
+      );
+      expect(resolutionIssue).toMatchObject({ received: '1080p' });
+      expect(resolutionIssue.limit).toContain('720p');
+      expect(resolutionIssue.limit).not.toContain('1080p');
+      expect(grok.allowedValues.resolution).toContain('720p');
+      expect(grok.allowedValues.resolution).not.toContain('1080p');
+
+      const draft = await refuse({
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        input: { draftJobId: randomUUID(), resolution: '720p' },
+      });
+      // The draft decides everything else, so no length or ratio is on offer.
+      expect(draft.allowedValues).toEqual({ resolution: ['1080p'] });
+      expect(draft.issues).toHaveLength(1);
+
+      for (const modelId of ['bytedance/seedance-2.5', 'kling/kling-4.5-preview']) {
+        // Without a resolution the model's usual one counts, which a draft cannot use either.
+        for (const resolution of ['1080p', undefined]) {
+          const newDraft = await refuse({
+            modelId,
+            operation: 'text-to-video',
+            input: { prompt: 'Slow push in', draft: true, resolution },
+          });
+          expect(newDraft.allowedValues.resolution, modelId).toEqual(['480p']);
+          expect(newDraft.allowedValues.duration, modelId).toBeTruthy();
+          expect(newDraft.issues, modelId).toHaveLength(1);
+          expect(newDraft.issues[0].message, modelId).toContain('Set input.resolution to 480p');
+        }
+      }
     } finally {
       await app.close();
     }
@@ -398,6 +556,36 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
     });
 
     try {
+      // The signed-in batch estimate prices each request on its own, and names the wrong one too.
+      const shot = {
+        modelId: 'google/nano-banana-3',
+        operation: 'text-to-image',
+        input: { prompt: 'Shot' },
+        billing: 'managed',
+      };
+      const signedInBatch = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          authorization: `Bearer ${apiKey.token}`,
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 0,
+          method: 'tools/call',
+          params: {
+            name: 'estimate_cost',
+            arguments: { requests: [shot, { ...shot, routeId: 'nope' }] },
+          },
+        },
+      });
+      expect(signedInBatch.json().result.isError).toBe(true);
+      expect(signedInBatch.json().result.structuredContent.error.message).toMatch(
+        /\(requests\[1\]\)$/,
+      );
+
       const mcpGenerate = await app.inject({
         method: 'POST',
         url: '/mcp',

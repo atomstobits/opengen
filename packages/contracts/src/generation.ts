@@ -13,6 +13,7 @@ import type { Operation, Route } from './index';
 import {
   generationWebhookEvents,
   type GenerationArguments,
+  type GenerationCapabilities,
   type GenerationRequest,
   type GenerationDefinition,
   type GenerationIssue,
@@ -356,6 +357,76 @@ function isMuseVideo2(modelId: string): boolean {
 }
 function supportsDraftFinalizationModel(modelId: string): boolean {
   return modelId === 'bytedance/seedance-2.5' || isKling45Preview(modelId);
+}
+/**
+ * What this exact request may ask for. Its media can narrow the range of the model. The validator
+ * and the hint with the allowed values both read it here, so they cannot disagree. The input may
+ * still be unchecked.
+ */
+export function capabilitiesForRequest(
+  request: { modelId: string; operation: string; input: unknown },
+  capabilities: GenerationCapabilities,
+): { capabilities: GenerationCapabilities; resolutionReason?: string; durationReason?: string } {
+  const { modelId, operation } = request;
+  const input = (
+    request.input && typeof request.input === 'object' ? request.input : {}
+  ) as Partial<Record<keyof GenerationArguments, unknown>>;
+  const only = (...resolutions: string[]) => ({
+    ...capabilities,
+    resolutions: capabilities.resolutions.filter((value) => resolutions.includes(value)),
+  });
+  if (
+    modelId === 'google/gemini-omni-1.2-flash' &&
+    capabilities.duration &&
+    (operation === 'video-extend' || (operation === 'image-to-video' && Boolean(input.lastFrame)))
+  )
+    return {
+      capabilities: { ...capabilities, duration: { ...capabilities.duration, maximum: 10 } },
+      durationReason: 'Omni 1.2 video extension and end-frame interpolation support 3–10 seconds.',
+    };
+  if (
+    modelId === 'xai/grok-imagine-video-1.5' &&
+    Array.isArray(input.references) &&
+    input.references.some((ref: { type?: unknown } | null) => ref?.type === 'image')
+  )
+    return {
+      capabilities: only('480p', '720p'),
+      resolutionReason: 'xAI reference generation is qualified only up to 720p.',
+    };
+  if (supportsDraftFinalizationModel(modelId) && input.draftJobId)
+    return {
+      // The draft decides the length and the ratio.
+      capabilities: { ...only('1080p'), duration: undefined, aspectRatios: [] },
+      resolutionReason: 'Draft finalization outputs 1080p only.',
+    };
+  if (supportsDraftFinalizationModel(modelId) && input.draft === true)
+    return {
+      capabilities: only('480p'),
+      resolutionReason: 'Drafts are made at 480p only. Set input.resolution to 480p.',
+    };
+  return { capabilities };
+}
+
+/**
+ * Some models count other scripts more heavily than English. When a prompt is too long, this gives
+ * the most characters that the same mix may have, and how many there are.
+ */
+function mixedPromptOverrun(
+  prompt: string,
+  englishMaximum: number,
+  otherMaximum: number,
+): { limit: number; received: number } | undefined {
+  let english = 0;
+  let other = 0;
+  for (const character of prompt) {
+    if (character.codePointAt(0)! <= 0x7f) english += 1;
+    else other += 1;
+  }
+  const used = english * otherMaximum + other * englishMaximum;
+  const available = englishMaximum * otherMaximum;
+  if (used <= available) return undefined;
+  const received = english + other;
+  return { limit: Math.floor((received * available) / used), received };
 }
 const audioOperationNotes = {
   'voice-cloning':
@@ -836,7 +907,8 @@ function inputIssues(
   definition: GenerationDefinition,
 ): GenerationIssue[] {
   const args = request.input,
-    caps = definition.capabilities,
+    allowedHere = capabilitiesForRequest(request, definition.capabilities),
+    caps = allowedHere.capabilities,
     issues: GenerationIssue[] = [];
   const issue = (
     code: GenerationIssue['code'],
@@ -884,7 +956,10 @@ function inputIssues(
       request.operation === 'video-extend');
   if (definition.promptRequired && !draftFinalizationPromptExempt && !args.prompt?.trim())
     issue('required_argument', 'prompt', 'This model/operation requires a nonempty prompt.');
-  if (args.prompt && definition.promptMaximum !== null) {
+  // These two have their own check below, which knows that other scripts count more.
+  const countsMixedPrompt =
+    request.modelId === 'kling/kling-image-4.0' || isKling45Preview(request.modelId);
+  if (args.prompt && definition.promptMaximum !== null && !countsMixedPrompt) {
     const promptLength = promptCharacterCount(request.modelId, request.operation, args.prompt);
     if (promptLength > definition.promptMaximum)
       issue(
@@ -899,7 +974,7 @@ function inputIssues(
     issue(
       'unsupported_resolution',
       'resolution',
-      'Unsupported output resolution for this exact model.',
+      allowedHere.resolutionReason ?? 'Unsupported output resolution for this exact model.',
       caps.resolutions.join(','),
       args.resolution,
     );
@@ -914,17 +989,18 @@ function inputIssues(
       issue(
         'unsupported_duration',
         'duration',
-        'Duration is outside this model capability.',
+        allowedHere.durationReason ?? 'Duration is outside this model capability.',
         `${caps.duration.minimum}–${caps.duration.maximum}${caps.duration.auto ? ' or auto' : ''}`,
         args.duration,
       );
   }
-  if (args.aspectRatio && !caps.aspectRatios.includes(args.aspectRatio))
+  // Draft finalization refuses any ratio further down, with the reason.
+  if (args.aspectRatio && !definition.capabilities.aspectRatios.includes(args.aspectRatio))
     issue(
       'unsupported_aspect_ratio',
       'aspectRatio',
       'Unsupported aspect ratio for this model.',
-      caps.aspectRatios.join(','),
+      definition.capabilities.aspectRatios.join(','),
       args.aspectRatio,
     );
   if (
@@ -944,39 +1020,31 @@ function inputIssues(
     );
   if (request.modelId === 'kling/kling-image-4.0' && typeof args.prompt === 'string') {
     const refCount = refs.filter((ref) => ref.type === 'image').length;
-    let asciiCount = 0;
-    let nonAsciiCount = 0;
-    for (const ch of args.prompt) {
-      if (ch.codePointAt(0)! <= 0x7f) asciiCount += 1;
-      else nonAsciiCount += 1;
-    }
-    const [enMax, nonEnMax] = refCount >= 8 ? [10_000, 4_200] : [50_000, 21_000];
-    if (asciiCount / enMax + nonAsciiCount / nonEnMax > 1) {
+    const overrun =
+      refCount >= 8
+        ? mixedPromptOverrun(args.prompt, 10_000, 4_200)
+        : mixedPromptOverrun(args.prompt, 50_000, 21_000);
+    if (overrun) {
       issue(
         'invalid_value',
         'prompt',
         refCount >= 8
           ? 'Kling Image 4.0 prompts with 8–10 references must satisfy English/10,000 + non-English/4,200 <= 1.'
           : 'Kling Image 4.0 prompts must satisfy English/50,000 + non-English/21,000 <= 1.',
-        enMax,
-        args.prompt.length,
+        overrun.limit,
+        overrun.received,
       );
     }
   }
   if (isKling45Preview(request.modelId) && typeof args.prompt === 'string') {
-    let asciiCount = 0;
-    let nonAsciiCount = 0;
-    for (const ch of args.prompt) {
-      if (ch.codePointAt(0)! <= 0x7f) asciiCount += 1;
-      else nonAsciiCount += 1;
-    }
-    if (asciiCount / 52_000 + nonAsciiCount / 22_000 > 1) {
+    const overrun = mixedPromptOverrun(args.prompt, 52_000, 22_000);
+    if (overrun) {
       issue(
         'invalid_value',
         'prompt',
         'Kling 4.5 Preview prompts must satisfy English/52,000 + non-English/22,000 <= 1.',
-        52_000,
-        args.prompt.length,
+        overrun.limit,
+        overrun.received,
       );
     }
   }
@@ -995,30 +1063,6 @@ function inputIssues(
         images,
       );
   }
-  if (
-    request.modelId === 'google/gemini-omni-1.2-flash' &&
-    typeof args.duration === 'number' &&
-    args.duration > 10 &&
-    (request.operation === 'video-extend' ||
-      (request.operation === 'image-to-video' && Boolean(args.lastFrame)))
-  )
-    issue(
-      'unsupported_duration',
-      'duration',
-      'Omni 1.2 video extension and end-frame interpolation support 3–10 seconds.',
-      '3–10',
-      args.duration,
-    );
-  if (
-    request.modelId === 'xai/grok-imagine-video-1.5' &&
-    refs.some((ref) => ref.type === 'image') &&
-    args.resolution === '1080p'
-  )
-    issue(
-      'unsupported_resolution',
-      'resolution',
-      'xAI reference generation is qualified only up to 720p.',
-    );
   if (
     request.modelId.startsWith('bytedance/seedance-2.0') &&
     refs.length &&
@@ -1421,17 +1465,18 @@ function inputIssues(
     );
   if (args.mask && !refs.some((ref) => ref.type === 'image'))
     issue('incompatible_combination', 'mask', 'A mask requires a source image.');
+  // A wrong resolution is reported above. Only a missing one is left for the next two checks.
   if (
     request.modelId === 'bytedance/seedance-2.5' &&
     args.draft &&
-    (args.resolution !== '480p' || args.audio === true)
+    (!args.resolution || args.audio === true)
   )
     issue(
       'incompatible_combination',
       'draft',
       'Qualified draft generation requires 480p and cannot promise native audio.',
     );
-  if (isKling45Preview(request.modelId) && args.draft && args.resolution !== '480p')
+  if (isKling45Preview(request.modelId) && args.draft && !args.resolution)
     issue(
       'incompatible_combination',
       'draft',
@@ -1448,19 +1493,6 @@ function inputIssues(
       'incompatible_combination',
       'draftJobId',
       'Cannot combine previousJobId and input.draftJobId.',
-    );
-  if (
-    supportsDraftFinalizationModel(request.modelId) &&
-    args.draftJobId &&
-    args.resolution &&
-    args.resolution !== '1080p'
-  )
-    issue(
-      'unsupported_resolution',
-      'resolution',
-      'Draft finalization outputs 1080p only.',
-      '1080p',
-      args.resolution,
     );
   if (supportsDraftFinalizationModel(request.modelId) && args.draftJobId) {
     if (isKling45Preview(request.modelId) && args.prompt !== undefined) {

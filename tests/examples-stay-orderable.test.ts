@@ -15,6 +15,7 @@ const sources = [
   'apps/web/app/agentic-markdown.ts',
   'apps/web/app/docs',
   'apps/web/app/playground-app.tsx',
+  'apps/web/app/playground-free-upgrade.ts',
   'apps/web/app/playground/screen.tsx',
   'apps/web/app/setup.md',
   'apps/web/app/skills',
@@ -67,6 +68,17 @@ const leaving = [
 ];
 const names = new RegExp(`(?<![\\w.-])(?:${leaving.map(escape).join('|')})(?![\\w-]|\\.\\d)`);
 
+/** The names people read. A longer name that starts the same way is another model. */
+const inWords = catalog.models
+  .filter(({ id }) => modelLifecycles[id])
+  .map(({ name }) => {
+    const longer = catalog.models
+      .filter((other) => other.name.startsWith(`${name} `))
+      .map((other) => escape(other.name.slice(name.length)));
+    return `${escape(name)}(?![\\w-]|\\.\\d${longer.map((rest) => `|${rest}`).join('')})`;
+  });
+const spoken = new RegExp(`(?<![\\w.-])(?:${inWords.join('|')})`);
+
 const files = sources.flatMap((source) => {
   const path = join(root, source);
   if (!statSync(path).isDirectory()) return [path];
@@ -83,6 +95,10 @@ describe('examples', () => {
     expect(names.test('/openai/gpt-image-2.md')).toBe(true);
     for (const text of ['openai/gpt-image-2.5-flare', 'google/nano-banana-2-lite'])
       expect(names.test(text), text).toBe(false);
+    for (const text of ['Kling 4.0, and GPT Image 2 with credit', 'Nano Banana 2.'])
+      expect(spoken.test(text), text).toBe(true);
+    for (const text of ['GPT Image 2.5 Flare', 'Nano Banana 2 Lite', 'Nano Banana 2.1'])
+      expect(spoken.test(text), text).toBe(false);
   });
 
   it('name no model or route that is shutting down', () => {
@@ -91,7 +107,7 @@ describe('examples', () => {
       return readFileSync(path, 'utf8')
         .split('\n')
         .flatMap((line, i) =>
-          names.test(line.replaceAll('%2F', '/')) &&
+          (names.test(line.replaceAll('%2F', '/')) || spoken.test(line)) &&
           !allowed.some((entry) => entry.file.test(file) && entry.line.test(line))
             ? [`${file}:${i + 1} ${line.trim().slice(0, 160)}`]
             : [],

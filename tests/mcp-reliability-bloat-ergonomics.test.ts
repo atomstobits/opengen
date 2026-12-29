@@ -1033,6 +1033,13 @@ describe('Workstreams 2, 3 & 4 — MCP payload compaction, modelId alias, valida
         code: 'funded_workspace_required',
       },
     );
+    const freeWayMessage =
+      'Free inspect_video previews support maxFrames up to 12. Lower maxFrames or add credit at /billing (or call create_topup_link in MCP).';
+    const freeWayErr = Object.assign(new Error(freeWayMessage), {
+      statusCode: 402,
+      code: 'funded_workspace_required',
+      freeAlternative: true,
+    });
     const stubEngine = {
       accounts: {
         authenticate: async () => principal,
@@ -1040,8 +1047,8 @@ describe('Workstreams 2, 3 & 4 — MCP payload compaction, modelId alias, valida
       },
       authenticate: async () => principal,
       mediaTasks: {
-        submitTask: async () => {
-          throw fundedErr;
+        submitTask: async ({ kind }: { kind: string }) => {
+          throw kind === 'inspect' ? freeWayErr : fundedErr;
         },
       },
       getExecutableRouteIds: () => [],
@@ -1115,6 +1122,40 @@ describe('Workstreams 2, 3 & 4 — MCP payload compaction, modelId alias, valida
       expect(fundedText).toContain('create_topup_link');
       expect(fundedText).not.toContain('Kling Image');
       expect(Buffer.byteLength(mcpRes.body)).toBeLessThan(4 * 1024);
+
+      // A smaller request works for free, so credit is one of two ways and not the last word.
+      const freeWay = (
+        await app.inject({
+          method: 'POST',
+          url: '/mcp',
+          headers: { accept: 'application/json', authorization: 'Bearer test-key' },
+          payload: {
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'tools/call',
+            params: {
+              name: 'inspect_video',
+              arguments: {
+                idempotencyKey: 'inspect-many-frames-1',
+                asset: { assetKey: 'ws/ws-unfunded-media-1/sample.mp4' },
+                maxFrames: 20,
+              },
+            },
+          },
+        })
+      ).json().result;
+      expect(freeWay.isError).toBe(true);
+      expect(freeWay.structuredContent.error).toMatchObject({
+        code: 'funded_workspace_required',
+        freeAlternative: true,
+        message: freeWayMessage,
+        topUpTool: 'create_topup_link',
+      });
+      expect(freeWay.structuredContent.error).not.toHaveProperty('fundingRequired');
+      // Some clients read only these fields, and the hint is an order to open a payment link.
+      expect(freeWay.structuredContent.error).not.toHaveProperty('hint');
+      expect(mcpResult.structuredContent.error.hint).toContain('create_topup_link');
+      expect(freeWay.content[0].text).toBe(freeWayMessage);
 
       const restRes = await app.inject({
         method: 'POST',

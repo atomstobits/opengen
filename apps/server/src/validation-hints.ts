@@ -1,4 +1,5 @@
 import { canonicalModelId } from '@media-router/contracts';
+import { capabilitiesForRequest } from '@media-router/contracts/generation';
 import {
   closestModelIds,
   findRetiredModel,
@@ -106,7 +107,11 @@ export function buildGenerationValidationHint(
         ...matchedProfile.commonArguments,
         ...matchedProfile.modelSpecificArguments,
       ];
-      const allowedValues = buildAllowedValues(matchedProfile.capabilities, acceptedInputFields);
+      const { capabilities } = capabilitiesForRequest(
+        { modelId: canonicalId, operation: rawOperation, input: candidate?.input },
+        matchedProfile.capabilities,
+      );
+      const allowedValues = buildAllowedValues(capabilities, acceptedInputFields);
       const allowedSummary = allowedValues ? formatAllowedValuesSummary(allowedValues) : '';
       return {
         hint:

@@ -203,6 +203,55 @@ describe('OwnedAssetService social video resolution and probed metadata', () => 
       statusCode: 422,
     });
   });
+
+  it('passes on that a refused link can still be checked for free as a file', async () => {
+    const serviceWith = (freeAlternative?: true) =>
+      new OwnedAssetService(pool, storage, {
+        download: vi.fn(),
+        socialVideoResolver: {
+          resolve: async () => {
+            throw new SocialVideoResolutionError(
+              'funded_workspace_required',
+              'Upload the video, or add credit.',
+              402,
+              { freeAlternative },
+            );
+          },
+        },
+      });
+    const url = 'https://www.instagram.com/reel/Free1/';
+    const imported = (key: string, freeAlternative?: true) =>
+      serviceWith(freeAlternative)
+        .importAsset('ws-1', url, 'video', key)
+        .catch((error: unknown) => error);
+    expect(await imported('free-1', true)).toMatchObject({
+      statusCode: 402,
+      freeAlternative: true,
+    });
+    expect(await imported('free-2')).toMatchObject({ statusCode: 402, freeAlternative: undefined });
+
+    // A generation on OpenGen credit costs money with the file too. One on the user's own key does not.
+    const generated = (key: string, billing?: 'managed' | 'byok') =>
+      serviceWith(true)
+        .prepare({
+          workspaceId: 'ws-1',
+          idempotencyKey: key,
+          requestHash: 'a'.repeat(64),
+          input: {
+            modelId: 'bytedance/seedance-2.5',
+            operation: 'reference-to-video',
+            billing,
+            input: { prompt: 'The same walk', references: [{ type: 'video', asset: { url } }] },
+          },
+        })
+        .catch((error: unknown) => error);
+    expect(await generated('paid-1', 'managed')).toMatchObject({
+      statusCode: 402,
+      freeAlternative: undefined,
+    });
+    expect(await generated('paid-2')).toMatchObject({ freeAlternative: undefined });
+    expect(await generated('own-key', 'byok')).toMatchObject({ freeAlternative: true });
+  });
 });
 
 describe('batch cost estimation, MCP reverse-video prompt, and workflow skill resources', () => {

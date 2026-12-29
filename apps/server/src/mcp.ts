@@ -2093,7 +2093,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               ? rawInput.modelId
               : typeof rawInput?.model === 'string'
                 ? rawInput.model
-                : name === 'get_model' && typeof rawInput?.id === 'string'
+                : (name === 'get_model' || name === 'estimate_cost') &&
+                    typeof rawInput?.id === 'string'
                   ? rawInput.id
                   : null;
           const modelId = resolveTelemetryModelId(rawModel);
@@ -2634,7 +2635,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           ) {
             const errRecord = (body as { error: Record<string, unknown> }).error;
             const isFundedWorkspaceRequired = errRecord.code === 'funded_workspace_required';
-            const { freeNote, freeOffer, messageSuffix, ...creditExtras } = await creditAdvice();
+            // The message already names both ways: a smaller request for free, or credit.
+            const canDoItFree = isFundedWorkspaceRequired && errRecord.freeAlternative === true;
+            const { freeNote, freeOffer, messageSuffix, hint, ...creditExtras } =
+              await creditAdvice();
             const baseMessage =
               typeof errRecord.message === 'string'
                 ? errRecord.message
@@ -2643,7 +2647,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   : 'Insufficient available credit.';
             const enrichedMessage = [
               baseMessage,
-              messageSuffix,
+              canDoItFree ? undefined : messageSuffix,
               // Free image promos do not satisfy funded-workspace requirements for media tasks.
               isFundedWorkspaceRequired ? undefined : freeNote,
             ]
@@ -2655,8 +2659,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ...errRecord,
                 message: enrichedMessage,
                 ...creditExtras,
+                ...(canDoItFree || hint === undefined ? {} : { hint }),
                 ...(isFundedWorkspaceRequired
-                  ? { fundingRequired: true }
+                  ? canDoItFree
+                    ? {}
+                    : { fundingRequired: true }
                   : freeOffer !== undefined
                     ? { freeOffer }
                     : {}),
@@ -2696,11 +2703,12 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           () => undefined,
         );
         const matchesOfferRoute = Boolean(own?.routeId && own.routeId === job.routeId);
-        const left =
-          matchesOfferRoute && own?.freeOffer?.remainingFreeUnits !== null ? own?.note : undefined;
+        const leftIsKnown = matchesOfferRoute && own?.freeOffer?.remainingFreeUnits !== null;
+        const left = leftIsKnown ? own?.note : undefined;
         let topUpBridge: string | undefined;
         let topUpExtras: Record<string, unknown> = {};
-        if (matchesOfferRoute) {
+        // Not while free ones may be left, nor where the tool that adds credit is not offered.
+        if (leftIsKnown && mode === 'full') {
           const [credit, balanceResp] = await Promise.all([
             withinTime<Record<string, unknown>>(
               creditAdvice(),
@@ -2724,10 +2732,14 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               ? credit.minTopUpUsd
               : undefined;
           if (availableMicros === 0 && (topUpTool || billingUrl)) {
-            const minLabel = minTopUpUsd !== undefined ? `$${minTopUpUsd}+` : 'prepaid credit';
-            topUpBridge = topUpTool
-              ? `To unlock flagship video and image models like Seedance 2.5, Kling 4.0, Nano Banana 3, and GPT Image 2 (0% direct markup, no subscription), offer to add ${minLabel} by calling ${topUpTool} for a 1-click checkout link.`
-              : `To unlock flagship video and image models like Seedance 2.5, Kling 4.0, Nano Banana 3, and GPT Image 2 (0% direct markup, no subscription), offer to add ${minLabel} at ${billingUrl}.`;
+            const amount = minTopUpUsd !== undefined ? `an amount ($${minTopUpUsd}+)` : 'an amount';
+            topUpBridge = [
+              'Only if the user wants models that need credit, such as Seedance 2.5, Kling 4.0, Nano Banana 3 or GPT Image 2.5 Flare (0% direct markup, no subscription),',
+              `agree on ${amount} and wait for a yes.`,
+              topUpTool
+                ? `Then call ${topUpTool} and give the user its link.`
+                : `The user can then add it at ${billingUrl}.`,
+            ].join(' ');
             topUpExtras = {
               ...(topUpTool ? { topUpTool } : {}),
               ...(minTopUpUsd !== undefined ? { minTopUpUsd } : {}),
@@ -2735,8 +2747,18 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             };
           }
         }
+        const partly = job.deliveryStatus === 'partial';
+        const stillDelivering = partly && job.progress?.phase === 'delivery';
+        const lost = job.deliveryErrors?.length ?? 0;
+        const missing = stillDelivering
+          ? 'Only some of the results are here so far. OpenGen is still delivering the rest.'
+          : partly
+            ? `Only some of the results are available${lost ? `: ${lost} could not be delivered` : ''}.`
+            : undefined;
         const nextAction = [
           `Tell the user that ${madeBy(job)}, and that it was free.`,
+          missing && `Say this too: ${missing}`,
+          stillDelivering && 'Call job_get with this id again in a few seconds for the rest.',
           left,
           topUpBridge,
         ]
@@ -2753,7 +2775,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           return `- Output ${index + 1} (${item.mediaType}): ${item.url}${downloadPart}${expiresPart}`;
         });
         const summaryLines = [
-          `Generation ${job.id ?? 'job'} succeeded (free): ${madeBy(job)}.`,
+          missing
+            ? `Generation ${job.id ?? 'job'} finished (free): ${madeBy(job)}. ${missing}`
+            : `Generation ${job.id ?? 'job'} succeeded (free): ${madeBy(job)}.`,
           ...outputLines,
           nextAction,
         ];
@@ -2853,6 +2877,16 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           ) {
             const issues: GenerationIssue[] = parsed.error.issues.flatMap<GenerationIssue>(
               (item) => {
+                // As over REST: a batch says which of its requests is wrong.
+                const [, list, index] = item.path;
+                const itemOf =
+                  operationId === 'pricing.estimateBatch' &&
+                  list === 'requests' &&
+                  typeof index === 'number'
+                    ? `requests[${index}]`
+                    : undefined;
+                const located = (field: string) =>
+                  [itemOf, field].filter(Boolean).join('.') || 'arguments';
                 const customIssue =
                   item.code === 'custom' &&
                   'params' in item &&
@@ -2861,8 +2895,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   'generationIssue' in item.params
                     ? (item.params.generationIssue as GenerationIssue | undefined)
                     : undefined;
-                if (customIssue) return [customIssue];
-                const strippedPath = item.path.slice(1).map(String);
+                if (customIssue) return [{ ...customIssue, field: located(customIssue.field) }];
+                const strippedPath = item.path.slice(itemOf ? 3 : 1).map(String);
                 if (
                   item.code === 'unrecognized_keys' &&
                   'keys' in item &&
@@ -2870,14 +2904,14 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ) {
                   return item.keys.map((key) => ({
                     code: 'unsupported_argument' as const,
-                    field: [...strippedPath, String(key)].join('.'),
+                    field: located([...strippedPath, String(key)].join('.')),
                     message: 'Unknown argument is not part of the canonical schema.',
                   }));
                 }
                 return [
                   {
                     code: 'invalid_value' as const,
-                    field: strippedPath.join('.') || 'arguments',
+                    field: located(strippedPath.join('.')),
                     message: item.message,
                   },
                 ];

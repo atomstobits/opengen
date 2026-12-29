@@ -164,6 +164,26 @@ describe('Kling Image 4.0 onboarding across official Kling AI Singapore and fal'
       }),
     ).toThrow(GenerationValidationError);
 
+    // The limit in the message is the one for this mix of characters, never above what was sent.
+    for (const [prompt, references, limit, received] of [
+      ['a'.repeat(10_001), eightRefs, 10_000, 10_001],
+      ['图'.repeat(4_201), eightRefs, 4_200, 4_201],
+      ['🎬'.repeat(26_000), eightRefs.slice(0, 1), 21_000, 26_000],
+      ['a'.repeat(25_000) + '图'.repeat(15_000), eightRefs.slice(0, 1), 32_941, 40_000],
+    ] as const) {
+      let issue: unknown;
+      try {
+        parseGenerationRequest({
+          modelId: 'kling/kling-image-4.0',
+          operation: 'image-edit',
+          input: { prompt, references: [...references], resolution: '2K' },
+        });
+      } catch (error) {
+        issue = (error as GenerationValidationError).issues[0];
+      }
+      expect(issue).toMatchObject({ field: 'input.prompt', limit, received });
+    }
+
     // Managed quotes across text-to-image and multi-reference image-edit (2K/4K/8K)
     const officialRoute = catalog.routes.find((r) => r.id === OFFICIAL_ROUTE_ID)!;
     const falRoute = catalog.routes.find((r) => r.id === FAL_ROUTE_ID)!;
