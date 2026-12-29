@@ -1603,7 +1603,7 @@ export function planGeneration(
             : []),
           ...(deprioritizedIds.has(route.id)
             ? [
-                'This managed route is temporarily deprioritized due to recent upstream rate-limit, overload, or quota rejections; healthy routes are preferred while cooldown is active.',
+                'This managed route is temporarily deprioritized due to recent upstream rate-limit, overload, quota, or authentication rejections; healthy routes are preferred while cooldown is active.',
               ]
             : []),
           ...(rate?.note ? [rate.note] : []),
