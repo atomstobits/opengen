@@ -107,13 +107,20 @@ export function PriceLab({
       .then(async (response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const loaded = (await response.json()) as HomeModel[];
-        if (!Array.isArray(loaded) || loaded.length === 0 || controller.signal.aborted) return;
+        if (!Array.isArray(loaded) || loaded.length === 0) {
+          throw new Error('Empty catalog response');
+        }
+        if (controller.signal.aborted || fullCatalogAbortRef.current !== controller) return;
+        fullCatalogAbortRef.current = null;
         fullCatalogStatusRef.current = 'loaded';
         setCatalogModels(loaded);
       })
       .catch(() => {
-        if (!controller.signal.aborted) {
-          fullCatalogStatusRef.current = 'idle';
+        if (fullCatalogAbortRef.current === controller) {
+          fullCatalogAbortRef.current = null;
+          if (fullCatalogStatusRef.current === 'loading') {
+            fullCatalogStatusRef.current = 'idle';
+          }
         }
       });
   }, [fullCatalogUrl]);
@@ -121,13 +128,21 @@ export function PriceLab({
   useEffect(() => {
     return () => {
       fullCatalogAbortRef.current?.abort();
+      fullCatalogAbortRef.current = null;
+      if (fullCatalogStatusRef.current === 'loading') {
+        fullCatalogStatusRef.current = 'idle';
+      }
     };
   }, []);
 
   useEffect(() => {
-    const read = () => {
+    const read = (event?: Event) => {
+      const isPopState = event?.type === 'popstate';
+      if (isPopState) {
+        userInteractedRef.current = false;
+      }
       const search = window.location.search;
-      if (resolvedSearchRef.current === search) return;
+      if (!isPopState && resolvedSearchRef.current === search) return;
       const query = new URLSearchParams(search);
       const requestedVariant = query.get('variant');
       if (!requestedVariant) {
@@ -140,7 +155,7 @@ export function PriceLab({
         return;
       }
       resolvedSearchRef.current = search;
-      if (userInteractedRef.current) return;
+      if (userInteractedRef.current && !isPopState) return;
       const q = resolveSampleQuote(model, query);
       if (q) {
         setQuote(q);
