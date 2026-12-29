@@ -753,4 +753,332 @@ describe('Durable managed route/supply cooldowns & bounded pre-acceptance failov
       await pg.close();
     }
   }, 30_000);
+
+  it('cools down the entire managed supply and auto-fails over on pre-acceptance authentication_error while keeping BYOK and explicit route pins isolated', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+
+    let googleBehavior: 'auth_error' | 'immediate_auth_error' | 'succeed' = 'auth_error';
+    const attempts: string[] = [];
+    const byokFetchUrls: string[] = [];
+
+    const byokFetch: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      byokFetchUrls.push(url);
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 403,
+            message: 'API key not valid. Please pass a valid API key.',
+            status: 'PERMISSION_DENIED',
+          },
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const googleAdapter: ProviderAdapter = {
+      id: 'google',
+      isConfigured: (route) => route.adapter === 'google',
+      submit: async (ctx) => {
+        attempts.push(`google:${ctx.route.id}`);
+        if (googleBehavior === 'auth_error') {
+          throw new SubmissionRejected('The provider rejected authentication for this route.', {
+            failureCategory: 'technical',
+            providerCode: 'authentication_error',
+            verifiedZeroBill: true,
+          });
+        }
+        if (googleBehavior === 'immediate_auth_error') {
+          return {
+            immediateResult: {
+              status: 'failed',
+              failureCategory: 'technical',
+              verifiedZeroBill: true,
+              billedCostMicros: 0,
+              error: 'Invalid API key.',
+              structuredError: {
+                code: 'provider_failed',
+                category: 'technical',
+                message: 'The provider rejected authentication for this route connection.',
+                retryable: false,
+                recovery: 'operator',
+                providerCode: 'invalid_api_key',
+              },
+            },
+          };
+        }
+        return { upstreamId: `google-ok-${attempts.length}` };
+      },
+      poll: async () => ({
+        status: 'succeeded',
+        billedCostMicros: 50_400,
+        outputs: [
+          {
+            url: 'https://google.example.com/ok.png',
+            mediaType: 'image/png',
+            fidelity: 'unverified',
+          },
+        ],
+      }),
+    };
+
+    const replicateAdapter: ProviderAdapter = {
+      id: 'replicate',
+      isConfigured: (route) => route.adapter === 'replicate',
+      submit: async (ctx) => {
+        attempts.push(`replicate:${ctx.route.id}`);
+        return { upstreamId: `rep-ok-${attempts.length}` };
+      },
+      poll: async () => ({
+        status: 'succeeded',
+        billedCostMicros: 50_400,
+        outputs: [
+          {
+            url: 'https://replicate.example.com/ok.png',
+            mediaType: 'image/png',
+            fidelity: 'unverified',
+          },
+        ],
+      }),
+    };
+
+    const falAdapter: ProviderAdapter = {
+      id: 'fal',
+      isConfigured: (route) => route.adapter === 'fal',
+      submit: async (ctx) => {
+        attempts.push(`fal:${ctx.route.id}`);
+        return { upstreamId: `fal-ok-${attempts.length}` };
+      },
+      poll: async (ctx) => ({
+        status: 'succeeded',
+        billedCostMicros: ctx.route.modelId === 'google/nano-banana-3' ? 66_072 : 300_000,
+        outputs: [
+          {
+            url: 'https://fal.example.com/ok.png',
+            mediaType: 'image/png',
+            fidelity: 'unverified',
+          },
+        ],
+      }),
+    };
+
+    const engine = createEngine({
+      pool,
+      vaultKey: '66'.repeat(32),
+      storage,
+      adapters: [googleAdapter, replicateAdapter, falAdapter],
+      providerFetch: byokFetch,
+      delivery: { download: async () => PNG_1X1 },
+      pollIntervalMs: 0,
+      managedCooldown: {
+        quotaBaseMs: 60_000,
+        quotaMaxMs: 240_000,
+        rateLimitBaseMs: 10_000,
+        rateLimitMaxMs: 40_000,
+      },
+    });
+
+    try {
+      await engine.initialize();
+      const ws = `ws-auth-cd-${randomUUID().slice(0, 8)}`;
+      const openingMicros = 2_000_000;
+      await engine.ensureWorkspace(ws, openingMicros);
+
+      const nano3Input = {
+        modelId: 'google/nano-banana-3',
+        operation: 'text-to-image' as const,
+        input: { prompt: 'Ceramic vase in morning light.', resolution: '2K' },
+      };
+      const nanoPro4kInput = {
+        modelId: 'google/nano-banana-pro',
+        operation: 'text-to-image' as const,
+        routing: { providerIds: ['google', 'fal'] },
+        input: { prompt: 'Architectural courtyard.', resolution: '4K' },
+      };
+
+      // Baseline before any cooldown: Google is cheapest on google/nano-banana-pro 4K (258k vs fal 300k).
+      const beforeProEstimate = await engine.estimateGeneration(nanoPro4kInput);
+      expect(beforeProEstimate.selectedRouteId).toBe('google-undisclosed/google-nano-banana-pro');
+
+      // 1. Pinned managed route honors explicit routeId pin, fails with alternativeRoute hint,
+      //    AND cools down the shared managed supply (supply:operator:GEMINI_API_KEY).
+      const pinnedFail = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'auth-cd-pinned-fail',
+        input: {
+          ...nano3Input,
+          routeId: 'google-undisclosed/google-nano-banana-3',
+        },
+      });
+      await engine.workOnce();
+      const pinnedFinal = await engine.getJob(ws, pinnedFail.id);
+      expect(pinnedFinal).toMatchObject({
+        status: 'failed',
+        attemptCount: 1,
+        settledMicros: 0,
+      });
+      expect(pinnedFinal.structuredError?.providerCode).toBe('authentication_error');
+      expect(pinnedFinal.structuredError?.alternativeRoute?.routeId).toBe(
+        'replicate-undisclosed/google-nano-banana-3',
+      );
+
+      const cooldownRows = (
+        await pool.query<{
+          scope_key: string;
+          scope_kind: string;
+          provider_code: string;
+          consecutive_rejections: number;
+        }>(
+          'SELECT scope_key, scope_kind, provider_code, consecutive_rejections FROM mr_managed_route_cooldowns',
+        )
+      ).rows;
+      expect(cooldownRows).toEqual([
+        {
+          scope_key: 'supply:operator:GEMINI_API_KEY',
+          scope_kind: 'supply',
+          provider_code: 'authentication_error',
+          consecutive_rejections: 1,
+        },
+      ]);
+
+      // 2. Supply-scope blast protection: sibling google/nano-banana-pro 4K shares GEMINI_API_KEY
+      //    and automatically routes around cooled-down Google to healthy fal!
+      const siblingEstimate = await engine.estimateGeneration(nanoPro4kInput);
+      expect(siblingEstimate.selectedRouteId).toBe('fal-undisclosed/google-nano-banana-pro');
+      const cooledGoogleCandidate = siblingEstimate.candidates.find(
+        (c) => c.routeId === 'google-undisclosed/google-nano-banana-pro',
+      );
+      expect(
+        cooledGoogleCandidate?.notices.some((n) => n.includes('authentication rejections')),
+      ).toBe(true);
+
+      // 3. Cold-hit unpinned managed submission auto-fails over on pre-acceptance authentication_error
+      //    from Google (primary hold 111,981) to healthy fal within caller-authorized bounded headroom
+      //    (maxCostMicros: 150,000) and succeeds on Attempt 2!
+      await pool.query('DELETE FROM mr_managed_route_cooldowns');
+      attempts.length = 0;
+      const coldAuthJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'auth-cd-cold-auto-failover',
+        input: {
+          ...nano3Input,
+          maxCostMicros: 150_000,
+          routing: { providerIds: ['google', 'fal'] },
+        },
+      });
+      expect(coldAuthJob.routeId).toBe('google-undisclosed/google-nano-banana-3');
+      await engine.workOnce(); // Attempt 1 (Google) rejects authentication_error -> cools down GEMINI_API_KEY + queues fal
+      expect((await engine.getJob(ws, coldAuthJob.id)).status).toBe('queued');
+      await engine.workOnce(); // Attempt 2 submits fal
+      await engine.workOnce(); // Attempt 2 polls succeeded
+      await engine.workOnce(); // delivers output
+      const coldAuthFinal = await engine.getJob(ws, coldAuthJob.id);
+      expect(coldAuthFinal).toMatchObject({
+        status: 'succeeded',
+        deliveryStatus: 'available',
+        attemptCount: 2,
+        routeId: 'fal-undisclosed/google-nano-banana-3',
+        settledMicros: 66_072,
+      });
+      expect(attempts).toEqual([
+        'google:google-undisclosed/google-nano-banana-3',
+        'fal:fal-undisclosed/google-nano-banana-3',
+      ]);
+
+      // 4. Synchronous immediateResult with invalid_api_key + verifiedZeroBill also cools down supply & fails over!
+      await pool.query('DELETE FROM mr_managed_route_cooldowns');
+      googleBehavior = 'immediate_auth_error';
+      attempts.length = 0;
+      const immediateAuthJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'auth-cd-immediate-failover',
+        input: {
+          ...nano3Input,
+          maxCostMicros: 150_000,
+          routing: { providerIds: ['google', 'fal'] },
+        },
+      });
+      expect(immediateAuthJob.routeId).toBe('google-undisclosed/google-nano-banana-3');
+      await engine.workOnce();
+      await engine.workOnce();
+      await engine.workOnce();
+      await engine.workOnce();
+      expect(await engine.getJob(ws, immediateAuthJob.id)).toMatchObject({
+        status: 'succeeded',
+        attemptCount: 2,
+        routeId: 'fal-undisclosed/google-nano-banana-3',
+      });
+      const immediateCd = (
+        await pool.query<{ scope_key: string; provider_code: string }>(
+          'SELECT scope_key, provider_code FROM mr_managed_route_cooldowns',
+        )
+      ).rows;
+      expect(immediateCd).toEqual([
+        { scope_key: 'supply:operator:GEMINI_API_KEY', provider_code: 'invalid_api_key' },
+      ]);
+
+      // 5. BYOK isolation: a BYOK authentication_error NEVER records a managed cooldown and NEVER implicitly fails over!
+      await pool.query('DELETE FROM mr_managed_route_cooldowns');
+      await engine.accounts.putConnection(ws, 'google-undisclosed', {
+        apiKey: 'byok-bad-google-key',
+      });
+      await engine.accounts.putConnection(ws, 'fal-undisclosed', {
+        apiKey: 'byok-valid-fal-key',
+      });
+      byokFetchUrls.length = 0;
+      const byokJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'auth-cd-byok-isolated',
+        input: {
+          ...nano3Input,
+          billing: 'byok',
+          routing: { providerIds: ['google', 'fal'] },
+        },
+      });
+      expect(byokJob.routeId).toBe('google-undisclosed/google-nano-banana-3');
+      await engine.workOnce();
+      const byokFinal = await engine.getJob(ws, byokJob.id);
+      expect(byokFinal).toMatchObject({
+        status: 'failed',
+        attemptCount: 1,
+        routeId: 'google-undisclosed/google-nano-banana-3',
+      });
+      expect(byokFinal.structuredError?.providerCode).toBe('authentication_error');
+      expect(byokFetchUrls).toHaveLength(1);
+      expect(byokFetchUrls[0]).toContain('generativelanguage.googleapis.com');
+      expect((await pool.query('SELECT scope_key FROM mr_managed_route_cooldowns')).rows).toEqual(
+        [],
+      );
+
+      // 6. Auto-heal: once Google accepts a managed submission, supply:operator:GEMINI_API_KEY clears immediately!
+      await pool.query(
+        `INSERT INTO mr_managed_route_cooldowns(scope_key, scope_kind, provider_code, consecutive_rejections, cooldown_until)
+         VALUES('supply:operator:GEMINI_API_KEY', 'supply', 'authentication_error', 1, now() + interval '15 minutes')`,
+      );
+      googleBehavior = 'succeed';
+      const healJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'auth-cd-heal',
+        input: {
+          ...nano3Input,
+          routeId: 'google-undisclosed/google-nano-banana-3',
+        },
+      });
+      await engine.workOnce(); // accepted -> clears cooldown
+      expect((await pool.query('SELECT scope_key FROM mr_managed_route_cooldowns')).rows).toEqual(
+        [],
+      );
+      expect((await engine.estimateGeneration(nanoPro4kInput)).selectedRouteId).toBe(
+        'google-undisclosed/google-nano-banana-pro',
+      );
+      await engine.workOnce();
+      await engine.workOnce();
+      expect((await engine.getJob(ws, healJob.id)).status).toBe('succeeded');
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 30_000);
 });
