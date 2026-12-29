@@ -400,7 +400,10 @@ export function capabilitiesForRequest(
       resolutionReason: 'Draft finalization outputs 1080p only.',
     };
   if (supportsDraftFinalizationModel(modelId) && input.draft === true)
-    return { capabilities: only('480p'), resolutionReason: 'Drafts are made at 480p only.' };
+    return {
+      capabilities: only('480p'),
+      resolutionReason: 'Drafts are made at 480p only. Set input.resolution to 480p.',
+    };
   return { capabilities };
 }
 
@@ -1462,17 +1465,18 @@ function inputIssues(
     );
   if (args.mask && !refs.some((ref) => ref.type === 'image'))
     issue('incompatible_combination', 'mask', 'A mask requires a source image.');
+  // A wrong resolution is reported above. Only a missing one is left for the next two checks.
   if (
     request.modelId === 'bytedance/seedance-2.5' &&
     args.draft &&
-    (args.resolution !== '480p' || args.audio === true)
+    (!args.resolution || args.audio === true)
   )
     issue(
       'incompatible_combination',
       'draft',
       'Qualified draft generation requires 480p and cannot promise native audio.',
     );
-  if (isKling45Preview(request.modelId) && args.draft && args.resolution !== '480p')
+  if (isKling45Preview(request.modelId) && args.draft && !args.resolution)
     issue(
       'incompatible_combination',
       'draft',

@@ -310,6 +310,23 @@ function parseOptionalQuotaIntEnv(
   return parsed;
 }
 
+/** How many of its free inspections a workspace has used. One that never ran does not count. */
+export async function countInspections(
+  db: Pick<Pool, 'query'>,
+  workspaceId: string,
+): Promise<number> {
+  const used = await db.query<{ count: string | number }>(
+    `SELECT COUNT(*)::int AS count
+     FROM mr_media_tasks
+     WHERE workspace_id=$1
+       AND kind='inspect'
+       AND NOT (status = 'cancelled' AND attempt_count = 0)
+       AND NOT (status = 'failed' AND COALESCE(error->>'code', '') = 'video_too_long')`,
+    [workspaceId],
+  );
+  return Number(used.rows[0]?.count ?? 0);
+}
+
 export function readMediaTaskQuotaConfiguration(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): MediaTaskQuotaConfiguration {
@@ -1128,16 +1145,7 @@ export class MediaTaskService {
             );
           }
           // First, because with no free check left a smaller request does not help either.
-          const unfundedCount = await db.query<{ count: string | number }>(
-            `SELECT COUNT(*)::int AS count
-           FROM mr_media_tasks
-           WHERE workspace_id=$1
-             AND kind='inspect'
-             AND NOT (status = 'cancelled' AND attempt_count = 0)
-             AND NOT (status = 'failed' AND COALESCE(error->>'code', '') = 'video_too_long')`,
-            [workspaceId],
-          );
-          if (Number(unfundedCount.rows[0]?.count ?? 0) >= this.unfundedInspectLimit) {
+          if ((await countInspections(db, workspaceId)) >= this.unfundedInspectLimit) {
             throw new MediaTaskErrorResponse(
               'funded_workspace_required',
               `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add credit at /billing (or call create_topup_link in MCP) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,

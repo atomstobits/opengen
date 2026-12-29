@@ -485,13 +485,18 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       expect(draft.issues).toHaveLength(1);
 
       for (const modelId of ['bytedance/seedance-2.5', 'kling/kling-4.5-preview']) {
-        const newDraft = await refuse({
-          modelId,
-          operation: 'text-to-video',
-          input: { prompt: 'Slow push in', draft: true, resolution: '1080p' },
-        });
-        expect(newDraft.allowedValues.resolution, modelId).toEqual(['480p']);
-        expect(newDraft.allowedValues.duration, modelId).toBeTruthy();
+        // Without a resolution the model's usual one counts, which a draft cannot use either.
+        for (const resolution of ['1080p', undefined]) {
+          const newDraft = await refuse({
+            modelId,
+            operation: 'text-to-video',
+            input: { prompt: 'Slow push in', draft: true, resolution },
+          });
+          expect(newDraft.allowedValues.resolution, modelId).toEqual(['480p']);
+          expect(newDraft.allowedValues.duration, modelId).toBeTruthy();
+          expect(newDraft.issues, modelId).toHaveLength(1);
+          expect(newDraft.issues[0].message, modelId).toContain('Set input.resolution to 480p');
+        }
       }
     } finally {
       await app.close();
