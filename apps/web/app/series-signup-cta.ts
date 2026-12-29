@@ -82,7 +82,22 @@ export function resolveSafeSeriesOfferHref(raw?: string | null): string | null {
     return null;
   }
   const pathname = trimmed.split(/[?#]/)[0] ?? '';
-  if (BLOCKED_OFFER_HREF_PREFIX.test(pathname)) return null;
+  if (/%(?:2f|5c|00|2e)/i.test(pathname)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed, 'https://opengen.invalid');
+  } catch {
+    return null;
+  }
+  if (
+    parsed.origin !== 'https://opengen.invalid' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.pathname !== pathname
+  ) {
+    return null;
+  }
+  if (BLOCKED_OFFER_HREF_PREFIX.test(parsed.pathname)) return null;
   return trimmed;
 }
 

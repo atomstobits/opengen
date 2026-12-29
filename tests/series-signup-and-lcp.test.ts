@@ -379,11 +379,14 @@ describe('Series hero free sign-up CTA state', () => {
     expect(ossSignedIn.showNoteSlot).toBe(false);
     expect(ossSignedIn.noteKind).toBe('none');
 
-    // Offer href sanitizer blocks external/auth/API destinations.
+    // Offer href sanitizer blocks external/auth/API destinations and dot-segment traversal.
     expect(resolveSafeSeriesOfferHref('https://evil.example/playground')).toBeNull();
     expect(resolveSafeSeriesOfferHref('//evil.example/playground')).toBeNull();
     expect(resolveSafeSeriesOfferHref('/auth/login?returnTo=%2Fplayground')).toBeNull();
     expect(resolveSafeSeriesOfferHref('/api/promotions')).toBeNull();
+    expect(resolveSafeSeriesOfferHref('/playground/../auth/login')).toBeNull();
+    expect(resolveSafeSeriesOfferHref('/playground/./../api/keys')).toBeNull();
+    expect(resolveSafeSeriesOfferHref('/playground/%2e%2e/auth/login')).toBeNull();
     expect(resolveSafeSeriesOfferHref(freePlaygroundHref)).toBe(freePlaygroundHref);
 
     // isSeriesEstimateFreeOffer checks operation match and remaining quota.
