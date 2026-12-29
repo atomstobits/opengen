@@ -8,6 +8,7 @@ import { McpIcon, ModelIcon, ProviderIcon } from './brand-icons';
 import { AgentPromptBox, resolveOriginPlaceholders } from './docs/agent-prompt-box';
 import { CodeTabs } from './docs/code-tabs';
 import { useEarlyTyping } from './early-typing';
+import { trackClientEvent } from './edition-analytics';
 import { buildLoginHref, useHeaderSession } from './header-session';
 import { ModelSelect } from './price-controls';
 import { PostCopySignupBanner } from './post-copy-signup-banner';
@@ -42,6 +43,11 @@ function GenerationRequests({
   draft: ReturnType<typeof useSeriesDraft>;
 }) {
   const origin = usePublicOrigin();
+  const { seriesId } = useSeriesQuote();
+  const headerSession = useHeaderSession();
+  const signedIn = Boolean(
+    headerSession?.session?.authenticated && !headerSession?.checkingAuthority,
+  );
   const previewId = useId();
   const inputId = useId();
   const { request, prompt, limit, pending, edited, error } = draft;
@@ -168,7 +174,16 @@ function GenerationRequests({
                 className={styles.copy}
                 label={copy}
                 onCopyStart={() => setPreview(id)}
-                onCopied={() => setCopiedSnippet(true)}
+                onCopied={() => {
+                  setCopiedSnippet(true);
+                  trackClientEvent('series_cta_clicked', {
+                    cta: id === 'prompt' ? 'copy_mcp_prompt' : 'copy_curl',
+                    surface: 'connect_section',
+                    series_id: seriesId ?? guide.modelId,
+                    model_id: guide.modelId,
+                    signed_in: signedIn,
+                  });
+                }}
               />
               <button
                 type="button"

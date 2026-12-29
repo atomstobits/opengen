@@ -154,6 +154,7 @@ const RESERVED_DOC_SLUGS = new Set<string>([
   'clients',
   'guides',
   'llms.txt',
+  'price-models.json',
   'search-index.json',
 ]);
 
@@ -182,6 +183,7 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/docs/clients',
   '/docs/clients.md',
   '/docs/llms.txt',
+  '/docs/price-models.json',
   '/docs/search-index.json',
   '/examples',
   '/examples.md',

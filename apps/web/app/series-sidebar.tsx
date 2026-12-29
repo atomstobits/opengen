@@ -1,8 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { webEditionClient } from '@opengen/web-edition/client';
 import { VariantLink, useSeriesQuote } from './series-quote';
 import { McpIcon } from './brand-icons';
+import { trackClientEvent } from './edition-analytics';
+import { buildLoginHref, useHeaderSession } from './header-session';
+import { playgroundHref, samplePlaygroundHref } from './links';
+import { playgroundRoute } from './series-estimates';
+import { buildSeriesHeroSignupState } from './series-signup-cta';
+import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
 import { Icon } from './ui';
 
 const MANUAL_LOCK_MS = 450;
@@ -18,7 +25,46 @@ export function SeriesSidebar({
   exampleCount: number;
   variants: readonly { id: string; name: string }[];
 }) {
-  const { lowest } = useSeriesQuote();
+  const { seriesId, modelId, quote, lowest, openAgentSetup } = useSeriesQuote();
+  const headerSession = useHeaderSession();
+  const initialSignup = usePublicSignup();
+  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
+  const matchOffer = webEditionClient.useRoutePromotionMatcher?.();
+  const checkingAuthority = Boolean(headerSession?.checkingAuthority);
+  const authenticated = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
+  const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
+  const activeQuote = quote ?? lowest;
+  const activeModelId = activeQuote?.model.id ?? modelId;
+  const activePlaygroundHref = activeQuote
+    ? samplePlaygroundHref(
+        activeQuote.model.id,
+        playgroundRoute(activeQuote, matchOffer).id,
+        activeQuote.model.operation,
+        activeQuote.preset,
+      )
+    : playgroundHref(activeModelId);
+  const signupCta = buildSeriesHeroSignupState({
+    edition: webEditionClient.edition,
+    authenticated,
+    checkingAuthority,
+    oidcDisabled,
+    apiKeyHref: buildLoginHref({ returnTo: '/app/keys' }),
+    defaultSignupHref: buildLoginHref({ returnTo: activePlaygroundHref }),
+    initialSignup,
+    promotionBanner,
+    promotionsPending,
+    labels: {
+      signup: signupLabel,
+      generationSignup: generationSignupLabel,
+      apiKey: 'Get free API key',
+    },
+  });
+  const sidebarSignupKey = signupCta.offer
+    ? 'sign_up_free'
+    : webEditionClient.edition === 'ee' && !oidcDisabled
+      ? 'sign_up'
+      : 'get_api_key';
   const validTargets = useMemo(
     () => [
       'estimate',
@@ -151,6 +197,90 @@ export function SeriesSidebar({
         {jump('connect', 'MCP & API', <McpIcon size={16} />)}
         {jump('about', 'About', <Icon name="layers" size={16} />)}
       </nav>
+      {!checkingAuthority && (
+        <div className="series-sidebar-cta" data-testid="series-sidebar-cta">
+          {signupCta.visible ? (
+            <>
+              <a
+                className="button button-dark series-sidebar-primary"
+                href={signupCta.href}
+                rel={signupCta.nofollow ? 'nofollow' : undefined}
+                data-testid="series-sidebar-signup"
+                onClick={() =>
+                  trackClientEvent('series_cta_clicked', {
+                    cta: sidebarSignupKey,
+                    surface: 'sidebar',
+                    series_id: seriesId ?? activeModelId,
+                    model_id: activeModelId,
+                    signed_in: false,
+                  })
+                }
+              >
+                {signupCta.label} <Icon name="arrow" size={14} />
+              </a>
+              <button
+                type="button"
+                className="button button-outline series-sidebar-secondary"
+                aria-haspopup="dialog"
+                data-testid="series-sidebar-connect-mcp"
+                onClick={(event) => {
+                  trackClientEvent('series_cta_clicked', {
+                    cta: 'connect_mcp',
+                    surface: 'sidebar',
+                    series_id: seriesId ?? activeModelId,
+                    model_id: activeModelId,
+                    signed_in: false,
+                  });
+                  openAgentSetup(event.currentTarget, false, 'workspace');
+                }}
+              >
+                <McpIcon size={14} />
+                Connect Claude / ChatGPT
+              </button>
+              {signupCta.showSignupNote && <SignupNote offer={signupCta.offer} />}
+            </>
+          ) : authenticated ? (
+            <>
+              <a
+                className="button button-dark series-sidebar-primary"
+                href={activePlaygroundHref}
+                rel="nofollow"
+                data-testid="series-sidebar-playground"
+                onClick={() =>
+                  trackClientEvent('series_cta_clicked', {
+                    cta: 'open_playground',
+                    surface: 'sidebar',
+                    series_id: seriesId ?? activeModelId,
+                    model_id: activeModelId,
+                    signed_in: true,
+                  })
+                }
+              >
+                Open in Playground <Icon name="arrow" size={14} />
+              </a>
+              <button
+                type="button"
+                className="button button-outline series-sidebar-secondary"
+                aria-haspopup="dialog"
+                data-testid="series-sidebar-connect-mcp"
+                onClick={(event) => {
+                  trackClientEvent('series_cta_clicked', {
+                    cta: 'connect_mcp',
+                    surface: 'sidebar',
+                    series_id: seriesId ?? activeModelId,
+                    model_id: activeModelId,
+                    signed_in: true,
+                  });
+                  openAgentSetup(event.currentTarget, false, 'workspace');
+                }}
+              >
+                <McpIcon size={14} />
+                Connect Claude / ChatGPT
+              </button>
+            </>
+          ) : null}
+        </div>
+      )}
     </aside>
   );
 }

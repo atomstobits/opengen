@@ -67,7 +67,11 @@ export function buildSeriesHeroSignupState(input: SeriesHeroSignupInput): Series
   // SSR snapshot; an explicit negative result from live `/api/promotions` must win.
   const candidate = input.promotionsPending ? input.initialSignup?.offer : input.promotionBanner;
   const offer = isActiveGenerationOffer(candidate) ? candidate : null;
-  const href = offer?.ctaHref ?? input.initialSignup?.href ?? input.defaultSignupHref;
+  const previewFallbackHref = input.initialSignup?.href?.startsWith('https://')
+    ? input.initialSignup.href
+    : undefined;
+  const href =
+    offer?.ctaHref ?? previewFallbackHref ?? input.defaultSignupHref ?? input.initialSignup?.href;
   return {
     visible: true,
     label: offer ? input.labels.generationSignup : input.labels.signup,

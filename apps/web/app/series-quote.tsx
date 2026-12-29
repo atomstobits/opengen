@@ -11,7 +11,12 @@ import {
 } from 'react';
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
+import { useAgentSetup } from './agent-setup';
 import { ModelIcon, ProviderIcon, McpIcon } from './brand-icons';
+import { trackClientEvent } from './edition-analytics';
+import { buildLoginHref, useHeaderSession } from './header-session';
+import { buildSeriesHeroSignupState } from './series-signup-cta';
+import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
 import { Icon } from './ui';
 import {
   SelectedVariantContext,
@@ -39,12 +44,14 @@ import { webEditionClient } from '@opengen/web-edition/client';
 import styles from './series-quote.module.css';
 
 type SeriesState = ReturnType<typeof seriesEstimates> & {
+  seriesId?: string;
   models: HomeModel[];
   modelId: string;
   operation?: Operation;
   quote?: Estimate;
   choose: (modelId: string, operation?: Operation, quote?: Estimate) => void;
   compare: (saving: Saving) => void;
+  openAgentSetup: ReturnType<typeof useAgentSetup>['open'];
 };
 const SeriesContext = createContext<SeriesState | null>(null);
 export function useSeriesQuote() {
@@ -54,14 +61,17 @@ export function useSeriesQuote() {
 }
 
 export function SeriesPricing({
+  seriesId,
   models,
   ids,
   children,
 }: {
+  seriesId?: string;
   models: HomeModel[];
   ids: readonly string[];
   children: ReactNode;
 }) {
+  const setup = useAgentSetup();
   const prices = useMemo(() => seriesEstimates(models), [models]);
   const defaultId = prices.lowest?.model.id ?? ids[0]!;
   const singleModelId = ids.length === 1 ? ids[0] : undefined;
@@ -121,11 +131,21 @@ export function SeriesPricing({
   }
   return (
     <SeriesContext.Provider
-      value={{ ...prices, models, ...selection, quote, choose, compare: setDiff }}
+      value={{
+        ...prices,
+        seriesId,
+        models,
+        ...selection,
+        quote,
+        choose,
+        compare: setDiff,
+        openAgentSetup: setup.open,
+      }}
     >
       <SelectedVariantContext.Provider value={selection.explicit ? selection.modelId : undefined}>
         {children}
       </SelectedVariantContext.Provider>
+      {setup.dialog}
       <dialog
         ref={dialog}
         aria-labelledby="rate-comparison"
@@ -312,7 +332,22 @@ export function VariantLink({
   );
 }
 
-export function PlaygroundLink({ quote, children }: { quote: Estimate; children: ReactNode }) {
+export function PlaygroundLink({
+  quote,
+  surface = 'quick_estimate',
+  cta = 'open_playground',
+  children,
+}: {
+  quote: Estimate;
+  surface?: string;
+  cta?: string;
+  children: ReactNode;
+}) {
+  const { seriesId } = useSeriesQuote();
+  const headerSession = useHeaderSession();
+  const signedIn = Boolean(
+    headerSession?.session?.authenticated && !headerSession?.checkingAuthority,
+  );
   const { model, preset } = quote;
   const rate = playgroundRoute(quote, webEditionClient.useRoutePromotionMatcher?.());
   return (
@@ -320,6 +355,15 @@ export function PlaygroundLink({ quote, children }: { quote: Estimate; children:
       className={styles.primary}
       href={samplePlaygroundHref(model.id, rate.id, model.operation, preset)}
       rel="nofollow"
+      onClick={() =>
+        trackClientEvent('series_cta_clicked', {
+          cta,
+          surface,
+          series_id: seriesId ?? model.id,
+          model_id: model.id,
+          signed_in: signedIn,
+        })
+      }
     >
       {children}
       <Icon name="arrow" size={16} />
@@ -328,8 +372,22 @@ export function PlaygroundLink({ quote, children }: { quote: Estimate; children:
 }
 
 export function QuickEstimate({ usualVideoPrice }: { usualVideoPrice?: string }) {
-  const { models, modelId, operation, quote, starts, discounts, lowest, compare, choose } =
-    useSeriesQuote();
+  const {
+    seriesId,
+    models,
+    modelId,
+    operation,
+    quote,
+    starts,
+    discounts,
+    lowest,
+    compare,
+    choose,
+  } = useSeriesQuote();
+  const headerSession = useHeaderSession();
+  const signedIn = Boolean(
+    headerSession?.session?.authenticated && !headerSession?.checkingAuthority,
+  );
   const matchOffer = webEditionClient.useRoutePromotionMatcher?.();
   if (!quote || !lowest || (operation && operation !== quote.model.operation))
     return (
@@ -491,8 +549,23 @@ export function QuickEstimate({ usualVideoPrice }: { usualVideoPrice?: string })
         )}
       </div>
       <div className={styles.actions}>
-        <PlaygroundLink quote={quote}>Playground</PlaygroundLink>
-        <a href="#connect" className={styles.secondary} onClick={() => select(quote)}>
+        <PlaygroundLink quote={quote} surface="quick_estimate" cta="open_playground">
+          Playground
+        </PlaygroundLink>
+        <a
+          href="#connect"
+          className={styles.secondary}
+          onClick={() => {
+            choose(quote.model.id, quote.model.operation, quote);
+            trackClientEvent('series_cta_clicked', {
+              cta: 'jump_connect',
+              surface: 'quick_estimate',
+              series_id: seriesId ?? quote.model.id,
+              model_id: quote.model.id,
+              signed_in: signedIn,
+            });
+          }}
+        >
           <McpIcon size={17} />
           MCP &amp; API
         </a>
@@ -506,8 +579,98 @@ export function QuickEstimate({ usualVideoPrice }: { usualVideoPrice?: string })
   );
 }
 
+export function SeriesSignup() {
+  const { seriesId, modelId, quote, openAgentSetup } = useSeriesQuote();
+  const headerSession = useHeaderSession();
+  const initialSignup = usePublicSignup();
+  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
+  const matchOffer = webEditionClient.useRoutePromotionMatcher?.();
+  const checkingAuthority = Boolean(headerSession?.checkingAuthority);
+  const authenticated = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
+  const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
+  const targetReturnTo = quote
+    ? samplePlaygroundHref(
+        quote.model.id,
+        playgroundRoute(quote, matchOffer).id,
+        quote.model.operation,
+        quote.preset,
+      )
+    : playgroundHref(modelId);
+  const cta = buildSeriesHeroSignupState({
+    edition: webEditionClient.edition,
+    authenticated,
+    checkingAuthority,
+    oidcDisabled,
+    apiKeyHref: buildLoginHref({ returnTo: '/app/keys' }),
+    defaultSignupHref: buildLoginHref({ returnTo: targetReturnTo }),
+    initialSignup,
+    promotionBanner,
+    promotionsPending,
+    labels: {
+      signup: signupLabel,
+      generationSignup: generationSignupLabel,
+      apiKey: 'Get free API key',
+    },
+  });
+  const primaryCtaKey = cta.offer
+    ? 'sign_up_free'
+    : webEditionClient.edition === 'ee' && !oidcDisabled
+      ? 'sign_up'
+      : 'get_api_key';
+  return (
+    <div className="series-hero-cta" aria-hidden={!cta.visible || undefined}>
+      {cta.visible && (
+        <>
+          <a
+            className="button button-dark series-signup-cta"
+            href={cta.href}
+            rel={cta.nofollow ? 'nofollow' : undefined}
+            data-testid="series-hero-reassurance"
+            onClick={() =>
+              trackClientEvent('series_cta_clicked', {
+                cta: primaryCtaKey,
+                surface: 'hero',
+                series_id: seriesId ?? modelId,
+                model_id: quote?.model.id ?? modelId,
+                signed_in: false,
+              })
+            }
+          >
+            {cta.label} <Icon name="arrow" size={16} />
+          </a>
+          <button
+            type="button"
+            className="button button-outline series-connect-cta"
+            aria-haspopup="dialog"
+            data-testid="series-hero-connect-mcp"
+            onClick={(event) => {
+              trackClientEvent('series_cta_clicked', {
+                cta: 'connect_mcp',
+                surface: 'hero',
+                series_id: seriesId ?? modelId,
+                model_id: quote?.model.id ?? modelId,
+                signed_in: false,
+              });
+              openAgentSetup(event.currentTarget, false, 'workspace');
+            }}
+          >
+            <McpIcon size={15} />
+            Connect Claude / ChatGPT
+          </button>
+          {cta.showSignupNote && <SignupNote offer={cta.offer} />}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function SeriesMobileStickyBar() {
-  const { models, modelId, operation, quote, lowest } = useSeriesQuote();
+  const { seriesId, models, modelId, operation, quote, lowest } = useSeriesQuote();
+  const headerSession = useHeaderSession();
+  const signedIn = Boolean(
+    headerSession?.session?.authenticated && !headerSession?.checkingAuthority,
+  );
   const [visible, setVisible] = useState(false);
   const matchOffer = webEditionClient.useRoutePromotionMatcher?.();
 
@@ -553,7 +716,20 @@ export function SeriesMobileStickyBar() {
           </strong>
           <span className={styles.stickySub}>{operationLabel(operation)} · No subscription</span>
         </div>
-        <a className={styles.stickyPrimary} href={href} tabIndex={visible ? 0 : -1}>
+        <a
+          className={styles.stickyPrimary}
+          href={href}
+          tabIndex={visible ? 0 : -1}
+          onClick={() =>
+            trackClientEvent('series_cta_clicked', {
+              cta: 'open_playground',
+              surface: 'mobile_sticky',
+              series_id: seriesId ?? modelId,
+              model_id: modelId,
+              signed_in: signedIn,
+            })
+          }
+        >
           <span>Playground</span>
           <Icon name="arrow" size={14} />
         </a>
@@ -595,7 +771,20 @@ export function SeriesMobileStickyBar() {
           )}
         </span>
       </div>
-      <a className={styles.stickyPrimary} href={href} tabIndex={visible ? 0 : -1}>
+      <a
+        className={styles.stickyPrimary}
+        href={href}
+        tabIndex={visible ? 0 : -1}
+        onClick={() =>
+          trackClientEvent('series_cta_clicked', {
+            cta: 'open_playground',
+            surface: 'mobile_sticky',
+            series_id: seriesId ?? model.id,
+            model_id: model.id,
+            signed_in: signedIn,
+          })
+        }
+      >
         <span>Playground</span>
         <Icon name="arrow" size={14} />
       </a>

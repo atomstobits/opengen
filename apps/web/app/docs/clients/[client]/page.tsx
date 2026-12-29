@@ -7,7 +7,7 @@ import { AgentPromptBox } from '../../agent-prompt-box';
 import { buildDocPageJsonLd } from '../../docs-jsonld';
 import { renderInlineMarkdown } from '../../markdown-article';
 import { RelatedArticles } from '../../related-articles-list';
-import { buildClientAgentPrompt, renderClientPageMarkdown } from '../client-markdown';
+import { buildClientAgentPrompt } from '../client-markdown';
 import {
   AGENT_REVIEW_DATE,
   agentClients,
@@ -478,7 +478,6 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
       <AgentPromptBox
         prompt={buildClientAgentPrompt(client)}
         markdownUrl={`${path}.md`}
-        pageMarkdown={renderClientPageMarkdown(client, origin)}
         label={`${client.name} setup agent prompt`}
       />
     </GuideShell>

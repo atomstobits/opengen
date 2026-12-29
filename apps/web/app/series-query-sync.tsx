@@ -3,13 +3,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { canonicalModelId, operationOrder } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
-import { useAgentSetup } from './agent-setup';
-import { McpIcon } from './brand-icons';
-import { buildLoginHref, useHeaderSession } from './header-session';
-import { buildSeriesHeroSignupState } from './series-signup-cta';
-import { generationSignupLabel, signupLabel, SignupNote, usePublicSignup } from './signup-offer';
-import { Icon } from './ui';
-import { webEditionClient } from '@opengen/web-edition/client';
 
 // Undefined means the page is showing the automatic family default.
 export const SelectedVariantContext = createContext<string | undefined>(undefined);
@@ -80,61 +73,6 @@ export function useSelectedOperationParam(initialOperation?: Operation): Operati
   }, [initialOperation]);
 
   return selectedOperation;
-}
-
-export function SeriesSignup() {
-  const headerSession = useHeaderSession();
-  const initialSignup = usePublicSignup();
-  const setup = useAgentSetup();
-  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
-  const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
-  const checkingAuthority = Boolean(headerSession?.checkingAuthority);
-  const authenticated = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
-  const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const cta = buildSeriesHeroSignupState({
-    edition: webEditionClient.edition,
-    authenticated,
-    checkingAuthority,
-    oidcDisabled,
-    apiKeyHref: buildLoginHref({ returnTo: '/app/keys' }),
-    defaultSignupHref: buildLoginHref({ returnTo: '/playground' }),
-    initialSignup,
-    promotionBanner,
-    promotionsPending,
-    labels: {
-      signup: signupLabel,
-      generationSignup: generationSignupLabel,
-      apiKey: 'Get free API key',
-    },
-  });
-  return (
-    <div className="series-hero-cta" aria-hidden={!cta.visible || undefined}>
-      {cta.visible && (
-        <>
-          <a
-            className="button button-dark series-signup-cta"
-            href={cta.href}
-            rel={cta.nofollow ? 'nofollow' : undefined}
-            data-testid="series-hero-reassurance"
-          >
-            {cta.label} <Icon name="arrow" size={16} />
-          </a>
-          <button
-            type="button"
-            className="button button-outline series-connect-cta"
-            aria-haspopup="dialog"
-            data-testid="series-hero-connect-mcp"
-            onClick={(event) => setup.open(event.currentTarget, false, 'workspace')}
-          >
-            <McpIcon size={15} />
-            Connect Claude / ChatGPT
-          </button>
-          {cta.showSignupNote && <SignupNote offer={cta.offer} />}
-        </>
-      )}
-      {setup.dialog}
-    </div>
-  );
 }
 
 export function SeriesWalkthroughCallout({

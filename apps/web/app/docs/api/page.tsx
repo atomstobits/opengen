@@ -22,41 +22,6 @@ const API_AGENT_PROMPT = `Fetch the live OpenGen OpenAPI 3.1 specification at {{
 2. Before any billable POST /v1/generations call, run POST /v1/pricing/estimate, confirm the route and maxCostMicros spend cap with the user, and persist a unique Idempotency-Key header.
 3. Poll compact status via GET /v1/generations/{id}/status or stream GET /v1/generations/{id}/events, and recover lost responses via GET /v1/generations/lookup.`;
 
-function buildApiReferenceMarkdown(
-  origin: string,
-  endpoints: ReturnType<typeof buildBaselineEndpoints>,
-): string {
-  const cleanOrigin = origin.replace(/\/$/, '');
-  const lines = [
-    '# Interactive OpenAPI 3.1 Reference',
-    '',
-    `> Browse OpenGen’s ${endpoints.length} public REST API endpoints across ${API_TAG_ORDER.length} groups directly from ${cleanOrigin}/openapi.json.`,
-    '',
-    '## Agent Prompt',
-    '',
-    '```text',
-    API_AGENT_PROMPT.replaceAll('{{ORIGIN}}', cleanOrigin),
-    '```',
-    '',
-    `Raw OpenAPI 3.1 JSON: ${cleanOrigin}/openapi.json`,
-    '',
-  ];
-
-  for (const tag of API_TAG_ORDER) {
-    const groupEndpoints = endpoints.filter((ep) => ep.tags.includes(tag));
-    if (groupEndpoints.length === 0) continue;
-    lines.push(`## ${API_TAG_LABELS[tag] ?? tag}`, '');
-    for (const ep of groupEndpoints) {
-      const authLabel = ep.publicAccess ? 'Public' : 'Bearer / Session';
-      lines.push(
-        `- \`${ep.method} ${ep.path}\` (\`${ep.operationId ?? ep.id}\`, ${authLabel}): ${ep.summary}`,
-      );
-    }
-    lines.push('');
-  }
-  return lines.join('\n');
-}
-
 export default function OpenApiDocsPage() {
   const origin = siteOrigin();
   const initialEndpoints = buildBaselineEndpoints();
@@ -113,7 +78,6 @@ export default function OpenApiDocsPage() {
           <AgentPromptBox
             prompt={API_AGENT_PROMPT}
             markdownUrl="/docs/api.md"
-            pageMarkdown={buildApiReferenceMarkdown(origin, initialEndpoints)}
             label="OpenAPI reference agent prompt"
           />
           <div className={styles.heroActions}>

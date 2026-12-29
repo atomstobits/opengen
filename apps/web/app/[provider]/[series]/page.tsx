@@ -30,13 +30,14 @@ import { Footer, Icon, SiteHeader, CopyButton } from '../../ui';
 import { replacementLinks } from '../../model-replacements';
 import { SeriesConnectSection, type SeriesConnectVariantOption } from '../../series-connect';
 import { SeriesProviders, type VariantCapabilitySummary } from '../../series-content';
-import { SeriesSignup, SeriesWalkthroughCallout } from '../../series-query-sync';
+import { SeriesWalkthroughCallout } from '../../series-query-sync';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 import { cheapest, quoteLabel, seriesEstimates } from '../../series-estimates';
 import { seriesPriceModels } from '../../home-price-data';
 import {
   SeriesPricing,
   SeriesHighlights,
+  SeriesSignup,
   QuickEstimate,
   SeriesMobileStickyBar,
 } from '../../series-quote';
@@ -348,6 +349,7 @@ export default async function ModelSeriesPage({ params }: Props) {
         </div>
         <SeriesPricing
           key={series.id}
+          seriesId={series.id}
           ids={(retired ? models : liveModels).map((model) => model.id)}
           models={priceModels}
         >

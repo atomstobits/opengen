@@ -204,11 +204,47 @@ export function resolvePriceSample(
   };
 }
 
+export const DOCS_PRICE_LAB_DEFAULTS = [
+  ['text-to-image', 'openai/gpt-image-2.5-flare'],
+  ['text-to-video', 'bytedance/seedance-2.5'],
+  ['text-to-audio', 'bytedance/seed-audio-1.5'],
+  ['text-to-speech', 'elevenlabs/eleven-v4'],
+  ['text-to-3d', 'tencent/hunyuan-3d-3.1-pro'],
+  ['world-session', 'google/genie-4'],
+] as const;
+
 export function docsPriceModels(
   ids: readonly string[] = catalog.models.map((model) => model.id),
   operation?: Operation,
 ) {
   return buildSampleModels(ids, true, undefined, true, operation ?? 'text-to-audio');
+}
+
+/**
+ * Compact SSR slice for the docs PriceLab comparator: one representative default model per
+ * supported media tab so SSR HTML avoids serializing the entire 400KB+ catalog upfront while
+ * the full list loads asynchronously from `/docs/price-models.json`.
+ */
+export function docsInitialPriceModels(): HomeModel[] {
+  const initial: HomeModel[] = [];
+  const seenOps = new Set<HomeModel['operation']>();
+  for (const [op, defaultId] of DOCS_PRICE_LAB_DEFAULTS) {
+    const [model] = docsPriceModels([defaultId], op);
+    if (model && model.operation === op) {
+      initial.push(model);
+      seenOps.add(op);
+    }
+  }
+  if (seenOps.size < DOCS_PRICE_LAB_DEFAULTS.length) {
+    for (const model of docsPriceModels()) {
+      if (!seenOps.has(model.operation)) {
+        initial.push(model);
+        seenOps.add(model.operation);
+      }
+      if (seenOps.size >= DOCS_PRICE_LAB_DEFAULTS.length) break;
+    }
+  }
+  return initial;
 }
 
 function buildSampleModels(

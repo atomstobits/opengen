@@ -3631,6 +3631,40 @@ select option {
   margin: 0 0 7px;
   padding: 10px 8px 15px;
 }
+.series-sidebar-cta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.series-sidebar-primary,
+.series-sidebar-secondary {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1.25;
+  justify-content: center;
+  gap: 7px;
+  text-align: center;
+}
+.series-sidebar-secondary {
+  border-color: var(--control-line);
+  background: var(--surface);
+  color: var(--ink);
+}
+.series-sidebar-secondary:hover {
+  background: var(--raised);
+  border-color: var(--control-line-hover);
+}
+.series-sidebar-cta .generation-signup-note {
+  justify-content: flex-start;
+  font-size: 12px;
+  line-height: 1.4;
+}
 .series-main {
   min-width: 0;
 }
@@ -4061,7 +4095,8 @@ select option {
   }
   .series-sidebar-heading,
   .series-sidebar-list p,
-  .series-index-title {
+  .series-index-title,
+  .series-sidebar-cta {
     display: none;
   }
   .series-sidebar-link {
