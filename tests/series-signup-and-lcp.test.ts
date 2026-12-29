@@ -13,7 +13,10 @@ import {
 import { sliceCatalogForModels } from '../apps/web/app/catalog-slice';
 import { cheapest } from '../apps/web/app/series-estimates';
 import {
+  buildSeriesHeroSignedInState,
   buildSeriesHeroSignupState,
+  isSeriesEstimateFreeOffer,
+  resolveSafeSeriesOfferHref,
   resolveSeriesPlaygroundHref,
 } from '../apps/web/app/series-signup-cta';
 import type { WebPromotionBannerSummary } from '../apps/web/app/edition-contract';
@@ -233,6 +236,196 @@ describe('Series hero free sign-up CTA state', () => {
       }),
     ).toBe('/playground?model=xai%2Fgrok-imagine-video');
   });
+
+  it('builds zero-CLS signed-in hero CTA states covering free-current, free-other, zero-balance BYOK/credit, funded, and OSS', () => {
+    const playgroundTarget =
+      '/playground?model=google%2Fgemini-omni-1.2-flash&operation=text-to-video';
+    const freePlaygroundHref =
+      '/playground?model=kling%2Fkling-image-4.0&operation=text-to-image&route=kling-ap-southeast-1%2Fkling-kling-image-4.0';
+    const signedInFreeBanner: WebPromotionBannerSummary = {
+      eyebrow: '2/2 FREE LEFT',
+      headline: '2 free Kling Image 4 generations ready',
+      detail: 'Auto-applied at $0 across Playground, API & MCP.',
+      ctaLabel: 'Generate free',
+      ctaHref: freePlaygroundHref,
+      requiresSignUp: false,
+      freeRemainingUnits: 2,
+      freeQuotaLimit: 2,
+    };
+
+    // Hidden while signed out or checking authority.
+    expect(
+      buildSeriesHeroSignedInState({
+        edition: 'ee',
+        authenticated: false,
+        checkingAuthority: false,
+        playgroundHref: playgroundTarget,
+        currentModelHasFreeOffer: false,
+        promotionBanner: signedInFreeBanner,
+        promotionsPending: false,
+        balanceMicros: 0,
+        balanceStatus: 'ready',
+      }).visible,
+    ).toBe(false);
+    expect(
+      buildSeriesHeroSignedInState({
+        edition: 'ee',
+        authenticated: true,
+        checkingAuthority: true,
+        playgroundHref: playgroundTarget,
+        currentModelHasFreeOffer: false,
+        promotionBanner: signedInFreeBanner,
+        promotionsPending: false,
+        balanceMicros: 0,
+        balanceStatus: 'ready',
+      }).visible,
+    ).toBe(false);
+
+    // Signed-in Google/GitHub user on a non-free model (e.g. /google/gemini-omni-1.2-flash):
+    // keeps Open in Playground for this model + surfaces 1-tap Try free link to Kling Image 4.
+    expect(
+      buildSeriesHeroSignedInState({
+        edition: 'ee',
+        authenticated: true,
+        checkingAuthority: false,
+        playgroundHref: playgroundTarget,
+        currentModelHasFreeOffer: false,
+        promotionBanner: signedInFreeBanner,
+        promotionsPending: false,
+        balanceMicros: 0,
+        balanceStatus: 'ready',
+      }),
+    ).toEqual({
+      visible: true,
+      primaryLabel: 'Open in Playground',
+      primaryHref: playgroundTarget,
+      primaryCtaKey: 'open_playground',
+      showNoteSlot: true,
+      noteKind: 'free_other',
+      freeRemainingUnits: 2,
+      freeOfferHref: freePlaygroundHref,
+      freeOfferHeadline: '2 free Kling Image 4 generations ready',
+      billingHref: `/billing?topup=1&returnTo=${encodeURIComponent(playgroundTarget)}`,
+    });
+
+    // Signed-in Google/GitHub user on the free-eligible model itself: upgrades primary CTA to Generate free.
+    const freeCurrent = buildSeriesHeroSignedInState({
+      edition: 'ee',
+      authenticated: true,
+      checkingAuthority: false,
+      playgroundHref: freePlaygroundHref,
+      currentModelHasFreeOffer: true,
+      promotionBanner: signedInFreeBanner,
+      promotionsPending: false,
+      balanceMicros: 0,
+      balanceStatus: 'ready',
+    });
+    expect(freeCurrent.primaryLabel).toBe('Generate free in Playground');
+    expect(freeCurrent.primaryCtaKey).toBe('open_free_playground');
+    expect(freeCurrent.noteKind).toBe('free_current');
+
+    // Signed-in Email OTP or exhausted-quota user at $0 balance: surfaces BYOK + Add credit (returning to Playground).
+    const zeroBalance = buildSeriesHeroSignedInState({
+      edition: 'ee',
+      authenticated: true,
+      checkingAuthority: false,
+      playgroundHref: playgroundTarget,
+      currentModelHasFreeOffer: false,
+      promotionBanner: {
+        eyebrow: '50% OFF',
+        headline: '50% off Kling image generation active on your account',
+        detail: 'Automatically applied on official Kling image routes.',
+        ctaLabel: 'View model',
+        ctaHref: '/kling/kling-image-4',
+        requiresSignUp: false,
+        discountPercent: 50,
+      },
+      promotionsPending: false,
+      balanceMicros: 0,
+      balanceStatus: 'ready',
+    });
+    expect(zeroBalance.primaryLabel).toBe('Open in Playground');
+    expect(zeroBalance.noteKind).toBe('zero_balance');
+    expect(zeroBalance.billingHref).toBe(
+      `/billing?topup=1&returnTo=${encodeURIComponent(playgroundTarget)}`,
+    );
+
+    // Funded EE user keeps single-line standard note; OSS hides note slot to match OSS SSR height.
+    expect(
+      buildSeriesHeroSignedInState({
+        edition: 'ee',
+        authenticated: true,
+        checkingAuthority: false,
+        playgroundHref: playgroundTarget,
+        currentModelHasFreeOffer: false,
+        promotionBanner: null,
+        promotionsPending: false,
+        balanceMicros: 5_000_000,
+        balanceStatus: 'ready',
+      }).noteKind,
+    ).toBe('standard');
+    const ossSignedIn = buildSeriesHeroSignedInState({
+      edition: 'oss',
+      authenticated: true,
+      checkingAuthority: false,
+      playgroundHref: playgroundTarget,
+      currentModelHasFreeOffer: false,
+      promotionBanner: null,
+      promotionsPending: false,
+      balanceMicros: null,
+      balanceStatus: 'idle',
+    });
+    expect(ossSignedIn.visible).toBe(true);
+    expect(ossSignedIn.showNoteSlot).toBe(false);
+    expect(ossSignedIn.noteKind).toBe('none');
+
+    // Offer href sanitizer blocks external/auth/API destinations.
+    expect(resolveSafeSeriesOfferHref('https://evil.example/playground')).toBeNull();
+    expect(resolveSafeSeriesOfferHref('//evil.example/playground')).toBeNull();
+    expect(resolveSafeSeriesOfferHref('/auth/login?returnTo=%2Fplayground')).toBeNull();
+    expect(resolveSafeSeriesOfferHref('/api/promotions')).toBeNull();
+    expect(resolveSafeSeriesOfferHref(freePlaygroundHref)).toBe(freePlaygroundHref);
+
+    // isSeriesEstimateFreeOffer checks operation match and remaining quota.
+    const [klingImage4] = seriesPriceModels(['kling/kling-image-4.0']);
+    const klingQuote = cheapest(klingImage4!)!;
+    expect(
+      isSeriesEstimateFreeOffer({
+        modelId: 'kling/kling-image-4.0',
+        operation: 'text-to-image',
+        quote: klingQuote,
+        matchOffer: () => ({
+          promotionId: 'kling-image-4-new-user-free',
+          kind: 'free-generations',
+          badgeLabel: '2 FREE',
+          detailLabel: '2 free left',
+          discountPercent: 100,
+          discountBps: 10000,
+          coversFullCost: true,
+          remainingFreeUnits: 2,
+          quotaLimit: 2,
+        }),
+      }),
+    ).toBe(true);
+    expect(
+      isSeriesEstimateFreeOffer({
+        modelId: 'kling/kling-image-4.0',
+        operation: 'image-edit',
+        quote: klingQuote,
+        matchOffer: () => ({
+          promotionId: 'kling-image-4-new-user-free',
+          kind: 'free-generations',
+          badgeLabel: '2 FREE',
+          detailLabel: '2 free left',
+          discountPercent: 100,
+          discountBps: 10000,
+          coversFullCost: true,
+          remainingFreeUnits: 2,
+          quotaLimit: 2,
+        }),
+      }),
+    ).toBe(false);
+  });
 });
 
 describe('GET /api/model-connect on-demand guide endpoint', () => {
@@ -311,6 +504,10 @@ describe('Series page Desktop LCP, CSS, and RSC payload hygiene', () => {
 
     const globalsCss = readFileSync(join(webAppDir, 'globals.css'), 'utf8');
     expect(globalsCss).toMatch(/\.series-hero-cta\s*\{[^}]*min-height:\s*44px;/s);
+    expect(globalsCss).toMatch(
+      /\.series-hero-cta\s+\.generation-signup-note\s*\{[^}]*flex-basis:\s*100%;[^}]*min-height:\s*30px;/s,
+    );
+    expect(globalsCss).toMatch(/\.generation-signup-details\s*\{[^}]*white-space:\s*normal;/s);
     expect(globalsCss).toMatch(
       /\.series-pricing\s+#examples,\s*\.series-pricing\s+#connect,\s*\.series-pricing\s+\.series-about\s*\{[^}]*content-visibility:\s*auto;/s,
     );
