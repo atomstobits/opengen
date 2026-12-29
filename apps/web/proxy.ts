@@ -136,6 +136,8 @@ function disallowRobotsResponse(method: string): NextResponse {
   const headers = new Headers({
     'Content-Type': 'text/plain; charset=utf-8',
     'Cache-Control': 'public, max-age=300',
+    'CDN-Cache-Control': 'public, max-age=300',
+    'Vercel-CDN-Cache-Control': 'public, max-age=300',
     'X-Robots-Tag': 'noindex, nofollow',
   });
   if (method === 'HEAD') {

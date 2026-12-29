@@ -6,7 +6,7 @@ import { SkillGallery } from '../../skill-rail';
 import { galleryPath, watchPath } from '../../example-paths';
 import g from '../../skill-rail.module.css';
 
-export const revalidate = 300;
+export const revalidate = 3600;
 export function generateStaticParams() {
   return publishedExamples().length ? [{ slug: 'reverse-video' }] : [];
 }

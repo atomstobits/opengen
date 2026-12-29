@@ -1,6 +1,6 @@
 'use client';
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { trackClientEvent } from '../edition-analytics';
 import { galleryPath } from './example-paths';
 import { PreviewMotionButton, usePreviewMotion } from './comparison-preview';
@@ -10,7 +10,7 @@ import { sortByPublishedAtDesc } from './skill-examples-sort';
 import { formatPublishedDate } from './comparison-format';
 import { ComparisonMasonryTile, type ReelItem } from './comparison-tile';
 
-import styles from './skills-playground.module.css';
+import styles from './skills-showcase.module.css';
 
 const ComparisonDetailDialog = lazy(() =>
   import('./comparison-dialog').then((m) => ({ default: m.ComparisonDetailDialog })),
@@ -59,7 +59,7 @@ function buildTwoReelRows(ordered: readonly SkillShowcaseExample[]): [ReelItem[]
   return [row0, row1];
 }
 
-export function ReverseVideoExamples({
+export const ReverseVideoExamples = memo(function ReverseVideoExamples({
   examples,
   onUseBrief,
   hub = false,
@@ -143,21 +143,28 @@ export function ReverseVideoExamples({
   }, [hasExamples]);
 
   // Smooth continuous two-row horizontal auto-scroll with seamless infinite wrapping (paused offscreen).
+  // Cache row geometry via ResizeObserver outside rAF so animation ticks never force synchronous layout.
   useEffect(() => {
     const rows: Array<{
       scroller: HTMLDivElement | null;
       track: HTMLDivElement | null;
       halfCount: number;
+      wrapWidth: number;
+      canScroll: boolean;
     }> = [
       {
         scroller: row0ScrollerRef.current,
         track: row0TrackRef.current,
         halfCount: Math.floor(row0Items.length / 2),
+        wrapWidth: 0,
+        canScroll: false,
       },
       {
         scroller: row1ScrollerRef.current,
         track: row1TrackRef.current,
         halfCount: Math.floor(row1Items.length / 2),
+        wrapWidth: 0,
+        canScroll: false,
       },
     ];
     if (
@@ -169,6 +176,29 @@ export function ReverseVideoExamples({
       rows.every((row) => !row.scroller || !row.track)
     ) {
       return;
+    }
+
+    const measureRows = () => {
+      for (const row of rows) {
+        if (!row.scroller || !row.track) continue;
+        const firstChild = row.track.children[0] as HTMLElement | undefined;
+        const mirrorStart = row.track.children[row.halfCount] as HTMLElement | undefined;
+        const measuredWrap =
+          firstChild && mirrorStart ? mirrorStart.offsetLeft - firstChild.offsetLeft : 0;
+        const wrapWidth = measuredWrap > 0 ? measuredWrap : row.track.scrollWidth / 2;
+        row.wrapWidth = wrapWidth;
+        row.canScroll = wrapWidth > row.scroller.clientWidth;
+      }
+    };
+    measureRows();
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(measureRows);
+      for (const row of rows) {
+        if (row.scroller) resizeObserver.observe(row.scroller);
+        if (row.track) resizeObserver.observe(row.track);
+      }
     }
 
     let rafId = 0;
@@ -186,18 +216,20 @@ export function ReverseVideoExamples({
         carryPx += pixelsPerSecond * dt;
         const step = Math.floor(carryPx);
         carryPx -= step;
-        if (step > 0)
+        if (step > 0) {
+          // Batch scrollLeft reads before writes so Row 1 never triggers layout after Row 0 writes.
+          const nextLefts: Array<{ scroller: HTMLDivElement; nextLeft: number }> = [];
           for (const row of rows) {
-            if (!row.scroller || !row.track) continue;
-            const firstChild = row.track.children[0] as HTMLElement | undefined;
-            const mirrorStart = row.track.children[row.halfCount] as HTMLElement | undefined;
-            const measuredWrap =
-              firstChild && mirrorStart ? mirrorStart.offsetLeft - firstChild.offsetLeft : 0;
-            const wrapWidth = measuredWrap > 0 ? measuredWrap : row.track.scrollWidth / 2;
-            if (wrapWidth > row.scroller.clientWidth) {
-              row.scroller.scrollLeft = (row.scroller.scrollLeft + step) % wrapWidth;
-            }
+            if (!row.scroller || !row.canScroll || row.wrapWidth <= 0) continue;
+            nextLefts.push({
+              scroller: row.scroller,
+              nextLeft: (row.scroller.scrollLeft + step) % row.wrapWidth,
+            });
           }
+          for (const item of nextLefts) {
+            item.scroller.scrollLeft = item.nextLeft;
+          }
+        }
       }
 
       rafId = window.requestAnimationFrame(tick);
@@ -206,6 +238,7 @@ export function ReverseVideoExamples({
     rafId = window.requestAnimationFrame(tick);
     return () => {
       window.cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       if (resumeTimerRef.current !== null) {
         window.clearTimeout(resumeTimerRef.current);
         resumeTimerRef.current = null;
@@ -253,20 +286,22 @@ export function ReverseVideoExamples({
 
   if (ordered.length === 0) return null;
 
-  const renderTile = (item: ReelItem, i: number) => (
-    <ComparisonMasonryTile
-      key={item.key}
-      item={item}
-      onUseBrief={onUseBrief}
-      onOpenDetail={openDetail}
-      immediate={i === 0}
-      allowMotion={ready && autoplay && inViewport && !suspended}
-    />
-  );
-  // The second half only exists for seamless scrolling. Keep every example
-  // in HTML, but defer the duplicate DOM until the first posters have painted.
-  const renderRow = (items: ReelItem[]) =>
-    (ready && autoplay ? items : items.slice(0, items.length / 2)).map(renderTile);
+  const allowMotion = ready && autoplay && inViewport && !suspended;
+  // Prioritize only Row 0's first pair (the desktop LCP candidate) so preload bandwidth
+  // does not contend across four images + fonts; still SSR-render Row 0 tile 1 and Row 1 tile 0
+  // eagerly at low priority so above-the-fold posters paint without waiting for JS hydration.
+  const renderRow = (items: ReelItem[], rowIndex: number) =>
+    (ready && autoplay ? items : items.slice(0, items.length / 2)).map((item, i) => (
+      <ComparisonMasonryTile
+        key={item.key}
+        item={item}
+        onUseBrief={onUseBrief}
+        onOpenDetail={openDetail}
+        immediate={i === 0 || (rowIndex === 0 && i === 1)}
+        priority={rowIndex === 0 && i === 0}
+        allowMotion={allowMotion}
+      />
+    ));
   const latestDate = formatPublishedDate(ordered[0]!.publishedAt);
 
   return (
@@ -337,13 +372,13 @@ export function ReverseVideoExamples({
       >
         <div ref={row0ScrollerRef} className={styles.masonryScroller} data-reel-row="0">
           <div ref={row0TrackRef} className={styles.masonryTrack}>
-            {renderRow(row0Items)}
+            {renderRow(row0Items, 0)}
           </div>
         </div>
 
         <div ref={row1ScrollerRef} className={styles.masonryScroller} data-reel-row="1">
           <div ref={row1TrackRef} className={styles.masonryTrack}>
-            {renderRow(row1Items)}
+            {renderRow(row1Items, 1)}
           </div>
         </div>
       </div>
@@ -368,4 +403,4 @@ export function ReverseVideoExamples({
       ) : null}
     </section>
   );
-}
+});

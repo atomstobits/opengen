@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { InspectVideoResult, MediaTask } from '@media-router/contracts';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { hasWorkspaceAuthority, privateWorkspaceHeaders } from '../dashboard/activity-view';
@@ -16,7 +16,7 @@ import {
   ACCEPT_BY_MEDIA_KIND,
   revokeLocalPreviewUrl,
   uploadFileToWorkspaceAssets,
-} from '../reference-upload';
+} from '../reference-upload-client';
 import { Icon } from '../ui';
 import { exampleModelName, validUrl } from './example-paths';
 import {
@@ -24,7 +24,7 @@ import {
   fetchWorkflowBatchEstimate,
   type LiveWorkflowEstimate,
 } from './example-estimate';
-import { detectSourceUrlPlatform } from './skill-catalog-ui';
+import { detectSourceUrlPlatform } from './reverse-video-brief';
 import styles from './reverse-video-inspector.module.css';
 
 export interface InspectedClipSummary {
@@ -77,7 +77,7 @@ function isInspectResult(value: MediaTask['result']): value is InspectVideoResul
   );
 }
 
-export function ReverseVideoInspector({
+export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   sourceMode,
   sourceUrl,
   autoInspect,
@@ -951,4 +951,4 @@ export function ReverseVideoInspector({
       )}
     </div>
   );
-}
+});

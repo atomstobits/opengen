@@ -461,7 +461,15 @@ describe('/docs/llms.txt, /llms-full.txt, /llms.txt, and unified sitemap & SEO',
     const docsLlms = docsLlmsGet();
     expect(docsLlms.status).toBe(200);
     expect(docsLlms.headers.get('content-type')).toBe('text/plain; charset=utf-8');
-    expect(docsLlms.headers.get('cache-control')).toBe('public, max-age=300');
+    expect(docsLlms.headers.get('cache-control')).toBe(
+      'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+    );
+    expect(docsLlms.headers.get('cdn-cache-control')).toBe(
+      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+    );
+    expect(docsLlms.headers.get('vercel-cdn-cache-control')).toBe(
+      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+    );
     const docsLlmsText = await docsLlms.text();
     expect(docsLlmsText).toContain('https://opengen.dev/docs/api.md');
     expect(docsLlmsText).toContain('https://opengen.dev/docs/clients.md');
@@ -474,7 +482,15 @@ describe('/docs/llms.txt, /llms-full.txt, /llms.txt, and unified sitemap & SEO',
     const fullLlms = await llmsFullGet();
     expect(fullLlms.status).toBe(200);
     expect(fullLlms.headers.get('content-type')).toBe('text/plain; charset=utf-8');
-    expect(fullLlms.headers.get('cache-control')).toBe('public, max-age=300');
+    expect(fullLlms.headers.get('cache-control')).toBe(
+      'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+    );
+    expect(fullLlms.headers.get('cdn-cache-control')).toBe(
+      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+    );
+    expect(fullLlms.headers.get('vercel-cdn-cache-control')).toBe(
+      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+    );
     const fullText = await fullLlms.text();
     expect(fullText).toContain('# OpenGen Public Developer API Reference');
     expect(fullText).toContain('# Agent Clients & Setup Evidence');
@@ -482,7 +498,15 @@ describe('/docs/llms.txt, /llms-full.txt, /llms.txt, and unified sitemap & SEO',
     const rootLlms = llmsGet();
     expect(rootLlms.status).toBe(200);
     expect(rootLlms.headers.get('content-type')).toBe('text/plain; charset=utf-8');
-    expect(rootLlms.headers.get('cache-control')).toBe('public, max-age=300');
+    expect(rootLlms.headers.get('cache-control')).toBe(
+      'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+    );
+    expect(rootLlms.headers.get('cdn-cache-control')).toBe(
+      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+    );
+    expect(rootLlms.headers.get('vercel-cdn-cache-control')).toBe(
+      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+    );
     const rootText = await rootLlms.text();
     expect(rootText).toContain('https://opengen.dev/docs/llms.txt');
     expect(rootText).toContain('https://opengen.dev/llms-full.txt');

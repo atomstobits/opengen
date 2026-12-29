@@ -1,4 +1,8 @@
 import { resolveMarkdownRoute, renderNotFoundMarkdown } from '../../agentic-markdown';
+import {
+  DISCOVERY_DYNAMIC_CACHE_CONTROL,
+  DISCOVERY_DYNAMIC_CDN_CACHE_CONTROL,
+} from '../../discovery-cache';
 import { markdownResponse } from '../../markdown-response';
 import { galleryPaths } from '../../skills/publication';
 import { skillSnapshot } from '../../skills/published-examples';
@@ -11,12 +15,10 @@ export async function GET(request: Request) {
   const match = resolveMarkdownRoute(path, undefined, await skillSnapshot());
   if (!match?.render)
     return markdownResponse(renderNotFoundMarkdown(path), request.method, 404, 'no-store');
-  return markdownResponse(
-    match.render(),
-    request.method,
-    200,
-    'public, max-age=0, must-revalidate',
-    { canonicalPath: match.canonicalPath, noindex: match.explicitMd },
-  );
+  return markdownResponse(match.render(), request.method, 200, DISCOVERY_DYNAMIC_CACHE_CONTROL, {
+    canonicalPath: match.canonicalPath,
+    noindex: match.explicitMd,
+    cdnCacheControl: DISCOVERY_DYNAMIC_CDN_CACHE_CONTROL,
+  });
 }
 export const HEAD = GET;

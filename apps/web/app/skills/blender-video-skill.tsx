@@ -5,7 +5,7 @@ import {
   CODE_VIDEO_MAX_SECONDS,
   blenderVideoPrompt,
   codeVideoRatios,
-} from '@media-router/contracts';
+} from '@media-router/contracts/skills';
 import { AgentIcon, McpIcon } from '../brand-icons';
 import { codeVideoExamples } from '../code-video-examples';
 import { connectActions } from '../docs/clients/connect-actions';

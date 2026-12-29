@@ -1,6 +1,6 @@
 'use client';
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { AgentIcon, McpIcon } from '../brand-icons';
 import { connectActions, mcpAddress } from '../docs/clients/connect-actions';
@@ -20,9 +20,8 @@ import {
   REVERSE_VIDEO_PRESETS,
   buildReverseVideoMcpPrompt,
   detectSourceUrlPlatform,
-  listPublishedMcpSkills,
   type ReverseVideoBriefState as Draft,
-} from './skill-catalog-ui';
+} from './reverse-video-brief';
 import { SocialVideoSources } from './social-video-sources';
 import { ReverseVideoExamples } from './reverse-video-examples';
 import { ReverseVideoInspector, type InspectedClipSummary } from './reverse-video-inspector';
@@ -54,15 +53,71 @@ const cleanDraft: Draft = {
   localFileHint: '',
 };
 type Placement = 'hero' | 'handoff' | 'dock' | 'header' | 'inspect' | 'modal';
+export interface OtherSkillLink {
+  readonly slug: string;
+  readonly title: string;
+  readonly tagline: string;
+}
+
+const DEFAULT_OTHER_SKILLS: readonly OtherSkillLink[] = [
+  {
+    slug: 'blender-video',
+    title: 'Blender Video',
+    tagline:
+      'Your agent writes a Blender script, checks it for free and renders the video on our GPUs.',
+  },
+];
+
+const SkillsStaticLowerSections = memo(function SkillsStaticLowerSections({
+  otherSkills,
+}: {
+  otherSkills: readonly OtherSkillLink[];
+}) {
+  return (
+    <>
+      <section className={s.read} aria-labelledby="more-skills">
+        <h2 id="more-skills">More skills</h2>
+        {otherSkills.map((skill) => (
+          <a key={skill.slug} className={s.skillCard} href={`/skills/${skill.slug}`}>
+            <h3>{skill.title}</h3>
+            <p>{skill.tagline}</p>
+            <Icon name="arrow" size={18} />
+          </a>
+        ))}
+      </section>
+      <section className={s.questions} id="faq">
+        <div>
+          <h2>Questions about OpenGen Skills</h2>
+          <p>Want a single model run in the browser?</p>
+          <a className={s.textLink} href="/playground">
+            Open Model Playground →
+          </a>
+        </div>
+        <div>
+          {SKILLS_HUB_FAQS.map((item) => (
+            <details key={item.question}>
+              <summary>{item.question}</summary>
+              <p>{item.answer}</p>
+            </details>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+});
+
+const MemoFooter = memo(Footer);
 
 export function SkillsHome({
   examples,
   origin,
   pagePath,
+  otherSkills = DEFAULT_OTHER_SKILLS,
 }: {
   examples: readonly Example[];
   origin: string;
   pagePath: SkillsPath;
+  otherSkills?: readonly OtherSkillLink[];
 }) {
   const [choice, setChoice] = useState('');
   const [switching, setSwitching] = useState(false);
@@ -175,7 +230,7 @@ export function SkillsHome({
     [client, origin],
   );
 
-  const copyText =
+  const buildCopyText = () =>
     buildReverseVideoMcpPrompt(draft, origin, activeInspectedClip) +
     '\nFirst check that OpenGen is available in this conversation and confirm workspace access and permissions. If setup is needed, ask before making changes and use the guide for ' +
     (visitor || access === 'checking' ? 'your MCP client' : name) +
@@ -183,6 +238,7 @@ export function SkillsHome({
     origin +
     (visitor || access === 'checking' ? '/docs/clients' : setupUrl) +
     '.md. Do not request secrets.';
+  const previewCopyText = showText ? buildCopyText() : '';
   const mode = draft.workMode;
   const detected =
     draft.sourceMode === 'url' && validUrl(draft.sourceUrl)
@@ -314,7 +370,7 @@ export function SkillsHome({
     }
     const id = ++turn.current;
     try {
-      await navigator.clipboard.writeText(copyText);
+      await navigator.clipboard.writeText(buildCopyText());
       if (id !== turn.current) return;
       window.clearTimeout(timer.current);
       setError('');
@@ -554,15 +610,46 @@ export function SkillsHome({
 
   const handleAutoInspectHandled = useCallback(() => setAutoInspect(false), []);
 
+  // Keep refs to the latest handlers so memoized children (ReverseVideoExamples,
+  // ReverseVideoInspector, SiteHeader) do not re-render on every composer keystroke.
+  const useExampleRef = useRef(useExample);
+  useExampleRef.current = useExample;
+  const handleUseExample = useCallback((ex: Example) => useExampleRef.current(ex), []);
+
+  const beginLoginRef = useRef(beginLogin);
+  beginLoginRef.current = beginLogin;
+  const handleInspectLogin = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>) =>
+      beginLoginRef.current(e, 'inspect', { autoInspect: true }),
+    [],
+  );
+  const getModalSignupAction = useMemo(
+    () =>
+      signup
+        ? (ex: Example) => ({
+            href: buildLoginHref({
+              returnTo: composerPath(ex.id, pagePath).replace('#composer', '#handoff'),
+            }),
+            onClick: (e: React.MouseEvent<HTMLAnchorElement>) =>
+              beginLoginRef.current(e, 'modal', { example: ex }),
+          })
+        : undefined,
+    [signup, pagePath],
+  );
+  const headerSkillAuth = useMemo(
+    () =>
+      signup
+        ? {
+            href: loginHref,
+            onClick: (e: React.MouseEvent<HTMLAnchorElement>) => beginLoginRef.current(e, 'header'),
+          }
+        : undefined,
+    [signup, loginHref],
+  );
+
   return (
     <>
-      <SiteHeader
-        active="skills"
-        skillLanding
-        skillAuth={
-          signup ? { href: loginHref, onClick: (e) => beginLogin(e, 'header') } : undefined
-        }
-      />
+      <SiteHeader active="skills" skillLanding skillAuth={headerSkillAuth} />
       <main className={s.page} ref={main}>
         <section className={s.hero} aria-labelledby="headline">
           <div className={s.intro}>
@@ -658,18 +745,9 @@ export function SkillsHome({
           <ReverseVideoExamples
             examples={examples}
             hub
-            onUseBrief={useExample}
+            onUseBrief={handleUseExample}
             onViewerChange={setViewing}
-            getSignupAction={
-              signup
-                ? (ex) => ({
-                    href: buildLoginHref({
-                      returnTo: composerPath(ex.id, pagePath).replace('#composer', '#handoff'),
-                    }),
-                    onClick: (e) => beginLogin(e, 'modal', { example: ex }),
-                  })
-                : undefined
-            }
+            getSignupAction={getModalSignupAction}
           />
         )}
         <section className={s.composer} id="composer" ref={editor} aria-labelledby="composer-title">
@@ -773,7 +851,7 @@ export function SkillsHome({
                 autoInspect={autoInspect}
                 onAutoInspectHandled={handleAutoInspectHandled}
                 loginHref={inspectLoginHref}
-                onSignInToInspect={(e) => beginLogin(e, 'inspect', { autoInspect: true })}
+                onSignInToInspect={handleInspectLogin}
                 onInspected={setInspectedClip}
               />
               {error && (
@@ -1058,14 +1136,16 @@ export function SkillsHome({
                 onToggle={(e) => setShowText(e.currentTarget.open)}
               >
                 <summary>Preview MCP prompt</summary>
-                <textarea
-                  ref={payload}
-                  className={s.prompt}
-                  aria-label="Generated MCP prompt"
-                  value={copyText}
-                  readOnly
-                  rows={9}
-                />
+                {showText && (
+                  <textarea
+                    ref={payload}
+                    className={s.prompt}
+                    aria-label="Generated MCP prompt"
+                    value={previewCopyText}
+                    readOnly
+                    rows={9}
+                  />
+                )}
               </details>
               <button
                 ref={handoffCopyButton}
@@ -1234,37 +1314,9 @@ export function SkillsHome({
             <a href={pagePath + '.md'}>Page as Markdown ↗</a>
           </div>
         </section>
-        <section className={s.read} aria-labelledby="more-skills">
-          <h2 id="more-skills">More skills</h2>
-          {listPublishedMcpSkills()
-            .filter((skill) => skill.slug !== 'reverse-video')
-            .map((skill) => (
-              <a key={skill.slug} className={s.skillCard} href={`/skills/${skill.slug}`}>
-                <h3>{skill.title}</h3>
-                <p>{skill.tagline}</p>
-                <Icon name="arrow" size={18} />
-              </a>
-            ))}
-        </section>
-        <section className={s.questions} id="faq">
-          <div>
-            <h2>Questions about OpenGen Skills</h2>
-            <p>Want a single model run in the browser?</p>
-            <a className={s.textLink} href="/playground">
-              Open Model Playground →
-            </a>
-          </div>
-          <div>
-            {SKILLS_HUB_FAQS.map((item) => (
-              <details key={item.question}>
-                <summary>{item.question}</summary>
-                <p>{item.answer}</p>
-              </details>
-            ))}
-          </div>
-        </section>
+        <SkillsStaticLowerSections otherSkills={otherSkills} />
       </main>
-      <Footer />
+      <MemoFooter />
     </>
   );
 }
