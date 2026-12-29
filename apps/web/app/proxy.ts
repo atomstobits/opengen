@@ -237,7 +237,21 @@ function hasLoginStartCookie(cookieHeader: string | null | undefined): boolean {
   return typeof cookieHeader === 'string' && LOGIN_START_COOKIE_PATTERN.test(cookieHeader);
 }
 
-function hasSameOriginLoginNavigationHint(request: Request): boolean {
+function configuredPublicOrigin(env: NodeJS.ProcessEnv): string | null {
+  const configured = env.OPENGEN_PUBLIC_URL ?? env.MEDIA_ROUTER_PUBLIC_URL;
+  if (!configured) return null;
+  try {
+    const parsed = new URL(configured);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function hasSameOriginLoginNavigationHint(request: Request, env: NodeJS.ProcessEnv): boolean {
   const fetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase();
   if (fetchSite && fetchSite !== 'same-origin') return false;
   const fetchMode = request.headers.get('sec-fetch-mode')?.trim().toLowerCase();
@@ -246,10 +260,10 @@ function hasSameOriginLoginNavigationHint(request: Request): boolean {
   if (referer) {
     try {
       const parsedReferer = new URL(referer);
-      const parsedRequest = new URL(request.url);
-      return (
-        parsedReferer.origin === parsedRequest.origin && parsedReferer.pathname === '/auth/login'
-      );
+      const allowedOrigins = new Set<string>([new URL(request.url).origin]);
+      const publicOrigin = configuredPublicOrigin(env);
+      if (publicOrigin) allowedOrigins.add(publicOrigin);
+      return allowedOrigins.has(parsedReferer.origin) && parsedReferer.pathname === '/auth/login';
     } catch {
       return false;
     }
@@ -476,10 +490,15 @@ export function createForwarder(
       loginStart &&
       request.method === 'GET' &&
       !hasLoginStartCookie(request.headers.get('cookie')) &&
-      !hasSameOriginLoginNavigationHint(request)
+      !hasSameOriginLoginNavigationHint(request, env)
     ) {
       return Response.json(
-        { error: 'Sign-in continuation requires an active login session from /auth/login.' },
+        {
+          error: {
+            code: 'origin_denied',
+            message: 'Sign-in continuation requires an active login session from /auth/login.',
+          },
+        },
         {
           status: 403,
           headers: {
