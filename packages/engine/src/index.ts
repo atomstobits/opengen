@@ -879,12 +879,16 @@ interface JobRow {
 
 const KLING45_DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
-const SUPPLY_COOLDOWN_PROVIDER_CODES = new Set([
-  'insufficient_quota',
-  'INSUFFICIENT_QUOTA',
+const AUTH_COOLDOWN_PROVIDER_CODES = new Set([
   'authentication_error',
   'AUTHENTICATION_ERROR',
   'invalid_api_key',
+]);
+
+const SUPPLY_COOLDOWN_PROVIDER_CODES = new Set([
+  'insufficient_quota',
+  'INSUFFICIENT_QUOTA',
+  ...AUTH_COOLDOWN_PROVIDER_CODES,
 ]);
 
 const AUTOMATIC_FAILOVER_PROVIDER_CODES = new Set([
@@ -896,9 +900,7 @@ const AUTOMATIC_FAILOVER_PROVIDER_CODES = new Set([
   'provider_overloaded',
   'service_unavailable',
   'SERVICE_UNAVAILABLE',
-  'authentication_error',
-  'AUTHENTICATION_ERROR',
-  'invalid_api_key',
+  ...AUTH_COOLDOWN_PROVIDER_CODES,
 ]);
 
 const ALTERNATIVE_ROUTE_HINT_PROVIDER_CODES = new Set([...AUTOMATIC_FAILOVER_PROVIDER_CODES]);
@@ -7796,6 +7798,17 @@ export class Engine {
       return job(updated.rows[0]!);
     });
     this.emitTerminalFailure(terminalFailure.observation);
+    const terminalProviderCode = terminalFailure.observation?.providerCode;
+    const authCooldownAllowed =
+      !terminalProviderCode ||
+      !AUTH_COOLDOWN_PROVIDER_CODES.has(terminalProviderCode) ||
+      (!terminalFailure.row?.upstream_id &&
+        expectedAttempt?.verifiedZeroBillFailure === true &&
+        result.verifiedZeroBill === true &&
+        result.failureCategory === 'technical' &&
+        result.billedCostMicros === 0 &&
+        (result.supplierCostMicros === undefined || result.supplierCostMicros === 0) &&
+        !(result.outputs && result.outputs.length > 0));
     if (
       !reconciliation &&
       !expectedAttempt?.requireNoUpstreamIdForZeroBill &&
@@ -7803,13 +7816,11 @@ export class Engine {
       terminalFailure.observation &&
       terminalFailure.observation.status === 'failed' &&
       terminalFailure.row.input.billing !== 'byok' &&
-      terminalFailure.observation.providerCode &&
-      AUTOMATIC_FAILOVER_PROVIDER_CODES.has(terminalFailure.observation.providerCode)
+      terminalProviderCode &&
+      AUTOMATIC_FAILOVER_PROVIDER_CODES.has(terminalProviderCode) &&
+      authCooldownAllowed
     ) {
-      await this.recordManagedCooldown(
-        terminalFailure.row,
-        terminalFailure.observation.providerCode,
-      );
+      await this.recordManagedCooldown(terminalFailure.row, terminalProviderCode);
     }
     return this.withFreshAssets(committed);
   }
