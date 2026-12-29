@@ -396,6 +396,22 @@ export async function buildApp(options: AppOptions = {}) {
               : {}),
           }
         : undefined;
+    const safeCatalogDetails =
+      responseStatus < 500 &&
+      e.code === 'route_model_mismatch' &&
+      e.details &&
+      typeof e.details === 'object' &&
+      !Array.isArray(e.details)
+        ? {
+            ...(typeof e.details.routeModelId === 'string'
+              ? { routeModelId: e.details.routeModelId }
+              : {}),
+            ...(Array.isArray(e.details.validRouteIds) &&
+            e.details.validRouteIds.every((id): id is string => typeof id === 'string')
+              ? { validRouteIds: e.details.validRouteIds }
+              : {}),
+          }
+        : undefined;
     const refused = responseStatus === 401 && e.code === 'unauthorized';
     if (refused)
       reply.header(
@@ -405,6 +421,7 @@ export async function buildApp(options: AppOptions = {}) {
     reply.status(responseStatus).send({
       error: {
         ...(safeCancelDetails ?? {}),
+        ...(safeCatalogDetails ?? {}),
         ...(e.freeOffer && typeof e.freeOffer === 'object' ? { freeOffer: e.freeOffer } : {}),
         code: e.code ?? 'invalid_request',
         message:
