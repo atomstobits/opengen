@@ -52,6 +52,11 @@ const cleanDraft: Draft = {
   budgetCap: 'ask',
   localFileHint: '',
 };
+const FREE_PREVIEW_MODEL_ID = 'kling/kling-image-4.0';
+const FREE_PREVIEW_ROUTE_ID = 'kling-ap-southeast-1/kling-kling-image-4.0';
+const FREE_PREVIEW_HREF = `/playground?model=${encodeURIComponent(FREE_PREVIEW_MODEL_ID)}&operation=text-to-image&route=${encodeURIComponent(FREE_PREVIEW_ROUTE_ID)}`;
+const DEFAULT_FREE_PREVIEW_FRAME_PROMPT =
+  'Cinematic hero keyframe of an artisan iced coffee pour under midnight neo-Tokyo neon reflections, 35mm film lighting, crisp editorial product photography';
 type Placement = 'hero' | 'handoff' | 'dock' | 'header' | 'inspect' | 'modal';
 export interface OtherSkillLink {
   readonly slug: string;
@@ -563,19 +568,24 @@ export function SkillsHome({
     go(true);
   }
 
-  function handleMobilePlayground() {
-    const promptText =
-      draft.brief.trim() || examples[0]?.workflow.brief || DEFAULT_REVERSE_VIDEO_BRIEF.brief;
+  function handleMobilePlayground(
+    placement: 'mobile_bridge' | 'inspector_ready' | 'inspector_error' = 'mobile_bridge',
+  ) {
+    const promptText = draft.brief.trim() || DEFAULT_FREE_PREVIEW_FRAME_PROMPT;
     writePlaygroundPrefill({
-      modelId: 'kling/kling-image-4.0',
+      modelId: FREE_PREVIEW_MODEL_ID,
       operation: 'text-to-image',
       prompt: promptText,
+      settings: { routeId: FREE_PREVIEW_ROUTE_ID },
+      source: 'reverse-video-preview',
     });
     trackClientEvent('skills_mobile_playground_clicked', {
       access,
       has_draft: Boolean(draft.brief.trim()),
+      has_inspected_clip: Boolean(activeInspectedClip),
+      placement,
     });
-    location.assign('/playground?model=kling%2Fkling-image-4.0&operation=text-to-image');
+    location.assign(FREE_PREVIEW_HREF);
   }
 
   async function handleMobileDesktopLink() {
@@ -617,6 +627,25 @@ export function SkillsHome({
   const useExampleRef = useRef(useExample);
   useExampleRef.current = useExample;
   const handleUseExample = useCallback((ex: Example) => useExampleRef.current(ex), []);
+  const handleInspectorTryExample = useMemo(
+    () =>
+      examples[0]
+        ? () => {
+            trackClientEvent('skills_example_selected', {
+              placement: 'inspector_error',
+            });
+            useExampleRef.current(examples[0]!, false);
+          }
+        : undefined,
+    [examples],
+  );
+  const handleMobilePlaygroundRef = useRef(handleMobilePlayground);
+  handleMobilePlaygroundRef.current = handleMobilePlayground;
+  const handleInspectorTryFreePreview = useCallback(
+    (placement: 'inspector_ready' | 'inspector_error') =>
+      handleMobilePlaygroundRef.current(placement),
+    [],
+  );
 
   const beginLoginRef = useRef(beginLogin);
   beginLoginRef.current = beginLogin;
@@ -855,6 +884,8 @@ export function SkillsHome({
                 loginHref={inspectLoginHref}
                 onSignInToInspect={handleInspectLogin}
                 onInspected={setInspectedClip}
+                onTryExample={handleInspectorTryExample}
+                onTryFreePreview={handleInspectorTryFreePreview}
               />
               {error && (
                 <p role="alert" className={s.error} data-attempt={errorAttempt}>
@@ -1218,9 +1249,9 @@ export function SkillsHome({
             <div className={s.mobileBridgeCopy}>
               <strong>Browsing on mobile?</strong>
               <span>
-                Try 2 free preview frames right here, connect Claude via claude.ai (works on Claude
-                Mobile &amp; Desktop), or send this page to desktop for ChatGPT web, Cursor, or
-                Codex.
+                Test 2 free still preview frames in Playground (Kling Image 4 · $0), connect Claude
+                via claude.ai (works on Claude Mobile &amp; Desktop) to render full video, or send
+                this page to desktop for ChatGPT web, Cursor, or Codex.
               </span>
             </div>
             <div className={s.mobileBridgeActions}>
@@ -1228,7 +1259,7 @@ export function SkillsHome({
                 type="button"
                 className={s.mobilePrimary}
                 disabled={!hydrated}
-                onClick={handleMobilePlayground}
+                onClick={() => handleMobilePlayground('mobile_bridge')}
               >
                 <Icon name="spark" size={15} />
                 Try 2 free preview frames
