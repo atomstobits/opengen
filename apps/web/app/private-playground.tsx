@@ -97,11 +97,25 @@ const PlaygroundCodeTabs = dynamic(
 );
 const PlaygroundHistory = dynamic(
   () => import('./playground-history').then((mod) => mod.PlaygroundHistory),
-  { ssr: false },
+  {
+    ssr: false,
+    loading: () => (
+      <div className={styles.resultPending} role="status" data-testid="playground-history-loading">
+        <p className="detail-note">Loading history…</p>
+      </div>
+    ),
+  },
 );
 const PlaygroundResult = dynamic(
   () => import('./playground-result').then((mod) => mod.PlaygroundResult),
-  { ssr: false },
+  {
+    ssr: false,
+    loading: () => (
+      <div className={styles.resultPending} role="status" data-testid="playground-result-loading">
+        <p className="detail-note">Loading result workspace…</p>
+      </div>
+    ),
+  },
 );
 const WorldSessionPlayer = dynamic(
   () => import('./world-session-player').then((mod) => mod.WorldSessionPlayer),

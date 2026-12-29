@@ -2514,6 +2514,12 @@ select option {
 .agent-dialog-inner {
   padding: clamp(16px, 4vw, 24px);
 }
+.agent-dialog-loading {
+  min-height: min(440px, calc(92dvh - 110px));
+  display: grid;
+  align-content: start;
+  padding-top: 12px;
+}
 .agent-dialog-inner header,
 .agent-dialog-inner h2 {
   display: flex;
@@ -5671,6 +5677,34 @@ select option {
 .model-series-group.single-variant:has(.model-card-primary-link):hover {
   border-color: var(--control-line);
 }
+.model-series-header {
+  position: relative;
+  border-radius: 6px;
+}
+.model-series-header:has(.model-series-primary-link) {
+  cursor: pointer;
+}
+.model-series-primary-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+.model-series-header .model-series-kicker a,
+.model-series-header .model-series-summary > a {
+  position: relative;
+  z-index: 2;
+}
+.model-series-header:has(.model-series-primary-link:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 4px;
+}
+.model-series-header:has(.model-series-primary-link):hover .model-series-title a,
+.model-series-header:has(.model-series-primary-link):hover .model-series-summary > a {
+  color: var(--link-hover);
+  text-decoration-color: currentColor;
+}
 .model-series-header,
 .model-series-group.single-variant .model-directory-card {
   display: grid;
@@ -6211,8 +6245,7 @@ select option {
   margin: 18px 0 0;
 }
 @media (max-width: 780px) {
-  .models-page,
-  .playground-page {
+  .models-page {
     padding-top: 32px;
     padding-bottom: 36px;
   }

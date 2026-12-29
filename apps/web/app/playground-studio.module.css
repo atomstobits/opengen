@@ -81,6 +81,9 @@
   .layout:not(.solo) > .editor {
     min-height: 100%;
   }
+  .layout:not(.solo) .side :global(.job-panel) {
+    min-height: 540px;
+  }
   .layout:not(.solo) .editor :global(.playground-form) :focus-visible {
     scroll-margin-bottom: calc(var(--playground-pricing-height, 0px) + 10px);
   }

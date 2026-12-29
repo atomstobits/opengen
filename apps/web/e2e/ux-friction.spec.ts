@@ -105,4 +105,91 @@ test.describe('UX friction regressions (/skills, /contact, /playground, /bytedan
       .locator('button[aria-pressed="true"]');
     await expect(activeOp).toHaveClass(/ph-no-deadclick/);
   });
+
+  test('/models makes multi-variant series summary headers clickable without blocking provider links', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1080, height: 720 });
+    await page.goto('/models');
+    const series = page.locator('section.model-series-group.has-variants').first();
+    await expect(series).toBeVisible();
+    const expectedHref = await series.locator('a.model-series-primary-link').getAttribute('href');
+    expect(expectedHref).toBeTruthy();
+
+    // Tapping the route-stat area inside .model-series-summary navigates via the stretched link.
+    const routeStat = series.locator('.model-series-summary .model-directory-route-stat');
+    await routeStat.scrollIntoViewIfNeeded();
+    const box = await routeStat.boundingBox();
+    expect(box).toBeTruthy();
+    await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    await expect(page).toHaveURL(new RegExp(expectedHref!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
+    // Going back and clicking the provider link in .model-series-kicker still goes to the provider page.
+    await page.goto('/models');
+    const providerLink = page
+      .locator('section.model-series-group.has-variants .model-series-kicker a')
+      .first();
+    const providerHref = await providerLink.getAttribute('href');
+    expect(providerHref).toBeTruthy();
+    await providerLink.click();
+    await expect(page).toHaveURL(new RegExp(providerHref!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  });
+
+  test('/skills/reverse-video shows inline handoff error and 1-click chat-attachment recovery when Copy MCP prompt is clicked with an empty URL', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({
+        json: {
+          authenticated: true,
+          oidcEnabled: true,
+          workspaceId: 'ws-handoff',
+          recoveryScope: 'scope-handoff',
+          scopes: ['read', 'generate'],
+          role: 'member',
+        },
+      }),
+    );
+    await page.route('**/api/balance', (r) =>
+      r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+    );
+    await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+    const writes: string[] = [];
+    await page.exposeFunction('recordSkillCopy', (text: string) => writes.push(text));
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: (text: string) =>
+            (
+              window as Window & { recordSkillCopy?: (s: string) => Promise<number> }
+            ).recordSkillCopy?.(text),
+        },
+      }),
+    );
+
+    await page.setViewportSize({ width: 980, height: 900 });
+    await page.goto('/skills/reverse-video');
+    const handoff = page.locator('#handoff');
+    const copyBtn = handoff.getByRole('button', { name: 'Copy MCP prompt' });
+    await expect(copyBtn).toBeEnabled();
+
+    await copyBtn.click();
+    const handoffError = handoff.getByTestId('handoff-copy-error');
+    await expect(handoffError).toBeVisible();
+    await expect(handoffError).toHaveAttribute('data-attempt', '1');
+
+    // A repeat click mutates the attempt counter instead of silently no-oping as a dead click.
+    await copyBtn.click();
+    await expect(handoffError).toHaveAttribute('data-attempt', '2');
+    expect(writes).toHaveLength(0);
+
+    // Recovering directly from #handoff via "Attach clip in chat" lets Copy MCP prompt succeed immediately.
+    await handoffError.getByRole('button', { name: 'Attach clip in chat' }).click();
+    await expect(handoffError).toHaveCount(0);
+    await copyBtn.click();
+    await expect(handoff.getByRole('button', { name: /Copied/ })).toBeVisible();
+    expect(writes).toHaveLength(1);
+  });
 });

@@ -200,4 +200,25 @@ test.describe('agent setup flow', () => {
     await expect(dialog).not.toBeVisible();
     await expect(page.locator('#compare-title')).toBeInViewport();
   });
+
+  test('a repeat tap on Connect agent while copied opens the interactive setup dialog', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const writes = await recordClipboard(page);
+    await page.goto('/');
+    const trigger = page.locator('.hero .home-connect');
+    await trigger.click();
+    await expect(trigger).toHaveAttribute('data-copied', 'true');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: 'Connect agent' });
+    await expect(dialog).toBeVisible();
+    await expect(trigger).not.toHaveAttribute('data-copied', 'true');
+    expect(writes).toHaveLength(1);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  });
 });

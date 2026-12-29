@@ -16,8 +16,10 @@ import { AgentIcon, McpIcon } from './brand-icons';
 import { publicSetupPrompt } from './agent-setup-prompt';
 import { usePublicOrigin } from './public-origin';
 
+const loadInstructions = () => import('./agent-setup-dialog');
+
 const Instructions = lazy(() =>
-  import('./agent-setup-dialog').catch(() => ({
+  loadInstructions().catch(() => ({
     default: () => (
       <p>
         Setup could not load. <a href="/docs/clients">Open the client guides</a>
@@ -96,7 +98,13 @@ function SetupDialog({ launch, close }: { launch: Launch; close: () => void }) {
             ×
           </button>
         </header>
-        <Suspense fallback={<p role="status">Loading instructions…</p>}>
+        <Suspense
+          fallback={
+            <div className="agent-dialog-loading">
+              <p role="status">Loading instructions…</p>
+            </div>
+          }
+        >
           <Instructions copyBlocked={launch.copyBlocked} defaultMode={launch.defaultMode} />
         </Suspense>
       </div>
@@ -128,11 +136,13 @@ export function HomeAgentCopy({ children }: { children: ReactNode }) {
   const origin = usePublicOrigin();
   const [copied, setCopied] = useState(false);
   const [postCopyOrigin, setPostCopyOrigin] = useState<HomeCopyOrigin | null>(null);
+  const copiedRef = useRef(false);
   const revision = useRef(0);
   const reset = useRef<number | undefined>(undefined);
   useEffect(
     () => () => {
       revision.current++;
+      copiedRef.current = false;
       window.clearTimeout(reset.current);
     },
     [],
@@ -143,14 +153,34 @@ export function HomeAgentCopy({ children }: { children: ReactNode }) {
     openSetup: OpenSetup,
     source: HomeCopyOrigin = 'hero',
   ) {
+    // A repeat tap while the "Prompt copied" confirmation is already visible
+    // signals the visitor wants interactive setup steps rather than a silent no-op.
+    if (copiedRef.current) {
+      revision.current++;
+      window.clearTimeout(reset.current);
+      copiedRef.current = false;
+      setCopied(false);
+      if (
+        opener.isConnected &&
+        !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
+      ) {
+        openSetup(opener, false);
+      }
+      return;
+    }
     const id = ++revision.current;
     const ok = await copySetup(publicSetupPrompt(origin));
     if (id !== revision.current) return;
     window.clearTimeout(reset.current);
+    copiedRef.current = ok;
     setCopied(ok);
     if (ok) {
+      void loadInstructions().catch(() => {});
       setPostCopyOrigin(source);
-      reset.current = window.setTimeout(() => setCopied(false), 3000);
+      reset.current = window.setTimeout(() => {
+        copiedRef.current = false;
+        setCopied(false);
+      }, 3000);
     } else if (
       opener.isConnected &&
       !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')

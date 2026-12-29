@@ -151,6 +151,7 @@ export function SkillsHome({
   const [feedback, setFeedback] = useState<'idle' | 'success' | 'manual'>('idle');
   const [copiedPromptOnce, setCopiedPromptOnce] = useState(false);
   const [error, setError] = useState('');
+  const [errorAttempt, setErrorAttempt] = useState(0);
   const [showText, setShowText] = useState(false);
   const [tools, setTools] = useState(false);
 
@@ -266,6 +267,7 @@ export function SkillsHome({
     turn.current++;
     setFeedback('idle');
     setError('');
+    setErrorAttempt(0);
     const sourceChanged =
       (patch.sourceMode !== undefined && patch.sourceMode !== draft.sourceMode) ||
       (patch.sourceUrl !== undefined && patch.sourceUrl !== draft.sourceUrl) ||
@@ -299,11 +301,13 @@ export function SkillsHome({
       setError(
         'Add a public HTTPS link to a video or social post, choose an example or attach a clip in your chat.',
       );
+      setErrorAttempt((attempt) => attempt + 1);
       go();
       return;
     }
     if (!activeInspectedClip && draft.sourceMode === 'local' && !draft.localFileHint.trim()) {
       setError('Enter a path your coding agent can read.');
+      setErrorAttempt((attempt) => attempt + 1);
       go();
       return;
     }
@@ -312,6 +316,8 @@ export function SkillsHome({
       await navigator.clipboard.writeText(copyText);
       if (id !== turn.current) return;
       window.clearTimeout(timer.current);
+      setError('');
+      setErrorAttempt(0);
       setFeedback('success');
       setCopiedPromptOnce(true);
       trackClientEvent('skills_prompt_copied', { access });
@@ -770,7 +776,7 @@ export function SkillsHome({
                 onInspected={setInspectedClip}
               />
               {error && (
-                <p role="alert" className={s.error}>
+                <p role="alert" className={s.error} data-attempt={errorAttempt}>
                   {error}
                 </p>
               )}
@@ -1069,6 +1075,28 @@ export function SkillsHome({
                 <Icon name={feedback === 'success' ? 'check' : 'copy'} size={17} />
                 {feedback === 'success' ? 'Copied · Paste into your agent' : label}
               </button>
+              {error && (
+                <div
+                  className={s.handoffError}
+                  role="status"
+                  data-testid="handoff-copy-error"
+                  data-attempt={errorAttempt}
+                >
+                  <p key={errorAttempt} className={s.error}>
+                    {error}
+                  </p>
+                  <div className={s.handoffRecovery}>
+                    <button type="button" onClick={() => change({ sourceMode: 'attachment' })}>
+                      Attach clip in chat
+                    </button>
+                    {examples[0] && (
+                      <button type="button" onClick={() => useExample(examples[0]!, false)}>
+                        Try an example
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               <PostCopySignupBanner
                 surface="skills_prompt"
                 compact
