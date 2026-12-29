@@ -230,15 +230,17 @@ export function SkillsHome({
     [client, origin],
   );
 
-  const buildCopyText = () =>
-    buildReverseVideoMcpPrompt(draft, origin, activeInspectedClip) +
-    '\nFirst check that OpenGen is available in this conversation and confirm workspace access and permissions. If setup is needed, ask before making changes and use the guide for ' +
-    (visitor || access === 'checking' ? 'your MCP client' : name) +
-    ' at ' +
-    origin +
-    (visitor || access === 'checking' ? '/docs/clients' : setupUrl) +
-    '.md. Do not request secrets.';
-  const previewCopyText = showText ? buildCopyText() : '';
+  const copyText = useMemo(
+    () =>
+      buildReverseVideoMcpPrompt(draft, origin, activeInspectedClip) +
+      '\nFirst check that OpenGen is available in this conversation and confirm workspace access and permissions. If setup is needed, ask before making changes and use the guide for ' +
+      (visitor || access === 'checking' ? 'your MCP client' : name) +
+      ' at ' +
+      origin +
+      (visitor || access === 'checking' ? '/docs/clients' : setupUrl) +
+      '.md. Do not request secrets.',
+    [draft, origin, activeInspectedClip, visitor, access, name, setupUrl],
+  );
   const mode = draft.workMode;
   const detected =
     draft.sourceMode === 'url' && validUrl(draft.sourceUrl)
@@ -370,7 +372,7 @@ export function SkillsHome({
     }
     const id = ++turn.current;
     try {
-      await navigator.clipboard.writeText(buildCopyText());
+      await navigator.clipboard.writeText(copyText);
       if (id !== turn.current) return;
       window.clearTimeout(timer.current);
       setError('');
@@ -1136,16 +1138,14 @@ export function SkillsHome({
                 onToggle={(e) => setShowText(e.currentTarget.open)}
               >
                 <summary>Preview MCP prompt</summary>
-                {showText && (
-                  <textarea
-                    ref={payload}
-                    className={s.prompt}
-                    aria-label="Generated MCP prompt"
-                    value={previewCopyText}
-                    readOnly
-                    rows={9}
-                  />
-                )}
+                <textarea
+                  ref={payload}
+                  className={s.prompt}
+                  aria-label="Generated MCP prompt"
+                  value={copyText}
+                  readOnly
+                  rows={9}
+                />
               </details>
               <button
                 ref={handoffCopyButton}
