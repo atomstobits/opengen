@@ -478,7 +478,7 @@ export function ModelsCatalogView({
                   </div>
                   <h2 className="model-series-title">
                     {group.href ? (
-                      <a href={group.href}>
+                      <a className="model-series-primary-link" href={group.href}>
                         {group.name}
                         <Icon name="arrow" size={20} />
                       </a>

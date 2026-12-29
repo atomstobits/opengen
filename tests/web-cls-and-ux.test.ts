@@ -559,4 +559,41 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
       'const definition = useMemo(\n    () => getGenerationDefinition(modelId, operation),\n    [modelId, operation],\n  );',
     );
   });
+
+  it('prevents repeat-tap Connect agent, Reverse Video handoff copy, and /models series-summary dead clicks plus Desktop Playground/dialog CLS', () => {
+    const agentSetupTsx = readFileSync(join(webAppDir, 'agent-setup.tsx'), 'utf8');
+    const skillsHomeTsx = readFileSync(join(webAppDir, 'skills', 'skills-home.tsx'), 'utf8');
+    const catalogViewTsx = readFileSync(join(webAppDir, 'models-catalog-view.tsx'), 'utf8');
+    const globalsCss = readFileSync(join(webAppDir, 'globals.css'), 'utf8');
+    const playgroundTsx = readFileSync(join(webAppDir, 'private-playground.tsx'), 'utf8');
+    const playgroundCss = readFileSync(join(webAppDir, 'private-playground.module.css'), 'utf8');
+    const studioCss = readFileSync(join(webAppDir, 'playground-studio.module.css'), 'utf8');
+
+    // Home ConnectAgentButton opens SetupDialog on repeat tap while data-copied is active, and SetupDialog reserves lazy fallback height.
+    expect(agentSetupTsx).toContain('if (copiedRef.current)');
+    expect(agentSetupTsx).toContain('openSetup(opener, false)');
+    expect(agentSetupTsx).toContain('className="agent-dialog-loading"');
+    expect(globalsCss).toMatch(/\.agent-dialog-loading\s*\{[^}]*min-height:\s*min\(440px,/s);
+
+    // Reverse Video #handoff renders inline validation feedback with attempt counter and 1-click recovery beneath Copy MCP prompt.
+    expect(skillsHomeTsx).toContain('data-testid="handoff-copy-error"');
+    expect(skillsHomeTsx).toContain('data-attempt={errorAttempt}');
+    expect(skillsHomeTsx).toContain("change({ sourceMode: 'attachment' })");
+    expect(skillsHomeTsx).toContain('handoffCopyButton.current?.focus({ preventScroll: true })');
+
+    // Multi-variant .model-series-header stretches model-series-primary-link across .model-series-summary while elevating kicker/summary links.
+    expect(catalogViewTsx).toContain('<a className="model-series-primary-link" href={group.href}>');
+    expect(globalsCss).toContain('.model-series-primary-link::after');
+    expect(globalsCss).toContain('.model-series-header .model-series-kicker a,');
+
+    // Desktop Playground dynamic Result/History chunks reserve loading heights and keep .resultPending/.job-panel stable across async job completion.
+    expect(playgroundTsx).toContain('data-testid="playground-result-loading"');
+    expect(playgroundTsx).toContain('data-testid="playground-history-loading"');
+    expect(playgroundCss).toMatch(
+      /@media\s*\(min-width:\s*961px\)\s*\{[\s\S]*?\.resultPending\s*\{[^}]*min-height:\s*440px;/s,
+    );
+    expect(studioCss).toMatch(
+      /\.layout:not\(\.solo\)\s+\.side\s+:global\(\.job-panel\)\s*\{[^}]*min-height:\s*540px;/s,
+    );
+  });
 });
