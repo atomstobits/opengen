@@ -1069,7 +1069,15 @@ describe('crawler discovery', () => {
     const response = await feedGet();
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('application/atom+xml; charset=utf-8');
-    expect(response.headers.get('cache-control')).toBe('public, max-age=300');
+    expect(response.headers.get('cache-control')).toBe(
+      'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+    );
+    expect(response.headers.get('cdn-cache-control')).toBe(
+      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+    );
+    expect(response.headers.get('vercel-cdn-cache-control')).toBe(
+      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+    );
 
     const xml = await response.text();
     expect(xml.startsWith('<?xml version="1.0" encoding="utf-8"?>\n')).toBe(true);

@@ -17,6 +17,10 @@
 .page textarea {
   font-family: var(--sans);
 }
+.page button,
+.page a {
+  touch-action: manipulation;
+}
 .kicker,
 .kicker nav,
 .heroActions,

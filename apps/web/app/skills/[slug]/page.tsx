@@ -4,10 +4,10 @@ import { canonicalUrl, pageMetadata } from '../../seo';
 import { findPublishedMcpSkill } from '../skill-catalog-ui';
 import { SkillsLanding } from '../skills-landing';
 
-export const revalidate = 300;
+export const revalidate = 3600;
 
 export function generateStaticParams() {
-  return featureSkillSlugs.map((slug) => ({ slug }));
+  return featureSkillSlugs.filter((slug) => slug !== 'reverse-video').map((slug) => ({ slug }));
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {

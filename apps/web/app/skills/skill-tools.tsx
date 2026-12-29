@@ -6,7 +6,7 @@ import {
   SAMPLE_BATCH_ESTIMATE_REQUEST,
   buildReverseVideoPipelineSteps,
   type ReverseVideoBriefState,
-} from './skill-catalog-ui';
+} from './reverse-video-brief';
 import { exampleModelName } from './example-paths';
 import styles from './skills-playground.module.css';
 

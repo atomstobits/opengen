@@ -8,19 +8,18 @@ import {
   type McpSkillCatalogCard,
 } from './skill-catalog-ui';
 import { BlenderVideoSkill } from './blender-video-skill';
-import { SkillsHome } from './skills-home';
-import { SkillsPlayground } from './skills-playground';
+import { ReverseVideoLanding } from './reverse-video-landing';
 
-// The directory opens with Reverse Video and links to the other skills. Reverse Video
-// keeps the same composer at its permanent address.
+// Handles dynamic /skills/[slug] routes (currently blender-video; reverse-video is
+// served by its dedicated /skills/reverse-video route to keep its client bundle lean).
 export async function SkillsLanding({ skill }: { skill?: McpSkillCatalogCard }) {
   const skills = listPublishedMcpSkills();
   const active = skill ?? skills.find((item) => item.slug === 'reverse-video');
-  const reverseVideo = active?.slug === 'reverse-video';
+  if (!active || active.slug === 'reverse-video') {
+    return <ReverseVideoLanding skill={skill} />;
+  }
   const snapshot = await skillSnapshot();
-  const examples = active
-    ? publishedExamples(active.slug, snapshot)
-    : skills.flatMap((item) => publishedExamples(item.slug, snapshot));
+  const examples = publishedExamples(active.slug, snapshot);
   const origin = siteOrigin();
   if (examples.length) preconnect(new URL(examples[0]!.media.originalPosterUrl, origin).origin);
   const data = skill
@@ -31,7 +30,7 @@ export async function SkillsLanding({ skill }: { skill?: McpSkillCatalogCard }) 
         skillDocPath: skill.skillDocPath,
         reviewedAt: skill.reviewedAt,
         tools: skill.tools,
-        faqs: reverseVideo ? SKILLS_HUB_FAQS : skill.faqs,
+        faqs: skill.faqs,
         examples,
       })
     : skillsHubStructuredData({
@@ -42,25 +41,25 @@ export async function SkillsLanding({ skill }: { skill?: McpSkillCatalogCard }) 
         faqs: SKILLS_HUB_FAQS,
         examples,
       });
+
+  if (active.slug === 'blender-video') {
+    return (
+      <>
+        <JsonLd data={data} />
+        <BlenderVideoSkill skill={active} origin={origin} />
+      </>
+    );
+  }
+  const { SkillsPlayground } = await import('./skills-playground');
   return (
     <>
       <JsonLd data={data} />
-      {reverseVideo ? (
-        <SkillsHome
-          pagePath={skill ? '/skills/reverse-video' : '/skills'}
-          examples={examples}
-          origin={origin}
-        />
-      ) : skill?.slug === 'blender-video' ? (
-        <BlenderVideoSkill skill={skill} origin={origin} />
-      ) : (
-        <SkillsPlayground
-          mode={skill ? 'detail' : 'hub'}
-          initialSkillSlug={skill?.slug}
-          initialOrigin={origin}
-          examples={examples}
-        />
-      )}
+      <SkillsPlayground
+        mode={skill ? 'detail' : 'hub'}
+        initialSkillSlug={skill?.slug}
+        initialOrigin={origin}
+        examples={examples}
+      />
     </>
   );
 }

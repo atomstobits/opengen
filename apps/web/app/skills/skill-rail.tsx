@@ -9,7 +9,7 @@ import { galleryPath, composerPath, platform, exampleModelName } from './example
 import g from './skill-rail.module.css';
 import { ComparisonMasonryTile } from './comparison-tile';
 import { ExamplePlayer } from './example-player';
-import tiles from './skills-playground.module.css';
+import tiles from './skills-showcase.module.css';
 
 const Pair = lazy(() =>
   import('./comparison-dialog').then((m) => ({ default: m.ComparisonDetailDialog })),
@@ -123,6 +123,7 @@ export function SkillGallery({
             disabled={!ready}
             allowMotion={loaded && autoplay && !active}
             immediate={!related && i < 3}
+            priority={!related && i === 0}
             onOpenDetail={open}
           />
         ))}
