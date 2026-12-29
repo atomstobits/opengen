@@ -652,7 +652,7 @@ export interface EngineOptions {
       inputMedia?: InputMediaHints;
     },
   ) => GenerationPlan;
-  /** Durable cooldown windows for managed routes/supplies after pre-acceptance quota/429/503 rejections. */
+  /** Durable cooldown windows for managed routes/supplies after pre-acceptance quota/authentication/429/503 rejections. */
   managedCooldown?: {
     enabled?: boolean;
     quotaBaseMs?: number;
@@ -879,7 +879,13 @@ interface JobRow {
 
 const KLING45_DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
-const QUOTA_COOLDOWN_PROVIDER_CODES = new Set(['insufficient_quota', 'INSUFFICIENT_QUOTA']);
+const SUPPLY_COOLDOWN_PROVIDER_CODES = new Set([
+  'insufficient_quota',
+  'INSUFFICIENT_QUOTA',
+  'authentication_error',
+  'AUTHENTICATION_ERROR',
+  'invalid_api_key',
+]);
 
 const AUTOMATIC_FAILOVER_PROVIDER_CODES = new Set([
   'provider_rate_limited',
@@ -890,14 +896,12 @@ const AUTOMATIC_FAILOVER_PROVIDER_CODES = new Set([
   'provider_overloaded',
   'service_unavailable',
   'SERVICE_UNAVAILABLE',
-]);
-
-const ALTERNATIVE_ROUTE_HINT_PROVIDER_CODES = new Set([
-  ...AUTOMATIC_FAILOVER_PROVIDER_CODES,
   'authentication_error',
   'AUTHENTICATION_ERROR',
   'invalid_api_key',
 ]);
+
+const ALTERNATIVE_ROUTE_HINT_PROVIDER_CODES = new Set([...AUTOMATIC_FAILOVER_PROVIDER_CODES]);
 
 function isKling45DraftExpired(
   row: Pick<JobRow, 'completed_at' | 'updated_at' | 'created_at'>,
@@ -1867,15 +1871,15 @@ export class Engine {
       return;
     try {
       if (!(await this.supportsManagedCooldownTable(this.pool))) return;
-      const isQuota = QUOTA_COOLDOWN_PROVIDER_CODES.has(providerCode);
-      const scopeKind = isQuota ? 'supply' : 'route';
-      const scopeKey = isQuota
+      const isSupplyWide = SUPPLY_COOLDOWN_PROVIDER_CODES.has(providerCode);
+      const scopeKind = isSupplyWide ? 'supply' : 'route';
+      const scopeKey = isSupplyWide
         ? `supply:${this.managedSupplyIdFor(row.route_snapshot, row.deployment_snapshot, row.workspace_id)}`
         : `route:${row.route_snapshot.id}`;
-      const baseMs = isQuota
+      const baseMs = isSupplyWide
         ? this.managedCooldownConfig.quotaBaseMs
         : this.managedCooldownConfig.rateLimitBaseMs;
-      const maxMs = isQuota
+      const maxMs = isSupplyWide
         ? this.managedCooldownConfig.quotaMaxMs
         : this.managedCooldownConfig.rateLimitMaxMs;
       const resetWindowMs = maxMs * 2;
@@ -4725,7 +4729,7 @@ export class Engine {
     // When no equal-or-cheaper healthy backup exists and the caller explicitly authorized
     // headroom via request-level maxCostMicros (non-fee, non-promo, non-draft), attach at
     // most ONE healthy bounded backup within min(maxCostMicros, +25%, +$0.05, balance, keyCap)
-    // so a verified pre-acceptance quota/429/503 rejection on the cheapest route fails over
+    // so a verified pre-acceptance quota/authentication/429/503 rejection on the cheapest route fails over
     // cleanly without ever exceeding caller-authorized budget or mutating the immutable hold.
     if (
       !explicitFallback &&
@@ -9522,14 +9526,14 @@ export class Engine {
             await this.recordManagedCooldown(row, error.providerCode!);
           }
           const explicitFallback = row.input.routing?.fallback === true;
-          const implicitRateOrQuotaFallback =
+          const implicitManagedFailover =
             row.input.routing?.fallback === undefined &&
             !row.input.routeId &&
             row.input.billing !== 'byok' &&
             row.effective_policy?.fallback !== false &&
             cooldownEligibleRejection;
           const fellBack =
-            explicitFallback || implicitRateOrQuotaFallback
+            explicitFallback || implicitManagedFailover
               ? await this.safeFallback(
                   row,
                   serializeProviderAssetEntries(mergedOnReject, row.attempt_count + 1),
