@@ -233,21 +233,30 @@ describe('Desktop CWV bundle & preload hygiene', () => {
       );
     }
 
+    const { DISCOVERY_DYNAMIC_CDN_CACHE_CONTROL, DISCOVERY_STATIC_CDN_CACHE_CONTROL } =
+      await import('../apps/web/app/discovery-cache');
     const robotsRule = rules.find((entry) => entry.source === '/robots.txt');
     expect(robotsRule?.headers.find((h) => h.key === 'CDN-Cache-Control')?.value).toBe(
-      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+      DISCOVERY_STATIC_CDN_CACHE_CONTROL,
     );
     expect(robotsRule?.headers.find((h) => h.key === 'Vercel-CDN-Cache-Control')?.value).toBe(
-      'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+      DISCOVERY_STATIC_CDN_CACHE_CONTROL,
     );
 
     const sitemapRule = rules.find((entry) => entry.source === '/sitemap.xml');
     expect(sitemapRule?.headers.find((h) => h.key === 'CDN-Cache-Control')?.value).toBe(
-      'public, max-age=300, s-maxage=300, stale-while-revalidate=86400',
+      DISCOVERY_DYNAMIC_CDN_CACHE_CONTROL,
     );
     expect(sitemapRule?.headers.find((h) => h.key === 'Vercel-CDN-Cache-Control')?.value).toBe(
-      'public, max-age=300, s-maxage=300, stale-while-revalidate=86400',
+      DISCOVERY_DYNAMIC_CDN_CACHE_CONTROL,
     );
+
+    // next.config.ts is compiled to standalone CJS by Next.js and must stay free of local runtime `.ts` imports.
+    const nextConfigSource = readFileSync(
+      path.resolve(import.meta.dirname, '../apps/web/next.config.ts'),
+      'utf8',
+    );
+    expect(nextConfigSource).not.toMatch(/from\s+['"]\.\//);
   });
 
   it('keeps /skills client views zero-zod, split from unused playground CSS, LCP-prioritized, and ISR 3600s', async () => {
