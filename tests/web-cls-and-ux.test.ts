@@ -528,6 +528,10 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     );
     expect(playgroundTsx).toContain('readSubmissionReceipts(sessionStorage, context)');
     expect(playgroundTsx).toContain('matchSubmissionReceipt(');
+    expect(playgroundTsx).toContain('bumpReceiptJournalRevision()');
+    expect(playgroundTsx).toContain(
+      '[contextKey, loadedKey, job?.id, busy, receiptJournalRevision]',
+    );
 
     // Sibling subtrees that do not depend on keystroke prompt text stay memoized and receive stable props.
     expect(selectorsTsx).toMatch(/export const PlaygroundModelSelector = memo\(/);

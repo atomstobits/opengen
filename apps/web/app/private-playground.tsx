@@ -1804,6 +1804,10 @@ export function Playground({
     }
   }, [transferredDraft, resultKey, authorityPending]);
 
+  const [receiptJournalRevision, setReceiptJournalRevision] = useState(0);
+  const bumpReceiptJournalRevision = () => {
+    if (mountedRef.current) setReceiptJournalRevision((rev) => rev + 1);
+  };
   const { submissionReceipts, hasResultSubmission } = useMemo(() => {
     let receipts: ReturnType<typeof readSubmissionReceipts> = [];
     let hasResult = false;
@@ -1821,7 +1825,7 @@ export function Playground({
     }
     return { submissionReceipts: receipts, hasResultSubmission: hasResult };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contextKey, loadedKey, job?.id, busy]);
+  }, [contextKey, loadedKey, job?.id, busy, receiptJournalRevision]);
   const savedSubmission = useMemo(() => {
     if (!submissionReceipts.length) return undefined;
     return matchSubmissionReceipt(
@@ -1907,6 +1911,7 @@ export function Playground({
             existing ? pendingAttempt?.jobId : undefined,
             catalog,
           );
+      if (!recover) bumpReceiptJournalRevision();
       const path = recover
         ? receipt.jobId
           ? `/api/generations/${encodeURIComponent(receipt.jobId)}`
@@ -1938,6 +1943,7 @@ export function Playground({
           admissionRejections.has(rejectionKey) &&
           recordSubmissionRejection(sessionStorage, context, receipt)
         ) {
+          bumpReceiptJournalRevision();
           submissionSent = false;
           if (snapshot.version === live.current.version) {
             setNewAttempt(null);
@@ -1955,6 +1961,7 @@ export function Playground({
         operation: data.operation,
       });
       const saved = recordSubmissionJob(sessionStorage, context, receipt, next.id);
+      bumpReceiptJournalRevision();
       writeRecovery(sessionStorage, context, 'job', { id: next.id, fingerprint: requestHash });
       if (snapshot.boundary === live.current.boundary && epoch === resultEpoch.current) {
         writeRecovery(sessionStorage, context, 'last-result', resultReceipt(next));
