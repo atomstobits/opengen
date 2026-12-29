@@ -222,7 +222,10 @@ function ReferencesEditor({
 }) {
   const authority = usePlaygroundAuthority();
   const authorityKey = JSON.stringify(authority);
-  const caps = getGenerationDefinition(modelId, operation)!.capabilities.references;
+  const caps = useMemo(
+    () => getGenerationDefinition(modelId, operation)!.capabilities.references,
+    [modelId, operation],
+  );
   const latest = useRef(value);
   latest.current = value;
   const rowKeys = useStableRowKeys(value, 'ref');
@@ -654,7 +657,10 @@ export function CanonicalControls({
     [modelId, operation, route, routes, compatibilityArgs],
   );
   const prefix = useId();
-  const definition = getGenerationDefinition(modelId, operation);
+  const definition = useMemo(
+    () => getGenerationDefinition(modelId, operation),
+    [modelId, operation],
+  );
   const promptField = fields.find((field) => field.name === 'prompt');
   const routePromptMax = promptField?.schema.maxLength;
   const promptLimit =
@@ -704,27 +710,35 @@ export function CanonicalControls({
     onRememberFile?.(file);
   };
 
-  const allowed = new Set(fields.map((field) => field.name));
+  const { allowed, primaryFields, advancedFields } = useMemo(
+    () => ({
+      allowed: new Set(fields.map((field) => field.name)),
+      primaryFields: fields.filter((field) => !field.advanced),
+      advancedFields: fields.filter((field) => field.advanced),
+    }),
+    [fields],
+  );
   const unsupported = Object.keys(value).filter((name) => !allowed.has(name as ArgumentName));
-  const primaryFields = fields.filter((field) => !field.advanced);
-  const advancedFields = fields.filter((field) => field.advanced);
   const activeAdvancedCount = advancedFields.filter(
     (field) => value[field.name] !== undefined,
   ).length;
   const hasAssetRef = (asset?: AssetRef) =>
     Boolean(asset && (asset.assetKey?.trim() || asset.url?.trim()));
-  const tagContext = {
-    route,
-    hasFirstFrame: hasAssetRef(value.firstFrame),
-    hasLastFrame: hasAssetRef(value.lastFrame),
-    hasSourceVideo: hasAssetRef(value.sourceVideo),
-  };
-  const referenceTags = getReferencePromptTags(modelId, operation, value.references, tagContext);
-  const promptRefTokens = referenceTags
-    .map((entry) => entry.promptToken)
-    .filter((token): token is string => Boolean(token));
-  const exampleTokens = exampleReferencePromptTokens(modelId, operation, tagContext);
-  const routeNote = getReferenceTagRouteNote(modelId, operation, value.references, tagContext);
+  const hasFirstFrame = hasAssetRef(value.firstFrame);
+  const hasLastFrame = hasAssetRef(value.lastFrame);
+  const hasSourceVideo = hasAssetRef(value.sourceVideo);
+  const { referenceTags, promptRefTokens, exampleTokens, routeNote } = useMemo(() => {
+    const tagContext = { route, hasFirstFrame, hasLastFrame, hasSourceVideo };
+    const tags = getReferencePromptTags(modelId, operation, value.references, tagContext);
+    return {
+      referenceTags: tags,
+      promptRefTokens: tags
+        .map((entry) => entry.promptToken)
+        .filter((token): token is string => Boolean(token)),
+      exampleTokens: exampleReferencePromptTokens(modelId, operation, tagContext),
+      routeNote: getReferenceTagRouteNote(modelId, operation, value.references, tagContext),
+    };
+  }, [modelId, operation, value.references, route, hasFirstFrame, hasLastFrame, hasSourceVideo]);
 
   const firstImageRef = value.references?.find((entry) => entry.type === 'image');
   const firstImagePreviewUrl = firstImageRef?.asset.assetKey

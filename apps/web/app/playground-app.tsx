@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { startTransition, useCallback, useMemo, useState } from 'react';
 import { catalog as defaultCatalog } from '@media-router/catalog/data';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
 import type { Catalog, Operation } from '@media-router/contracts';
@@ -54,6 +54,35 @@ export function PlaygroundApp({
     () => selectModelRoutes(model.id, catalog).filter((route) => route.status !== 'retired'),
     [catalog, model.id],
   );
+  const handleDraftTransferConsumed = useCallback(() => setTransfer(undefined), []);
+  const handleSelectModel = useCallback((modelId: string) => {
+    startTransition(() => {
+      setSelection({
+        startWithExample: false,
+        sample: undefined,
+        modelId,
+        routeId: undefined,
+        operation: undefined,
+        region: undefined,
+        worldSessionId: undefined,
+      });
+      setTransfer(undefined);
+    });
+  }, []);
+  const handleModelDraft = useCallback((value: PlaygroundDraftTransfer) => {
+    startTransition(() => {
+      setTransfer(value);
+      setSelection({
+        startWithExample: false,
+        sample: undefined,
+        modelId: value.draft.modelId,
+        operation: value.draft.operation,
+        routeId: value.draft.routeId,
+        region: undefined,
+        worldSessionId: undefined,
+      });
+    });
+  }, []);
   return (
     <section
       className="standalone-playground"
@@ -75,31 +104,9 @@ export function PlaygroundApp({
         initialRegion={selection.region}
         initialWorldSessionId={selection.worldSessionId}
         transferredDraft={transfer}
-        onDraftTransferConsumed={() => setTransfer(undefined)}
-        onSelectModel={(modelId) => {
-          setSelection({
-            startWithExample: false,
-            sample: undefined,
-            modelId,
-            routeId: undefined,
-            operation: undefined,
-            region: undefined,
-            worldSessionId: undefined,
-          });
-          setTransfer(undefined);
-        }}
-        onModelDraft={(value) => {
-          setTransfer(value);
-          setSelection({
-            startWithExample: false,
-            sample: undefined,
-            modelId: value.draft.modelId,
-            operation: value.draft.operation,
-            routeId: value.draft.routeId,
-            region: undefined,
-            worldSessionId: undefined,
-          });
-        }}
+        onDraftTransferConsumed={handleDraftTransferConsumed}
+        onSelectModel={handleSelectModel}
+        onModelDraft={handleModelDraft}
         gatewayOrigin={gatewayOrigin}
       />
     </section>

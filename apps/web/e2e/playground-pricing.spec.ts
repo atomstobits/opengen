@@ -788,3 +788,101 @@ test('Control+Enter submits when signed in and preserves draft to sign-in when s
     await page.evaluate(() => sessionStorage.getItem('opengen.playground.v1:signin-handoff')),
   ).toContain('Signed-out shortcut stoneware draft.');
 });
+
+test('late admission rejection after a mid-flight prompt edit invalidates cached receipts so retrying the original prompt submits on the first click', async ({
+  page,
+}) => {
+  const submissions: Array<{ key: string | undefined; prompt: string | undefined }> = [];
+  let releaseFirst!: () => void;
+  const firstHeld = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let firstReceived!: () => void;
+  const firstArrived = new Promise<void>((resolve) => {
+    firstReceived = resolve;
+  });
+
+  await page.route('**/api/session', (route) =>
+    route.fulfill({
+      json: {
+        authenticated: true,
+        workspaceId: 'fixture-workspace',
+        recoveryScope: 'fixture-identity',
+        scopes: ['read', 'generate'],
+      },
+    }),
+  );
+  await page.route('**/api/generations', async (route) => {
+    const input = route.request().postDataJSON() as GenerateInput;
+    const key = route.request().headers()['idempotency-key'];
+    submissions.push({ key, prompt: input.input.prompt });
+    if (submissions.length === 1) {
+      firstReceived();
+      await firstHeld;
+      return route.fulfill({
+        status: 402,
+        json: {
+          error: { code: 'insufficient_balance', message: 'Insufficient workspace credit.' },
+        },
+      });
+    }
+    const selected = catalog.routes.find((entry) => entry.modelId === input.modelId)!;
+    const result: Job = {
+      id: 'fixture-retried-job',
+      workspaceId: 'fixture-workspace',
+      status: 'succeeded',
+      input,
+      routeId: selected.id,
+      deploymentId: selected.deploymentId,
+      upstreamId: null,
+      outputs: [],
+      error: null,
+      createdAt: '2026-11-06T00:00:00Z',
+      updatedAt: '2026-11-06T00:00:00Z',
+      reservedMicros: 100_000,
+      settledMicros: 100_000,
+      attemptCount: 1,
+      deliveryStatus: 'available',
+    };
+    return route.fulfill({ json: result });
+  });
+
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-flare');
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  const prompt = page.getByRole('textbox', { name: 'Prompt', exact: true });
+  await prompt.fill('Original stoneware prompt.');
+  await page.getByRole('button', { name: 'Generate', exact: true }).click();
+  await firstArrived;
+
+  // Edit the prompt while the first submission is in flight (clears busy before rejection arrives).
+  await prompt.fill('Edited prompt while in flight.');
+  releaseFirst();
+
+  // Wait for the late rejection to be recorded in sessionStorage, then restore the original prompt.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const key = Object.keys(sessionStorage).find((name) => name.endsWith(':submission'));
+        return key ? sessionStorage.getItem(key) : null;
+      }),
+    )
+    .toContain('"rejected":true');
+
+  await prompt.fill('Original stoneware prompt.');
+  const generateBtn = page.getByRole('button', { name: 'Generate', exact: true });
+  await expect(generateBtn).toBeVisible();
+  await expect(generateBtn).toBeEnabled();
+  await generateBtn.click();
+
+  await expect.poll(() => submissions.length).toBe(2);
+  expect(submissions[1]!.prompt).toBe('Original stoneware prompt.');
+  expect(submissions[1]!.key).toBe(submissions[0]!.key);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const key = Object.keys(sessionStorage).find((name) => name.endsWith(':submission'));
+        return key ? sessionStorage.getItem(key) : null;
+      }),
+    )
+    .toContain('"jobId":"fixture-retried-job"');
+});

@@ -507,4 +507,56 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(thumbTsx).toContain('loading="lazy"');
     expect(thumbTsx).toContain("const fetchPriority = priority ? 'high' : undefined");
   });
+
+  it('protects Mobile Playground INP via debounced storage persistence with flush guards, memoized sibling subtrees, and deferred pricing validation', () => {
+    const playgroundTsx = readFileSync(join(webAppDir, 'private-playground.tsx'), 'utf8');
+    const pricingTsx = readFileSync(join(webAppDir, 'playground-pricing.tsx'), 'utf8');
+    const selectorsTsx = readFileSync(join(webAppDir, 'playground-selectors.tsx'), 'utf8');
+    const operationsTsx = readFileSync(join(webAppDir, 'playground-operations.tsx'), 'utf8');
+    const exampleRowTsx = readFileSync(join(webAppDir, 'example-row.tsx'), 'utf8');
+    const galleryTsx = readFileSync(join(webAppDir, 'playground-gallery.tsx'), 'utf8');
+    const controlsTsx = readFileSync(join(webAppDir, 'playground-controls.tsx'), 'utf8');
+    const appTsx = readFileSync(join(webAppDir, 'playground-app.tsx'), 'utf8');
+
+    // Draft and sign-in handoff storage writes debounce during rapid typing and flush synchronously on lifecycle boundaries.
+    expect(playgroundTsx).toContain('pendingDraftPersistRef');
+    expect(playgroundTsx).toContain('pendingHandoffPersistRef');
+    expect(playgroundTsx).toContain("window.addEventListener('pagehide', flushAll)");
+    expect(playgroundTsx).toContain("window.addEventListener('beforeunload', flushAll)");
+    expect(playgroundTsx).toContain(
+      "document.addEventListener('visibilitychange', onVisibilityChange)",
+    );
+    expect(playgroundTsx).toContain('readSubmissionReceipts(sessionStorage, context)');
+    expect(playgroundTsx).toContain('matchSubmissionReceipt(');
+    expect(playgroundTsx).toContain('bumpReceiptJournalRevision()');
+    expect(playgroundTsx).toContain(
+      '[contextKey, loadedKey, job?.id, busy, receiptJournalRevision]',
+    );
+
+    // Sibling subtrees that do not depend on keystroke prompt text stay memoized and receive stable props.
+    expect(selectorsTsx).toMatch(/export const PlaygroundModelSelector = memo\(/);
+    expect(selectorsTsx).toContain('const deferredQuery = useDeferredValue(query);');
+    expect(selectorsTsx).toContain('query === deferredQuery');
+    expect(operationsTsx).toMatch(/export const PlaygroundOperationSelector = memo\(/);
+    expect(exampleRowTsx).toMatch(/export const ExampleRow = memo\(/);
+    expect(galleryTsx).toMatch(/export const ExampleGallery = memo\(/);
+    expect(pricingTsx).toMatch(/export const PlaygroundPricing = memo\(/);
+    expect(appTsx).toContain('startTransition(() => {');
+
+    // PlaygroundPricing hoists deferred pricingDraft and scheduled-price clock ahead of routeSupportsDraft/findPlaygroundRate/offers memos.
+    const pricingDraftIdx = pricingTsx.indexOf('const pricingDraft = useMemo<GenerateInput>(');
+    const routeSupportsIdx = pricingTsx.indexOf(
+      'routeSupportsDraft(route, model.id, pricingDraft)',
+    );
+    expect(pricingDraftIdx).toBeGreaterThan(-1);
+    expect(routeSupportsIdx).toBeGreaterThan(pricingDraftIdx);
+    expect(pricingTsx).toContain(
+      '[model, routes, catalog, pricingDraft, active?.id, startedPrices]',
+    );
+
+    // CanonicalControls memoizes getGenerationDefinition and reference prompt tag calculations.
+    expect(controlsTsx).toContain(
+      'const definition = useMemo(\n    () => getGenerationDefinition(modelId, operation),\n    [modelId, operation],\n  );',
+    );
+  });
 });
