@@ -293,6 +293,7 @@ export async function buildApp(options: AppOptions = {}) {
       retryAfterSeconds?: number;
       quota?: unknown;
       freeOffer?: unknown;
+      freeAlternative?: unknown;
       creditRefusal?: CreditRefusalFields;
       requiredMicros?: number;
       availableMicros?: number;
@@ -414,6 +415,7 @@ export async function buildApp(options: AppOptions = {}) {
         ...(responseStatus < 500 && e.quota && typeof e.quota === 'object'
           ? { quota: e.quota }
           : {}),
+        ...(e.freeAlternative === true ? { freeAlternative: true } : {}),
         ...(refused ? unauthorizedLinks(publicUrl, signInEnabled, '/docs/authentication') : {}),
         ...(e.creditRefusal ?? {}),
         ...(e.code === 'budget_exceeded' &&

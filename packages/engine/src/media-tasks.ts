@@ -112,17 +112,20 @@ interface MediaTaskRow {
 export class MediaTaskErrorResponse extends Error {
   public readonly retryAfterSeconds?: number;
   public readonly quota?: QuotaExceededDetails;
+  /** The message also names a way that costs nothing, so adding credit is only one of two. */
+  public readonly freeAlternative?: true;
 
   constructor(
     public readonly code: string,
     message: string,
     public readonly statusCode = 400,
-    details?: { retryAfterSeconds?: number; quota?: QuotaExceededDetails },
+    details?: { retryAfterSeconds?: number; quota?: QuotaExceededDetails; freeAlternative?: true },
   ) {
     super(message);
     this.name = 'MediaTaskErrorResponse';
     this.retryAfterSeconds = details?.retryAfterSeconds;
     this.quota = details?.quota;
+    this.freeAlternative = details?.freeAlternative;
   }
 }
 
@@ -1132,6 +1135,7 @@ export class MediaTaskService {
               'funded_workspace_required',
               `Free inspect_video previews on unfunded workspaces support maxDurationSeconds up to ${this.unfundedInspectMaxDurationSeconds}s. Lower maxDurationSeconds or add credit at /billing (or call create_topup_link in MCP) to inspect longer videos up to ${MAX_INSPECT_DURATION_SECONDS}s.`,
               402,
+              { freeAlternative: true },
             );
           }
           if (
@@ -1142,6 +1146,7 @@ export class MediaTaskService {
               'funded_workspace_required',
               `Free inspect_video previews on unfunded workspaces support maxFrames up to ${this.unfundedInspectMaxFrames}. Lower maxFrames or add credit at /billing (or call create_topup_link in MCP) to request up to 24 frames.`,
               402,
+              { freeAlternative: true },
             );
           }
           const unfundedCount = await db.query<{ count: string | number }>(

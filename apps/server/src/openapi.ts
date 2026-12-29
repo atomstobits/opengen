@@ -2774,6 +2774,11 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                   'qualifyingSpendMicros',
                 ],
               ),
+              freeAlternative: {
+                const: true,
+                description:
+                  'Present on funded_workspace_required when the message also names a way that needs no credit.',
+              },
               freeOffer: {
                 ...object({
                   modelId: string,

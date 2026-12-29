@@ -745,6 +745,8 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
       expect(unfundedPrepare.statusCode).toBe(402);
       expect(unfundedPrepare.json().error.code).toBe('funded_workspace_required');
       expect(unfundedPrepare.json().error.message).toContain('create_topup_link');
+      // Only credit unlocks this one. The two below also work for free with a smaller request.
+      expect(unfundedPrepare.json().error).not.toHaveProperty('freeAlternative');
 
       // Unfunded inspect rejects over-cap duration/frames with 402 funded_workspace_required.
       const unfundedLongInspect = await app.inject({
@@ -757,7 +759,10 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
         payload: { asset: { assetKey: source.assetKey }, maxDurationSeconds: 150 },
       });
       expect(unfundedLongInspect.statusCode).toBe(402);
-      expect(unfundedLongInspect.json().error.code).toBe('funded_workspace_required');
+      expect(unfundedLongInspect.json().error).toMatchObject({
+        code: 'funded_workspace_required',
+        freeAlternative: true,
+      });
 
       const unfundedManyFrames = await app.inject({
         method: 'POST',
@@ -769,7 +774,10 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
         payload: { asset: { assetKey: source.assetKey }, maxFrames: 20 },
       });
       expect(unfundedManyFrames.statusCode).toBe(402);
-      expect(unfundedManyFrames.json().error.code).toBe('funded_workspace_required');
+      expect(unfundedManyFrames.json().error).toMatchObject({
+        code: 'funded_workspace_required',
+        freeAlternative: true,
+      });
 
       // Unfunded inspect within free preview bounds succeeds (202), clamps stored defaults to 120s/12 frames, and enforces maxActive = 1.
       const unfundedInspect = await app.inject({
@@ -1695,6 +1703,8 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
       await expect(inspect('one-too-many')).rejects.toMatchObject({
         code: 'funded_workspace_required',
         message: expect.stringContaining('2/2'),
+        // No free check is left.
+        freeAlternative: undefined,
       });
 
       // With credit the same limit of 120s is no longer about credit, but about the request.

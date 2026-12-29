@@ -291,6 +291,33 @@ describe('OSS vendor-neutral telemetry hooks', () => {
       expect(mcpEvent?.properties?.is_error).toBe(false);
       expect(mcpEvent?.properties?.error_code).toBeNull();
 
+      // estimate_cost takes the same short name for the model.
+      events.length = 0;
+      await app.inject({
+        method: 'POST',
+        url: '/mcp/readonly',
+        headers: { accept: 'application/json' },
+        payload: {
+          jsonrpc: '2.0',
+          id: 11,
+          method: 'tools/call',
+          params: {
+            name: 'estimate_cost',
+            arguments: {
+              id: 'google/nano-banana-3',
+              operation: 'text-to-image',
+              input: { prompt: 'A lamp' },
+            },
+          },
+        },
+      });
+      expect(events.find((e) => e.name === 'mcp_readonly_tool_called')?.properties).toMatchObject({
+        tool_name: 'estimate_cost',
+        model_id: 'google/nano-banana-3',
+      });
+      events.length = 0;
+      events.push(mcpEvent!);
+
       // Unresolved model input must emit model_id: null (never echo arbitrary user text).
       const unknownModelRes = await app.inject({
         method: 'POST',

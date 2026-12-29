@@ -62,17 +62,20 @@ const cursorTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 export class AssetError extends Error {
   public readonly retryAfterSeconds?: number;
   public readonly quota?: QuotaExceededDetails;
+  /** The message also names a way that costs nothing, so adding credit is only one of two. */
+  public readonly freeAlternative?: true;
 
   constructor(
     public code: string,
     message: string,
     public statusCode = 409,
-    details?: { retryAfterSeconds?: number; quota?: QuotaExceededDetails },
+    details?: { retryAfterSeconds?: number; quota?: QuotaExceededDetails; freeAlternative?: true },
   ) {
     super(message);
     this.name = 'AssetError';
     this.retryAfterSeconds = details?.retryAfterSeconds;
     this.quota = details?.quota;
+    this.freeAlternative = details?.freeAlternative;
   }
 }
 export type OwnedAssetState =
@@ -1435,6 +1438,7 @@ export class OwnedAssetService {
         throw new AssetError(error.code, error.message, error.statusCode, {
           retryAfterSeconds: error.retryAfterSeconds,
           quota: error.quota,
+          freeAlternative: error.freeAlternative,
         });
       }
       throw new AssetError(

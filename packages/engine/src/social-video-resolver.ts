@@ -98,11 +98,14 @@ export interface SocialVideoResolver {
 export class SocialVideoResolutionError extends Error {
   readonly retryAfterSeconds?: number;
   readonly quota?: QuotaExceededDetails;
+  /** The message also names a way that costs nothing, so adding credit is only one of two. */
+  readonly freeAlternative?: true;
 
   constructor(
     readonly code:
       | 'social_url_resolver_not_configured'
       | 'funded_workspace_required'
+      | 'billing_hold'
       | 'unsupported_social_platform'
       | 'social_video_not_found'
       | 'social_video_unavailable'
@@ -110,11 +113,12 @@ export class SocialVideoResolutionError extends Error {
       | 'social_video_resolution_failed',
     message: string,
     readonly statusCode = 422,
-    details?: { retryAfterSeconds?: number; quota?: QuotaExceededDetails },
+    details?: { retryAfterSeconds?: number; quota?: QuotaExceededDetails; freeAlternative?: true },
   ) {
     super(message);
     this.name = 'SocialVideoResolutionError';
     this.retryAfterSeconds = details?.retryAfterSeconds;
     this.quota = details?.quota;
+    this.freeAlternative = details?.freeAlternative;
   }
 }

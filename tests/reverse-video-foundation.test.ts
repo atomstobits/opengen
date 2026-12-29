@@ -203,6 +203,29 @@ describe('OwnedAssetService social video resolution and probed metadata', () => 
       statusCode: 422,
     });
   });
+
+  it('passes on that a refused link can still be checked for free as a file', async () => {
+    const refuse = async (key: string, freeAlternative?: true) => {
+      const service = new OwnedAssetService(pool, storage, {
+        download: vi.fn(),
+        socialVideoResolver: {
+          resolve: async () => {
+            throw new SocialVideoResolutionError(
+              'funded_workspace_required',
+              'Upload the video, or add credit.',
+              402,
+              { freeAlternative },
+            );
+          },
+        },
+      });
+      return service
+        .importAsset('ws-1', 'https://www.instagram.com/reel/Free1/', 'video', key)
+        .catch((error: unknown) => error);
+    };
+    expect(await refuse('free-1', true)).toMatchObject({ statusCode: 402, freeAlternative: true });
+    expect(await refuse('free-2')).toMatchObject({ statusCode: 402, freeAlternative: undefined });
+  });
 });
 
 describe('batch cost estimation, MCP reverse-video prompt, and workflow skill resources', () => {
