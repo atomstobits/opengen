@@ -1127,6 +1127,23 @@ export class MediaTaskService {
               402,
             );
           }
+          // First, because with no free check left a smaller request does not help either.
+          const unfundedCount = await db.query<{ count: string | number }>(
+            `SELECT COUNT(*)::int AS count
+           FROM mr_media_tasks
+           WHERE workspace_id=$1
+             AND kind='inspect'
+             AND NOT (status = 'cancelled' AND attempt_count = 0)
+             AND NOT (status = 'failed' AND COALESCE(error->>'code', '') = 'video_too_long')`,
+            [workspaceId],
+          );
+          if (Number(unfundedCount.rows[0]?.count ?? 0) >= this.unfundedInspectLimit) {
+            throw new MediaTaskErrorResponse(
+              'funded_workspace_required',
+              `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add credit at /billing (or call create_topup_link in MCP) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,
+              402,
+            );
+          }
           if (
             inspectOverrides.explicitMaxDurationSeconds !== undefined &&
             inspectOverrides.explicitMaxDurationSeconds > this.unfundedInspectMaxDurationSeconds
@@ -1147,22 +1164,6 @@ export class MediaTaskService {
               `Free inspect_video previews on unfunded workspaces support maxFrames up to ${this.unfundedInspectMaxFrames}. Lower maxFrames or add credit at /billing (or call create_topup_link in MCP) to request up to 24 frames.`,
               402,
               { freeAlternative: true },
-            );
-          }
-          const unfundedCount = await db.query<{ count: string | number }>(
-            `SELECT COUNT(*)::int AS count
-           FROM mr_media_tasks
-           WHERE workspace_id=$1
-             AND kind='inspect'
-             AND NOT (status = 'cancelled' AND attempt_count = 0)
-             AND NOT (status = 'failed' AND COALESCE(error->>'code', '') = 'video_too_long')`,
-            [workspaceId],
-          );
-          if (Number(unfundedCount.rows[0]?.count ?? 0) >= this.unfundedInspectLimit) {
-            throw new MediaTaskErrorResponse(
-              'funded_workspace_required',
-              `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add credit at /billing (or call create_topup_link in MCP) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,
-              402,
             );
           }
         }

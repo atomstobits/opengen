@@ -1706,6 +1706,13 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
         // No free check is left.
         freeAlternative: undefined,
       });
+      // A smaller request does not help then, so nothing else is said about it.
+      for (const extra of [{ maxFrames: 20 }, { maxDurationSeconds: 150 }])
+        await expect(inspect(`too-much-${Object.keys(extra)}`, extra)).rejects.toMatchObject({
+          code: 'funded_workspace_required',
+          message: expect.stringContaining('2/2'),
+          freeAlternative: undefined,
+        });
 
       // With credit the same limit of 120s is no longer about credit, but about the request.
       await db.query('UPDATE mr_workspaces SET available_micros=10000000 WHERE id=$1', ['ws-long']);

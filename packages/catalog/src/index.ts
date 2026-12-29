@@ -1869,6 +1869,19 @@ export function buildPricingEstimateBatch(
 }
 
 /**
+ * Says which request of a batch a refusal is about. It stands at the end, because some messages
+ * start with a model ID.
+ */
+export function inBatchRequest(error: unknown, index: number): unknown {
+  if (!(error instanceof Error)) return error;
+  const { statusCode } = error as { statusCode?: unknown };
+  const refused = typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500;
+  if (error instanceof CatalogError || refused)
+    error.message = `${error.message} (requests[${index}])`;
+  return error;
+}
+
+/**
  * Stateless, side-effect-free batch dry-run cost estimator (1–20 requests).
  */
 export function estimateGenerationPricingBatch(
@@ -1902,15 +1915,19 @@ export function estimateGenerationPricingBatch(
       throw error;
     }
   });
-  const estimates = parsedInputs.map((parsed, index) =>
-    estimateGenerationPricing(parsed, {
-      executableRouteIds: options.executableRouteIdsFor
-        ? options.executableRouteIdsFor(parsed, index)
-        : options.executableRouteIds,
-      deprioritizedRouteIds: options.deprioritizedRouteIds,
-      metrics: options.metrics,
-      inputMedia: options.inputMedia,
-    }),
-  );
+  const estimates = parsedInputs.map((parsed, index) => {
+    try {
+      return estimateGenerationPricing(parsed, {
+        executableRouteIds: options.executableRouteIdsFor
+          ? options.executableRouteIdsFor(parsed, index)
+          : options.executableRouteIds,
+        deprioritizedRouteIds: options.deprioritizedRouteIds,
+        metrics: options.metrics,
+        inputMedia: options.inputMedia,
+      });
+    } catch (error) {
+      throw inBatchRequest(error, index);
+    }
+  });
   return buildPricingEstimateBatch(estimates);
 }

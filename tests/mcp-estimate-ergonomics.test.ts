@@ -406,6 +406,18 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
         'requests[1].input.notAField',
       );
       expect(unknownKey.structuredContent.error.hint).toContain('minimax/h3');
+
+      // So does a request that is well formed but that no route can take.
+      const shot = {
+        modelId: 'google/nano-banana-3',
+        operation: 'text-to-image',
+        input: { prompt: 'Shot' },
+      };
+      for (const wrong of [{ routeId: 'nope' }, { routing: { providerIds: ['nope'] } }]) {
+        const noRoute = await callReadonly({ requests: [shot, { ...shot, ...wrong }] });
+        expect(noRoute.isError).toBe(true);
+        expect(noRoute.structuredContent.error.message).toMatch(/\(requests\[1\]\)$/);
+      }
     } finally {
       await app.close();
     }
@@ -468,7 +480,19 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
         operation: 'text-to-video',
         input: { draftJobId: randomUUID(), resolution: '720p' },
       });
-      expect(draft.allowedValues.resolution).toEqual(['1080p']);
+      // The draft decides everything else, so no length or ratio is on offer.
+      expect(draft.allowedValues).toEqual({ resolution: ['1080p'] });
+      expect(draft.issues).toHaveLength(1);
+
+      for (const modelId of ['bytedance/seedance-2.5', 'kling/kling-4.5-preview']) {
+        const newDraft = await refuse({
+          modelId,
+          operation: 'text-to-video',
+          input: { prompt: 'Slow push in', draft: true, resolution: '1080p' },
+        });
+        expect(newDraft.allowedValues.resolution, modelId).toEqual(['480p']);
+        expect(newDraft.allowedValues.duration, modelId).toBeTruthy();
+      }
     } finally {
       await app.close();
     }
@@ -527,6 +551,36 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
     });
 
     try {
+      // The signed-in batch estimate prices each request on its own, and names the wrong one too.
+      const shot = {
+        modelId: 'google/nano-banana-3',
+        operation: 'text-to-image',
+        input: { prompt: 'Shot' },
+        billing: 'managed',
+      };
+      const signedInBatch = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          authorization: `Bearer ${apiKey.token}`,
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 0,
+          method: 'tools/call',
+          params: {
+            name: 'estimate_cost',
+            arguments: { requests: [shot, { ...shot, routeId: 'nope' }] },
+          },
+        },
+      });
+      expect(signedInBatch.json().result.isError).toBe(true);
+      expect(signedInBatch.json().result.structuredContent.error.message).toMatch(
+        /\(requests\[1\]\)$/,
+      );
+
       const mcpGenerate = await app.inject({
         method: 'POST',
         url: '/mcp',

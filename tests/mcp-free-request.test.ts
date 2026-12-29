@@ -560,6 +560,26 @@ describe('what an assistant says after a result', () => {
       expect(nextAction).not.toMatch(/only some/i);
   });
 
+  it('says to look again while the rest is still being delivered', async () => {
+    // The first try for the second image failed, and another one follows by itself.
+    const delivering = {
+      ...result,
+      deliveryStatus: 'partial',
+      deliveryErrors: [{ index: 1, code: 'output_delivery_failed' }],
+      progress: {
+        phase: 'delivery',
+        percent: null,
+        source: 'gateway',
+        observedAt: result.updatedAt,
+      },
+    };
+    for (const nextAction of await nextActions({ job: delivering, own: usedUp })) {
+      expect(nextAction).toMatch(/still delivering the rest/i);
+      expect(nextAction).toMatch(/call job_get .*again/i);
+      expect(nextAction).not.toMatch(/could not be delivered/i);
+    }
+  });
+
   it('bridges free starter results to topUpTool only when paid credit is $0', async () => {
     server = await start({ job: result, own: usedUp, availableMicros: 0 });
     const unfundedReply = await generate(server);

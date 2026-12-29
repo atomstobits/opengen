@@ -1435,10 +1435,13 @@ export class OwnedAssetService {
       )
         throw error;
       if (error instanceof SocialVideoResolutionError) {
+        // The file itself costs nothing to import and check. A generation on OpenGen credit, which
+        // comes with its own request hash, costs the same with the file as with the link.
+        const needsCreditAnyway = options.requestHash !== undefined && input.billing !== 'byok';
         throw new AssetError(error.code, error.message, error.statusCode, {
           retryAfterSeconds: error.retryAfterSeconds,
           quota: error.quota,
-          freeAlternative: error.freeAlternative,
+          freeAlternative: needsCreditAnyway ? undefined : error.freeAlternative,
         });
       }
       throw new AssetError(

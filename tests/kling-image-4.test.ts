@@ -168,6 +168,7 @@ describe('Kling Image 4.0 onboarding across official Kling AI Singapore and fal'
     for (const [prompt, references, limit, received] of [
       ['a'.repeat(10_001), eightRefs, 10_000, 10_001],
       ['图'.repeat(4_201), eightRefs, 4_200, 4_201],
+      ['🎬'.repeat(26_000), eightRefs.slice(0, 1), 21_000, 26_000],
       ['a'.repeat(25_000) + '图'.repeat(15_000), eightRefs.slice(0, 1), 32_941, 40_000],
     ] as const) {
       let issue: unknown;

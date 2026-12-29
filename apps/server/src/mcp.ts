@@ -2637,7 +2637,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const isFundedWorkspaceRequired = errRecord.code === 'funded_workspace_required';
             // The message already names both ways: a smaller request for free, or credit.
             const canDoItFree = isFundedWorkspaceRequired && errRecord.freeAlternative === true;
-            const { freeNote, freeOffer, messageSuffix, ...creditExtras } = await creditAdvice();
+            const { freeNote, freeOffer, messageSuffix, hint, ...creditExtras } =
+              await creditAdvice();
             const baseMessage =
               typeof errRecord.message === 'string'
                 ? errRecord.message
@@ -2658,6 +2659,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ...errRecord,
                 message: enrichedMessage,
                 ...creditExtras,
+                ...(canDoItFree || hint === undefined ? {} : { hint }),
                 ...(isFundedWorkspaceRequired
                   ? canDoItFree
                     ? {}
@@ -2745,13 +2747,18 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             };
           }
         }
-        const missing =
-          job.deliveryStatus === 'partial'
-            ? `Only some of the results are available${job.deliveryErrors?.length ? `: ${job.deliveryErrors.length} could not be delivered` : ''}.`
+        const partly = job.deliveryStatus === 'partial';
+        const stillDelivering = partly && job.progress?.phase === 'delivery';
+        const lost = job.deliveryErrors?.length ?? 0;
+        const missing = stillDelivering
+          ? 'Only some of the results are here so far. OpenGen is still delivering the rest.'
+          : partly
+            ? `Only some of the results are available${lost ? `: ${lost} could not be delivered` : ''}.`
             : undefined;
         const nextAction = [
           `Tell the user that ${madeBy(job)}, and that it was free.`,
           missing && `Say this too: ${missing}`,
+          stillDelivering && 'Call job_get with this id again in a few seconds for the rest.',
           left,
           topUpBridge,
         ]

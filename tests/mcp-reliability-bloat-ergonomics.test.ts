@@ -1152,6 +1152,9 @@ describe('Workstreams 2, 3 & 4 — MCP payload compaction, modelId alias, valida
         topUpTool: 'create_topup_link',
       });
       expect(freeWay.structuredContent.error).not.toHaveProperty('fundingRequired');
+      // Some clients read only these fields, and the hint is an order to open a payment link.
+      expect(freeWay.structuredContent.error).not.toHaveProperty('hint');
+      expect(mcpResult.structuredContent.error.hint).toContain('create_topup_link');
       expect(freeWay.content[0].text).toBe(freeWayMessage);
 
       const restRes = await app.inject({

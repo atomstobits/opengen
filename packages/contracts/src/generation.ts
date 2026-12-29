@@ -395,9 +395,12 @@ export function capabilitiesForRequest(
     };
   if (supportsDraftFinalizationModel(modelId) && input.draftJobId)
     return {
-      capabilities: only('1080p'),
+      // The draft decides the length and the ratio.
+      capabilities: { ...only('1080p'), duration: undefined, aspectRatios: [] },
       resolutionReason: 'Draft finalization outputs 1080p only.',
     };
+  if (supportsDraftFinalizationModel(modelId) && input.draft === true)
+    return { capabilities: only('480p'), resolutionReason: 'Drafts are made at 480p only.' };
   return { capabilities };
 }
 
@@ -950,7 +953,10 @@ function inputIssues(
       request.operation === 'video-extend');
   if (definition.promptRequired && !draftFinalizationPromptExempt && !args.prompt?.trim())
     issue('required_argument', 'prompt', 'This model/operation requires a nonempty prompt.');
-  if (args.prompt && definition.promptMaximum !== null) {
+  // These two have their own check below, which knows that other scripts count more.
+  const countsMixedPrompt =
+    request.modelId === 'kling/kling-image-4.0' || isKling45Preview(request.modelId);
+  if (args.prompt && definition.promptMaximum !== null && !countsMixedPrompt) {
     const promptLength = promptCharacterCount(request.modelId, request.operation, args.prompt);
     if (promptLength > definition.promptMaximum)
       issue(
@@ -985,12 +991,13 @@ function inputIssues(
         args.duration,
       );
   }
-  if (args.aspectRatio && !caps.aspectRatios.includes(args.aspectRatio))
+  // Draft finalization refuses any ratio further down, with the reason.
+  if (args.aspectRatio && !definition.capabilities.aspectRatios.includes(args.aspectRatio))
     issue(
       'unsupported_aspect_ratio',
       'aspectRatio',
       'Unsupported aspect ratio for this model.',
-      caps.aspectRatios.join(','),
+      definition.capabilities.aspectRatios.join(','),
       args.aspectRatio,
     );
   if (

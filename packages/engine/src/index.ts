@@ -85,6 +85,7 @@ import {
   boundedVideoInputSeconds,
   buildPricingEstimate,
   buildPricingEstimateBatch,
+  inBatchRequest,
   minimumBlockedHold,
   catalog as defaultCatalog,
   planGeneration as defaultPlanGeneration,
@@ -4054,8 +4055,12 @@ export class Engine {
       }
     });
     const estimates: PricingEstimateResponse[] = [];
-    for (const item of parsedInputs) {
-      estimates.push(await this.estimateGeneration(item, principal));
+    for (const [index, item] of parsedInputs.entries()) {
+      try {
+        estimates.push(await this.estimateGeneration(item, principal));
+      } catch (error) {
+        throw inBatchRequest(error, index);
+      }
     }
     if (!principal) {
       return buildPricingEstimateBatch(estimates);

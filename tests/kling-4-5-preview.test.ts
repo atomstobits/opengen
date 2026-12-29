@@ -367,6 +367,11 @@ describe('Kling 4.5 Preview canonical contracts and per-route validation', () =>
     expect(refusedPrompt('镜'.repeat(22_001))).toMatchObject({ limit: 22_000, received: 22_001 });
     // An emoji is one character, not two.
     expect(refusedPrompt('🎬'.repeat(22_001))).toMatchObject({ limit: 22_000, received: 22_001 });
+    for (const prompt of ['🎬'.repeat(27_000), '镜'.repeat(53_000)])
+      expect(refusedPrompt(prompt)).toMatchObject({
+        limit: 22_000,
+        received: [...prompt].length,
+      });
     const mixed = refusedPrompt('a'.repeat(30_000) + '镜'.repeat(15_000))!;
     expect(mixed.received).toBe(45_000);
     expect(mixed.limit).toBe(35_750);
