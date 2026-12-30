@@ -611,10 +611,7 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
       join(webAppDir, 'docs', 'api', 'openapi-explorer.tsx'),
       'utf8',
     );
-    const explorerCss = readFileSync(
-      join(webAppDir, 'docs', 'api', 'explorer.module.css'),
-      'utf8',
-    );
+    const explorerCss = readFileSync(join(webAppDir, 'docs', 'api', 'explorer.module.css'), 'utf8');
     const docsSearchTsx = readFileSync(join(webAppDir, 'docs', 'docs-search.tsx'), 'utf8');
     const guidePickerTsx = readFileSync(join(webAppDir, 'docs', 'guide-picker.tsx'), 'utf8');
     const selectorsTsx = readFileSync(join(webAppDir, 'playground-selectors.tsx'), 'utf8');
@@ -622,10 +619,13 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     const exampleRowTsx = readFileSync(join(webAppDir, 'example-row.tsx'), 'utf8');
     const pricingCss = readFileSync(join(webAppDir, 'playground-pricing.module.css'), 'utf8');
 
-    // Active client tab displays selected tab underline, default cursor, ph-no-deadclick, and guides clicks to [data-main-action].
+    // Active client tab displays selected tab underline, default cursor, ph-no-deadclick, and guides clicks to [data-main-action] (resolving focusable descendants inside copy wrappers).
     expect(assistantTabsTsx).toContain("className={isCurrent ? 'ph-no-deadclick' : undefined}");
     expect(assistantTabsTsx).toContain('handleCurrentTabClick');
     expect(assistantTabsTsx).toContain("querySelector<HTMLElement>('[data-main-action]')");
+    expect(assistantTabsTsx).toContain(
+      "primaryAction.querySelector<HTMLElement>(\n            'a[href], button:not([disabled]), [tabindex]',",
+    );
     expect(guideCss).toMatch(/\.tabs a\[aria-current\]\s*\{[^}]*cursor:\s*default;/s);
     expect(guideCss).toMatch(/\.tabs a\[aria-current\]\s*\{[^}]*box-shadow:\s*inset 0 -2px 0/s);
 
@@ -651,7 +651,9 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(selectorsTsx).toContain('const catalogPickerEntriesCache = new WeakMap');
     expect(selectorsTsx).toContain('const deferredModality = useDeferredValue(modality);');
     expect(selectorsTsx).toContain("window.matchMedia('(pointer: fine)').matches");
-    expect(playgroundTsx).toContain('onClick={() => startTransition(() => setWorkspaceTab(tab.id))}');
+    expect(playgroundTsx).toContain(
+      'onClick={() => startTransition(() => setWorkspaceTab(tab.id))}',
+    );
     expect(playgroundTsx).toContain('pending={pendingExampleRow}');
     expect(exampleRowTsx).toContain('data-testid="playground-example-row-loading"');
     expect(pricingCss).toMatch(/\.summaryStrip\s*\{\s*order:\s*1;/);

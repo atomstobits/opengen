@@ -62,11 +62,7 @@ function indexSearchItems(items: readonly DocsSearchItem[]): IndexedSearchItem[]
   }));
 }
 
-function scoreItem(
-  indexed: IndexedSearchItem,
-  needle: string,
-  tokens: readonly string[],
-): number {
+function scoreItem(indexed: IndexedSearchItem, needle: string, tokens: readonly string[]): number {
   const {
     item,
     idLower,

@@ -2825,9 +2825,9 @@ export function Playground({
   );
   const pendingExampleRow = Boolean(
     examplesPending &&
-      !examples.length &&
-      !ideas.length &&
-      extraExampleKeys?.some((key) => key.endsWith(`:${draft.operation}`)),
+    !examples.length &&
+    !ideas.length &&
+    extraExampleKeys?.some((key) => key.endsWith(`:${draft.operation}`)),
   );
   const previewIdea = ideas.find((item) => item.example.id === previewId);
   const preview = previewIdea?.example ?? examples.find((item) => item.id === previewId);

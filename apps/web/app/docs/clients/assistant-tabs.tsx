@@ -35,8 +35,13 @@ export function AssistantTabs({ current }: { current?: { slug: string; name: str
     event.preventDefault();
     const primaryAction = document.querySelector<HTMLElement>('[data-main-action]');
     if (primaryAction) {
-      primaryAction.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      primaryAction.focus({ preventScroll: true });
+      const focusTarget = primaryAction.matches('a[href], button:not([disabled]), [tabindex]')
+        ? primaryAction
+        : (primaryAction.querySelector<HTMLElement>(
+            'a[href], button:not([disabled]), [tabindex]',
+          ) ?? primaryAction);
+      focusTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      focusTarget.focus({ preventScroll: true });
     }
   }
 
