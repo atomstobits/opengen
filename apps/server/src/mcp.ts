@@ -2763,13 +2763,14 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               ? credit.minTopUpUsd
               : undefined;
           if (availableMicros === 0 && (topUpTool || billingUrl)) {
-            const amount = minTopUpUsd !== undefined ? `an amount ($${minTopUpUsd}+)` : 'an amount';
+            const minLabel = minTopUpUsd !== undefined ? `$${minTopUpUsd}` : 'the minimum amount';
+            const minPlusLabel = minTopUpUsd !== undefined ? `$${minTopUpUsd}+` : 'another amount';
             topUpBridge = [
               'Only if the user wants models that need credit, such as Seedance 2.5, Kling 4.0, Nano Banana 3 or GPT Image 2.5 Flare (0% direct markup, no subscription),',
-              `agree on ${amount} and wait for a yes.`,
+              'wait for a yes.',
               topUpTool
-                ? `Then call ${topUpTool} and give the user its link.`
-                : `The user can then add it at ${billingUrl}.`,
+                ? `Then call ${topUpTool} (default ${minLabel}) and give the user both options it returns: paying ${minLabel} directly or choosing another amount (${minPlusLabel}).`
+                : `The user can then add ${minPlusLabel} at ${billingUrl}.`,
             ].join(' ');
             topUpExtras = {
               ...(topUpTool ? { topUpTool } : {}),
@@ -4049,7 +4050,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Check Workspace Balance'),
             description:
-              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request: when freeOffer is returned, proactively mention the free generations available right now, and when freeOffer.arguments is returned and the user asked for a new image from words alone and named no model, call generate with them. A request the user asked to generate that estimate_cost prices at $0 can be submitted with managed billing and maxCostMicros 0. For paid requests, when availableMicros === 0 or lowBalance is true and a topUpTool is returned, ask or confirm an amount and call that top-up tool directly instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
+              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request: when freeOffer is returned, proactively mention the free generations available right now, and when freeOffer.arguments is returned and the user asked for a new image from words alone and named no model, call generate with them. A request the user asked to generate that estimate_cost prices at $0 can be submitted with managed billing and maxCostMicros 0. For paid requests, when availableMicros === 0 or lowBalance is true and a topUpTool is returned, call that top-up tool directly (defaulting to the minimum amount) and present both options it returns — paying the minimum directly or choosing another amount — instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
             inputSchema: {},
             _meta: loadUpfront,
           },

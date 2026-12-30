@@ -604,6 +604,89 @@ describe('SiteHeader balance pill free-generation awareness', () => {
     expect(paidModelZeroBalanceHtml).toContain(freeHref.replaceAll('&', '&amp;'));
     expect(paidModelZeroBalanceHtml).toContain('Add workspace credit →');
 
+    const twoOptionZeroBalanceHtml = renderToStaticMarkup(
+      createElement(PlaygroundPricing, {
+        catalog,
+        model: paidModel,
+        routes,
+        draft,
+        job: null,
+        readiness: 'Review the estimated cost below and select Generate.',
+        mobileStatus: 'Ready to generate',
+        busy: false,
+        canGenerate: true,
+        onGenerate: () => {},
+        error: '',
+        creditNotice: {
+          kind: 'zero-balance',
+          billingHref: '/billing?topup=1&returnTo=%2Fplayground',
+          showByokOption: false,
+          quickTopUp: {
+            label: 'Pay $10',
+            busy: false,
+            onPay: () => {},
+          },
+        },
+      }),
+    );
+
+    expect(twoOptionZeroBalanceHtml).toContain('data-testid="playground-credit-quick-topup-cta"');
+    expect(twoOptionZeroBalanceHtml).toContain('data-testid="playground-credit-choose-amount-cta"');
+    expect(twoOptionZeroBalanceHtml).toContain(
+      'data-testid="playground-mobile-credit-quick-topup-cta"',
+    );
+    expect(twoOptionZeroBalanceHtml).toContain(
+      'data-testid="playground-mobile-credit-choose-amount-cta"',
+    );
+    expect(twoOptionZeroBalanceHtml).toContain('Pay $10');
+    expect(twoOptionZeroBalanceHtml).toContain('Choose other amount');
+
+    const twoOptionInsufficientHtml = renderToStaticMarkup(
+      createElement(PlaygroundPricing, {
+        catalog,
+        model: paidModel,
+        routes,
+        draft,
+        job: null,
+        readiness: 'Review the request error above.',
+        mobileStatus: 'Review the request error above.',
+        busy: false,
+        canGenerate: true,
+        onGenerate: () => {},
+        error: 'Workspace balance is insufficient for this reservation.',
+        freeOfferAction: {
+          label: 'Switch to free Kling Image 4.0 (2 left)',
+          modelName: 'Kling Image 4.0',
+          remainingFreeUnits: 2,
+          href: freeHref,
+        },
+        creditNotice: {
+          kind: 'insufficient-balance',
+          billingHref: '/billing?topup=1&returnTo=%2Fplayground',
+          quickTopUp: {
+            label: 'Pay $10',
+            busy: false,
+            error: 'Stripe Checkout is temporarily busy.',
+            onPay: () => {},
+          },
+        },
+      }),
+    );
+
+    expect(twoOptionInsufficientHtml).toContain('data-testid="playground-error-free-offer-cta"');
+    expect(twoOptionInsufficientHtml).toContain('data-testid="playground-error-quick-topup-cta"');
+    expect(twoOptionInsufficientHtml).toContain('data-testid="playground-error-choose-amount-cta"');
+    expect(twoOptionInsufficientHtml).toContain(
+      'data-testid="playground-mobile-error-free-offer-cta"',
+    );
+    expect(twoOptionInsufficientHtml).toContain(
+      'data-testid="playground-mobile-error-quick-topup-cta"',
+    );
+    expect(twoOptionInsufficientHtml).toContain(
+      'data-testid="playground-mobile-error-choose-amount-cta"',
+    );
+    expect(twoOptionInsufficientHtml).toContain('Stripe Checkout is temporarily busy.');
+
     __setMockPromotions({ routeMatcher: null, pending: false, banner: null });
   });
 });

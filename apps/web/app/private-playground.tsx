@@ -913,6 +913,9 @@ export function Playground({
   const [insufficientBalance, setInsufficientBalance] = useState(false);
   const [insufficientBalanceOffer, setInsufficientBalanceOffer] =
     useState<ResolvedPlaygroundFreeOffer | null>(null);
+  const [quickTopUpBusy, setQuickTopUpBusy] = useState(false);
+  const [quickTopUpError, setQuickTopUpError] = useState('');
+  const quickTopUpBusyRef = useRef(false);
   const headerSession = useHeaderSession();
   const wasAuthenticated = useRef(Boolean(session.authenticated));
   const lastOwner = useRef(draftOwner(session));
@@ -2266,6 +2269,115 @@ export function Playground({
   const billingHref = webEditionClient.features.billing
     ? `/billing?topup=1&returnTo=${encodeURIComponent(billingReturnTo)}`
     : undefined;
+  const quickTopUpClient = webEditionClient.features.billing
+    ? webEditionClient.quickTopUp
+    : undefined;
+  useEffect(() => {
+    setQuickTopUpError('');
+  }, [boundary, contextKey]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPageShow = () => {
+      quickTopUpBusyRef.current = false;
+      setQuickTopUpBusy(false);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+  const startQuickTopUp = async () => {
+    if (
+      !quickTopUpClient ||
+      !context?.workspaceId ||
+      !context.recoveryScope ||
+      quickTopUpBusyRef.current
+    ) {
+      return;
+    }
+    const minCents = quickTopUpClient.minAmountCents;
+    quickTopUpBusyRef.current = true;
+    setQuickTopUpBusy(true);
+    setQuickTopUpError('');
+    keepDraftForSignIn();
+    try {
+      window.sessionStorage.setItem('opengen.last_playground_href.v1', billingReturnTo);
+    } catch {
+      // Ignore storage restrictions.
+    }
+    trackClientEvent('playground_quick_topup_clicked', {
+      model_id: model.id,
+      operation: draft.operation,
+      amount_cents: minCents,
+      source: insufficientBalance ? 'insufficient_balance' : 'zero_balance',
+    });
+    let redirected = false;
+    try {
+      const result = await quickTopUpClient.startCheckout({
+        workspaceId: context.workspaceId,
+        recoveryScope: context.recoveryScope,
+        amountCents: minCents,
+        returnTo: billingReturnTo,
+      });
+      if (result.redirected) {
+        redirected = true;
+        return;
+      }
+      if (result.refreshedBalance) {
+        setInsufficientBalance(false);
+        setInsufficientBalanceOffer(null);
+        setError('');
+        setNotice(result.message ?? 'Your workspace credit was refreshed.');
+        notifyHeaderBalanceChanged();
+        return;
+      }
+      if (!result.ok) {
+        setQuickTopUpError(
+          result.message ??
+            'Could not open Stripe Checkout directly. Use Choose other amount to open Billing.',
+        );
+      }
+    } catch (cause) {
+      setQuickTopUpError(
+        cause instanceof Error && cause.message
+          ? cause.message
+          : 'Could not open Stripe Checkout directly. Use Choose other amount to open Billing.',
+      );
+    } finally {
+      if (!redirected) {
+        quickTopUpBusyRef.current = false;
+        setQuickTopUpBusy(false);
+      }
+    }
+  };
+  const quickTopUpAction =
+    quickTopUpClient && billingHref && context?.workspaceId && context.recoveryScope
+      ? {
+          label:
+            quickTopUpClient.minAmountCents % 100 === 0
+              ? `Pay $${quickTopUpClient.minAmountCents / 100}`
+              : `Pay $${(quickTopUpClient.minAmountCents / 100).toFixed(2)}`,
+          busyLabel: 'Opening Stripe…',
+          busy: quickTopUpBusy,
+          ...(quickTopUpError ? { error: quickTopUpError } : {}),
+          onPay: () => {
+            void startQuickTopUp();
+          },
+        }
+      : undefined;
+  const onChooseOtherAmount = billingHref
+    ? () => {
+        keepDraftForSignIn();
+        try {
+          window.sessionStorage.setItem('opengen.last_playground_href.v1', billingReturnTo);
+        } catch {
+          // Ignore storage restrictions.
+        }
+        trackClientEvent('playground_choose_amount_clicked', {
+          model_id: model.id,
+          operation: draft.operation,
+          source: insufficientBalance ? 'insufficient_balance' : 'zero_balance',
+        });
+      }
+    : undefined;
   const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
   const remainingFreeUnits =
     promotionBanner &&
@@ -2281,12 +2393,19 @@ export function Playground({
     billingHref,
   });
   const creditNotice = insufficientBalance
-    ? ({ kind: 'insufficient-balance', billingHref } as const)
+    ? ({
+        kind: 'insufficient-balance',
+        billingHref,
+        ...(quickTopUpAction ? { quickTopUp: quickTopUpAction } : {}),
+        ...(onChooseOtherAmount ? { onChooseOtherAmount } : {}),
+      } as const)
     : verifiedAvailableMicros === 0 && draft.billing !== 'byok'
       ? ({
           kind: 'zero-balance',
           billingHref,
           showByokOption: showBillingSelector,
+          ...(quickTopUpAction ? { quickTopUp: quickTopUpAction } : {}),
+          ...(onChooseOtherAmount ? { onChooseOtherAmount } : {}),
         } as const)
       : undefined;
   const signInNotice =
@@ -3567,7 +3686,7 @@ export function Playground({
                 </div>
               )}
 
-              <div className={styles.routeControls}>
+              <div className={`${styles.routeControls} ph-no-deadclick`}>
                 {disclosedRegions.length > 0 && (
                   <label className={styles.inlineSelect}>
                     <span>Region</span>
