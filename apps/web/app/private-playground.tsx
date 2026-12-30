@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import {
+  startTransition,
   useCallback,
   useEffect,
   useId,
@@ -2502,37 +2503,39 @@ export function Playground({
       siblingRouteRoutingConflict(model, targetRoute, catalog.deployments, nextDraftBase),
     );
     const willPinRoute = Boolean(!hasRoutingConflict && resolution.routeId);
-    update(
-      {
-        ...nextDraftBase,
-        ...(willPinRoute ? { routeId: resolution.routeId } : {}),
-        routing: {
-          ...nextRouting,
-          ...(willPinRoute ? { fallback: false } : {}),
+    startTransition(() => {
+      update(
+        {
+          ...nextDraftBase,
+          ...(willPinRoute ? { routeId: resolution.routeId } : {}),
+          routing: {
+            ...nextRouting,
+            ...(willPinRoute ? { fallback: false } : {}),
+          },
         },
-      },
-      true,
-    );
-    if (resolution.outcome !== 'none') {
-      pendingRouteSwitch.current = {
-        operation,
-        routeId: resolution.routeId,
-        ...(targetLabel ? { label: targetLabel } : {}),
-        notice: switchNotice,
-      };
-      if (hasRoutingConflict && targetRoute && targetLabel) {
-        setPendingSiblingConflict({
-          routeId: targetRoute.id,
-          label: targetLabel,
+        true,
+      );
+      if (resolution.outcome !== 'none') {
+        pendingRouteSwitch.current = {
           operation,
-        });
-        setNotice(
-          `Your current routing filters exclude ${targetLabel} for ${names[operation]}. Choose whether to switch to ${targetLabel} or keep your routing filters.`,
-        );
-      } else if (switchNotice) {
-        setNotice(switchNotice);
+          routeId: resolution.routeId,
+          ...(targetLabel ? { label: targetLabel } : {}),
+          notice: switchNotice,
+        };
+        if (hasRoutingConflict && targetRoute && targetLabel) {
+          setPendingSiblingConflict({
+            routeId: targetRoute.id,
+            label: targetLabel,
+            operation,
+          });
+          setNotice(
+            `Your current routing filters exclude ${targetLabel} for ${names[operation]}. Choose whether to switch to ${targetLabel} or keep your routing filters.`,
+          );
+        } else if (switchNotice) {
+          setNotice(switchNotice);
+        }
       }
-    }
+    });
   };
   const handleOperationChange = useCallback(
     (operation: Operation) => handleOperationChangeRef.current(operation),
@@ -2819,6 +2822,12 @@ export function Playground({
   const ideas = useMemo(
     () => promptIdeas(catalog, gallery, model.id, draft.operation),
     [catalog, gallery, model.id, draft.operation],
+  );
+  const pendingExampleRow = Boolean(
+    examplesPending &&
+      !examples.length &&
+      !ideas.length &&
+      extraExampleKeys?.some((key) => key.endsWith(`:${draft.operation}`)),
   );
   const previewIdea = ideas.find((item) => item.example.id === previewId);
   const preview = previewIdea?.example ?? examples.find((item) => item.id === previewId);
@@ -3137,7 +3146,7 @@ export function Playground({
                   aria-selected={workspaceTab === tab.id}
                   aria-controls={`${workspaceTabBaseId}-panel-${tab.id}`}
                   tabIndex={workspaceTab === tab.id ? 0 : -1}
-                  onClick={() => setWorkspaceTab(tab.id)}
+                  onClick={() => startTransition(() => setWorkspaceTab(tab.id))}
                   onKeyDown={(event) => {
                     let nextIndex: number | null = null;
                     if (event.key === 'ArrowRight') nextIndex = (index + 1) % all.length;
@@ -3148,7 +3157,7 @@ export function Playground({
                     if (nextIndex === null) return;
                     event.preventDefault();
                     const next = all[nextIndex]!;
-                    setWorkspaceTab(next.id);
+                    startTransition(() => setWorkspaceTab(next.id));
                     document.getElementById(`${workspaceTabBaseId}-tab-${next.id}`)?.focus();
                   }}
                 >
@@ -3239,6 +3248,7 @@ export function Playground({
               model={model}
               examples={examples}
               ideas={ideas}
+              pending={pendingExampleRow}
               preview={openPreview}
               seeAll={openIdeas}
             />

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import type { DocsSearchItem } from '@media-router/docs';
@@ -40,12 +40,42 @@ const KIND_CLASS: Record<DocsSearchItem['kind'], string> = {
   model: styles.kindModel!,
 };
 
-function scoreItem(item: DocsSearchItem, needle: string, tokens: readonly string[]): number {
-  const title = item.title.toLowerCase();
-  const path = item.path.toLowerCase();
-  const section = item.section.toLowerCase();
-  const summary = item.summary.toLowerCase();
-  const keywords = item.keywords.map((keyword) => keyword.toLowerCase());
+interface IndexedSearchItem {
+  readonly item: DocsSearchItem;
+  readonly idLower: string;
+  readonly titleLower: string;
+  readonly pathLower: string;
+  readonly sectionLower: string;
+  readonly summaryLower: string;
+  readonly keywordsLower: readonly string[];
+}
+
+function indexSearchItems(items: readonly DocsSearchItem[]): IndexedSearchItem[] {
+  return items.map((item) => ({
+    item,
+    idLower: item.id.toLowerCase(),
+    titleLower: item.title.toLowerCase(),
+    pathLower: item.path.toLowerCase(),
+    sectionLower: item.section.toLowerCase(),
+    summaryLower: item.summary.toLowerCase(),
+    keywordsLower: item.keywords.map((keyword) => keyword.toLowerCase()),
+  }));
+}
+
+function scoreItem(
+  indexed: IndexedSearchItem,
+  needle: string,
+  tokens: readonly string[],
+): number {
+  const {
+    item,
+    idLower,
+    titleLower: title,
+    pathLower: path,
+    sectionLower: section,
+    summaryLower: summary,
+    keywordsLower: keywords,
+  } = indexed;
 
   if (!needle) {
     // Default helpful ordering when query is empty
@@ -65,7 +95,7 @@ function scoreItem(item: DocsSearchItem, needle: string, tokens: readonly string
   if (
     title === needle ||
     path === needle ||
-    (item.kind === 'model' && item.id.toLowerCase() === 'model:' + needle)
+    (item.kind === 'model' && idLower === 'model:' + needle)
   )
     return 10000;
   else if (title.startsWith(needle)) score += 140;
@@ -130,7 +160,7 @@ function DocsSearchModal({
   onClose,
   onClearOpener,
 }: {
-  items: readonly DocsSearchItem[];
+  items: readonly IndexedSearchItem[];
   loading: boolean;
   failed: boolean;
   onClose: () => void;
@@ -140,6 +170,8 @@ function DocsSearchModal({
   const listId = useId();
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
+  const deferredQuery = useDeferredValue(query);
+  const deferredKindFilter = useDeferredValue(kindFilter);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
@@ -148,8 +180,7 @@ function DocsSearchModal({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const focusTimer = requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
+      inputRef.current?.focus({ preventScroll: true });
     });
     return () => {
       cancelAnimationFrame(focusTimer);
@@ -158,18 +189,21 @@ function DocsSearchModal({
   }, []);
 
   const results = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = deferredQuery.trim().toLowerCase();
     const tokens = needle.split(/\s+/).filter(Boolean);
-    const pool = kindFilter === 'all' ? items : items.filter((item) => item.kind === kindFilter);
+    const pool =
+      deferredKindFilter === 'all'
+        ? items
+        : items.filter((entry) => entry.item.kind === deferredKindFilter);
 
     const scored: { item: DocsSearchItem; score: number }[] = [];
-    for (const item of pool) {
-      const score = scoreItem(item, needle, tokens);
-      if (score > 0) scored.push({ item, score });
+    for (const entry of pool) {
+      const score = scoreItem(entry, needle, tokens);
+      if (score > 0) scored.push({ item: entry.item, score });
     }
     scored.sort((a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title));
     return scored.slice(0, 30).map((entry) => entry.item);
-  }, [items, query, kindFilter]);
+  }, [items, deferredQuery, deferredKindFilter]);
 
   const showResults = !loading && !failed && results.length > 0;
   const safeActiveIndex = results.length > 0 ? Math.min(activeIndex, results.length - 1) : -1;
@@ -372,7 +406,7 @@ function DocsSearchModal({
 }
 
 export function DocsSearch() {
-  const [items, setItems] = useState<DocsSearchItem[]>();
+  const [items, setItems] = useState<IndexedSearchItem[]>();
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -435,7 +469,7 @@ export function DocsSearch() {
         if (!response.ok) throw new Error('Search index unavailable');
         const data: DocsSearchItem[] = await response.json();
         if (!Array.isArray(data)) throw new Error('Invalid index');
-        if (!request.signal.aborted) setItems(data);
+        if (!request.signal.aborted) setItems(indexSearchItems(data));
       })
       .catch(() => {
         if (!request.signal.aborted) setFailed(true);

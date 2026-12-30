@@ -62,16 +62,42 @@ export const ExampleRow = memo(function ExampleRow({
   model,
   examples,
   ideas,
+  pending = false,
   preview,
   seeAll,
 }: {
   model: Model;
   examples: readonly GalleryExample[];
   ideas: ReturnType<typeof promptIdeas>;
+  pending?: boolean;
   preview: (example: GalleryExample) => void;
   seeAll: () => void;
 }) {
-  if (!examples.length && !ideas.length) return null;
+  if (!examples.length && !ideas.length) {
+    if (!pending) return null;
+    return (
+      <section
+        className={styles.row}
+        aria-label="Loading examples"
+        aria-busy="true"
+        data-testid="playground-example-row-loading"
+      >
+        <div className={styles.group}>
+          <h3>Examples</h3>
+          <ul>
+            {[0, 1, 2].map((index) => (
+              <li key={index}>
+                <div className={styles.skeletonCard} aria-hidden="true">
+                  <span className={styles.picture} />
+                  <span className={styles.name}>&nbsp;</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+    );
+  }
   const firstVisible = examples[0] ?? ideas[0]?.example;
   const firstPreloadSrc =
     firstVisible && firstVisible.kind !== 'audio'

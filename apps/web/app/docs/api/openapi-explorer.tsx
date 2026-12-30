@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { usePublicOrigin } from '../../public-origin';
 import { apiTools } from '../tool-links';
 import { CopyButton } from '../../ui';
@@ -28,7 +28,15 @@ function EndpointCard({
   defaultOpen: boolean;
 }) {
   const anchorId = endpointAnchor(endpoint);
-  const snippetTabs = useMemo(() => buildEndpointTabs(endpoint, origin), [endpoint, origin]);
+  const [hasOpened, setHasOpened] = useState(defaultOpen);
+  useEffect(() => {
+    if (defaultOpen) setHasOpened(true);
+  }, [defaultOpen]);
+  const showBody = defaultOpen || hasOpened;
+  const snippetTabs = useMemo(
+    () => (showBody ? buildEndpointTabs(endpoint, origin) : []),
+    [showBody, endpoint, origin],
+  );
   const methodClass = styles[`method${endpoint.method}` as keyof typeof styles] ?? '';
 
   return (
@@ -38,6 +46,9 @@ function EndpointCard({
       className={styles.endpoint}
       data-testid="openapi-endpoint"
       data-operation-id={endpoint.operationId ?? anchorId}
+      onToggle={(event) => {
+        if (event.currentTarget.open && !hasOpened) setHasOpened(true);
+      }}
     >
       <summary className={styles.endpointSummary}>
         <span className={`${styles.method} ${methodClass}`}>{endpoint.method}</span>
@@ -56,126 +67,128 @@ function EndpointCard({
           </a>
         </span>
       </summary>
-      <div className={styles.endpointBody}>
-        {endpoint.description && <p className={styles.description}>{endpoint.description}</p>}
-        <div className={styles.badgesRow}>
-          {apiTools[anchorId] && (
-            <a href={'/docs/mcp#' + apiTools[anchorId]}>MCP · {apiTools[anchorId]} →</a>
-          )}
-          <span>
-            Auth:{' '}
-            <code>
-              {endpoint.publicAccess ? 'Public (no auth required)' : 'Bearer token or session'}
-            </code>
-          </span>
-          {endpoint.requiresIdempotencyKey && (
+      {showBody && (
+        <div className={styles.endpointBody}>
+          {endpoint.description && <p className={styles.description}>{endpoint.description}</p>}
+          <div className={styles.badgesRow}>
+            {apiTools[anchorId] && (
+              <a href={'/docs/mcp#' + apiTools[anchorId]}>MCP · {apiTools[anchorId]} →</a>
+            )}
             <span>
-              Header: <code>Idempotency-Key</code> required
+              Auth:{' '}
+              <code>
+                {endpoint.publicAccess ? 'Public (no auth required)' : 'Bearer token or session'}
+              </code>
             </span>
-          )}
-          <span>
-            Tags: <code>{endpoint.tags.join(', ')}</code>
-          </span>
-        </div>
-
-        {endpoint.parameters.length > 0 && (
-          <div className={styles.sectionBlock}>
-            <h3>Parameters</h3>
-            <div className={styles.tableWrap}>
-              <table className={styles.paramTable}>
-                <thead>
-                  <tr>
-                    <th scope="col">Name</th>
-                    <th scope="col">In</th>
-                    <th scope="col">Type</th>
-                    <th scope="col">Required</th>
-                    <th scope="col">Description</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {endpoint.parameters.map((param) => (
-                    <tr key={`${param.in}:${param.name}`}>
-                      <td>
-                        <code>{param.name}</code>
-                      </td>
-                      <td>{param.in}</td>
-                      <td>
-                        <code>{param.schemaType ?? 'string'}</code>
-                      </td>
-                      <td>{param.required ? 'Yes' : 'No'}</td>
-                      <td>{param.description ?? '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            {endpoint.requiresIdempotencyKey && (
+              <span>
+                Header: <code>Idempotency-Key</code> required
+              </span>
+            )}
+            <span>
+              Tags: <code>{endpoint.tags.join(', ')}</code>
+            </span>
           </div>
-        )}
 
-        {endpoint.requestSchemaJson && (
-          <div className={styles.sectionBlock}>
-            <h3>
-              Request body
-              {endpoint.requestContentTypes.length > 0
-                ? ` (${endpoint.requestContentTypes.join(', ')})`
-                : ''}
-            </h3>
-            <div className={styles.codePanel}>
-              <div className={styles.codeHeader}>
-                <span>JSON Schema</span>
-                <CopyButton text={endpoint.requestSchemaJson} label="Copy schema" />
+          {endpoint.parameters.length > 0 && (
+            <div className={styles.sectionBlock}>
+              <h3>Parameters</h3>
+              <div className={styles.tableWrap}>
+                <table className={styles.paramTable}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Name</th>
+                      <th scope="col">In</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Required</th>
+                      <th scope="col">Description</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {endpoint.parameters.map((param) => (
+                      <tr key={`${param.in}:${param.name}`}>
+                        <td>
+                          <code>{param.name}</code>
+                        </td>
+                        <td>{param.in}</td>
+                        <td>
+                          <code>{param.schemaType ?? 'string'}</code>
+                        </td>
+                        <td>{param.required ? 'Yes' : 'No'}</td>
+                        <td>{param.description ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              <pre className={styles.schemaPre} tabIndex={0} aria-label="Request JSON Schema">
-                <code>{endpoint.requestSchemaJson}</code>
-              </pre>
             </div>
-          </div>
-        )}
+          )}
 
-        {endpoint.responses.length > 0 && (
-          <div className={styles.sectionBlock}>
-            <h3>Responses</h3>
-            <div className={styles.tableWrap}>
-              <table className={styles.paramTable}>
-                <thead>
-                  <tr>
-                    <th scope="col">Status</th>
-                    <th scope="col">Description</th>
-                    <th scope="col">Payload</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {endpoint.responses.map((response) => (
-                    <tr key={response.status}>
-                      <td>
-                        <code>{response.status}</code>
-                      </td>
-                      <td>{response.description || '—'}</td>
-                      <td>
-                        {response.schemaSummary ? (
-                          <code>{response.schemaSummary}</code>
-                        ) : response.contentTypes.length > 0 ? (
-                          <code>{response.contentTypes.join(', ')}</code>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
+          {endpoint.requestSchemaJson && (
+            <div className={styles.sectionBlock}>
+              <h3>
+                Request body
+                {endpoint.requestContentTypes.length > 0
+                  ? ` (${endpoint.requestContentTypes.join(', ')})`
+                  : ''}
+              </h3>
+              <div className={styles.codePanel}>
+                <div className={styles.codeHeader}>
+                  <span>JSON Schema</span>
+                  <CopyButton text={endpoint.requestSchemaJson} label="Copy schema" />
+                </div>
+                <pre className={styles.schemaPre} tabIndex={0} aria-label="Request JSON Schema">
+                  <code>{endpoint.requestSchemaJson}</code>
+                </pre>
+              </div>
+            </div>
+          )}
+
+          {endpoint.responses.length > 0 && (
+            <div className={styles.sectionBlock}>
+              <h3>Responses</h3>
+              <div className={styles.tableWrap}>
+                <table className={styles.paramTable}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Status</th>
+                      <th scope="col">Description</th>
+                      <th scope="col">Payload</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {endpoint.responses.map((response) => (
+                      <tr key={response.status}>
+                        <td>
+                          <code>{response.status}</code>
+                        </td>
+                        <td>{response.description || '—'}</td>
+                        <td>
+                          {response.schemaSummary ? (
+                            <code>{response.schemaSummary}</code>
+                          ) : response.contentTypes.length > 0 ? (
+                            <code>{response.contentTypes.join(', ')}</code>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        <div className={styles.sectionBlock}>
-          <h3>Executable examples</h3>
-          <CodeTabs
-            tabs={snippetTabs}
-            ariaLabel={`Code examples for ${endpoint.method} ${endpoint.path}`}
-          />
+          <div className={styles.sectionBlock}>
+            <h3>Executable examples</h3>
+            <CodeTabs
+              tabs={snippetTabs}
+              ariaLabel={`Code examples for ${endpoint.method} ${endpoint.path}`}
+            />
+          </div>
         </div>
-      </div>
+      )}
     </details>
   );
 }
@@ -289,13 +302,15 @@ export function OpenApiExplorer({ initialEndpoints }: { initialEndpoints: Explor
         const json: unknown = await response.json();
         const parsed = parseOpenApiDocument(json);
         if (parsed && parsed.endpoints.length > 0) {
-          setEndpoints(parsed.endpoints);
-          setSpecMeta({
-            specVersion: parsed.specVersion,
-            version: parsed.version,
-            description: parsed.description,
+          startTransition(() => {
+            setEndpoints(parsed.endpoints);
+            setSpecMeta({
+              specVersion: parsed.specVersion,
+              version: parsed.version,
+              description: parsed.description,
+            });
+            setSpecState('live');
           });
-          setSpecState('live');
         } else {
           setSpecState('fallback');
         }
@@ -317,11 +332,15 @@ export function OpenApiExplorer({ initialEndpoints }: { initialEndpoints: Explor
   const tagFilters = useMemo(() => ['all', ...orderedTags], [orderedTags]);
   const effectiveTag = tagFilters.includes(selectedTag) ? selectedTag : 'all';
 
+  const deferredQuery = useDeferredValue(query);
+  const deferredMethod = useDeferredValue(selectedMethod);
+  const deferredTag = useDeferredValue(effectiveTag);
+
   const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = deferredQuery.trim().toLowerCase();
     return endpoints.filter((ep) => {
-      if (selectedMethod !== 'ALL' && ep.method !== selectedMethod) return false;
-      if (effectiveTag !== 'all' && !ep.tags.includes(effectiveTag)) return false;
+      if (deferredMethod !== 'ALL' && ep.method !== deferredMethod) return false;
+      if (deferredTag !== 'all' && !ep.tags.includes(deferredTag)) return false;
       if (!needle) return true;
       return (
         ep.path.toLowerCase().includes(needle) ||
@@ -331,7 +350,7 @@ export function OpenApiExplorer({ initialEndpoints }: { initialEndpoints: Explor
         ep.tags.some((t) => t.toLowerCase().includes(needle))
       );
     });
-  }, [endpoints, query, selectedMethod, effectiveTag]);
+  }, [endpoints, deferredQuery, deferredMethod, deferredTag]);
 
   const groupedEndpoints = useMemo(() => {
     const groups = new Map<string, ExplorerEndpoint[]>();
@@ -369,14 +388,14 @@ export function OpenApiExplorer({ initialEndpoints }: { initialEndpoints: Explor
           >
             {specState === 'live'
               ? `OpenAPI ${specMeta?.specVersion ?? '3.1.0'} · v${specMeta?.version ?? '0.1.6'}`
-              : 'Public Developer API baseline'}
+              : 'OpenAPI 3.1 baseline'}
           </span>
           <span>
             {specState === 'live'
-              ? `Loaded live from /openapi.json (${endpoints.length} endpoints).`
+              ? `Live /openapi.json (${endpoints.length} endpoints)`
               : specState === 'loading'
-                ? `Showing ${endpoints.length} public API endpoints while checking /openapi.json…`
-                : `Live /openapi.json is unavailable in this preview; showing ${endpoints.length} public API endpoints from @media-router/contracts.`}
+                ? `${endpoints.length} public endpoints`
+                : `${endpoints.length} baseline endpoints (offline preview)`}
           </span>
         </div>
         <a href="/openapi.json">Download /openapi.json ↗</a>

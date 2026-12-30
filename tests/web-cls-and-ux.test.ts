@@ -596,4 +596,66 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
       /\.layout:not\(\.solo\)\s+\.side\s+:global\(\.job-panel\)\s*\{[^}]*min-height:\s*540px;/s,
     );
   });
+
+  it('prevents /docs/clients active-tab rage clicks, Mobile /docs CLS & INP, and Mobile /playground tab/operation INP & CLS', () => {
+    const assistantTabsTsx = readFileSync(
+      join(webAppDir, 'docs', 'clients', 'assistant-tabs.tsx'),
+      'utf8',
+    );
+    const guideCss = readFileSync(join(webAppDir, 'docs', 'clients', 'guide.module.css'), 'utf8');
+    const bridgeCss = readFileSync(
+      join(webAppDir, 'docs', 'docs-conversion-bridge.module.css'),
+      'utf8',
+    );
+    const explorerTsx = readFileSync(
+      join(webAppDir, 'docs', 'api', 'openapi-explorer.tsx'),
+      'utf8',
+    );
+    const explorerCss = readFileSync(
+      join(webAppDir, 'docs', 'api', 'explorer.module.css'),
+      'utf8',
+    );
+    const docsSearchTsx = readFileSync(join(webAppDir, 'docs', 'docs-search.tsx'), 'utf8');
+    const guidePickerTsx = readFileSync(join(webAppDir, 'docs', 'guide-picker.tsx'), 'utf8');
+    const selectorsTsx = readFileSync(join(webAppDir, 'playground-selectors.tsx'), 'utf8');
+    const playgroundTsx = readFileSync(join(webAppDir, 'private-playground.tsx'), 'utf8');
+    const exampleRowTsx = readFileSync(join(webAppDir, 'example-row.tsx'), 'utf8');
+    const pricingCss = readFileSync(join(webAppDir, 'playground-pricing.module.css'), 'utf8');
+
+    // Active client tab displays selected tab underline, default cursor, ph-no-deadclick, and guides clicks to [data-main-action].
+    expect(assistantTabsTsx).toContain("className={isCurrent ? 'ph-no-deadclick' : undefined}");
+    expect(assistantTabsTsx).toContain('handleCurrentTabClick');
+    expect(assistantTabsTsx).toContain("querySelector<HTMLElement>('[data-main-action]')");
+    expect(guideCss).toMatch(/\.tabs a\[aria-current\]\s*\{[^}]*cursor:\s*default;/s);
+    expect(guideCss).toMatch(/\.tabs a\[aria-current\]\s*\{[^}]*box-shadow:\s*inset 0 -2px 0/s);
+
+    // DocsConversionStrip keeps constant CTA heights across offer/auth hydration and bfcache restores.
+    expect(bridgeCss).toMatch(/\.connectBtn\s*\{[^}]*min-height:\s*62px;/s);
+    expect(bridgeCss).toMatch(/\.primaryBtn\s*\{[^}]*min-height:\s*62px;/s);
+    expect(bridgeCss).toMatch(/\.utilityRow\s*\{[^}]*min-height:\s*36px;/s);
+
+    // OpenApiExplorer reserves statusBar height, defers filtering, and lazily mounts collapsed endpoint bodies.
+    expect(explorerCss).toMatch(/\.statusBar\s*\{[^}]*min-height:\s*54px;/s);
+    expect(explorerTsx).toContain('useDeferredValue(query)');
+    expect(explorerTsx).toContain('const [hasOpened, setHasOpened] = useState(defaultOpen);');
+    expect(explorerTsx).toContain('const showBody = defaultOpen || hasOpened;');
+    expect(explorerTsx).toContain('startTransition(() => {');
+
+    // DocsSearch pre-indexes lowercased fields once and defers query/kind filtering; GuidePicker memoizes cheapest() lookup.
+    expect(docsSearchTsx).toContain('function indexSearchItems(');
+    expect(docsSearchTsx).toContain('useDeferredValue(query)');
+    expect(docsSearchTsx).toContain('useDeferredValue(kindFilter)');
+    expect(guidePickerTsx).toContain('const cheapestByModel = useMemo(');
+
+    // Mobile Playground caches catalog picker entries in a WeakMap, avoids coarse-pointer keyboard pop-ups, transitions workspace/operation switches, and avoids pricing/example-row CLS.
+    expect(selectorsTsx).toContain('const catalogPickerEntriesCache = new WeakMap');
+    expect(selectorsTsx).toContain('const deferredModality = useDeferredValue(modality);');
+    expect(selectorsTsx).toContain("window.matchMedia('(pointer: fine)').matches");
+    expect(playgroundTsx).toContain('onClick={() => startTransition(() => setWorkspaceTab(tab.id))}');
+    expect(playgroundTsx).toContain('pending={pendingExampleRow}');
+    expect(exampleRowTsx).toContain('data-testid="playground-example-row-loading"');
+    expect(pricingCss).toMatch(/\.summaryStrip\s*\{\s*order:\s*1;/);
+    expect(pricingCss).toMatch(/\.creditCallout,\s*\.signInCallout\s*\{\s*order:\s*2;/);
+    expect(pricingCss).not.toContain('.pricing:has(.actionDock :global(.generation-signup-note))');
+  });
 });
