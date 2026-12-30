@@ -76,6 +76,13 @@
   color: var(--muted);
 }
 
+@media (max-width: 680px) {
+  .statusBar {
+    min-height: 108px;
+    align-content: center;
+  }
+}
+
 .statusLead {
   display: flex;
   flex-wrap: wrap;

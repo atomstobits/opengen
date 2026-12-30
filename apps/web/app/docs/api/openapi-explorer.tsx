@@ -388,7 +388,7 @@ export function OpenApiExplorer({ initialEndpoints }: { initialEndpoints: Explor
           >
             {specState === 'live'
               ? `OpenAPI ${specMeta?.specVersion ?? '3.1.0'} · v${specMeta?.version ?? '0.1.6'}`
-              : 'OpenAPI 3.1 baseline'}
+              : 'Public Developer API baseline'}
           </span>
           <span>
             {specState === 'live'

@@ -657,9 +657,7 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
       'const isSynced = query === deferredQuery && modality === deferredModality;',
     );
     expect(selectorsTsx).toContain("window.matchMedia('(pointer: fine)').matches");
-    expect(playgroundTsx).toContain(
-      'onClick={() => startTransition(() => setWorkspaceTab(tab.id))}',
-    );
+    expect(playgroundTsx).toContain('data-testid="playground-api-loading"');
     expect(playgroundTsx).toContain('pending={pendingExampleRow}');
     expect(exampleRowTsx).toContain('data-testid="playground-example-row-loading"');
     expect(pricingCss).toMatch(/\.summaryStrip\s*\{\s*order:\s*1;/);

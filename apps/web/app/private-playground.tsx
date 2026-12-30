@@ -94,7 +94,14 @@ import { McpIcon } from './brand-icons';
 
 const PlaygroundCodeTabs = dynamic(
   () => import('./playground-code-tabs').then((mod) => mod.PlaygroundCodeTabs),
-  { ssr: false },
+  {
+    ssr: false,
+    loading: () => (
+      <div className={styles.resultPending} role="status" data-testid="playground-api-loading">
+        <p className="detail-note">Loading MCP &amp; API snippets…</p>
+      </div>
+    ),
+  },
 );
 const PlaygroundHistory = dynamic(
   () => import('./playground-history').then((mod) => mod.PlaygroundHistory),
@@ -3146,7 +3153,7 @@ export function Playground({
                   aria-selected={workspaceTab === tab.id}
                   aria-controls={`${workspaceTabBaseId}-panel-${tab.id}`}
                   tabIndex={workspaceTab === tab.id ? 0 : -1}
-                  onClick={() => startTransition(() => setWorkspaceTab(tab.id))}
+                  onClick={() => setWorkspaceTab(tab.id)}
                   onKeyDown={(event) => {
                     let nextIndex: number | null = null;
                     if (event.key === 'ArrowRight') nextIndex = (index + 1) % all.length;
@@ -3157,7 +3164,7 @@ export function Playground({
                     if (nextIndex === null) return;
                     event.preventDefault();
                     const next = all[nextIndex]!;
-                    startTransition(() => setWorkspaceTab(next.id));
+                    setWorkspaceTab(next.id);
                     document.getElementById(`${workspaceTabBaseId}-tab-${next.id}`)?.focus();
                   }}
                 >
