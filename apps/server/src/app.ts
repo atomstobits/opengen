@@ -76,6 +76,7 @@ import type {
 } from '@media-router/contracts';
 import {
   GenerationValidationError,
+  generationArgumentSchema,
   generationSchema,
   getGenerationDefinition,
   getGenerationSchema,
@@ -198,7 +199,10 @@ const DIAGNOSTIC_400_ROUTES = new Set([
   '/v1/world-sessions',
   '/v1/assets',
 ]);
-const SAFE_LOG_FIELD_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const KNOWN_ENVELOPE_FIELDS = new Set(Object.keys(generationSchema.shape));
+const KNOWN_INPUT_FIELDS = new Set(Object.keys(generationArgumentSchema.shape));
+const KNOWN_METADATA_FIELDS = new Set(['project', 'tags']);
+const KNOWN_FEE_ACCEPTANCE_FIELDS = new Set(['policyId', 'policyVersion']);
 const KNOWN_MCP_RPC_METHODS = new Set([
   'initialize',
   'notifications/initialized',
@@ -248,6 +252,27 @@ function readMcpJsonRpcMethod(body: unknown): string | null {
   if (record.jsonrpc !== '2.0' || typeof record.method !== 'string') return null;
   const method = record.method.trim();
   return method.length > 0 ? method : null;
+}
+
+function safeGenerationIssueField(
+  field: string | undefined,
+  code: string | undefined,
+): string | undefined {
+  if (!field || code === 'unsupported_argument') return undefined;
+  const [root, second] = field.split('.');
+  if (!root || !KNOWN_ENVELOPE_FIELDS.has(root)) return 'other';
+  if (root === 'input') {
+    return second && KNOWN_INPUT_FIELDS.has(second) ? `input.${second}` : 'input';
+  }
+  if (root === 'metadata') {
+    return second && KNOWN_METADATA_FIELDS.has(second) ? `metadata.${second}` : 'metadata';
+  }
+  if (root === 'feeAcceptance') {
+    return second && KNOWN_FEE_ACCEPTANCE_FIELDS.has(second)
+      ? `feeAcceptance.${second}`
+      : 'feeAcceptance';
+  }
+  return root;
 }
 
 function safeBodyShapeHints(body: unknown): { modelId?: string; operation?: string } {
@@ -390,12 +415,7 @@ export async function buildApp(options: AppOptions = {}) {
             ? 'pricing.estimate'
             : 'media.generate';
       const firstIssue = error.issues[0];
-      const firstIssueField =
-        firstIssue?.code !== 'unsupported_argument' &&
-        typeof firstIssue?.field === 'string' &&
-        SAFE_LOG_FIELD_RE.test(firstIssue.field)
-          ? firstIssue.field
-          : undefined;
+      const firstIssueField = safeGenerationIssueField(firstIssue?.field, firstIssue?.code);
       request.log.info(
         {
           event: 'api_bad_request',

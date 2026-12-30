@@ -1262,6 +1262,23 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
     });
     expect(secretShapedGen.statusCode).toBe(400);
 
+    // 2c. GenerationValidationError with invalid user-defined metadata.tags value (must normalize to metadata.tags and never log tag key)
+    const secretMetadataTag = await app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: {
+        authorization: 'Bearer token-rg',
+        'content-type': 'application/json',
+      },
+      payload: JSON.stringify({
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        metadata: { tags: { sk_live_secret123: null } },
+        input: { prompt: 'hello' },
+      }),
+    });
+    expect(secretMetadataTag.statusCode).toBe(400);
+
     // 3. ZodError on /v1/pricing/estimate/batch
     const invalidBatch = await app.inject({
       method: 'POST',
@@ -1280,7 +1297,7 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
     });
     expect(malformedJson.statusCode).toBe(400);
 
-    expect(badRequestLogs).toHaveLength(6);
+    expect(badRequestLogs).toHaveLength(7);
     expect(badRequestLogs).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -1307,6 +1324,7 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
           method: 'POST',
           route: '/v1/generations',
           errorCode: 'invalid_generation',
+          firstIssueField: 'input.resolution',
           modelId: 'openai/gpt-image-2',
           operation: 'text-to-image',
         }),
@@ -1318,6 +1336,16 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
           errorCode: 'invalid_generation',
           modelId: 'unknown',
           operation: 'unknown',
+        }),
+        expect.objectContaining({
+          event: 'api_bad_request',
+          statusCode: 400,
+          method: 'POST',
+          route: '/v1/generations',
+          errorCode: 'invalid_generation',
+          firstIssueField: 'metadata.tags',
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
         }),
         expect.objectContaining({
           event: 'api_bad_request',
@@ -1342,6 +1370,7 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
     expect(serialized).not.toContain('TOP_SECRET_BROKEN_JSON');
     expect(serialized).not.toContain('TOP_SECRET_METHOD_123');
     expect(serialized).not.toContain('sk_live_secret_model');
+    expect(serialized).not.toContain('sk_live_secret123');
     expect(serialized).not.toContain('secret-op-999');
     expect(serialized).not.toContain('TOP_SECRET_FIELD_KEY');
     expect(serialized).not.toContain('token-rg');
