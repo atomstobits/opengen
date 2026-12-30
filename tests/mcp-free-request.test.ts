@@ -514,11 +514,11 @@ describe('what an assistant says after a result', () => {
     }
   });
 
-  it('offers paid models only to someone who wants them, and agrees on the amount first', async () => {
+  it('offers paid models only to someone who wants them, then gives $10 or another amount options', async () => {
     for (const nextAction of await nextActions({ job: result, own: usedUp })) {
       const offer = nextAction!.slice(nextAction!.indexOf(usedUp.note) + usedUp.note.length);
       expect(offer).toMatch(/^ Only if the user wants /);
-      expect(offer).toMatch(/agree on an amount \(\$10\+\)/);
+      expect(offer).toContain('paying $10 directly or choosing another amount ($10+)');
       expect(offer.search(/wait for a yes/i)).toBeGreaterThan(0);
       expect(offer.search(/wait for a yes/i)).toBeLessThan(offer.indexOf('create_topup_link'));
     }

@@ -504,8 +504,9 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
       creditCallout.getByRole('link', { name: 'Configure provider keys (BYOK) →', exact: true }),
     ).toHaveAttribute('href', '/app/providers');
   } else {
+    await expect(creditCallout.getByRole('button', { name: 'Pay $10', exact: true })).toBeVisible();
     await expect(
-      creditCallout.getByRole('link', { name: 'Add workspace credit →', exact: true }),
+      creditCallout.getByRole('link', { name: 'Choose other amount', exact: true }),
     ).toHaveAttribute('href', expectedBillingHref);
     await expect(creditCallout).not.toContainText('BYOK');
   }
@@ -552,11 +553,130 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
       creditCallout.getByRole('link', { name: 'Configure provider keys (BYOK) →', exact: true }),
     ).toHaveAttribute('href', '/app/providers');
   } else {
+    await expect(creditCallout.getByRole('button', { name: 'Pay $10', exact: true })).toBeVisible();
     await expect(
-      creditCallout.getByRole('link', { name: 'Add workspace credit →', exact: true }),
+      creditCallout.getByRole('link', { name: 'Choose other amount', exact: true }),
     ).toHaveAttribute('href', expectedBillingHref);
+    await expect(page.getByTestId('playground-error-quick-topup-cta')).toHaveText('Pay $10');
+    await expect(page.getByTestId('playground-error-choose-amount-cta')).toHaveAttribute(
+      'href',
+      expectedBillingHref,
+    );
     await expect(creditCallout).not.toContainText('BYOK');
   }
+});
+
+test('narrow mobile viewport wraps $0 credit actions and 402 error actions cleanly without horizontal overflow', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const freeModelId = 'kling/kling-image-4.0';
+  const freeRouteId = 'kling-ap-southeast-1/kling-kling-image-4.0';
+  await page.route('**/api/session', (route) =>
+    route.fulfill({
+      json: {
+        authenticated: true,
+        workspaceId: 'fixture-workspace',
+        recoveryScope: 'fixture-identity',
+        scopes: ['read', 'generate'],
+      },
+    }),
+  );
+  await page.route('**/api/connections', (route) => route.fulfill({ json: { data: [] } }));
+  await page.route('**/api/balance', (route) =>
+    route.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+  );
+  await page.route('**/api/promotions', (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          enabled: true,
+          authenticated: true,
+          promotions: [],
+          banner: {
+            eyebrow: 'Free offer',
+            headline: '2 free Kling Image 4.0 generations left',
+            detail: 'Try Kling Image 4.0 at $0.',
+            ctaLabel: 'Generate free',
+            ctaHref: `/playground?model=${encodeURIComponent(freeModelId)}&operation=text-to-image&route=${encodeURIComponent(freeRouteId)}`,
+            requiresSignUp: false,
+            freeQuotaLimit: 2,
+            freeRemainingUnits: 2,
+          },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/generations', (route) =>
+    route.fulfill({
+      status: 402,
+      json: {
+        error: {
+          code: 'insufficient_balance',
+          message: 'Workspace balance is insufficient for this reservation.',
+          freeOffer: {
+            modelId: freeModelId,
+            operation: 'text-to-image',
+            routeId: freeRouteId,
+            remainingFreeUnits: 2,
+          },
+        },
+      },
+    }),
+  );
+
+  await page.goto('/playground?model=openai%2Fgpt-image-2.5-flare&operation=text-to-image');
+  const isOss = process.env.OPENGEN_EDITION === 'oss';
+  const expectedBillingHref = `/billing?topup=1&returnTo=${encodeURIComponent('/playground?model=openai%2Fgpt-image-2.5-flare&operation=text-to-image')}`;
+
+  // Wait for $0 mobile credit strip with all actions (including cross-model free promo in EE).
+  if (!isOss) {
+    const mobilePayBtn = page.getByTestId('playground-mobile-credit-quick-topup-cta');
+    const mobileChooseLink = page.getByTestId('playground-mobile-credit-choose-amount-cta');
+    const mobileFreeLink = page.getByTestId('playground-mobile-credit-free-offer-cta');
+    await expect(mobilePayBtn).toBeVisible();
+    await expect(mobileChooseLink).toHaveAttribute('href', expectedBillingHref);
+    await expect(mobileFreeLink).toBeVisible();
+    for (const locator of [mobileFreeLink, mobilePayBtn, mobileChooseLink]) {
+      const box = await locator.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+    }
+  } else {
+    const mobileByok = page.getByRole('link', { name: 'Use BYOK →', exact: true });
+    await expect(mobileByok).toBeVisible();
+    const box = await mobileByok.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+  }
+  const initialOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth <= window.innerWidth,
+  );
+  expect(initialOverflow).toBe(true);
+
+  // Trigger 402 insufficient_balance and verify mobileDockError displays all actions inside viewport.
+  await page.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Ceramic studio mug.');
+  await page.getByRole('button', { name: 'Generate', exact: true }).click();
+
+  const mobileErrorFree = page.getByTestId('playground-mobile-error-free-offer-cta');
+  await expect(mobileErrorFree).toBeVisible();
+  if (!isOss) {
+    const mobileErrorPay = page.getByTestId('playground-mobile-error-quick-topup-cta');
+    const mobileErrorChoose = page.getByTestId('playground-mobile-error-choose-amount-cta');
+    await expect(mobileErrorPay).toHaveText('Pay $10');
+    await expect(mobileErrorChoose).toHaveAttribute('href', expectedBillingHref);
+    for (const locator of [mobileErrorFree, mobileErrorPay, mobileErrorChoose]) {
+      const box = await locator.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+    }
+  }
+  const postErrorOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth <= window.innerWidth,
+  );
+  expect(postErrorOverflow).toBe(true);
 });
 
 test('402 insufficient_balance with freeOffer renders a clickable switch button that moves to the free model and keeps the prompt', async ({

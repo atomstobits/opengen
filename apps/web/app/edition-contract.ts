@@ -246,10 +246,29 @@ export interface WebEditionLlmsSection {
   readonly links: readonly WebEditionLinkItem[];
 }
 
+export interface WebQuickTopUpResult {
+  readonly ok: boolean;
+  readonly redirected?: boolean;
+  readonly refreshedBalance?: boolean;
+  readonly message?: string;
+  readonly fallbackHref?: string;
+}
+
+export interface WebQuickTopUpClient {
+  readonly minAmountCents: number;
+  readonly startCheckout: (input: {
+    readonly workspaceId: string;
+    readonly recoveryScope: string;
+    readonly amountCents: number;
+    readonly returnTo: string;
+  }) => Promise<WebQuickTopUpResult>;
+}
+
 export interface WebEditionClient {
   readonly SkillPublisher?: ComponentType;
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
+  readonly quickTopUp?: WebQuickTopUpClient;
   readonly extraFooterLinks?: readonly WebEditionFooterLink[];
   readonly AnalyticsProvider: ComponentType<{ children: ReactNode }> | null;
   readonly AnalyticsFooterControl: ComponentType | null;

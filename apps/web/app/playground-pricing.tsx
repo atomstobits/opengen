@@ -1094,6 +1094,14 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
     kind: 'zero-balance' | 'insufficient-balance';
     billingHref?: string;
     showByokOption?: boolean;
+    quickTopUp?: {
+      readonly label: string;
+      readonly busyLabel?: string;
+      readonly busy: boolean;
+      readonly error?: string;
+      readonly onPay: () => void;
+    };
+    onChooseOtherAmount?: () => void;
   };
   signInNotice?: {
     loginHref: string;
@@ -1464,6 +1472,12 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
     creditNotice?.billingHref === '/billing'
       ? '/billing?topup=1&returnTo=%2Fplayground'
       : creditNotice?.billingHref;
+  const quickTopUp = resolvedBillingHref ? effectiveCreditNotice?.quickTopUp : undefined;
+  const chooseOtherAmountClick = effectiveCreditNotice?.onChooseOtherAmount;
+  const isInsufficientError = effectiveCreditNotice?.kind === 'insufficient-balance';
+  const showErrorBillingActions = Boolean(
+    isInsufficientError && (resolvedBillingHref || !webEditionClient.features.billing),
+  );
 
   return (
     <section
@@ -1581,31 +1595,74 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
           <p className={styles.errorText}>
             <RequestError text={error} />
           </p>
-          {freeOfferAction && (
+          {(freeOfferAction || showErrorBillingActions) && (
             <div className={styles.errorActions}>
-              {freeOfferAction.onApply ? (
-                <button
-                  type="button"
-                  className={styles.freeOfferAction}
-                  onClick={freeOfferAction.onApply}
-                  data-testid="playground-error-free-offer-cta"
-                >
-                  <Icon name="spark" size={14} />
-                  <span>{freeOfferAction.label}</span>
-                  <Icon name="arrow" size={14} />
-                </button>
-              ) : (
-                <a
-                  className={styles.freeOfferAction}
-                  href={freeOfferAction.href}
-                  data-testid="playground-error-free-offer-cta"
-                >
-                  <Icon name="spark" size={14} />
-                  <span>{freeOfferAction.label}</span>
-                  <Icon name="arrow" size={14} />
-                </a>
-              )}
+              {freeOfferAction &&
+                (freeOfferAction.onApply ? (
+                  <button
+                    type="button"
+                    className={styles.freeOfferAction}
+                    onClick={freeOfferAction.onApply}
+                    data-testid="playground-error-free-offer-cta"
+                  >
+                    <Icon name="spark" size={14} />
+                    <span>{freeOfferAction.label}</span>
+                    <Icon name="arrow" size={14} />
+                  </button>
+                ) : (
+                  <a
+                    className={styles.freeOfferAction}
+                    href={freeOfferAction.href}
+                    data-testid="playground-error-free-offer-cta"
+                  >
+                    <Icon name="spark" size={14} />
+                    <span>{freeOfferAction.label}</span>
+                    <Icon name="arrow" size={14} />
+                  </a>
+                ))}
+              {showErrorBillingActions &&
+                (quickTopUp && resolvedBillingHref ? (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.creditAction}
+                      disabled={quickTopUp.busy}
+                      onClick={quickTopUp.onPay}
+                      data-testid="playground-error-quick-topup-cta"
+                    >
+                      {quickTopUp.busy
+                        ? (quickTopUp.busyLabel ?? 'Opening Stripe…')
+                        : quickTopUp.label}
+                    </button>
+                    <a
+                      className={styles.creditSecondaryAction}
+                      href={resolvedBillingHref}
+                      onClick={chooseOtherAmountClick}
+                      data-testid="playground-error-choose-amount-cta"
+                    >
+                      Choose other amount
+                    </a>
+                  </>
+                ) : resolvedBillingHref ? (
+                  <a
+                    className={styles.creditAction}
+                    href={resolvedBillingHref}
+                    onClick={chooseOtherAmountClick}
+                    data-testid="playground-error-add-credit-cta"
+                  >
+                    Add workspace credit →
+                  </a>
+                ) : (
+                  <a className={styles.creditAction} href="/app/providers">
+                    Configure provider keys (BYOK) →
+                  </a>
+                ))}
             </div>
+          )}
+          {showErrorBillingActions && quickTopUp?.error && (
+            <p className={styles.quickTopUpError} data-testid="playground-error-quick-topup-error">
+              {quickTopUp.error}
+            </p>
           )}
         </div>
       )}
@@ -1615,57 +1672,132 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
             <p className={styles.errorText}>
               <RequestError text={error} />
             </p>
-            {freeOfferAction &&
-              (freeOfferAction.onApply ? (
-                <button
-                  type="button"
-                  className={styles.mobileFreeOfferAction}
-                  onClick={freeOfferAction.onApply}
-                  data-testid="playground-mobile-error-free-offer-cta"
-                >
-                  <Icon name="spark" size={13} />
-                  <span>{freeOfferAction.label}</span>
-                  <Icon name="arrow" size={13} />
-                </button>
-              ) : (
-                <a
-                  className={styles.mobileFreeOfferAction}
-                  href={freeOfferAction.href}
-                  data-testid="playground-mobile-error-free-offer-cta"
-                >
-                  <Icon name="spark" size={13} />
-                  <span>{freeOfferAction.label}</span>
-                  <Icon name="arrow" size={13} />
-                </a>
-              ))}
+            {(freeOfferAction || showErrorBillingActions) && (
+              <div className={styles.mobileDockErrorActions}>
+                {freeOfferAction &&
+                  (freeOfferAction.onApply ? (
+                    <button
+                      type="button"
+                      className={styles.mobileFreeOfferAction}
+                      onClick={freeOfferAction.onApply}
+                      data-testid="playground-mobile-error-free-offer-cta"
+                    >
+                      <Icon name="spark" size={13} />
+                      <span>{freeOfferAction.label}</span>
+                      <Icon name="arrow" size={13} />
+                    </button>
+                  ) : (
+                    <a
+                      className={styles.mobileFreeOfferAction}
+                      href={freeOfferAction.href}
+                      data-testid="playground-mobile-error-free-offer-cta"
+                    >
+                      <Icon name="spark" size={13} />
+                      <span>{freeOfferAction.label}</span>
+                      <Icon name="arrow" size={13} />
+                    </a>
+                  ))}
+                {showErrorBillingActions &&
+                  (quickTopUp && resolvedBillingHref ? (
+                    <>
+                      <button
+                        type="button"
+                        className={styles.mobileQuickTopUpAction}
+                        disabled={quickTopUp.busy}
+                        onClick={quickTopUp.onPay}
+                        data-testid="playground-mobile-error-quick-topup-cta"
+                      >
+                        {quickTopUp.busy
+                          ? (quickTopUp.busyLabel ?? 'Opening Stripe…')
+                          : quickTopUp.label}
+                      </button>
+                      <a
+                        className={styles.mobileChooseAmountAction}
+                        href={resolvedBillingHref}
+                        onClick={chooseOtherAmountClick}
+                        data-testid="playground-mobile-error-choose-amount-cta"
+                      >
+                        Choose other amount
+                      </a>
+                    </>
+                  ) : resolvedBillingHref ? (
+                    <a
+                      className={styles.mobileQuickTopUpAction}
+                      href={resolvedBillingHref}
+                      onClick={chooseOtherAmountClick}
+                      data-testid="playground-mobile-error-add-credit-cta"
+                    >
+                      Add credit →
+                    </a>
+                  ) : (
+                    <a className={styles.mobileChooseAmountAction} href="/app/providers">
+                      Use BYOK →
+                    </a>
+                  ))}
+              </div>
+            )}
+            {showErrorBillingActions && quickTopUp?.error && (
+              <p className={styles.mobileQuickTopUpError}>{quickTopUp.error}</p>
+            )}
           </div>
         )}
         {!error && effectiveCreditNotice && (
           <div className={styles.mobileDockCredit} role="status">
-            <span>
-              {effectiveCreditNotice.kind === 'insufficient-balance'
-                ? 'Insufficient credit'
-                : '$0.00 credit'}
-            </span>
-            <span className={styles.mobileDockCreditActions}>
-              {signedInCrossModelPromo && (
-                <a
-                  href={signedInCrossModelPromo.ctaHref}
-                  data-testid="playground-mobile-credit-free-offer-cta"
-                >
-                  {signedInCrossModelPromo.ctaLabel}
-                  {signedInCrossModelPromo.freeRemainingUnits != null
-                    ? ` (${signedInCrossModelPromo.freeRemainingUnits})`
-                    : ''}{' '}
-                  →
-                </a>
-              )}
-              {resolvedBillingHref ? (
-                <a href={resolvedBillingHref}>Add credit →</a>
-              ) : (
-                <a href="/app/providers">Use BYOK →</a>
-              )}
-            </span>
+            <div className={styles.mobileDockCreditRow}>
+              <span>
+                {effectiveCreditNotice.kind === 'insufficient-balance'
+                  ? 'Insufficient credit'
+                  : '$0.00 credit'}
+              </span>
+              <span className={styles.mobileDockCreditActions}>
+                {signedInCrossModelPromo && (
+                  <a
+                    href={signedInCrossModelPromo.ctaHref}
+                    data-testid="playground-mobile-credit-free-offer-cta"
+                  >
+                    {signedInCrossModelPromo.ctaLabel}
+                    {signedInCrossModelPromo.freeRemainingUnits != null
+                      ? ` (${signedInCrossModelPromo.freeRemainingUnits})`
+                      : ''}{' '}
+                    →
+                  </a>
+                )}
+                {quickTopUp && resolvedBillingHref ? (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.mobileQuickTopUpAction}
+                      disabled={quickTopUp.busy}
+                      onClick={quickTopUp.onPay}
+                      data-testid="playground-mobile-credit-quick-topup-cta"
+                    >
+                      {quickTopUp.busy
+                        ? (quickTopUp.busyLabel ?? 'Opening Stripe…')
+                        : quickTopUp.label}
+                    </button>
+                    <a
+                      className={styles.mobileChooseAmountAction}
+                      href={resolvedBillingHref}
+                      onClick={chooseOtherAmountClick}
+                      data-testid="playground-mobile-credit-choose-amount-cta"
+                    >
+                      Choose other amount
+                    </a>
+                  </>
+                ) : resolvedBillingHref ? (
+                  <a href={resolvedBillingHref} onClick={chooseOtherAmountClick}>
+                    Add credit →
+                  </a>
+                ) : (
+                  <a href="/app/providers">Use BYOK →</a>
+                )}
+              </span>
+            </div>
+            {quickTopUp?.error && (
+              <p className={styles.mobileQuickTopUpError} role="alert">
+                {quickTopUp.error}
+              </p>
+            )}
           </div>
         )}
         <p className={styles.desktopStatus} role="status" aria-atomic="true">
@@ -2067,8 +2199,32 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
                 </a>
               )
             )}
-            {resolvedBillingHref ? (
-              <a className={styles.creditAction} href={resolvedBillingHref}>
+            {quickTopUp && resolvedBillingHref ? (
+              <>
+                <button
+                  type="button"
+                  className={styles.creditAction}
+                  disabled={quickTopUp.busy}
+                  onClick={quickTopUp.onPay}
+                  data-testid="playground-credit-quick-topup-cta"
+                >
+                  {quickTopUp.busy ? (quickTopUp.busyLabel ?? 'Opening Stripe…') : quickTopUp.label}
+                </button>
+                <a
+                  className={styles.creditSecondaryAction}
+                  href={resolvedBillingHref}
+                  onClick={chooseOtherAmountClick}
+                  data-testid="playground-credit-choose-amount-cta"
+                >
+                  Choose other amount
+                </a>
+              </>
+            ) : resolvedBillingHref ? (
+              <a
+                className={styles.creditAction}
+                href={resolvedBillingHref}
+                onClick={chooseOtherAmountClick}
+              >
                 Add workspace credit →
               </a>
             ) : (
@@ -2077,6 +2233,15 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
               </a>
             )}
           </div>
+          {quickTopUp?.error && (
+            <p
+              className={styles.quickTopUpError}
+              role="alert"
+              data-testid="playground-quick-topup-error"
+            >
+              {quickTopUp.error}
+            </p>
+          )}
         </div>
       )}
       {signInNotice && signInPresentation && (

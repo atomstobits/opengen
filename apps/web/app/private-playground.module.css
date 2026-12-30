@@ -1218,11 +1218,13 @@
 @media (max-width: 620px) {
   .routeControls {
     flex-direction: column;
+    gap: 3px;
     width: 100%;
   }
   .inlineSelect {
     flex: 1 1 100%;
     max-width: 100%;
+    padding: 3px 0;
   }
   .inlineSelect select {
     min-height: 40px;
