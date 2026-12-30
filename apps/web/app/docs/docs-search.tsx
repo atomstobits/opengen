@@ -126,6 +126,25 @@ function scoreItem(indexed: IndexedSearchItem, needle: string, tokens: readonly 
   return score;
 }
 
+function filterSearchItems(
+  items: readonly IndexedSearchItem[],
+  rawQuery: string,
+  kindFilter: KindFilter,
+): DocsSearchItem[] {
+  const needle = rawQuery.trim().toLowerCase();
+  const tokens = needle.split(/\s+/).filter(Boolean);
+  const pool =
+    kindFilter === 'all' ? items : items.filter((entry) => entry.item.kind === kindFilter);
+
+  const scored: { item: DocsSearchItem; score: number }[] = [];
+  for (const entry of pool) {
+    const score = scoreItem(entry, needle, tokens);
+    if (score > 0) scored.push({ item: entry.item, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title));
+  return scored.slice(0, 30).map((entry) => entry.item);
+}
+
 export function DocsSearchTrigger({ variant = 'sidebar' }: { variant?: 'sidebar' | 'mobile' }) {
   return (
     <button
@@ -184,22 +203,10 @@ function DocsSearchModal({
     };
   }, []);
 
-  const results = useMemo(() => {
-    const needle = deferredQuery.trim().toLowerCase();
-    const tokens = needle.split(/\s+/).filter(Boolean);
-    const pool =
-      deferredKindFilter === 'all'
-        ? items
-        : items.filter((entry) => entry.item.kind === deferredKindFilter);
-
-    const scored: { item: DocsSearchItem; score: number }[] = [];
-    for (const entry of pool) {
-      const score = scoreItem(entry, needle, tokens);
-      if (score > 0) scored.push({ item: entry.item, score });
-    }
-    scored.sort((a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title));
-    return scored.slice(0, 30).map((entry) => entry.item);
-  }, [items, deferredQuery, deferredKindFilter]);
+  const results = useMemo(
+    () => filterSearchItems(items, deferredQuery, deferredKindFilter),
+    [items, deferredQuery, deferredKindFilter],
+  );
 
   const showResults = !loading && !failed && results.length > 0;
   const safeActiveIndex = results.length > 0 ? Math.min(activeIndex, results.length - 1) : -1;
@@ -253,9 +260,25 @@ function DocsSearchModal({
             if (results.length > 0) {
               setActiveIndex((prev) => (prev - 1 + results.length) % results.length);
             }
-          } else if (event.key === 'Enter' && safeActiveIndex >= 0 && results[safeActiveIndex]) {
-            event.preventDefault();
-            navigateTo(results[safeActiveIndex]!);
+          } else if (
+            event.key === 'Enter' &&
+            !loading &&
+            !failed &&
+            !(
+              event.target instanceof HTMLButtonElement || event.target instanceof HTMLAnchorElement
+            )
+          ) {
+            const isSynced = query === deferredQuery && kindFilter === deferredKindFilter;
+            const liveResults = isSynced ? results : filterSearchItems(items, query, kindFilter);
+            const target = isSynced
+              ? safeActiveIndex >= 0
+                ? liveResults[safeActiveIndex]
+                : undefined
+              : liveResults[0];
+            if (target) {
+              event.preventDefault();
+              navigateTo(target);
+            }
           }
         }}
       >

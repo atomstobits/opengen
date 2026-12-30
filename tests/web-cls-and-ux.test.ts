@@ -641,15 +641,21 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(explorerTsx).toContain('const showBody = defaultOpen || hasOpened;');
     expect(explorerTsx).toContain('startTransition(() => {');
 
-    // DocsSearch pre-indexes lowercased fields once and defers query/kind filtering; GuidePicker memoizes cheapest() lookup.
+    // DocsSearch pre-indexes lowercased fields once, defers query/kind filtering, and recomputes live matches on Enter; GuidePicker memoizes cheapest() lookup.
     expect(docsSearchTsx).toContain('function indexSearchItems(');
     expect(docsSearchTsx).toContain('useDeferredValue(query)');
     expect(docsSearchTsx).toContain('useDeferredValue(kindFilter)');
+    expect(docsSearchTsx).toContain(
+      'const isSynced = query === deferredQuery && kindFilter === deferredKindFilter;',
+    );
     expect(guidePickerTsx).toContain('const cheapestByModel = useMemo(');
 
     // Mobile Playground caches catalog picker entries in a WeakMap, avoids coarse-pointer keyboard pop-ups, transitions workspace/operation switches, and avoids pricing/example-row CLS.
     expect(selectorsTsx).toContain('const catalogPickerEntriesCache = new WeakMap');
     expect(selectorsTsx).toContain('const deferredModality = useDeferredValue(modality);');
+    expect(selectorsTsx).toContain(
+      'const isSynced = query === deferredQuery && modality === deferredModality;',
+    );
     expect(selectorsTsx).toContain("window.matchMedia('(pointer: fine)').matches");
     expect(playgroundTsx).toContain(
       'onClick={() => startTransition(() => setWorkspaceTab(tab.id))}',

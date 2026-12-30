@@ -327,12 +327,11 @@ function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
                       matches.length ? (current - 1 + matches.length) % matches.length : 0,
                     );
                   } else if (event.key === 'Enter') {
-                    const liveMatches =
-                      query === deferredQuery
-                        ? matches
-                        : filterPickerEntries(baseEntries, modality, query, selectedModel.id);
-                    const target =
-                      query === deferredQuery ? liveMatches[activeIndex] : liveMatches[0];
+                    const isSynced = query === deferredQuery && modality === deferredModality;
+                    const liveMatches = isSynced
+                      ? matches
+                      : filterPickerEntries(baseEntries, modality, query, selectedModel.id);
+                    const target = isSynced ? liveMatches[activeIndex] : liveMatches[0];
                     if (target) {
                       event.preventDefault();
                       commitModel(target.model.id);
