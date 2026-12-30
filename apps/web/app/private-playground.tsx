@@ -2298,11 +2298,6 @@ export function Playground({
     setQuickTopUpBusy(true);
     setQuickTopUpError('');
     keepDraftForSignIn();
-    try {
-      window.sessionStorage.setItem('opengen.last_playground_href.v1', billingReturnTo);
-    } catch {
-      // Ignore storage restrictions.
-    }
     trackClientEvent('playground_quick_topup_clicked', {
       model_id: model.id,
       operation: draft.operation,
@@ -2366,11 +2361,6 @@ export function Playground({
   const onChooseOtherAmount = billingHref
     ? () => {
         keepDraftForSignIn();
-        try {
-          window.sessionStorage.setItem('opengen.last_playground_href.v1', billingReturnTo);
-        } catch {
-          // Ignore storage restrictions.
-        }
         trackClientEvent('playground_choose_amount_clicked', {
           model_id: model.id,
           operation: draft.operation,
