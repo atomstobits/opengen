@@ -2272,6 +2272,11 @@ export function Playground({
   const quickTopUpClient = webEditionClient.features.billing
     ? webEditionClient.quickTopUp
     : undefined;
+  const contextAuthorityRef = useRef<{ workspaceId?: string; recoveryScope?: string }>({});
+  contextAuthorityRef.current = {
+    workspaceId: context?.workspaceId,
+    recoveryScope: context?.recoveryScope,
+  };
   useEffect(() => {
     setQuickTopUpError('');
   }, [boundary, contextKey]);
@@ -2293,6 +2298,11 @@ export function Playground({
     ) {
       return;
     }
+    const targetWorkspaceId = context.workspaceId;
+    const targetRecoveryScope = context.recoveryScope;
+    const isSameWorkspace = () =>
+      contextAuthorityRef.current.workspaceId === targetWorkspaceId &&
+      contextAuthorityRef.current.recoveryScope === targetRecoveryScope;
     const minCents = quickTopUpClient.minAmountCents;
     quickTopUpBusyRef.current = true;
     setQuickTopUpBusy(true);
@@ -2307,8 +2317,8 @@ export function Playground({
     let redirected = false;
     try {
       const result = await quickTopUpClient.startCheckout({
-        workspaceId: context.workspaceId,
-        recoveryScope: context.recoveryScope,
+        workspaceId: targetWorkspaceId,
+        recoveryScope: targetRecoveryScope,
         amountCents: minCents,
         returnTo: billingReturnTo,
       });
@@ -2316,6 +2326,7 @@ export function Playground({
         redirected = true;
         return;
       }
+      if (!isSameWorkspace()) return;
       if (result.refreshedBalance) {
         setInsufficientBalance(false);
         setInsufficientBalanceOffer(null);
@@ -2331,6 +2342,7 @@ export function Playground({
         );
       }
     } catch (cause) {
+      if (!isSameWorkspace()) return;
       setQuickTopUpError(
         cause instanceof Error && cause.message
           ? cause.message

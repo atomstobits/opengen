@@ -356,6 +356,8 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
+    min-width: 0;
+    max-width: 100%;
   }
   .mobileQuickTopUpAction,
   .pricing a.mobileQuickTopUpAction {
@@ -431,13 +433,18 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px 8px;
+    min-width: 0;
+    max-width: 100%;
   }
   .mobileDockCreditActions {
-    display: inline-flex;
+    display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 6px;
-    flex-shrink: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
   }
   .mobileDockCredit a:not(.mobileQuickTopUpAction):not(.mobileChooseAmountAction) {
     color: var(--panel-stat);
