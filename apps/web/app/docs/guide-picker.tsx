@@ -52,6 +52,10 @@ function ModelField({
   models: GuideModel[];
   onChange: (m: GuideModel) => void;
 }) {
+  const cheapestByModel = useMemo(
+    () => new Map(models.map((item) => [item.id, item.sample ? cheapest(item.sample) : undefined])),
+    [models],
+  );
   return (
     <div className={css.field}>
       <span>Model</span>
@@ -61,7 +65,7 @@ function ModelField({
         onChange={onChange}
         disabled={!ready || models.length === 1}
         describe={(item, selected, id) => {
-          const start = item.sample && cheapest(item.sample);
+          const start = cheapestByModel.get(item.id);
           return (
             <>
               <strong>
