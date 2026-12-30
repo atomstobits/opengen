@@ -2321,6 +2321,7 @@ export function Playground({
         recoveryScope: targetRecoveryScope,
         amountCents: minCents,
         returnTo: billingReturnTo,
+        isCurrentWorkspace: isSameWorkspace,
       });
       if (result.redirected) {
         redirected = true;
