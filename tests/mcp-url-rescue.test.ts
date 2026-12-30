@@ -35,6 +35,7 @@ import {
 } from '../apps/web/app/agentic-markdown';
 import { GET as mcpReadonlyGet } from '../apps/web/app/mcp/readonly/route';
 import { GET as mcpGet, POST as mcpPost } from '../apps/web/app/mcp/route';
+import { POST as v1Post } from '../apps/web/app/v1/[...path]/route';
 import {
   DELETE as mpcDelete,
   GET as mpcGet,
@@ -152,7 +153,7 @@ afterEach(async () => {
 
 const jobId = '11111111-1111-4111-8111-111111111111';
 
-async function createLiveMcpApp() {
+async function createLiveMcpApp(options: { listen?: boolean } = {}) {
   const engine: EngineLike = {
     accounts: {
       authenticate: async (token: string) =>
@@ -303,7 +304,9 @@ async function createLiveMcpApp() {
     env: { NODE_ENV: 'test', OPENGEN_MEDIA_SIGNING_SECRET: 'c'.repeat(64) },
   });
   activeApps.push(app);
-  await app.listen({ host: '127.0.0.1', port: 0 });
+  if (options.listen !== false) {
+    await app.listen({ host: '127.0.0.1', port: 0 });
+  }
   return app;
 }
 
@@ -1079,5 +1082,236 @@ describe('/oauth/consent canonical MCP URL and troubleshooting guidance', () => 
     expect(pageHtml).toContain(
       'If your client asks to authorize again, verify the connector URL ends with /mcp (not /mpc or the bare domain).',
     );
+  });
+});
+
+describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /v1/*', () => {
+  it('returns 400 wrong_mcp_endpoint without WWW-Authenticate for MCP JSON-RPC calls to /v1/* and preserves headers through the Next.js proxy', async () => {
+    const app = await createLiveMcpApp();
+    vi.stubEnv('MEDIA_ROUTER_API_URL', app.listeningOrigin);
+
+    const initializePayload = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 0,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18', capabilities: {} },
+    });
+
+    // 1. Unauthenticated POST /v1/generations returns 400 wrong_mcp_endpoint (NOT 401 WWW-Authenticate)
+    const unauthDirect = await app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      payload: initializePayload,
+    });
+    expect(unauthDirect.statusCode).toBe(400);
+    expect(unauthDirect.headers['www-authenticate']).toBeUndefined();
+    expect(unauthDirect.headers['cache-control']).toBe('no-store');
+    expect(unauthDirect.headers.link).toBe(
+      '<https://opengen.dev/mcp>; rel="canonical", <https://opengen.dev/docs/mcp>; rel="help"',
+    );
+    expect(unauthDirect.json()).toEqual({
+      error: {
+        code: 'wrong_mcp_endpoint',
+        message:
+          'This is a REST API endpoint (/v1/generations), not the OpenGen MCP server. Connect your MCP client to https://opengen.dev/mcp (or zero-auth discovery at https://opengen.dev/mcp/readonly).',
+        mcp_url: 'https://opengen.dev/mcp',
+        readonly_mcp_url: 'https://opengen.dev/mcp/readonly',
+        docs_url: 'https://opengen.dev/docs/mcp',
+      },
+    });
+
+    // 2. Same response passes cleanly through the Next.js /v1/[...path] proxy with Link header intact
+    const viaProxy = await v1Post(
+      new Request('https://opengen.dev/v1/generations', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+        },
+        body: initializePayload,
+      }),
+    );
+    expect(viaProxy.status).toBe(400);
+    expect(viaProxy.headers.get('www-authenticate')).toBeNull();
+    expect(viaProxy.headers.get('cache-control')).toBe('no-store');
+    expect(viaProxy.headers.get('link')).toBe(
+      '<https://opengen.dev/mcp>; rel="canonical", <https://opengen.dev/docs/mcp>; rel="help"',
+    );
+    expect(await viaProxy.json()).toMatchObject({
+      error: {
+        code: 'wrong_mcp_endpoint',
+        mcp_url: 'https://opengen.dev/mcp',
+        readonly_mcp_url: 'https://opengen.dev/mcp/readonly',
+        docs_url: 'https://opengen.dev/docs/mcp',
+      },
+    });
+
+    // 3. Authenticated MCP JSON-RPC calls and JSON-RPC batch payloads also receive 400 wrong_mcp_endpoint
+    const authedBatch = await app.inject({
+      method: 'POST',
+      url: '/v1/pricing/estimate',
+      headers: {
+        authorization: 'Bearer token-rg',
+        'content-type': 'application/json',
+      },
+      payload: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }]),
+    });
+    expect(authedBatch.statusCode).toBe(400);
+    expect(authedBatch.headers['www-authenticate']).toBeUndefined();
+    expect(authedBatch.json()).toMatchObject({
+      error: {
+        code: 'wrong_mcp_endpoint',
+        message: expect.stringContaining('/v1/pricing/estimate'),
+        mcp_url: 'https://opengen.dev/mcp',
+      },
+    });
+
+    // 4. Normal non-JSON-RPC REST callers still receive 401 with WWW-Authenticate on POST /v1/generations
+    const normalUnauth = await app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({}),
+    });
+    expect(normalUnauth.statusCode).toBe(401);
+    expect(normalUnauth.headers['www-authenticate']).toBe('Bearer');
+
+    // 5. Cross-origin CSRF protection still runs in onRequest before preHandler
+    const crossOrigin = await app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: {
+        origin: 'https://attacker.example',
+        'content-type': 'application/json',
+      },
+      payload: initializePayload,
+    });
+    expect(crossOrigin.statusCode).toBe(403);
+    expect(crossOrigin.json()).toMatchObject({ error: { code: 'origin_denied' } });
+  });
+
+  it('emits structured non-PII api_bad_request logs for wrong_mcp_endpoint, GenerationValidationError, ZodError, and malformed 400s without leaking secrets or prompts', async () => {
+    const app = await createLiveMcpApp({ listen: false });
+    const badRequestLogs: Array<Record<string, unknown>> = [];
+    const originalInfo = app.log.info.bind(app.log);
+    app.log.info = ((...args: unknown[]) => {
+      if (
+        args[0] &&
+        typeof args[0] === 'object' &&
+        (args[0] as Record<string, unknown>).event === 'api_bad_request'
+      ) {
+        badRequestLogs.push(args[0] as Record<string, unknown>);
+      }
+      return (originalInfo as (...params: unknown[]) => unknown)(...args);
+    }) as typeof app.log.info;
+
+    // 1. wrong_mcp_endpoint (authenticated + unsafe rpc method stripped)
+    const wrongEndpoint = await app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: {
+        authorization: 'Bearer token-rg',
+        'content-type': 'application/json',
+      },
+      payload: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+    });
+    expect(wrongEndpoint.statusCode).toBe(400);
+
+    const unsafeRpcMethod = await app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'bad method secret=123' }),
+    });
+    expect(unsafeRpcMethod.statusCode).toBe(400);
+
+    // 2. GenerationValidationError with sensitive prompt value (must never leak)
+    const invalidGen = await app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: {
+        authorization: 'Bearer token-rg',
+        'content-type': 'application/json',
+      },
+      payload: JSON.stringify({
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        input: { prompt: 'TOP_SECRET_USER_PROMPT_999', resolution: 'INVALID_RES' },
+      }),
+    });
+    expect(invalidGen.statusCode).toBe(400);
+
+    // 3. ZodError on /v1/pricing/estimate/batch
+    const invalidBatch = await app.inject({
+      method: 'POST',
+      url: '/v1/pricing/estimate/batch',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({ requests: [] }),
+    });
+    expect(invalidBatch.statusCode).toBe(400);
+
+    // 4. Malformed JSON 400 on /v1/generations
+    const malformedJson = await app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: { 'content-type': 'application/json' },
+      payload: '{"prompt":"TOP_SECRET_BROKEN_JSON"',
+    });
+    expect(malformedJson.statusCode).toBe(400);
+
+    expect(badRequestLogs).toHaveLength(5);
+    expect(badRequestLogs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          event: 'api_bad_request',
+          statusCode: 400,
+          method: 'POST',
+          route: '/v1/generations',
+          errorCode: 'wrong_mcp_endpoint',
+          rpcMethod: 'initialize',
+          hasAuthorization: true,
+        }),
+        expect.objectContaining({
+          event: 'api_bad_request',
+          statusCode: 400,
+          method: 'POST',
+          route: '/v1/generations',
+          errorCode: 'invalid_generation',
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
+        }),
+        expect.objectContaining({
+          event: 'api_bad_request',
+          statusCode: 400,
+          method: 'POST',
+          route: '/v1/pricing/estimate/batch',
+          errorCode: 'invalid_input',
+          firstIssueField: 'requests',
+        }),
+        expect.objectContaining({
+          event: 'api_bad_request',
+          statusCode: 400,
+          method: 'POST',
+          route: '/v1/generations',
+          errorCode: 'FST_ERR_CTP_INVALID_JSON_BODY',
+        }),
+      ]),
+    );
+
+    const unsafeRpcEntry = badRequestLogs.find(
+      (fields) => fields.errorCode === 'wrong_mcp_endpoint' && fields.hasAuthorization === false,
+    );
+    expect(unsafeRpcEntry).toBeDefined();
+    expect(unsafeRpcEntry?.rpcMethod).toBeUndefined();
+
+    const serialized = JSON.stringify(badRequestLogs);
+    expect(serialized).not.toContain('TOP_SECRET_USER_PROMPT_999');
+    expect(serialized).not.toContain('TOP_SECRET_BROKEN_JSON');
+    expect(serialized).not.toContain('token-rg');
+    expect(serialized).not.toContain('secret=123');
   });
 });

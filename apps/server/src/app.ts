@@ -190,6 +190,44 @@ export interface AppOptions {
   webhookKeyRing?: WebhookKeyRing;
   extensions?: readonly ServerExtension[];
 }
+const DIAGNOSTIC_400_ROUTES = new Set([
+  '/v1/generations',
+  '/v1/pricing/estimate',
+  '/v1/pricing/estimate/batch',
+  '/v1/world-sessions',
+  '/v1/assets',
+]);
+const SAFE_LOG_FIELD_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const SAFE_MODEL_ID_RE = /^[a-z0-9][a-z0-9._-]{0,40}\/[a-z0-9][a-z0-9._-]{0,60}$/i;
+const SAFE_OPERATION_RE = /^[a-z0-9-]{1,40}$/i;
+const SAFE_RPC_METHOD_RE = /^[a-z0-9_/-]{1,64}$/i;
+
+function readMcpJsonRpcMethod(body: unknown): string | null {
+  const item = Array.isArray(body) ? body[0] : body;
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+  const record = item as Record<string, unknown>;
+  if (record.jsonrpc !== '2.0' || typeof record.method !== 'string') return null;
+  const method = record.method.trim();
+  return method.length > 0 ? method : null;
+}
+
+function safeBodyShapeHints(body: unknown): { modelId?: string; operation?: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return {};
+  const record = body as Record<string, unknown>;
+  const modelId =
+    typeof record.modelId === 'string' && SAFE_MODEL_ID_RE.test(record.modelId.trim())
+      ? record.modelId.trim()
+      : undefined;
+  const operation =
+    typeof record.operation === 'string' && SAFE_OPERATION_RE.test(record.operation.trim())
+      ? record.operation.trim()
+      : undefined;
+  return {
+    ...(modelId ? { modelId } : {}),
+    ...(operation ? { operation } : {}),
+  };
+}
+
 function safeLogErrorCode(error: unknown): { errorCode: string; sqlState?: string } {
   const rawCode =
     error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
@@ -262,15 +300,71 @@ export async function buildApp(options: AppOptions = {}) {
   });
   await app.register(cors, { origin: false });
   let signInEnabled = false;
+  app.addHook('preHandler', async (request, reply) => {
+    if (request.method !== 'POST') return;
+    const route = request.routeOptions.url;
+    if (!route || !route.startsWith('/v1/')) return;
+    const rpcMethod = readMcpJsonRpcMethod(request.body);
+    if (!rpcMethod) return;
+    const mcpUrl = `${publicUrl}/mcp`;
+    const readonlyMcpUrl = `${publicUrl}/mcp/readonly`;
+    const docsUrl = `${publicUrl}/docs/mcp`;
+    const safeRpcMethod = SAFE_RPC_METHOD_RE.test(rpcMethod) ? rpcMethod : undefined;
+    request.log.info(
+      {
+        event: 'api_bad_request',
+        statusCode: 400,
+        method: request.method,
+        route,
+        errorCode: 'wrong_mcp_endpoint',
+        ...(safeRpcMethod ? { rpcMethod: safeRpcMethod } : {}),
+        hasAuthorization: request.headers.authorization !== undefined,
+      },
+      'Client sent MCP JSON-RPC request to a REST API route.',
+    );
+    return reply
+      .code(400)
+      .header('Cache-Control', 'no-store')
+      .header('Link', `<${mcpUrl}>; rel="canonical", <${docsUrl}>; rel="help"`)
+      .send({
+        error: {
+          code: 'wrong_mcp_endpoint',
+          message: `This is a REST API endpoint (${route}), not the OpenGen MCP server. Connect your MCP client to ${mcpUrl} (or zero-auth discovery at ${readonlyMcpUrl}).`,
+          mcp_url: mcpUrl,
+          readonly_mcp_url: readonlyMcpUrl,
+          docs_url: docsUrl,
+        },
+      });
+  });
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof GenerationValidationError) {
       const path = request.url.split('?')[0];
+      const route = request.routeOptions.url ?? path ?? '';
       const operationId =
         path === '/v1/pricing/estimate/batch'
           ? 'pricing.estimateBatch'
           : path === '/v1/pricing/estimate'
             ? 'pricing.estimate'
             : 'media.generate';
+      const firstIssue = error.issues[0];
+      const firstIssueField =
+        typeof firstIssue?.field === 'string' && SAFE_LOG_FIELD_RE.test(firstIssue.field)
+          ? firstIssue.field
+          : undefined;
+      request.log.info(
+        {
+          event: 'api_bad_request',
+          statusCode: 400,
+          method: request.method,
+          route,
+          errorCode: error.code,
+          issueCount: error.issues.length,
+          ...(firstIssue?.code ? { firstIssueCode: firstIssue.code } : {}),
+          ...(firstIssueField ? { firstIssueField } : {}),
+          ...safeBodyShapeHints(request.body),
+        },
+        'Generation request validation failed.',
+      );
       const validationHint = buildGenerationValidationHint(
         operationId,
         request.body,
@@ -317,14 +411,7 @@ export async function buildApp(options: AppOptions = {}) {
           },
         });
       }
-      if (path === '/v1/pricing/estimate/batch') {
-        return reply.code(400).send({
-          error: {
-            code: 'invalid_input',
-            message: `Request body must be { "requests": [ ... ] } with 1 to ${MAX_PRICING_ESTIMATE_BATCH} canonical generation request objects ({ modelId, operation, input }).`,
-          },
-        });
-      }
+      const route = request.routeOptions.url ?? path ?? '';
       const firstIssue =
         typeof error === 'object' &&
         error !== null &&
@@ -333,6 +420,33 @@ export async function buildApp(options: AppOptions = {}) {
           ? ((error as { issues: Array<{ code?: string; path?: unknown[]; message?: string }> })
               .issues[0] ?? undefined)
           : undefined;
+      const rawFirstField =
+        Array.isArray(firstIssue?.path) && firstIssue.path.length > 0
+          ? firstIssue.path.map((segment) => String(segment)).join('.')
+          : undefined;
+      const firstIssueField =
+        rawFirstField && SAFE_LOG_FIELD_RE.test(rawFirstField) ? rawFirstField : undefined;
+      if (DIAGNOSTIC_400_ROUTES.has(route)) {
+        request.log.info(
+          {
+            event: 'api_bad_request',
+            statusCode: 400,
+            method: request.method,
+            route,
+            errorCode: 'invalid_input',
+            ...(firstIssueField ? { firstIssueField } : {}),
+          },
+          'API request failed schema validation.',
+        );
+      }
+      if (path === '/v1/pricing/estimate/batch') {
+        return reply.code(400).send({
+          error: {
+            code: 'invalid_input',
+            message: `Request body must be { "requests": [ ... ] } with 1 to ${MAX_PRICING_ESTIMATE_BATCH} canonical generation request objects ({ modelId, operation, input }).`,
+          },
+        });
+      }
       const customMessage =
         firstIssue?.code === 'custom' && typeof firstIssue.message === 'string'
           ? firstIssue.message
@@ -356,18 +470,31 @@ export async function buildApp(options: AppOptions = {}) {
       });
     }
     const responseStatus = status >= 400 && status < 600 ? status : 500;
+    const responseRoute = request.routeOptions.url ?? request.url.split('?')[0] ?? '';
     if (responseStatus >= 500) {
       const logEntry = {
         ...safeLogErrorCode(error),
         statusCode: responseStatus,
         method: request.method,
-        route: request.routeOptions.url ?? request.url.split('?')[0],
+        route: responseRoute,
       };
       if (responseStatus >= 502 && responseStatus <= 504) {
         request.log.warn(logEntry, 'Server request failed.');
       } else {
         request.log.error(logEntry, 'Server request failed.');
       }
+    } else if (responseStatus === 400 && DIAGNOSTIC_400_ROUTES.has(responseRoute)) {
+      request.log.info(
+        {
+          event: 'api_bad_request',
+          statusCode: 400,
+          method: request.method,
+          route: responseRoute,
+          ...safeLogErrorCode(error),
+          ...safeBodyShapeHints(request.body),
+        },
+        'API request rejected with 400.',
+      );
     }
     const safeCancelDetails =
       responseStatus < 500 &&

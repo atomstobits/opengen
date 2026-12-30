@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
+import { Writable } from 'node:stream';
 import { describe, it, expect } from 'vitest';
-import { createEngine, type Principal } from '@media-router/engine';
+import { createEngine, McpOAuthError, type Principal } from '@media-router/engine';
 import {
   McpOAuthStore,
   validateOAuthRedirect,
@@ -186,6 +187,157 @@ describe('MCP OAuth protocol boundaries', () => {
         expect(refused.json().error).toBe('invalid_client_metadata');
         expect(refused.json().error_description).toContain(field);
       }
+    } finally {
+      await app.close();
+    }
+  });
+  it('logs structured non-PII oauth_register_rejected diagnostics across schema, redirect URI, and malformed-body failures', async () => {
+    const rawLines: string[] = [];
+    const stream = new Writable({
+      write(chunk, _encoding, callback) {
+        rawLines.push(chunk.toString());
+        callback();
+      },
+    });
+    const app = Fastify({ logger: { stream } });
+    const refuse = async (): Promise<Principal> => {
+      throw new Error('No session');
+    };
+    await registerMcpAuthorization(app, {
+      store: {
+        registerClient: async (input: { redirectUris: string[] }) => {
+          for (const uri of input.redirectUris) validateOAuthRedirect(uri);
+          throw new McpOAuthError('invalid_redirect_uri', 'Unexpected valid redirect', 400);
+        },
+      } as unknown as McpOAuthStore,
+      publicUrl: issuer,
+      signInEnabled: false,
+      authenticateBrowser: refuse,
+      authenticate: refuse,
+    });
+    try {
+      // 1. Unsupported token_endpoint_auth_method
+      const badAuth = await app.inject({
+        method: 'POST',
+        url: '/oauth/register',
+        payload: {
+          client_name: 'SecretUserAgent-123',
+          redirect_uris: ['https://secret-tenant.example/cb?tok=alpha'],
+          token_endpoint_auth_method: 'client_secret_basic',
+        },
+      });
+      expect(badAuth.statusCode).toBe(400);
+
+      // 2. Unsupported grant_types
+      const badGrant = await app.inject({
+        method: 'POST',
+        url: '/oauth/register',
+        payload: {
+          redirect_uris: ['http://127.0.0.1:59158/callback'],
+          grant_types: ['client_credentials'],
+        },
+      });
+      expect(badGrant.statusCode).toBe(400);
+
+      // 3. Unsupported response_types
+      const badResponse = await app.inject({
+        method: 'POST',
+        url: '/oauth/register',
+        payload: {
+          redirect_uris: ['http://127.0.0.1:59158/callback'],
+          response_types: ['token'],
+        },
+      });
+      expect(badResponse.statusCode).toBe(400);
+
+      // 4. Custom non-HTTPS/loopback redirect scheme rejected by store().registerClient()
+      const badRedirect = await app.inject({
+        method: 'POST',
+        url: '/oauth/register',
+        payload: {
+          client_name: 'SecretDesktopApp',
+          redirect_uris: ['cursor://secret-host.internal/callback?tok=omega'],
+        },
+      });
+      expect(badRedirect.statusCode).toBe(400);
+      expect(badRedirect.json().error).toBe('invalid_redirect_uri');
+
+      // 5. Malformed JSON body handled by protocolBody.errorHandler
+      const badBody = await app.inject({
+        method: 'POST',
+        url: '/oauth/register',
+        headers: { 'content-type': 'application/json' },
+        payload: '{"client_name":"SecretMalformed"',
+      });
+      expect(badBody.statusCode).toBe(400);
+      expect(badBody.json().error).toBe('invalid_request');
+
+      const joined = rawLines.join('');
+      const records = joined
+        .split('\n')
+        .filter((line) => line.trim().length > 0)
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((entry) => entry.event === 'oauth_register_rejected');
+
+      expect(records).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            event: 'oauth_register_rejected',
+            route: '/oauth/register',
+            statusCode: 400,
+            errorCode: 'invalid_client_metadata',
+            rejectedField: 'token_endpoint_auth_method',
+            offeredAuthMethod: 'client_secret_basic',
+            redirectUriCount: 1,
+            redirectSchemes: ['https'],
+          }),
+          expect.objectContaining({
+            event: 'oauth_register_rejected',
+            route: '/oauth/register',
+            statusCode: 400,
+            errorCode: 'invalid_client_metadata',
+            rejectedField: 'grant_types',
+            offeredGrantTypes: ['client_credentials'],
+            redirectUriCount: 1,
+            redirectSchemes: ['http'],
+          }),
+          expect.objectContaining({
+            event: 'oauth_register_rejected',
+            route: '/oauth/register',
+            statusCode: 400,
+            errorCode: 'invalid_client_metadata',
+            rejectedField: 'response_types',
+            offeredResponseTypes: ['token'],
+            redirectUriCount: 1,
+            redirectSchemes: ['http'],
+          }),
+          expect.objectContaining({
+            event: 'oauth_register_rejected',
+            route: '/oauth/register',
+            statusCode: 400,
+            errorCode: 'invalid_redirect_uri',
+            rejectedField: 'redirect_uris',
+            redirectUriCount: 1,
+            redirectSchemes: ['cursor'],
+          }),
+          expect.objectContaining({
+            event: 'oauth_register_rejected',
+            route: '/oauth/register',
+            statusCode: 400,
+            errorCode: 'invalid_request',
+            rejectedField: 'body',
+          }),
+        ]),
+      );
+
+      // Zero PII, client names, redirect hosts, or query tokens ever logged
+      expect(joined).not.toContain('SecretUserAgent-123');
+      expect(joined).not.toContain('SecretDesktopApp');
+      expect(joined).not.toContain('SecretMalformed');
+      expect(joined).not.toContain('secret-tenant.example');
+      expect(joined).not.toContain('secret-host.internal');
+      expect(joined).not.toContain('tok=alpha');
+      expect(joined).not.toContain('tok=omega');
     } finally {
       await app.close();
     }
