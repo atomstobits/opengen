@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MouseEvent } from 'react';
 import { AgentIcon } from '../../brand-icons';
 import { AppLink } from '../../ui';
 import styles from './guide.module.css';
@@ -28,28 +28,52 @@ export function AssistantTabs({ current }: { current?: { slug: string; name: str
     list.scrollLeft += box.left - frame.left - (frame.width - box.width) / 2;
   }, [slug]);
 
+  function handleCurrentTabClick(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    const primaryAction = document.querySelector<HTMLElement>('[data-main-action]');
+    if (primaryAction) {
+      const focusTarget = primaryAction.matches('a[href], button:not([disabled]), [tabindex]')
+        ? primaryAction
+        : (primaryAction.querySelector<HTMLElement>(
+            'a[href], button:not([disabled]), [tabindex]',
+          ) ?? primaryAction);
+      focusTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      focusTarget.focus({ preventScroll: true });
+    }
+  }
+
   const known = tabs.some(([tab]) => tab === slug);
   const shown = current && !known ? [...tabs, [current.slug, current.name] as const] : tabs;
   return (
     <nav className={styles.tabs} aria-label="Assistants">
       <ul ref={row}>
-        {shown.map(([tab, name]) => (
-          <li key={tab}>
-            <AppLink
-              href={`/docs/clients/${tab}`}
-              prefetch={false}
-              aria-current={tab === slug ? 'page' : undefined}
-            >
-              <AgentIcon slug={tab} size={18} />
-              {name}
-            </AppLink>
-          </li>
-        ))}
+        {shown.map(([tab, name]) => {
+          const isCurrent = tab === slug;
+          return (
+            <li key={tab}>
+              <AppLink
+                href={`/docs/clients/${tab}`}
+                prefetch={false}
+                className={isCurrent ? 'ph-no-deadclick' : undefined}
+                aria-current={isCurrent ? 'page' : undefined}
+                onClick={isCurrent ? handleCurrentTabClick : undefined}
+              >
+                <AgentIcon slug={tab} size={18} />
+                {name}
+              </AppLink>
+            </li>
+          );
+        })}
         <li>
           <AppLink
             href="/docs/clients"
             prefetch={false}
+            className={!current ? 'ph-no-deadclick' : undefined}
             aria-current={current ? undefined : 'page'}
+            onClick={!current ? handleCurrentTabClick : undefined}
           >
             All apps
           </AppLink>

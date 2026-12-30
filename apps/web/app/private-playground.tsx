@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import {
+  startTransition,
   useCallback,
   useEffect,
   useId,
@@ -93,7 +94,14 @@ import { McpIcon } from './brand-icons';
 
 const PlaygroundCodeTabs = dynamic(
   () => import('./playground-code-tabs').then((mod) => mod.PlaygroundCodeTabs),
-  { ssr: false },
+  {
+    ssr: false,
+    loading: () => (
+      <div className={styles.resultPending} role="status" data-testid="playground-api-loading">
+        <p className="detail-note">Loading MCP &amp; API snippets…</p>
+      </div>
+    ),
+  },
 );
 const PlaygroundHistory = dynamic(
   () => import('./playground-history').then((mod) => mod.PlaygroundHistory),
@@ -2502,37 +2510,39 @@ export function Playground({
       siblingRouteRoutingConflict(model, targetRoute, catalog.deployments, nextDraftBase),
     );
     const willPinRoute = Boolean(!hasRoutingConflict && resolution.routeId);
-    update(
-      {
-        ...nextDraftBase,
-        ...(willPinRoute ? { routeId: resolution.routeId } : {}),
-        routing: {
-          ...nextRouting,
-          ...(willPinRoute ? { fallback: false } : {}),
+    startTransition(() => {
+      update(
+        {
+          ...nextDraftBase,
+          ...(willPinRoute ? { routeId: resolution.routeId } : {}),
+          routing: {
+            ...nextRouting,
+            ...(willPinRoute ? { fallback: false } : {}),
+          },
         },
-      },
-      true,
-    );
-    if (resolution.outcome !== 'none') {
-      pendingRouteSwitch.current = {
-        operation,
-        routeId: resolution.routeId,
-        ...(targetLabel ? { label: targetLabel } : {}),
-        notice: switchNotice,
-      };
-      if (hasRoutingConflict && targetRoute && targetLabel) {
-        setPendingSiblingConflict({
-          routeId: targetRoute.id,
-          label: targetLabel,
+        true,
+      );
+      if (resolution.outcome !== 'none') {
+        pendingRouteSwitch.current = {
           operation,
-        });
-        setNotice(
-          `Your current routing filters exclude ${targetLabel} for ${names[operation]}. Choose whether to switch to ${targetLabel} or keep your routing filters.`,
-        );
-      } else if (switchNotice) {
-        setNotice(switchNotice);
+          routeId: resolution.routeId,
+          ...(targetLabel ? { label: targetLabel } : {}),
+          notice: switchNotice,
+        };
+        if (hasRoutingConflict && targetRoute && targetLabel) {
+          setPendingSiblingConflict({
+            routeId: targetRoute.id,
+            label: targetLabel,
+            operation,
+          });
+          setNotice(
+            `Your current routing filters exclude ${targetLabel} for ${names[operation]}. Choose whether to switch to ${targetLabel} or keep your routing filters.`,
+          );
+        } else if (switchNotice) {
+          setNotice(switchNotice);
+        }
       }
-    }
+    });
   };
   const handleOperationChange = useCallback(
     (operation: Operation) => handleOperationChangeRef.current(operation),
@@ -2819,6 +2829,12 @@ export function Playground({
   const ideas = useMemo(
     () => promptIdeas(catalog, gallery, model.id, draft.operation),
     [catalog, gallery, model.id, draft.operation],
+  );
+  const pendingExampleRow = Boolean(
+    examplesPending &&
+    !examples.length &&
+    !ideas.length &&
+    extraExampleKeys?.some((key) => key.endsWith(`:${draft.operation}`)),
   );
   const previewIdea = ideas.find((item) => item.example.id === previewId);
   const preview = previewIdea?.example ?? examples.find((item) => item.id === previewId);
@@ -3239,6 +3255,7 @@ export function Playground({
               model={model}
               examples={examples}
               ideas={ideas}
+              pending={pendingExampleRow}
               preview={openPreview}
               seeAll={openIdeas}
             />

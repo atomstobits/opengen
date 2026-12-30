@@ -36,6 +36,57 @@ const MODALITY_FILTERS: { id: ModalityFilter; label: string }[] = [
   { id: 'world', label: 'World' },
 ];
 
+const catalogPickerEntriesCache = new WeakMap<Catalog, PickerEntry[]>();
+
+function getCatalogPickerEntries(catalog: Catalog): PickerEntry[] {
+  const cached = catalogPickerEntriesCache.get(catalog);
+  if (cached) return cached;
+  const supported = new Map<string, Operation[]>();
+  for (const route of catalog.routes) {
+    if (route.status === 'retired') continue;
+    const operations = supported.get(route.modelId) ?? [];
+    operations.push(...route.operations);
+    supported.set(route.modelId, operations);
+  }
+  const entries = catalog.models
+    .map((model) => {
+      const series = getSeriesForModel(model.id);
+      const provider = series ? getModelProvider(series.providerId) : undefined;
+      const operations = sortOperations(supported.get(model.id) ?? []);
+      const haystack = [
+        model.name,
+        model.id,
+        model.creator,
+        model.modality,
+        model.description,
+        series?.name,
+        provider?.name,
+        ...model.aliases,
+        ...(model.audioCapabilities ?? []).flatMap(audioSearchTerms),
+        model.lifecycle?.status,
+        ...operations,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return {
+        model,
+        providerId: series?.providerId ?? model.id.split('/')[0] ?? '',
+        operations,
+        haystack,
+      } satisfies PickerEntry;
+    })
+    .filter((entry) => entry.operations.length > 0);
+  catalogPickerEntriesCache.set(catalog, entries);
+  return entries;
+}
+
+function shouldAutoFocusSearch(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.matchMedia !== 'function') return true;
+  return window.matchMedia('(pointer: fine)').matches;
+}
+
 function filterPickerEntries(
   entries: readonly PickerEntry[],
   modality: ModalityFilter,
@@ -86,52 +137,14 @@ function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
   const selectedSeries = getSeriesForModel(selectedModel.id);
   const selectedProviderId = selectedSeries?.providerId ?? selectedModel.id.split('/')[0] ?? '';
 
-  const baseEntries = useMemo(() => {
-    // Index once for this catalog. Grouping and sorting every model's
-    // provider routes on the first pointer click delays opening the menu.
-    const supported = new Map<string, Operation[]>();
-    for (const route of catalog.routes) {
-      if (route.status === 'retired') continue;
-      const operations = supported.get(route.modelId) ?? [];
-      operations.push(...route.operations);
-      supported.set(route.modelId, operations);
-    }
-    return catalog.models
-      .map((model) => {
-        const series = getSeriesForModel(model.id);
-        const provider = series ? getModelProvider(series.providerId) : undefined;
-        const operations = sortOperations(supported.get(model.id) ?? []);
-        const haystack = [
-          model.name,
-          model.id,
-          model.creator,
-          model.modality,
-          model.description,
-          series?.name,
-          provider?.name,
-          ...model.aliases,
-          ...(model.audioCapabilities ?? []).flatMap(audioSearchTerms),
-          model.lifecycle?.status,
-          ...operations,
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        return {
-          model,
-          providerId: series?.providerId ?? model.id.split('/')[0] ?? '',
-          operations,
-          haystack,
-        } satisfies PickerEntry;
-      })
-      .filter((entry) => entry.operations.length > 0);
-  }, [catalog]);
+  const baseEntries = useMemo(() => getCatalogPickerEntries(catalog), [catalog]);
 
   const deferredQuery = useDeferredValue(query);
+  const deferredModality = useDeferredValue(modality);
   const matches = useMemo(() => {
     if (!open) return [];
-    return filterPickerEntries(baseEntries, modality, deferredQuery, selectedModel.id);
-  }, [open, baseEntries, modality, deferredQuery, selectedModel.id]);
+    return filterPickerEntries(baseEntries, deferredModality, deferredQuery, selectedModel.id);
+  }, [open, baseEntries, deferredModality, deferredQuery, selectedModel.id]);
 
   const closeMenu = (restoreFocus = false) => {
     setOpen(false);
@@ -150,7 +163,9 @@ function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
 
   useEffect(() => {
     if (!open) return;
-    searchInputRef.current?.focus({ preventScroll: true });
+    if (shouldAutoFocusSearch()) {
+      searchInputRef.current?.focus({ preventScroll: true });
+    }
     const onPointerDown = (event: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         closeMenu(false);
@@ -274,7 +289,9 @@ function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
                     setQuery('');
                     setModality(tab.id);
                     setActiveIndex(0);
-                    searchInputRef.current?.focus();
+                    if (shouldAutoFocusSearch()) {
+                      searchInputRef.current?.focus({ preventScroll: true });
+                    }
                   }}
                 >
                   {tab.label}
@@ -310,12 +327,11 @@ function ModelPicker({ catalog, selectedModel, onSelectModel }: SelectorProps) {
                       matches.length ? (current - 1 + matches.length) % matches.length : 0,
                     );
                   } else if (event.key === 'Enter') {
-                    const liveMatches =
-                      query === deferredQuery
-                        ? matches
-                        : filterPickerEntries(baseEntries, modality, query, selectedModel.id);
-                    const target =
-                      query === deferredQuery ? liveMatches[activeIndex] : liveMatches[0];
+                    const isSynced = query === deferredQuery && modality === deferredModality;
+                    const liveMatches = isSynced
+                      ? matches
+                      : filterPickerEntries(baseEntries, modality, query, selectedModel.id);
+                    const target = isSynced ? liveMatches[activeIndex] : liveMatches[0];
                     if (target) {
                       event.preventDefault();
                       commitModel(target.model.id);
