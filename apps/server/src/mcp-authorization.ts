@@ -100,6 +100,122 @@ const programPaths = [
   '/oauth/revoke',
   '/oauth/device_authorization',
 ];
+const KNOWN_OAUTH_AUTH_METHODS = new Set([
+  'none',
+  'client_secret_basic',
+  'client_secret_post',
+  'client_secret_jwt',
+  'private_key_jwt',
+  'tls_client_auth',
+  'self_signed_tls_client_auth',
+]);
+const KNOWN_OAUTH_GRANT_TYPES = new Set([
+  'authorization_code',
+  'refresh_token',
+  'client_credentials',
+  'implicit',
+  'password',
+  'urn:ietf:params:oauth:grant-type:device_code',
+  'urn:ietf:params:oauth:grant-type:jwt-bearer',
+  'urn:ietf:params:oauth:grant-type:token-exchange',
+]);
+const KNOWN_OAUTH_RESPONSE_TYPES = new Set([
+  'code',
+  'token',
+  'id_token',
+  'none',
+  'code id_token',
+  'code token',
+  'id_token token',
+  'code id_token token',
+]);
+const KNOWN_REDIRECT_SCHEMES = new Set([
+  'https',
+  'http',
+  'cursor',
+  'vscode',
+  'vscode-insiders',
+  'windsurf',
+  'zed',
+  'claude',
+  'file',
+  'data',
+  'javascript',
+  'mailto',
+  'urn',
+]);
+
+function normalizeAllowlistedStrings(
+  values: unknown,
+  allowlist: ReadonlySet<string>,
+): string[] | undefined {
+  if (!Array.isArray(values)) return undefined;
+  const normalized = [
+    ...new Set(
+      values.slice(0, 10).map((value) => {
+        if (typeof value !== 'string') return typeof value;
+        const trimmed = value.trim();
+        return allowlist.has(trimmed) ? trimmed : 'other';
+      }),
+    ),
+  ].slice(0, 5);
+  return normalized.length ? normalized : undefined;
+}
+
+function safeOAuthRegisterLogDetails(body: unknown, rejectedField?: string) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return {
+      ...(rejectedField ? { rejectedField } : {}),
+      bodyType: body === null ? 'null' : Array.isArray(body) ? 'array' : typeof body,
+    };
+  }
+  const record = body as Record<string, unknown>;
+  const rawAuth = record.token_endpoint_auth_method;
+  const offeredAuthMethod =
+    typeof rawAuth === 'string'
+      ? KNOWN_OAUTH_AUTH_METHODS.has(rawAuth.trim())
+        ? rawAuth.trim()
+        : 'other'
+      : rawAuth !== undefined
+        ? typeof rawAuth
+        : undefined;
+  let redirectUriCount: number | undefined;
+  let redirectSchemes: string[] | undefined;
+  if (Array.isArray(record.redirect_uris)) {
+    redirectUriCount = record.redirect_uris.length;
+    const schemes = new Set<string>();
+    for (const entry of record.redirect_uris.slice(0, 10)) {
+      if (typeof entry !== 'string') {
+        schemes.add('non-string');
+        continue;
+      }
+      try {
+        const scheme = new URL(entry).protocol.replace(/:$/, '').toLowerCase();
+        schemes.add(KNOWN_REDIRECT_SCHEMES.has(scheme) ? scheme : 'custom');
+      } catch {
+        schemes.add('invalid');
+      }
+    }
+    if (schemes.size) redirectSchemes = [...schemes].slice(0, 5);
+  }
+  const offeredGrantTypes =
+    rejectedField === 'grant_types'
+      ? normalizeAllowlistedStrings(record.grant_types, KNOWN_OAUTH_GRANT_TYPES)
+      : undefined;
+  const offeredResponseTypes =
+    rejectedField === 'response_types'
+      ? normalizeAllowlistedStrings(record.response_types, KNOWN_OAUTH_RESPONSE_TYPES)
+      : undefined;
+  return {
+    ...(rejectedField ? { rejectedField } : {}),
+    ...(offeredAuthMethod !== undefined ? { offeredAuthMethod } : {}),
+    ...(redirectUriCount !== undefined ? { redirectUriCount } : {}),
+    ...(redirectSchemes ? { redirectSchemes } : {}),
+    ...(offeredGrantTypes?.length ? { offeredGrantTypes } : {}),
+    ...(offeredResponseTypes?.length ? { offeredResponseTypes } : {}),
+  };
+}
+
 function protocolError(error: unknown, reply: FastifyReply) {
   if (error instanceof McpOAuthError) {
     if (error.statusCode === 429) reply.header('Retry-After', '3600');
@@ -280,14 +396,44 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       request: FastifyRequest,
       reply: FastifyReply,
     ) => {
+      const path = request.url.split('?')[0]!;
       reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
-      if (programPaths.includes(request.url.split('?')[0]!))
-        reply.header('Access-Control-Allow-Origin', '*');
-      if ([400, 413, 415].includes(error.statusCode ?? 0) && !(error instanceof McpOAuthError))
+      if (programPaths.includes(path)) reply.header('Access-Control-Allow-Origin', '*');
+      if (
+        path === '/oauth/register' &&
+        error instanceof McpOAuthError &&
+        error.statusCode === 400
+      ) {
+        request.log.info(
+          {
+            event: 'oauth_register_rejected',
+            route: '/oauth/register',
+            statusCode: error.statusCode,
+            errorCode: error.code,
+            rejectedField: 'body',
+          },
+          'OAuth client registration rejected.',
+        );
+        return protocolError(error, reply);
+      }
+      if ([400, 413, 415].includes(error.statusCode ?? 0) && !(error instanceof McpOAuthError)) {
+        if (path === '/oauth/register') {
+          request.log.info(
+            {
+              event: 'oauth_register_rejected',
+              route: '/oauth/register',
+              statusCode: error.statusCode,
+              errorCode: 'invalid_request',
+              rejectedField: 'body',
+            },
+            'OAuth client registration rejected.',
+          );
+        }
         return reply.code(error.statusCode!).send({
           error: 'invalid_request',
           error_description: 'Use a supported request body no larger than 16 KiB.',
         });
+      }
       return protocolError(error, reply);
     },
   };
@@ -314,6 +460,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       if (!parsed.success) {
         const first = parsed.error.issues[0];
         const field = first?.path?.[0];
+        const rejectedField = typeof field === 'string' ? field : 'body';
         const description =
           field === 'redirect_uris'
             ? 'redirect_uris must be an array of 1–10 HTTPS or loopback redirect URI strings.'
@@ -326,14 +473,41 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
                   : field === 'client_name'
                     ? 'client_name must be a string up to 120 characters.'
                     : 'Registration body must be JSON with redirect_uris (1–10 HTTPS or loopback URIs) and public PKCE metadata (token_endpoint_auth_method: "none").';
+        request.log.info(
+          {
+            event: 'oauth_register_rejected',
+            route: '/oauth/register',
+            statusCode: 400,
+            errorCode: 'invalid_client_metadata',
+            ...safeOAuthRegisterLogDetails(request.body, rejectedField),
+          },
+          'OAuth client registration rejected.',
+        );
         throw new McpOAuthError('invalid_client_metadata', description, 400);
       }
       const input = parsed.data;
+      let registered;
+      try {
+        registered = await store().registerClient(
+          { clientName: input.client_name, redirectUris: input.redirect_uris },
+          callerAddress(request),
+        );
+      } catch (error) {
+        if (error instanceof McpOAuthError && error.statusCode === 400) {
+          request.log.info(
+            {
+              event: 'oauth_register_rejected',
+              route: '/oauth/register',
+              statusCode: error.statusCode,
+              errorCode: error.code,
+              ...safeOAuthRegisterLogDetails(request.body, 'redirect_uris'),
+            },
+            'OAuth client registration rejected.',
+          );
+        }
+        throw error;
+      }
       reply.code(201);
-      const registered = await store().registerClient(
-        { clientName: input.client_name, redirectUris: input.redirect_uris },
-        callerAddress(request),
-      );
       const redirectUri = input.redirect_uris[0];
       // Kept as it was for charts made before `assistant`, which is the better answer.
       const normalizedClientName = input.client_name?.trim().toLowerCase();
