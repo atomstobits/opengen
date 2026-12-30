@@ -261,6 +261,8 @@ export interface WebQuickTopUpClient {
     readonly recoveryScope: string;
     readonly amountCents: number;
     readonly returnTo: string;
+    /** Checked before mutating billing state or navigating so workspace switches abort cleanly. */
+    readonly isCurrentWorkspace?: () => boolean;
   }) => Promise<WebQuickTopUpResult>;
 }
 
