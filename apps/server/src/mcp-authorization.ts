@@ -100,8 +100,67 @@ const programPaths = [
   '/oauth/revoke',
   '/oauth/device_authorization',
 ];
-const SAFE_OAUTH_TOKEN_RE = /^[a-z0-9:._/-]{1,64}$/i;
-const SAFE_URI_SCHEME_RE = /^[a-z][a-z0-9+.-]{0,20}$/i;
+const KNOWN_OAUTH_AUTH_METHODS = new Set([
+  'none',
+  'client_secret_basic',
+  'client_secret_post',
+  'client_secret_jwt',
+  'private_key_jwt',
+  'tls_client_auth',
+  'self_signed_tls_client_auth',
+]);
+const KNOWN_OAUTH_GRANT_TYPES = new Set([
+  'authorization_code',
+  'refresh_token',
+  'client_credentials',
+  'implicit',
+  'password',
+  'urn:ietf:params:oauth:grant-type:device_code',
+  'urn:ietf:params:oauth:grant-type:jwt-bearer',
+  'urn:ietf:params:oauth:grant-type:token-exchange',
+]);
+const KNOWN_OAUTH_RESPONSE_TYPES = new Set([
+  'code',
+  'token',
+  'id_token',
+  'none',
+  'code id_token',
+  'code token',
+  'id_token token',
+  'code id_token token',
+]);
+const KNOWN_REDIRECT_SCHEMES = new Set([
+  'https',
+  'http',
+  'cursor',
+  'vscode',
+  'vscode-insiders',
+  'windsurf',
+  'zed',
+  'claude',
+  'file',
+  'data',
+  'javascript',
+  'mailto',
+  'urn',
+]);
+
+function normalizeAllowlistedStrings(
+  values: unknown,
+  allowlist: ReadonlySet<string>,
+): string[] | undefined {
+  if (!Array.isArray(values)) return undefined;
+  const normalized = [
+    ...new Set(
+      values.slice(0, 10).map((value) => {
+        if (typeof value !== 'string') return typeof value;
+        const trimmed = value.trim();
+        return allowlist.has(trimmed) ? trimmed : 'other';
+      }),
+    ),
+  ].slice(0, 5);
+  return normalized.length ? normalized : undefined;
+}
 
 function safeOAuthRegisterLogDetails(body: unknown, rejectedField?: string) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -113,8 +172,10 @@ function safeOAuthRegisterLogDetails(body: unknown, rejectedField?: string) {
   const record = body as Record<string, unknown>;
   const rawAuth = record.token_endpoint_auth_method;
   const offeredAuthMethod =
-    typeof rawAuth === 'string' && SAFE_OAUTH_TOKEN_RE.test(rawAuth.trim())
-      ? rawAuth.trim()
+    typeof rawAuth === 'string'
+      ? KNOWN_OAUTH_AUTH_METHODS.has(rawAuth.trim())
+        ? rawAuth.trim()
+        : 'other'
       : rawAuth !== undefined
         ? typeof rawAuth
         : undefined;
@@ -130,7 +191,7 @@ function safeOAuthRegisterLogDetails(body: unknown, rejectedField?: string) {
       }
       try {
         const scheme = new URL(entry).protocol.replace(/:$/, '').toLowerCase();
-        schemes.add(SAFE_URI_SCHEME_RE.test(scheme) ? scheme : 'other');
+        schemes.add(KNOWN_REDIRECT_SCHEMES.has(scheme) ? scheme : 'custom');
       } catch {
         schemes.add('invalid');
       }
@@ -138,28 +199,12 @@ function safeOAuthRegisterLogDetails(body: unknown, rejectedField?: string) {
     if (schemes.size) redirectSchemes = [...schemes].slice(0, 5);
   }
   const offeredGrantTypes =
-    rejectedField === 'grant_types' && Array.isArray(record.grant_types)
-      ? [
-          ...new Set(
-            record.grant_types
-              .slice(0, 10)
-              .filter((value): value is string => typeof value === 'string')
-              .map((value) => value.trim())
-              .filter((value) => SAFE_OAUTH_TOKEN_RE.test(value)),
-          ),
-        ].slice(0, 5)
+    rejectedField === 'grant_types'
+      ? normalizeAllowlistedStrings(record.grant_types, KNOWN_OAUTH_GRANT_TYPES)
       : undefined;
   const offeredResponseTypes =
-    rejectedField === 'response_types' && Array.isArray(record.response_types)
-      ? [
-          ...new Set(
-            record.response_types
-              .slice(0, 10)
-              .filter((value): value is string => typeof value === 'string')
-              .map((value) => value.trim())
-              .filter((value) => SAFE_OAUTH_TOKEN_RE.test(value)),
-          ),
-        ].slice(0, 5)
+    rejectedField === 'response_types'
+      ? normalizeAllowlistedStrings(record.response_types, KNOWN_OAUTH_RESPONSE_TYPES)
       : undefined;
   return {
     ...(rejectedField ? { rejectedField } : {}),
@@ -354,6 +399,23 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       const path = request.url.split('?')[0]!;
       reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
       if (programPaths.includes(path)) reply.header('Access-Control-Allow-Origin', '*');
+      if (
+        path === '/oauth/register' &&
+        error instanceof McpOAuthError &&
+        error.statusCode === 400
+      ) {
+        request.log.info(
+          {
+            event: 'oauth_register_rejected',
+            route: '/oauth/register',
+            statusCode: error.statusCode,
+            errorCode: error.code,
+            rejectedField: 'body',
+          },
+          'OAuth client registration rejected.',
+        );
+        return protocolError(error, reply);
+      }
       if ([400, 413, 415].includes(error.statusCode ?? 0) && !(error instanceof McpOAuthError)) {
         if (path === '/oauth/register') {
           request.log.info(

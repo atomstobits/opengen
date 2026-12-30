@@ -1221,13 +1221,13 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
     });
     expect(wrongEndpoint.statusCode).toBe(400);
 
-    const unsafeRpcMethod = await app.inject({
+    const unrecognizedRpcMethod = await app.inject({
       method: 'POST',
       url: '/v1/generations',
       headers: { 'content-type': 'application/json' },
-      payload: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'bad method secret=123' }),
+      payload: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'TOP_SECRET_METHOD_123' }),
     });
-    expect(unsafeRpcMethod.statusCode).toBe(400);
+    expect(unrecognizedRpcMethod.statusCode).toBe(400);
 
     // 2. GenerationValidationError with sensitive prompt value (must never leak)
     const invalidGen = await app.inject({
@@ -1244,6 +1244,23 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
       }),
     });
     expect(invalidGen.statusCode).toBe(400);
+
+    // 2b. GenerationValidationError with secret-looking unknown modelId/operation/key (must classify as 'unknown' and omit unknown key)
+    const secretShapedGen = await app.inject({
+      method: 'POST',
+      url: '/v1/generations',
+      headers: {
+        authorization: 'Bearer token-rg',
+        'content-type': 'application/json',
+      },
+      payload: JSON.stringify({
+        modelId: 'private-tenant/sk_live_secret_model',
+        operation: 'secret-op-999',
+        TOP_SECRET_FIELD_KEY: 'value',
+        input: {},
+      }),
+    });
+    expect(secretShapedGen.statusCode).toBe(400);
 
     // 3. ZodError on /v1/pricing/estimate/batch
     const invalidBatch = await app.inject({
@@ -1263,7 +1280,7 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
     });
     expect(malformedJson.statusCode).toBe(400);
 
-    expect(badRequestLogs).toHaveLength(5);
+    expect(badRequestLogs).toHaveLength(6);
     expect(badRequestLogs).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -1280,9 +1297,27 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
           statusCode: 400,
           method: 'POST',
           route: '/v1/generations',
+          errorCode: 'wrong_mcp_endpoint',
+          rpcMethod: 'other',
+          hasAuthorization: false,
+        }),
+        expect.objectContaining({
+          event: 'api_bad_request',
+          statusCode: 400,
+          method: 'POST',
+          route: '/v1/generations',
           errorCode: 'invalid_generation',
           modelId: 'openai/gpt-image-2',
           operation: 'text-to-image',
+        }),
+        expect.objectContaining({
+          event: 'api_bad_request',
+          statusCode: 400,
+          method: 'POST',
+          route: '/v1/generations',
+          errorCode: 'invalid_generation',
+          modelId: 'unknown',
+          operation: 'unknown',
         }),
         expect.objectContaining({
           event: 'api_bad_request',
@@ -1302,16 +1337,13 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
       ]),
     );
 
-    const unsafeRpcEntry = badRequestLogs.find(
-      (fields) => fields.errorCode === 'wrong_mcp_endpoint' && fields.hasAuthorization === false,
-    );
-    expect(unsafeRpcEntry).toBeDefined();
-    expect(unsafeRpcEntry?.rpcMethod).toBeUndefined();
-
     const serialized = JSON.stringify(badRequestLogs);
     expect(serialized).not.toContain('TOP_SECRET_USER_PROMPT_999');
     expect(serialized).not.toContain('TOP_SECRET_BROKEN_JSON');
+    expect(serialized).not.toContain('TOP_SECRET_METHOD_123');
+    expect(serialized).not.toContain('sk_live_secret_model');
+    expect(serialized).not.toContain('secret-op-999');
+    expect(serialized).not.toContain('TOP_SECRET_FIELD_KEY');
     expect(serialized).not.toContain('token-rg');
-    expect(serialized).not.toContain('secret=123');
   });
 });

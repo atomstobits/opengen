@@ -76,6 +76,7 @@ import type {
 } from '@media-router/contracts';
 import {
   GenerationValidationError,
+  generationSchema,
   getGenerationDefinition,
   getGenerationSchema,
   mapGenerationAssets,
@@ -198,9 +199,47 @@ const DIAGNOSTIC_400_ROUTES = new Set([
   '/v1/assets',
 ]);
 const SAFE_LOG_FIELD_RE = /^[A-Za-z0-9_.-]{1,64}$/;
-const SAFE_MODEL_ID_RE = /^[a-z0-9][a-z0-9._-]{0,40}\/[a-z0-9][a-z0-9._-]{0,60}$/i;
-const SAFE_OPERATION_RE = /^[a-z0-9-]{1,40}$/i;
-const SAFE_RPC_METHOD_RE = /^[a-z0-9_/-]{1,64}$/i;
+const KNOWN_MCP_RPC_METHODS = new Set([
+  'initialize',
+  'notifications/initialized',
+  'ping',
+  'tools/list',
+  'tools/call',
+  'resources/list',
+  'resources/read',
+  'resources/templates/list',
+  'prompts/list',
+  'prompts/get',
+  'completion/complete',
+  'logging/setLevel',
+  'notifications/cancelled',
+  'notifications/progress',
+  'server/discover',
+]);
+const KNOWN_CATALOG_MODEL_IDS = new Set(catalog.models.map((model) => model.id));
+const KNOWN_CATALOG_OPERATIONS = new Set<string>([
+  ...generationSchema.shape.operation.options,
+  ...catalog.routes.flatMap((route) => route.operations),
+]);
+const KNOWN_ZOD_DIAGNOSTIC_FIELDS = new Set([
+  'requests',
+  'modelId',
+  'operation',
+  'input',
+  'mediaType',
+  'size',
+  'filename',
+  'content',
+  'data',
+  'billing',
+  'routeId',
+  'webhook',
+  'idempotencyKey',
+  'worldId',
+  'sessionId',
+  'durationSeconds',
+  'ttlSeconds',
+]);
 
 function readMcpJsonRpcMethod(body: unknown): string | null {
   const item = Array.isArray(body) ? body[0] : body;
@@ -214,14 +253,18 @@ function readMcpJsonRpcMethod(body: unknown): string | null {
 function safeBodyShapeHints(body: unknown): { modelId?: string; operation?: string } {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return {};
   const record = body as Record<string, unknown>;
-  const modelId =
-    typeof record.modelId === 'string' && SAFE_MODEL_ID_RE.test(record.modelId.trim())
-      ? record.modelId.trim()
-      : undefined;
-  const operation =
-    typeof record.operation === 'string' && SAFE_OPERATION_RE.test(record.operation.trim())
-      ? record.operation.trim()
-      : undefined;
+  const rawModelId = typeof record.modelId === 'string' ? record.modelId.trim() : '';
+  const modelId = rawModelId
+    ? KNOWN_CATALOG_MODEL_IDS.has(rawModelId)
+      ? rawModelId
+      : 'unknown'
+    : undefined;
+  const rawOperation = typeof record.operation === 'string' ? record.operation.trim() : '';
+  const operation = rawOperation
+    ? KNOWN_CATALOG_OPERATIONS.has(rawOperation)
+      ? rawOperation
+      : 'unknown'
+    : undefined;
   return {
     ...(modelId ? { modelId } : {}),
     ...(operation ? { operation } : {}),
@@ -309,7 +352,7 @@ export async function buildApp(options: AppOptions = {}) {
     const mcpUrl = `${publicUrl}/mcp`;
     const readonlyMcpUrl = `${publicUrl}/mcp/readonly`;
     const docsUrl = `${publicUrl}/docs/mcp`;
-    const safeRpcMethod = SAFE_RPC_METHOD_RE.test(rpcMethod) ? rpcMethod : undefined;
+    const safeRpcMethod = KNOWN_MCP_RPC_METHODS.has(rpcMethod) ? rpcMethod : 'other';
     request.log.info(
       {
         event: 'api_bad_request',
@@ -317,7 +360,7 @@ export async function buildApp(options: AppOptions = {}) {
         method: request.method,
         route,
         errorCode: 'wrong_mcp_endpoint',
-        ...(safeRpcMethod ? { rpcMethod: safeRpcMethod } : {}),
+        rpcMethod: safeRpcMethod,
         hasAuthorization: request.headers.authorization !== undefined,
       },
       'Client sent MCP JSON-RPC request to a REST API route.',
@@ -348,7 +391,9 @@ export async function buildApp(options: AppOptions = {}) {
             : 'media.generate';
       const firstIssue = error.issues[0];
       const firstIssueField =
-        typeof firstIssue?.field === 'string' && SAFE_LOG_FIELD_RE.test(firstIssue.field)
+        firstIssue?.code !== 'unsupported_argument' &&
+        typeof firstIssue?.field === 'string' &&
+        SAFE_LOG_FIELD_RE.test(firstIssue.field)
           ? firstIssue.field
           : undefined;
       request.log.info(
@@ -421,11 +466,16 @@ export async function buildApp(options: AppOptions = {}) {
               .issues[0] ?? undefined)
           : undefined;
       const rawFirstField =
-        Array.isArray(firstIssue?.path) && firstIssue.path.length > 0
-          ? firstIssue.path.map((segment) => String(segment)).join('.')
+        firstIssue?.code !== 'unrecognized_keys' &&
+        Array.isArray(firstIssue?.path) &&
+        firstIssue.path.length > 0
+          ? String(firstIssue.path[0])
           : undefined;
-      const firstIssueField =
-        rawFirstField && SAFE_LOG_FIELD_RE.test(rawFirstField) ? rawFirstField : undefined;
+      const firstIssueField = rawFirstField
+        ? KNOWN_ZOD_DIAGNOSTIC_FIELDS.has(rawFirstField)
+          ? rawFirstField
+          : 'other'
+        : undefined;
       if (DIAGNOSTIC_400_ROUTES.has(route)) {
         request.log.info(
           {
