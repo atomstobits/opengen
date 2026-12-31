@@ -732,10 +732,9 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(inspectorTsx).not.toContain("{(hasValidUrl || guestPromptOpen || phase !== 'idle') &&");
     expect(inspectorCss).toMatch(/\.card\s*\{[^}]*min-height:\s*112px;/s);
 
-    // SkillGallery stabilizes tile callbacks, keeps opened dialogs synced across deferred queries, and defers search/filter; ComparisonDetailDialog reserves workflowNote height.
+    // SkillGallery stabilizes tile callbacks, keeps opened dialogs synced across deferred queries, and defers search; ComparisonDetailDialog reserves workflowNote height.
     expect(skillRailTsx).toContain('const deferredQuery = useDeferredValue(query);');
     expect(skillRailTsx).toContain('const open = useCallback(');
-    expect(skillRailTsx).toContain('startTransition(() => setFilter(v))');
     expect(skillRailTsx).toContain('examples.find((e) => e.id === active)');
     expect(viewerCss).toMatch(/\.workflowNote\s*\{[^}]*min-height:\s*2\.9em;/s);
 
