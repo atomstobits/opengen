@@ -566,7 +566,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
         minTopUpUsd: 5,
         topUpTool: 'create_topup_link',
         nextAction:
-          'This request can hold up to $6.00 and the workspace has $1.10 available, so it needs $4.90 more. Call create_topup_link for $5 or more and give the user its link.',
+          'This request can hold up to $6.00 and the workspace has $1.10 available, so it needs $4.90 more. Call create_topup_link with amountUsd 5 directly (never charges; reuses any open $5 link) and share the options or link it returns — Pay $5 directly on Stripe via checkoutUrl and Choose another amount via chooseOtherAmountUrl, or its handoff/status reply (do not link raw /billing).',
       });
     });
 
@@ -589,7 +589,9 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
     it('asks for enough when the smallest top-up would not cover it', async () => {
       const reply = await check({ estimate: estimateFor(20_000_000) });
       expect(reply.shortfallMicros).toBe(18_900_000);
-      expect(reply.nextAction).toContain('Call create_topup_link for $19 or more');
+      expect(reply.nextAction).toContain(
+        'Call create_topup_link with amountUsd 19 directly (never charges; reuses any open $19 link)',
+      );
     });
 
     it('adds up the managed requests of a batch', async () => {
@@ -656,7 +658,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       expect(reply).toMatchObject({ fundingRequired: true, topUpTool: 'create_topup_link' });
       expect(reply).not.toHaveProperty('shortfallMicros');
       expect(reply.nextAction).toBe(
-        'The workspace has too little credit for this request. Call create_topup_link for $5 or more and give the user its link.',
+        'The workspace has too little credit for this request. Call create_topup_link with amountUsd 5 directly (never charges; reuses any open $5 link) and share the options or link it returns — Pay $5 directly on Stripe via checkoutUrl and Choose another amount via chooseOtherAmountUrl, or its handoff/status reply (do not link raw /billing).',
       );
     });
 

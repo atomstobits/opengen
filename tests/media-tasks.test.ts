@@ -1579,6 +1579,7 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
       expect(eleventh.json().error.code).toBe('funded_workspace_required');
       expect(eleventh.json().error.message).toContain('10/10');
       expect(eleventh.json().error.message).toContain('create_topup_link');
+      expect(eleventh.json().error.message).not.toContain('at /billing');
 
       // Render and diff remain blocked with 402 while unfunded.
       const unfundedDiff = await app.inject({

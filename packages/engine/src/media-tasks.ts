@@ -1133,14 +1133,14 @@ export class MediaTaskService {
           if (kind !== 'inspect') {
             throw new MediaTaskErrorResponse(
               'funded_workspace_required',
-              'Included media processing tasks (prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running this operation.',
+              'Included media processing tasks (prepare_video_clip, render_composition, diff_video) require a funded workspace. Add workspace credit (call create_topup_link in MCP, or open Billing in the web app) before running this operation.',
               402,
             );
           }
           if (this.unfundedInspectLimit <= 0) {
             throw new MediaTaskErrorResponse(
               'funded_workspace_required',
-              'Included media utility tasks (inspect_video, prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit at /billing (or call create_topup_link in MCP) before running media processing.',
+              'Included media utility tasks (inspect_video, prepare_video_clip, render_composition, diff_video) require a funded workspace. Add workspace credit (call create_topup_link in MCP, or open Billing in the web app) before running media processing.',
               402,
             );
           }
@@ -1148,7 +1148,7 @@ export class MediaTaskService {
           if ((await countInspections(db, workspaceId)) >= this.unfundedInspectLimit) {
             throw new MediaTaskErrorResponse(
               'funded_workspace_required',
-              `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add credit at /billing (or call create_topup_link in MCP) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,
+              `Free inspect_video preview limit reached (${this.unfundedInspectLimit}/${this.unfundedInspectLimit} used on an unfunded workspace). Add workspace credit (call create_topup_link in MCP, or open Billing in the web app) to unlock spend-scaled inspect_video, prepare_video_clip, render_composition, and diff_video quotas.`,
               402,
             );
           }
@@ -1158,7 +1158,7 @@ export class MediaTaskService {
           ) {
             throw new MediaTaskErrorResponse(
               'funded_workspace_required',
-              `Free inspect_video previews on unfunded workspaces support maxDurationSeconds up to ${this.unfundedInspectMaxDurationSeconds}s. Lower maxDurationSeconds or add credit at /billing (or call create_topup_link in MCP) to inspect longer videos up to ${MAX_INSPECT_DURATION_SECONDS}s.`,
+              `Free inspect_video previews on unfunded workspaces support maxDurationSeconds up to ${this.unfundedInspectMaxDurationSeconds}s. Lower maxDurationSeconds or add workspace credit (call create_topup_link in MCP, or open Billing in the web app) to inspect longer videos up to ${MAX_INSPECT_DURATION_SECONDS}s.`,
               402,
               { freeAlternative: true },
             );
@@ -1169,7 +1169,7 @@ export class MediaTaskService {
           ) {
             throw new MediaTaskErrorResponse(
               'funded_workspace_required',
-              `Free inspect_video previews on unfunded workspaces support maxFrames up to ${this.unfundedInspectMaxFrames}. Lower maxFrames or add credit at /billing (or call create_topup_link in MCP) to request up to 24 frames.`,
+              `Free inspect_video previews on unfunded workspaces support maxFrames up to ${this.unfundedInspectMaxFrames}. Lower maxFrames or add workspace credit (call create_topup_link in MCP, or open Billing in the web app) to request up to 24 frames.`,
               402,
               { freeAlternative: true },
             );
@@ -1274,7 +1274,7 @@ export class MediaTaskService {
     if (Number(rows[0]?.count ?? 0) >= limit)
       throw new MediaTaskErrorResponse(
         'funded_workspace_required',
-        `check_blender_script is free, and a workspace that never had credit gets ${limit} checks (${limit}/${limit} used). Add credit at /billing (or call create_topup_link in MCP) for ${this.maxDailyScriptChecks} checks a day.`,
+        `check_blender_script is free, and a workspace that never had credit gets ${limit} checks (${limit}/${limit} used). Add workspace credit (call create_topup_link in MCP, or open Billing in the web app) for ${this.maxDailyScriptChecks} checks a day.`,
         402,
       );
   }
@@ -1321,7 +1321,7 @@ export class MediaTaskService {
     }
     const advice = (await this.workspaceHasCredit(task.workspace_id))
       ? `This check ran with a limit of ${freeLimit}s. To check a video of up to ${MAX_INSPECT_DURATION_SECONDS}s, call inspect_video again without maxDurationSeconds and with a new idempotencyKey.`
-      : `Free checks cover videos of up to ${freeLimit}s, and this one did not use up a free check. Upload a shorter version, or add credit at /billing (or call create_topup_link in MCP) to raise the limit to ${MAX_INSPECT_DURATION_SECONDS}s. Then call inspect_video without maxDurationSeconds and with a new idempotencyKey.`;
+      : `Free checks cover videos of up to ${freeLimit}s, and this one did not use up a free check. Upload a shorter version, or add workspace credit (call create_topup_link in MCP, or open Billing in the web app) to raise the limit to ${MAX_INSPECT_DURATION_SECONDS}s. Then call inspect_video without maxDurationSeconds and with a new idempotencyKey.`;
     return { ...error, message: `${error.message} ${advice}` };
   }
 

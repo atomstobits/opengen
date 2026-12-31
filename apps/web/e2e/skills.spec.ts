@@ -1047,6 +1047,123 @@ test.describe('Reverse Video', () => {
     await expect(alert.getByRole('button', { name: 'Try 2 free preview frames' })).toBeVisible();
   });
 
+  test('inspects built-in sample clips via direct hosted MP4 instead of social post URL and offers two-option top-up on funded_workspace_required', async ({
+    page,
+  }) => {
+    const assetRequests: Array<{ url?: string; source?: string }> = [];
+    let forceFundedError = false;
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({
+        json: {
+          authenticated: true,
+          oidcEnabled: true,
+          workspaceId: 'ws-skills-sample',
+          recoveryScope: 'scope-skills-sample',
+          scopes: ['read', 'generate'],
+          role: 'owner',
+        },
+      }),
+    );
+    await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+    await page.route('**/api/balance', (r) =>
+      r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+    );
+    await page.route('**/api/assets', async (r) => {
+      const payload = r.request().postDataJSON() as { url?: string; source?: string };
+      assetRequests.push(payload);
+      if (forceFundedError) {
+        await r.fulfill({
+          status: 402,
+          json: {
+            error: {
+              code: 'funded_workspace_required',
+              message:
+                'You have used your 2 free social video link previews. Add workspace credit to unlock social URL import.',
+            },
+          },
+        });
+        return;
+      }
+      await r.fulfill({
+        json: {
+          assetKey: 'inputs/ws-skills-sample/00000000-0000-4000-8000-000000000099.mp4',
+          state: 'ready',
+        },
+      });
+    });
+    await page.route('**/api/media/inspect', (r) =>
+      r.fulfill({
+        json: {
+          id: 'task-sample-1',
+          workspaceId: 'ws-skills-sample',
+          kind: 'inspect',
+          status: 'succeeded',
+          idempotencyKey: 'k-sample-1',
+          createdAt: '2026-12-30T00:00:00Z',
+          updatedAt: '2026-12-30T00:00:01Z',
+          completedAt: '2026-12-30T00:00:01Z',
+          result: {
+            probe: {
+              durationSeconds: 8.0,
+              width: 1080,
+              height: 1920,
+              fps: 30,
+              hasAudio: true,
+            },
+            shots: [
+              {
+                index: 0,
+                startSeconds: 0,
+                endSeconds: 8.0,
+                durationSeconds: 8.0,
+                midSeconds: 4.0,
+              },
+            ],
+          },
+          outputs: [],
+          error: null,
+          telemetry: {
+            wallMs: 500,
+            outputSeconds: 8.0,
+            mode: 'inspect',
+            upstreamCostMicros: 0,
+            billingMode: 'included-utility',
+          },
+        },
+      }),
+    );
+
+    await page.goto('/skills/reverse-video');
+    forceFundedError = true;
+    await page
+      .getByLabel('Source video URL or social post link')
+      .fill('https://www.tiktok.com/@demo/video/987654');
+    await page.getByRole('button', { name: 'Inspect clip free' }).click();
+
+    const alert = page.locator('#composer [role="alert"]');
+    await expect(alert).toContainText('2 free social video link previews');
+    if (process.env.OPENGEN_EDITION === 'ee') {
+      await expect(alert.getByTestId('skills-error-quick-topup-cta')).toHaveText('Pay $10');
+      const chooseOther = alert.getByTestId('skills-error-choose-amount-cta');
+      await expect(chooseOther).toHaveText('Choose other amount');
+      await expect(chooseOther).toHaveAttribute(
+        'href',
+        /\/billing\?topup=1&returnTo=%2Fskills%2Freverse-video%23composer/,
+      );
+      const trySample = alert.getByRole('button', { name: 'Try a sample clip' });
+      await expect(trySample).toBeVisible();
+      forceFundedError = false;
+      await trySample.click();
+      await page.getByRole('button', { name: 'Inspect clip free' }).click();
+      await expect(page.locator('#composer')).toContainText('8.0s');
+      expect(assetRequests.at(-1)?.url).toMatch(/\.mp4(?:$|\?)/);
+      expect(assetRequests.at(-1)?.url).not.toMatch(
+        /tiktok\.com|x\.com|instagram\.com|youtube\.com/i,
+      );
+    }
+  });
+
   for (const [label, viewport] of [
     ['desktop', { width: 1470, height: 993 }],
     ['mobile', { width: 390, height: 844 }],
