@@ -965,7 +965,7 @@ export class McpOAuthStore {
     if (!requestPattern.test(id)) throw invalid();
     const row = (
       await client.query(
-        `SELECT r.*,c.name AS client_name,c.document_expires_at FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id WHERE r.id=$1 AND r.resource = ANY($2::text[]) ${lock ? 'FOR UPDATE OF r' : ''}`,
+        `SELECT r.*,c.name AS client_name FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id WHERE r.id=$1 AND r.resource = ANY($2::text[]) ${lock ? 'FOR UPDATE OF r' : ''}`,
         [id, this.allowedResources],
       )
     ).rows[0];
