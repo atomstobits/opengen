@@ -146,6 +146,7 @@
   background: var(--raised);
   color: var(--ink);
   font: 560 12.5px/1.2 var(--sans);
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -172,6 +173,12 @@
 .errorBox p {
   margin: 0;
   font: 460 12.5px/1.45 var(--sans);
+  color: var(--danger);
+}
+
+.quickTopUpError {
+  margin: 0;
+  font: 500 12px/1.4 var(--sans);
   color: var(--danger);
 }
 

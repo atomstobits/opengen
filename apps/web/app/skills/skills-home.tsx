@@ -147,7 +147,11 @@ export function SkillsHome({
   const [exampleId, setExampleId] = useState('');
   const [viewing, setViewing] = useState(false);
   const [draft, setDraft] = useState<Draft>(cleanDraft);
-  const loadedExample = examples.find((item) => item.id === exampleId) ?? null;
+  const trimmedDraftUrl = draft.sourceMode === 'url' ? draft.sourceUrl.trim() : '';
+  const matchedSampleExample = trimmedDraftUrl
+    ? (examples.find((item) => item.source.postUrl === trimmedDraftUrl) ?? null)
+    : null;
+  const loadedExample = examples.find((item) => item.id === exampleId) ?? matchedSampleExample;
   const loaded = loadedExample?.title;
   const [loadedEstimate, setLoadedEstimate] = useState<LiveWorkflowEstimate | null>(null);
   const [inDraft, setInDraft] = useState(false);
@@ -649,6 +653,23 @@ export function SkillsHome({
 
   const beginLoginRef = useRef(beginLogin);
   beginLoginRef.current = beginLogin;
+  const inspectBillingReturnTo = composerPath(loadedExample?.id ?? exampleId, pagePath);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const inspectBillingReturnToRef = useRef(inspectBillingReturnTo);
+  inspectBillingReturnToRef.current = inspectBillingReturnTo;
+  const handlePrepareCheckoutReturn = useCallback(() => {
+    const baseReturn = inspectBillingReturnToRef.current;
+    if (typeof window === 'undefined') return baseReturn;
+    const dest = new URL(baseReturn, window.location.origin);
+    try {
+      dest.searchParams.set('resume', saveRemix(sessionStorage, pagePath, draftRef.current));
+    } catch {
+      return baseReturn;
+    }
+    return dest.pathname + dest.search + dest.hash;
+  }, [pagePath]);
+
   const handleInspectLogin = useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) =>
       beginLoginRef.current(e, 'inspect', { autoInspect: true }),
@@ -879,6 +900,9 @@ export function SkillsHome({
               <ReverseVideoInspector
                 sourceMode={draft.sourceMode}
                 sourceUrl={draft.sourceUrl}
+                inspectUrlOverride={matchedSampleExample?.media.originalVideoUrl ?? null}
+                billingReturnTo={inspectBillingReturnTo}
+                onPrepareCheckoutReturn={handlePrepareCheckoutReturn}
                 autoInspect={autoInspect}
                 onAutoInspectHandled={handleAutoInspectHandled}
                 loginHref={inspectLoginHref}

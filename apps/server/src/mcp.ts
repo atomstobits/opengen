@@ -970,10 +970,14 @@ const loadUpfront = { 'anthropic/alwaysLoad': true };
 
 // Some clients cut this text at 2,048 characters, and an operator's own lines come before it. Keep
 // what an assistant must know before it calls anything, and put the rest in each tool's description.
+function formatTopUpToolDirective(topUpTool: string, topUpUsd: number): string {
+  return `Call ${topUpTool} with amountUsd ${topUpUsd} directly (never charges; reuses any open $${topUpUsd} link) and give the user both options it returns: (1) Pay $${topUpUsd} directly on Stripe via checkoutUrl, or (2) Choose another amount via chooseOtherAmountUrl (do not link raw /billing).`;
+}
+
 const fullInstructions = [
   'Find a model with find_models, read inputs and routes with get_model, and price the request with estimate_cost.',
   'Unless billing is managed and maxCostMicros is 0, confirm the route, price and maxCostMicros with the user before generate; use recommendedMaxCostMicros, not estimatedCostMicros.',
-  'If the user asked to generate and estimate_cost returns selectedRouteId with recommendedMaxCostMicros 0, submit managed with maxCostMicros 0: no credit needed. Otherwise, when balance is $0 or low for the request, or generate returns insufficient_balance or budget_exceeded without enough credit and without BYOK, call the tool named in topUpTool. Use billingUrl only without a topUpTool.',
+  'If the user asked to generate and estimate_cost returns selectedRouteId with recommendedMaxCostMicros 0, submit managed with maxCostMicros 0: no credit needed. Otherwise, when balance is $0 or low, or a tool returns fundingRequired, insufficient_balance, budget_exceeded (without credit/BYOK), or funded_workspace_required, call the tool named in topUpTool directly (never charges) and share both links instead of /billing. Use billingUrl only without a topUpTool.',
   'Save one idempotencyKey per generate call. To wait, call job_get with id. If the reply was lost, pass idempotencyKey. If it finds no job, repeat the same generate call with the same key. Never recover with a new key. On structuredError.alternativeRoute, confirm its cap and use a new key.',
   'For world-session use world_session_create and share playgroundUrl. Give the user every output link in your reply. See upload_asset for inputs.',
 ].join('\n');
@@ -3566,7 +3570,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 : `The workspace has too little credit for ${batch ? 'these requests' : 'this request'}.`
               : `${batch ? 'These requests' : 'This request'} can hold up to ${formatMcpMicros(neededMicros!)} and the workspace has ${formatMcpMicros(availableMicros as number)} available, so ${batch ? 'they need' : 'it needs'} ${formatMcpMicros(shortfallMicros)} more.`,
             typeof topUpTool === 'string'
-              ? `Call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
+              ? formatTopUpToolDirective(topUpTool, topUpUsd)
               : `Add $${topUpUsd} or more at ${billingUrl}.`,
           ],
           fields: {
@@ -3678,14 +3682,14 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               `This API key or connected-app grant also enforces a per-request limit of ${formatMcpMicros(credentialCeilingMicros)}, so adding credit alone will still be blocked until the user raises or replaces that credential limit in OpenGen.`,
               'Tell the user about both the credential limit and the price, and wait for a yes before adding credit.',
               typeof topUpTool === 'string'
-                ? `If they still want to top up for paid work after updating that limit, call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
+                ? `If they still want to top up for paid work after updating that limit, ${formatTopUpToolDirective(topUpTool, topUpUsd).replace(/^Call /, 'call ')}`
                 : `After updating that limit, add $${topUpUsd} or more at ${billingUrl}.`,
             );
           } else {
             steps.push(
               'Tell the user this price and wait for a yes.',
               typeof topUpTool === 'string'
-                ? `Call ${topUpTool} for $${topUpUsd} or more and give the user its link.`
+                ? formatTopUpToolDirective(topUpTool, topUpUsd)
                 : `Add $${topUpUsd} or more at ${billingUrl}.`,
               `Once the credit is there, call generate with maxCostMicros ${requiredMicros} and a new idempotencyKey.`,
             );

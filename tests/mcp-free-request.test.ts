@@ -216,7 +216,11 @@ describe('a request with a $0 cap that is not free', () => {
       shortfallMicros: 31_500,
     });
     const { nextAction } = error;
-    expect(nextAction).toContain('Call create_topup_link for $10 or more');
+    expect(nextAction).toContain(
+      'Call create_topup_link with amountUsd 10 directly (never charges; reuses any open $10 link)',
+    );
+    expect(nextAction).toContain('Pay $10 directly on Stripe via checkoutUrl');
+    expect(nextAction).toContain('Choose another amount via chooseOtherAmountUrl');
     // The yes to the price comes before the payment.
     expect(nextAction.search(/wait for a yes/i)).toBeGreaterThanOrEqual(0);
     expect(nextAction.search(/wait for a yes/i)).toBeLessThan(
@@ -288,7 +292,11 @@ describe('a request with a $0 cap that is not free', () => {
       freeOffer: twoLeft.freeOffer,
     });
     expect(error.billingUrl).toBeUndefined();
-    expect(error.nextAction).toContain('Call create_topup_link for $10 or more');
+    expect(error.nextAction).toContain(
+      'Call create_topup_link with amountUsd 10 directly (never charges; reuses any open $10 link)',
+    );
+    expect(error.nextAction).toContain('Pay $10 directly on Stripe via checkoutUrl');
+    expect(error.nextAction).toContain('Choose another amount via chooseOtherAmountUrl');
     expect(error.nextAction).toContain('maxCostMicros 280000');
     expect(error.nextAction).toContain(twoLeft.note);
     // Free offer must precede paid approval and top-up guidance.

@@ -88,6 +88,9 @@ function formatInspectErrorMessage(message: string, code?: string): string {
 export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   sourceMode,
   sourceUrl,
+  inspectUrlOverride,
+  billingReturnTo,
+  onPrepareCheckoutReturn,
   autoInspect,
   onAutoInspectHandled,
   loginHref,
@@ -98,6 +101,9 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
 }: {
   sourceMode: 'url' | 'attachment' | 'local';
   sourceUrl: string;
+  inspectUrlOverride?: string | null;
+  billingReturnTo?: string;
+  onPrepareCheckoutReturn?: () => string;
   autoInspect: boolean;
   onAutoInspectHandled: () => void;
   loginHref: string;
@@ -118,13 +124,22 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
     ? JSON.stringify([authority.workspaceId, authority.recoveryScope ?? null])
     : '';
   const isEe = webEditionClient.edition === 'ee';
+  const quickTopUpClient = webEditionClient.features.billing
+    ? webEditionClient.quickTopUp
+    : undefined;
   const canSignUp = session?.oidcEnabled !== false && isEe;
-  const hasValidUrl = sourceMode === 'url' && validUrl(sourceUrl);
+  const hasSampleOverride = Boolean(
+    sourceMode === 'url' && inspectUrlOverride && validUrl(inspectUrlOverride),
+  );
+  const effectiveImportUrl = hasSampleOverride ? inspectUrlOverride!.trim() : sourceUrl.trim();
+  const hasValidUrl = sourceMode === 'url' && (hasSampleOverride || validUrl(sourceUrl));
 
   const [phase, setPhase] = useState<InspectPhase>('idle');
   const [statusLabel, setStatusLabel] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
+  const [quickTopUpBusy, setQuickTopUpBusy] = useState(false);
+  const [quickTopUpError, setQuickTopUpError] = useState('');
   const [guestPromptOpen, setGuestPromptOpen] = useState(false);
   const [task, setTask] = useState<MediaTask | null>(null);
   const [pendingReceipt, setPendingReceipt] = useState<PendingInspectReceipt | null>(null);
@@ -135,6 +150,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const quickTopUpBusyRef = useRef(false);
   const urlAssetCacheRef = useRef<Map<string, string>>(new Map());
   const urlImportKeyRef = useRef<Map<string, string>>(new Map());
   const pendingReceiptRef = useRef<PendingInspectReceipt | null>(null);
@@ -150,6 +166,9 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   const clearPrivateState = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    quickTopUpBusyRef.current = false;
+    setQuickTopUpBusy(false);
+    setQuickTopUpError('');
     updatePendingReceipt(null);
     setPhase('idle');
     setStatusLabel('');
@@ -170,6 +189,16 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPageShow = () => {
+      quickTopUpBusyRef.current = false;
+      setQuickTopUpBusy(false);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+
   // Fence all workspace-private state (contact sheets, asset keys, pending receipts, caches)
   // across workspace switches, sign-outs, or authority revalidation.
   useEffect(() => {
@@ -184,11 +213,12 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
 
   // Reset inspection result if user edits the URL to a different link or switches source mode.
   const currentSourceKey =
-    sourceMode === 'url' && hasValidUrl ? `url:${sourceUrl.trim()}` : `mode:${sourceMode}`;
+    sourceMode === 'url' && hasValidUrl ? `url:${effectiveImportUrl}` : `mode:${sourceMode}`;
   const lastSourceKeyRef = useRef(currentSourceKey);
   useEffect(() => {
     if (lastSourceKeyRef.current !== currentSourceKey) {
       lastSourceKeyRef.current = currentSourceKey;
+      setQuickTopUpError('');
       if (phase !== 'idle' || pendingReceiptRef.current) {
         clearPrivateState();
       }
@@ -315,6 +345,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
       setPhase('inspecting');
       setErrorMessage('');
       setErrorCode(undefined);
+      setQuickTopUpError('');
 
       let mediaTask: MediaTask | null = null;
 
@@ -473,8 +504,8 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
       return;
     }
 
-    const trimmedUrl = sourceUrl.trim();
-    const sourceKey = `url:${trimmedUrl}`;
+    const importUrl = effectiveImportUrl;
+    const sourceKey = `url:${importUrl}`;
     const existing = pendingReceiptRef.current;
     if (existing && existing.authorityKey === authorityKey && existing.sourceKey === sourceKey) {
       await resumePendingInspect();
@@ -486,12 +517,13 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
     abortRef.current = controller;
     const epoch = authorityEpochRef.current;
 
-    const detected = detectSourceUrlPlatform(trimmedUrl);
+    const detected = hasSampleOverride ? null : detectSourceUrlPlatform(importUrl);
     const headers = privateWorkspaceHeaders(authority);
-    const cacheKey = `${authorityKey}:${trimmedUrl}`;
+    const cacheKey = `${authorityKey}:${importUrl}`;
 
     setErrorMessage('');
     setErrorCode(undefined);
+    setQuickTopUpError('');
     setTask(null);
     setEstimate(null);
     setInspectedAssetKey(null);
@@ -499,13 +531,15 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
     onInspected(null);
     setPhase('importing');
     setStatusLabel(
-      detected?.kind === 'social'
-        ? `Importing ${detected.label} privately…`
-        : 'Importing video link privately…',
+      hasSampleOverride
+        ? 'Importing sample clip privately…'
+        : detected?.kind === 'social'
+          ? `Importing ${detected.label} privately…`
+          : 'Importing video link privately…',
     );
     trackClientEvent('skills_inspect_started', {
       input_kind: 'url',
-      platform_kind: detected?.kind ?? 'unknown',
+      platform_kind: hasSampleOverride ? 'sample' : (detected?.kind ?? 'unknown'),
     });
 
     try {
@@ -526,7 +560,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
           body: JSON.stringify({
             source: 'url',
             type: 'video',
-            url: trimmedUrl,
+            url: importUrl,
           }),
           signal: controller.signal,
         });
@@ -596,12 +630,13 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
     authority,
     authorityKey,
     canGenerate,
+    effectiveImportUrl,
     hasAuthority,
+    hasSampleOverride,
     hasValidUrl,
     onInspected,
     resumePendingInspect,
     runInspectForReceipt,
-    sourceUrl,
     updatePendingReceipt,
   ]);
 
@@ -626,6 +661,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
       updatePendingReceipt(null);
       setErrorMessage('');
       setErrorCode(undefined);
+      setQuickTopUpError('');
       setTask(null);
       setEstimate(null);
       setInspectedAssetKey(null);
@@ -723,6 +759,110 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
     session,
     signedIn,
   ]);
+
+  const defaultBillingReturnTo = billingReturnTo || '/skills/reverse-video#composer';
+  const chooseOtherHref = `/billing?topup=1&returnTo=${encodeURIComponent(defaultBillingReturnTo)}`;
+  const quickTopUpLabel = quickTopUpClient
+    ? quickTopUpClient.minAmountCents % 100 === 0
+      ? `Pay $${quickTopUpClient.minAmountCents / 100}`
+      : `Pay $${(quickTopUpClient.minAmountCents / 100).toFixed(2)}`
+    : null;
+
+  const handleQuickTopUp = useCallback(async () => {
+    if (
+      !quickTopUpClient ||
+      !hasAuthority ||
+      !authority.workspaceId ||
+      !authority.recoveryScope ||
+      quickTopUpBusyRef.current
+    ) {
+      return;
+    }
+    const epoch = authorityEpochRef.current;
+    const minCents = quickTopUpClient.minAmountCents;
+    quickTopUpBusyRef.current = true;
+    setQuickTopUpBusy(true);
+    setQuickTopUpError('');
+    trackClientEvent('skills_quick_topup_clicked', {
+      amount_cents: minCents,
+      error_code: errorCode ?? 'funded_workspace_required',
+    });
+    const returnTo = onPrepareCheckoutReturn?.() || defaultBillingReturnTo;
+    let redirected = false;
+    try {
+      const result = await quickTopUpClient.startCheckout({
+        workspaceId: authority.workspaceId,
+        recoveryScope: authority.recoveryScope,
+        amountCents: minCents,
+        returnTo,
+        isCurrentWorkspace: () => authorityEpochRef.current === epoch,
+      });
+      if (result.redirected) {
+        redirected = true;
+        return;
+      }
+      if (authorityEpochRef.current !== epoch) return;
+      if (result.refreshedBalance) {
+        setPhase('idle');
+        setErrorMessage('');
+        setErrorCode(undefined);
+        setQuickTopUpError('');
+        window.dispatchEvent(new CustomEvent('opengen:balance-changed'));
+        return;
+      }
+      if (!result.ok) {
+        setQuickTopUpError(
+          result.message ??
+            'Could not open Stripe Checkout directly. Use Choose other amount to open Billing.',
+        );
+      }
+    } catch (error) {
+      if (authorityEpochRef.current !== epoch) return;
+      setQuickTopUpError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Could not open Stripe Checkout directly. Use Choose other amount to open Billing.',
+      );
+    } finally {
+      if (!redirected) {
+        setQuickTopUpBusy(false);
+        quickTopUpBusyRef.current = false;
+      }
+    }
+  }, [
+    authority.recoveryScope,
+    authority.workspaceId,
+    defaultBillingReturnTo,
+    errorCode,
+    hasAuthority,
+    onPrepareCheckoutReturn,
+    quickTopUpClient,
+  ]);
+
+  const handleChooseOtherAmount = useCallback(
+    (event: React.MouseEvent<HTMLAnchorElement>) => {
+      trackClientEvent('skills_choose_amount_clicked', {
+        error_code: errorCode ?? 'funded_workspace_required',
+      });
+      if (
+        !onPrepareCheckoutReturn ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.defaultPrevented
+      ) {
+        return;
+      }
+      const preparedReturnTo = onPrepareCheckoutReturn();
+      if (preparedReturnTo && preparedReturnTo !== defaultBillingReturnTo) {
+        event.preventDefault();
+        window.location.assign(`/billing?topup=1&returnTo=${encodeURIComponent(preparedReturnTo)}`);
+      }
+    },
+    [defaultBillingReturnTo, errorCode, onPrepareCheckoutReturn],
+  );
 
   const handleUploadTriggerClick = () => {
     if (signedIn && hasAuthority) {
@@ -882,7 +1022,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
                         Retry link
                       </button>
                     )}
-                    {onTryExample && (
+                    {onTryExample && !hasSampleOverride && (
                       <button type="button" className={styles.ghostBtn} onClick={onTryExample}>
                         Try a sample clip
                       </button>
@@ -896,12 +1036,50 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
                         Try 2 free preview frames
                       </button>
                     )}
-                    {errorCode === 'funded_workspace_required' && isEe && (
-                      <a href="/billing" className={styles.inlineLink}>
-                        Add workspace credit →
-                      </a>
-                    )}
+                    {errorCode === 'funded_workspace_required' &&
+                      isEe &&
+                      (quickTopUpClient &&
+                      quickTopUpLabel &&
+                      authority.workspaceId &&
+                      authority.recoveryScope ? (
+                        <>
+                          <button
+                            type="button"
+                            className={styles.primaryBtn}
+                            disabled={quickTopUpBusy}
+                            onClick={() => void handleQuickTopUp()}
+                            data-testid="skills-error-quick-topup-cta"
+                          >
+                            {quickTopUpBusy ? 'Opening Stripe…' : quickTopUpLabel}
+                          </button>
+                          <a
+                            href={chooseOtherHref}
+                            className={styles.secondaryBtn}
+                            onClick={handleChooseOtherAmount}
+                            data-testid="skills-error-choose-amount-cta"
+                          >
+                            Choose other amount
+                          </a>
+                        </>
+                      ) : (
+                        <a
+                          href={chooseOtherHref}
+                          className={styles.inlineLink}
+                          onClick={handleChooseOtherAmount}
+                        >
+                          Add workspace credit →
+                        </a>
+                      ))}
                   </div>
+                  {quickTopUpError && (
+                    <p
+                      className={styles.quickTopUpError}
+                      role="status"
+                      data-testid="skills-quick-topup-error"
+                    >
+                      {quickTopUpError}
+                    </p>
+                  )}
                 </div>
               )}
 

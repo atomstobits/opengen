@@ -995,7 +995,7 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
         minTopUpUsd: 5,
       });
       expect(zeroVar.content[0].text).toContain(
-        'Call create_topup_link for $5 or more and give the user its link.',
+        'Call create_topup_link with amountUsd 5 directly (never charges; reuses any open $5 link) and give the user both options it returns: (1) Pay $5 directly on Stripe via checkoutUrl, or (2) Choose another amount via chooseOtherAmountUrl (do not link raw /billing).',
       );
       expect(zeroVar.content[0].text).not.toMatch(/[{}]|"\w+":/);
 
