@@ -777,6 +777,10 @@ export async function registerAccounts(
         requireAccountStore: store,
         pendingMcpAuthorization: async (id: string) =>
           options.engine?.mcpOAuth?.pendingAuthorization(id),
+        pendingMcpAuthorizationSummary: async (id: string) =>
+          (await options.engine?.mcpOAuth?.pendingAuthorizationSummary?.(id)) ?? null,
+        autoApproveMcpCombinedLogin: async (id: string, actor: Principal) =>
+          (await options.engine?.mcpOAuth?.tryAutoApproveFromCombinedLogin?.(id, actor)) ?? null,
         mcpAssistant: (id: string) => authorizationAssistant(options.engine?.mcpOAuth, id),
         buildOidcAuthorizationUrl: async ({ redirectUri, state, nonce, codeChallenge }) =>
           oidc.buildAuthorizationUrl(await config(), {

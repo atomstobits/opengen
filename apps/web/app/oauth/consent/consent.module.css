@@ -237,6 +237,78 @@
   color: var(--subtle);
   margin-top: 4px;
 }
+.troubleshootDetails {
+  margin-top: 20px;
+  max-width: 38ch;
+}
+.troubleshootDetails summary {
+  cursor: pointer;
+  color: var(--subtle);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.troubleshootDetails summary:hover {
+  color: var(--ink);
+}
+.troubleshootDetails .endpointBox {
+  margin-top: 10px;
+}
+.singleWorkspace {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 6px;
+  background: var(--canvas);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.singleWorkspaceLabel {
+  color: var(--subtle);
+  font-weight: 500;
+}
+.singleWorkspace strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.permissionSummary {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 6px;
+  background: var(--canvas);
+}
+.permissionSummary > p {
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.permissionsDetails summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.permissionsDetails summary:hover {
+  color: var(--ink);
+}
+.permissionsDetails[open] .permissions {
+  margin-top: 10px;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 .workspace {
   display: grid;
   gap: 9px;
@@ -422,6 +494,22 @@
   .endpointBox {
     margin-top: 16px;
     max-width: none;
+  }
+  .troubleshootDetails {
+    margin-top: 12px;
+    max-width: none;
+  }
+  .singleWorkspace {
+    padding: 8px 12px;
+    font-size: 13.5px;
+  }
+  .permissionSummary {
+    padding: 11px 12px;
+    gap: 8px;
+  }
+  .permissionSummary > p {
+    font-size: 13.5px;
+    line-height: 1.45;
   }
   .card {
     border-radius: 8px;

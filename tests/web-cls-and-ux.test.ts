@@ -461,12 +461,20 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
       /@media\s*\(max-width:\s*740px\)\s*\{[\s\S]*?grid-template-areas:\s*'intro'\s*'request'\s*'meta';/s,
     );
 
-    // 1-click consent: no redundant 3rd trust checkbox gating Authorize client, neutral Workspace label,
-    // above-the-fold $0.00 reassurance without distracting links, and friendly already-connected state.
+    // 1-click consent: no redundant 3rd trust checkbox, simplified single-workspace row & collapsed
+    // permission customization, above-the-fold $0.00 reassurance without distracting links,
+    // client-specific Connect CTA, assistant telemetry on consent view, and friendly already-connected state.
     expect(consentTsx).not.toContain('I trust this client');
     expect(consentTsx).not.toContain('Paying workspace');
+    expect(consentTsx).not.toContain('styles.billable');
     expect(consentTsx).toContain('<label htmlFor="consent-workspace">Workspace</label>');
+    expect(consentTsx).toContain('data-testid="oauth-single-workspace"');
+    expect(consentTsx).toContain('data-testid="oauth-permissions-summary"');
+    expect(consentTsx).toContain('data-testid="oauth-customize-permissions"');
+    expect(consentTsx).toContain('data-testid="oauth-endpoint-troubleshooting"');
     expect(consentTsx).toContain('data-testid="oauth-already-connected"');
+    expect(consentTsx).toContain('assistant: data.assistant');
+    expect(consentTsx).toContain('Connect {appName}');
     const actionsIdx = consentTsx.indexOf('className={styles.actions}');
     const zeroBalanceIdx = consentTsx.indexOf('data-testid="oauth-zero-balance-callout"');
     expect(actionsIdx).toBeGreaterThan(-1);
