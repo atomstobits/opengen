@@ -173,7 +173,7 @@ export interface ServerFreeOffer {
   };
   /**
    * Optional ready template for free image-edit on the same route (still needs the uploaded
-   * assetKey in the named image input field, plus input.prompt and a new idempotencyKey).
+   * assetKey inside canonical input.references, plus input.prompt and a new idempotencyKey).
    */
   readonly editArguments?: {
     readonly modelId: string;
@@ -181,7 +181,6 @@ export interface ServerFreeOffer {
     readonly billing: 'managed';
     readonly maxCostMicros: 0;
     readonly waitMs: number;
-    readonly imageInputField: 'references' | 'image';
   };
 }
 
@@ -211,15 +210,10 @@ function formatInlineArgs(args: {
   return `${args.modelId}, ${args.operation}, billing ${args.billing}, maxCostMicros ${args.maxCostMicros}, waitMs ${args.waitMs}`;
 }
 
-function formatImageInputHint(imageInputField: 'references' | 'image', assetKey?: string): string {
-  if (imageInputField === 'references') {
-    return assetKey
-      ? `input.references containing an image entry for assetKey ${assetKey}`
-      : 'input.references containing an image entry with the uploaded assetKey';
-  }
+function formatImageReferencesHint(assetKey?: string): string {
   return assetKey
-    ? `input.image set to assetKey ${assetKey}`
-    : 'input.image set to the uploaded assetKey';
+    ? `input.references containing an image entry with asset.assetKey ${assetKey}`
+    : 'input.references containing an image entry with the uploaded asset.assetKey';
 }
 
 /**
@@ -230,7 +224,7 @@ export function formatFreeOfferUseText(offer?: ServerFreeOffer): string {
   if (!offer?.arguments) return useFreeOfferArguments;
   const base = buildUseFreeOfferPrompt(formatInlineArgs(offer.arguments));
   if (!offer.editArguments) return base;
-  return `${base} For an uploaded image, image-edit is also $0 on the same route with managed billing and maxCostMicros 0 (${formatInlineArgs(offer.editArguments)}, ${formatImageInputHint(offer.editArguments.imageInputField)}, input.prompt and a new idempotencyKey).`;
+  return `${base} For an uploaded image, image-edit is also $0 on the same route with managed billing and maxCostMicros 0 (${formatInlineArgs(offer.editArguments)}, ${formatImageReferencesHint()}, input.prompt and a new idempotencyKey).`;
 }
 
 /**
@@ -242,12 +236,12 @@ export function formatFreeOfferInsteadText(
   requestedOperation?: Operation,
 ): string {
   if (requestedOperation === 'image-edit' && offer?.editArguments) {
-    return `You may offer the user a free image-edit instead. Only if they say yes, call generate with freeOffer.editArguments (${formatInlineArgs(offer.editArguments)}), ${formatImageInputHint(offer.editArguments.imageInputField)}, their prompt as input.prompt and a new idempotencyKey. It uses managed billing with a cap of 0, so it cannot cost anything.`;
+    return `You may offer the user a free image-edit instead. Only if they say yes, call generate with freeOffer.editArguments (${formatInlineArgs(offer.editArguments)}), ${formatImageReferencesHint()}, their prompt as input.prompt and a new idempotencyKey. It uses managed billing with a cap of 0, so it cannot cost anything.`;
   }
   if (!offer?.arguments) return offerFreeOfferArguments;
   const base = buildOfferFreeOfferPrompt(formatInlineArgs(offer.arguments));
   if (!offer.editArguments) return base;
-  return `${base} Free image-edit is also available on the same route with managed billing and maxCostMicros 0 using ${formatImageInputHint(offer.editArguments.imageInputField)}.`;
+  return `${base} Free image-edit is also available on the same route with managed billing and maxCostMicros 0 using ${formatImageReferencesHint()}.`;
 }
 
 /**
@@ -259,7 +253,7 @@ export function formatFreeImageUploadTip(
   assetKey: string,
 ): string | undefined {
   if (!offer.editArguments) return undefined;
-  return `${note} Free image-edit is ready for this uploaded image at $0 with managed billing and maxCostMicros 0. If the user wants a free edit before adding credit, call generate with ${formatInlineArgs(offer.editArguments)}, ${formatImageInputHint(offer.editArguments.imageInputField, assetKey)}, input.prompt and a new idempotencyKey.`;
+  return `${note} Free image-edit is ready for this uploaded image at $0 with managed billing and maxCostMicros 0. If the user wants a free edit before adding credit, call generate with ${formatInlineArgs(offer.editArguments)}, ${formatImageReferencesHint(assetKey)}, input.prompt and a new idempotencyKey.`;
 }
 
 /** What one workspace can still make for free. */

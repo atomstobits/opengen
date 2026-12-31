@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalog } from '@media-router/catalog';
 import { modelLifecycles } from '@media-router/contracts';
+import { validateGenerationInput } from '@media-router/contracts/generation';
 import type { AccountStore } from '@media-router/engine';
 import { buildApp, type EngineLike } from '../apps/server/src/app';
 import {
+  formatFreeImageUploadTip,
   formatFreeOfferInsteadText,
   formatFreeOfferUseText,
   offerFreeOfferArguments,
@@ -11,6 +13,7 @@ import {
   type ServerExtension,
   type ServerWorkspaceFreeOffer,
 } from '../apps/server/src/extensions';
+import { generationSchema } from '../apps/server/src/validation';
 
 const id = 'acb44a4c-3cc8-4c24-a44c-8c78829d585d';
 const modelId = 'kling/kling-image-4.0';
@@ -741,7 +744,6 @@ describe('a search that finds a free offer', () => {
           billing: 'managed',
           maxCostMicros: 0,
           waitMs: 40_000,
-          imageInputField: 'references',
         },
       },
     };
@@ -773,7 +775,6 @@ describe('free-first image routing, image upload free-edit tips, and OAuth conse
         billing: 'managed' as const,
         maxCostMicros: 0 as const,
         waitMs: 40_000,
-        imageInputField: 'references' as const,
       },
     };
     const hosted: ServerExtension = {
@@ -901,7 +902,6 @@ describe('free-first image routing, image upload free-edit tips, and OAuth conse
         billing: 'managed' as const,
         maxCostMicros: 0 as const,
         waitMs: 40_000,
-        imageInputField: 'references' as const,
       },
     };
     let balanceMicros = 0;
@@ -985,7 +985,7 @@ describe('free-first image routing, image upload free-edit tips, and OAuth conse
     }
   });
 
-  it('keeps inline free-offer text variants in strict parity with the canonical prompt templates', () => {
+  it('keeps inline free-offer text variants in strict parity with the canonical prompt templates and shared request schema', () => {
     const normalizeInlineArgs = (text: string) =>
       text.replace(/freeOffer\.arguments \([^)]+\)/g, 'freeOffer.arguments');
     expect(normalizeInlineArgs(formatFreeOfferUseText(twoLeft.freeOffer))).toBe(
@@ -994,6 +994,33 @@ describe('free-first image routing, image upload free-edit tips, and OAuth conse
     expect(normalizeInlineArgs(formatFreeOfferInsteadText(twoLeft.freeOffer))).toBe(
       offerFreeOfferArguments,
     );
+
+    const offerWithEdit = {
+      ...twoLeft.freeOffer!,
+      coveredOperations: ['text-to-image' as const, 'image-edit' as const],
+      editArguments: {
+        modelId,
+        operation: 'image-edit' as const,
+        billing: 'managed' as const,
+        maxCostMicros: 0 as const,
+        waitMs: 40_000,
+      },
+    };
+    const assetKey = 'inputs/user-owner/11111111-2222-3333-4444-555555555555.png';
+    const editHint = formatFreeImageUploadTip(twoLeft.note, offerWithEdit, assetKey)!;
+    expect(editHint).toContain('input.references containing an image entry with asset.assetKey');
+    expect(editHint).not.toContain('input.image');
+
+    const { waitMs: _waitMs, ...editEnvelope } = offerWithEdit.editArguments;
+    const canonicalEditRequest = {
+      ...editEnvelope,
+      input: {
+        prompt: 'Warm morning sunlight',
+        references: [{ type: 'image' as const, asset: { assetKey } }],
+      },
+    };
+    const parsed = generationSchema.parse(canonicalEditRequest);
+    expect(() => validateGenerationInput(parsed, catalog)).not.toThrow();
   });
 
   it('enriches personal workspaces on GET /oauth/consent with workspace freeOffer and leaves team workspaces untouched', async () => {

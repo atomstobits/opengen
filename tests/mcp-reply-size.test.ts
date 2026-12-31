@@ -1024,7 +1024,6 @@ describe('the size of an enriched free-generation success reply', () => {
                 billing: 'managed',
                 maxCostMicros: 0,
                 waitMs: 40_000,
-                imageInputField: 'references',
               },
             },
           }),
