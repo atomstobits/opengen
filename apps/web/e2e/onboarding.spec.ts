@@ -288,8 +288,9 @@ test('consent can be denied without approving billable permissions', async ({ pa
       });
   });
   await page.goto(`/oauth/consent?request=${requestId}`);
-  const authorize = page.getByRole('button', { name: 'Authorize client', exact: true });
+  const authorize = page.getByRole('button', { name: 'Connect Fixture client', exact: true });
   await expect(authorize).toBeEnabled();
+  await page.getByTestId('oauth-customize-permissions').locator('summary').click();
   await page.getByRole('checkbox', { name: /Read workspace activity/ }).uncheck();
   await page.getByRole('checkbox', { name: /Generate images and video/ }).uncheck();
   await expect(authorize).toBeDisabled();
@@ -299,7 +300,7 @@ test('consent can be denied without approving billable permissions', async ({ pa
   await expect(page).toHaveURL(/error=access_denied/);
 });
 
-test('consent supports 1-click $0 approval with above-fold reassurance and friendly already-connected reload state', async ({
+test('consent supports simplified 1-click $0 approval, hides single-workspace picker, shows multi-workspace picker, and renders friendly already-connected reload state', async ({
   page,
   baseURL,
 }) => {
@@ -307,6 +308,7 @@ test('consent supports 1-click $0 approval with above-fold reassurance and frien
   const requestId = `og_req_${'a'.repeat(43)}`;
   let completionState: 'connected' | 'pending' | 'expired' | null = null;
   let decision: Record<string, unknown> | undefined;
+  let multiWorkspace = false;
   await page.route('**/api/oauth/consent**', async (route) => {
     if (route.request().method() === 'POST') {
       decision = route.request().postDataJSON();
@@ -318,6 +320,7 @@ test('consent supports 1-click $0 approval with above-fold reassurance and frien
       await route.fulfill({
         json: {
           ...(completionState ? { alreadyCompleted: true, completionState } : {}),
+          assistant: 'claude',
           client: {
             id: 'https://claude.ai/oauth/mcp-oauth-client-metadata',
             name: 'Claude',
@@ -326,9 +329,17 @@ test('consent supports 1-click $0 approval with above-fold reassurance and frien
           },
           requestedScopes: ['read', 'generate'],
           availableScopes: ['read', 'generate'],
-          workspaces: [
-            { id: 'user-personal-a', name: 'Personal', role: 'admin', availableMicros: 0 },
-          ],
+          workspaces: multiWorkspace
+            ? [
+                { id: 'user-personal-a', name: 'Personal', role: 'admin', availableMicros: 0 },
+                {
+                  id: 'team-studio-b',
+                  name: 'Studio Team',
+                  role: 'member',
+                  availableMicros: 5000000,
+                },
+              ]
+            : [{ id: 'user-personal-a', name: 'Personal', role: 'admin', availableMicros: 0 }],
           resource: 'https://opengen.example/mcp',
         },
       });
@@ -337,18 +348,33 @@ test('consent supports 1-click $0 approval with above-fold reassurance and frien
 
   await page.goto(`/oauth/consent?request=${requestId}`);
   const card = page.getByRole('region', { name: 'Agent authorization' });
-  await expect(card.getByLabel('Workspace', { exact: true })).toBeVisible();
+  // Single workspace: compact summary row shown, redundant <select> hidden.
+  await expect(card.getByTestId('oauth-single-workspace')).toContainText('Personal · $0.00');
+  await expect(card.getByLabel('Workspace', { exact: true })).toHaveCount(0);
+  // Active approval collapses endpoint troubleshooting and permission checkboxes by default.
+  await expect(page.getByTestId('oauth-endpoint-troubleshooting')).not.toHaveAttribute('open', '');
+  await expect(card.getByTestId('oauth-permissions-summary')).toContainText(
+    'Allows claude.ai to view workspace activity & models',
+  );
+  await expect(card.getByTestId('oauth-customize-permissions')).not.toHaveAttribute('open', '');
   const callout = card.getByTestId('oauth-zero-balance-callout');
   await expect(callout).toBeVisible();
   await expect(callout).toContainText('No credit needed to connect ($0.00 balance).');
   await expect(callout.locator('a')).toHaveCount(0);
-  const authorize = card.getByRole('button', { name: 'Authorize client', exact: true });
+  const authorize = card.getByRole('button', { name: 'Connect claude.ai', exact: true });
   expect((await callout.boundingBox())!.y).toBeLessThan((await authorize.boundingBox())!.y);
   await expect(authorize).toBeInViewport({ ratio: 1 });
-  await expect(card.getByRole('checkbox')).toHaveCount(2);
   await expect(authorize).toBeEnabled();
-  await authorize.click();
+
+  // Multi-workspace accounts still get the explicit workspace dropdown.
+  multiWorkspace = true;
+  await page.goto(`/oauth/consent?request=${requestId}`);
+  await expect(card.getByLabel('Workspace', { exact: true })).toBeVisible();
+  await expect(card.getByTestId('oauth-single-workspace')).toHaveCount(0);
+  await card.getByLabel('Workspace', { exact: true }).selectOption('team-studio-b');
+  await card.getByRole('button', { name: 'Connect claude.ai', exact: true }).click();
   await expect.poll(() => decision?.approve).toBe(true);
+  expect(decision?.workspaceId).toBe('team-studio-b');
   await expect(page).toHaveURL(/code=fixture_code/);
 
   // Reloading after code redemption renders a calm Already connected card.
@@ -410,12 +436,12 @@ test('approving a terminal on another device shows its code and ends on our own 
   await expect(warning).toBeInViewport({ ratio: 1 });
   const top = async (locator: Locator) => (await locator.boundingBox())!.y;
   expect(await top(code)).toBeLessThan(await top(warning));
-  expect(await top(warning)).toBeLessThan(await top(card.getByLabel('Workspace', { exact: true })));
+  expect(await top(warning)).toBeLessThan(await top(card.getByTestId('oauth-single-workspace')));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
   await page.screenshot({ path: testInfo.outputPath('consent-device.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Authorize client', exact: true }).click();
+  await page.getByRole('button', { name: 'Connect OpenGen CLI', exact: true }).click();
   await expect(page).toHaveURL(/\/oauth\/device\?result=approved$/);
   await expect(page.getByRole('heading', { name: 'Connected.', exact: true })).toBeVisible();
 });

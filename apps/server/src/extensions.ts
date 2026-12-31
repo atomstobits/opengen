@@ -2,7 +2,14 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import type { z } from 'zod';
 import type { Operation } from '@media-router/contracts';
-import type { AccountStore, AssistantFamily, KeyScope, Principal } from '@media-router/engine';
+import type {
+  AccountStore,
+  AssistantFamily,
+  KeyScope,
+  McpAutoApprovalResult,
+  PendingAuthorizationSummary,
+  Principal,
+} from '@media-router/engine';
 import type { AccountsEngine } from './accounts.js';
 import type { AppOptions } from './app.js';
 import { withinTime } from './within-time.js';
@@ -37,6 +44,11 @@ export interface AuthExtensionContext {
   unauthorized: () => Error;
   requireAccountStore: () => AccountStore;
   pendingMcpAuthorization: (id: string) => Promise<unknown>;
+  pendingMcpAuthorizationSummary?: (id: string) => Promise<PendingAuthorizationSummary | null>;
+  autoApproveMcpCombinedLogin?: (
+    id: string,
+    actor: Principal,
+  ) => Promise<McpAutoApprovalResult | null>;
   /**
    * Which assistant an authorization request belongs to, for analytics only: an app can call itself
    * anything. Null when that is not known. It never rejects and answers within half a second.

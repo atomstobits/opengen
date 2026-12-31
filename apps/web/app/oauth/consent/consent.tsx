@@ -16,6 +16,8 @@ interface View {
   alreadyCompleted?: boolean;
   /** Distinguishes redeemed token exchange from an in-flight or expired code handoff. */
   completionState?: 'connected' | 'pending' | 'expired';
+  /** Coarse assistant family for analytics only (never used for authorization decisions). */
+  assistant?: string;
   /** `host` serves the app's details. It is null when the app registered instead. */
   client: {
     id: string;
@@ -116,6 +118,10 @@ export function McpConsent({
         if (!data.alreadyCompleted) {
           trackClientEvent('mcp_oauth_consent_viewed', {
             scopes: Array.isArray(data.availableScopes) ? data.availableScopes.join(',') : '',
+            ...(typeof data.assistant === 'string' && data.assistant
+              ? { assistant: data.assistant }
+              : {}),
+            workspace_count: Array.isArray(data.workspaces) ? data.workspaces.length : 0,
           });
         }
       })
@@ -170,11 +176,49 @@ export function McpConsent({
   const hasFreeStarter = remainingFreeUnits !== null && remainingFreeUnits > 0;
   const starterPrompt =
     'Use OpenGen to generate a free starter image of coffee dripping through a ceramic dripper in warm morning light.';
-  const needsFunding = selectedBalanceMicros === 0 && selected.includes('generate');
+  const hasSingleWorkspace = Boolean(view && view.workspaces.length === 1 && selectedWorkspace);
+  const isActiveConsent = Boolean(view && !view.alreadyCompleted);
+  const canRead = selected.includes('read');
+  const canGenerate = selected.includes('generate');
+  const canGenerateInClient = view?.alreadyCompleted
+    ? view.availableScopes.includes('generate')
+    : canGenerate;
+  const showStarterPrompt = hasFreeStarter && canGenerateInClient;
+  const needsFunding = selectedBalanceMicros === 0 && canGenerate;
   const billingHref = workspace
     ? `/billing?workspace=${encodeURIComponent(workspace)}&source=mcp&topup=1&amount=10`
     : '/billing?source=mcp&topup=1&amount=10';
   const showBilling = webEditionClient.features.billing;
+  const generateSummaryPhrase = hasFreeStarter
+    ? `run your ${remainingFreeUnits} free starter ${remainingFreeUnits === 1 ? 'image' : 'images'} ($0) and pay-as-you-go generations using this workspace’s credit`
+    : 'submit paid generations using this workspace’s credit';
+  const permissionSummaryText =
+    canRead && canGenerate
+      ? `Allows ${appName} to view workspace activity & models and ${generateSummaryPhrase}.`
+      : canRead
+        ? `Allows ${appName} to view jobs, balance, and the model catalog (read-only).`
+        : canGenerate
+          ? `Allows ${appName} to ${generateSummaryPhrase}.`
+          : 'Select at least one permission below to connect.';
+  const endpointTroubleshooting = (
+    <div className={styles.endpointBox} data-testid="oauth-canonical-mcp-endpoint">
+      <span className={styles.eyebrow}>Canonical MCP endpoint</span>
+      <div className={styles.endpointRow}>
+        <code>{canonicalMcpUrl}</code>
+        <CopyButton
+          text={canonicalMcpUrl}
+          label="Copy"
+          ariaLabel="Copy MCP endpoint URL"
+          manualCopyLabel="Canonical MCP endpoint URL"
+          className={styles.endpointCopy}
+        />
+      </div>
+      <p className={styles.endpointNote}>
+        If your client asks to authorize again, verify the connector URL ends with /mcp (not /mpc or
+        the bare domain).
+      </p>
+    </div>
+  );
   return (
     <main className={styles.page} aria-labelledby="consent-title">
       <div className={styles.layout}>
@@ -182,9 +226,13 @@ export function McpConsent({
           <a className={styles.brand} href="/">
             <img src="/brand/opengen-wordmark-on-dark.svg" width="142" height="34" alt="OpenGen" />
           </a>
-          <span className={styles.eyebrow}>Workspace authorization</span>
+          <span className={styles.eyebrow}>Agent connection</span>
           <h1 id="consent-title">Connect your agent.</h1>
-          <p>Choose a workspace, then review what this client can do on your behalf.</p>
+          <p>
+            {isActiveConsent && hasSingleWorkspace
+              ? 'Review what this app can do in your OpenGen workspace.'
+              : 'Choose a workspace, then review what this app can do on your behalf.'}
+          </p>
         </header>
 
         <div className={styles.introMeta}>
@@ -196,23 +244,17 @@ export function McpConsent({
               Your provider credentials stay on OpenGen. You can revoke access in Connected apps.
             </span>
           </div>
-          <div className={styles.endpointBox} data-testid="oauth-canonical-mcp-endpoint">
-            <span className={styles.eyebrow}>Canonical MCP endpoint</span>
-            <div className={styles.endpointRow}>
-              <code>{canonicalMcpUrl}</code>
-              <CopyButton
-                text={canonicalMcpUrl}
-                label="Copy"
-                ariaLabel="Copy MCP endpoint URL"
-                manualCopyLabel="Canonical MCP endpoint URL"
-                className={styles.endpointCopy}
-              />
-            </div>
-            <p className={styles.endpointNote}>
-              If your client asks to authorize again, verify the connector URL ends with /mcp (not
-              /mpc or the bare domain).
-            </p>
-          </div>
+          {isActiveConsent ? (
+            <details
+              className={styles.troubleshootDetails}
+              data-testid="oauth-endpoint-troubleshooting"
+            >
+              <summary>Connection troubleshooting</summary>
+              {endpointTroubleshooting}
+            </details>
+          ) : (
+            endpointTroubleshooting
+          )}
         </div>
 
         <div className={styles.request}>
@@ -317,7 +359,7 @@ export function McpConsent({
                       revoke access anytime in Connected apps.
                     </p>
                   )}
-                  {hasFreeStarter && completionState !== 'expired' && (
+                  {showStarterPrompt && completionState !== 'expired' && (
                     <div className={styles.starterPromptBox} data-testid="oauth-starter-prompt">
                       <span className={styles.eyebrow}>
                         Try your {remainingFreeUnits} free starter{' '}
@@ -334,6 +376,14 @@ export function McpConsent({
                         />
                       </div>
                     </div>
+                  )}
+                  {hasFreeStarter && !canGenerateInClient && completionState !== 'expired' && (
+                    <p className={styles.note} data-testid="oauth-readonly-reauth-note">
+                      This connection has read-only access. Reauthorize with Generate permission
+                      from {appName} to run your {remainingFreeUnits} free starter{' '}
+                      {remainingFreeUnits === 1 ? 'image' : 'images'} in chat, or try them in
+                      Playground.
+                    </p>
                   )}
                   <div className={styles.fundingLinks}>
                     {completionState === 'expired' ? (
@@ -419,30 +469,42 @@ export function McpConsent({
                   It returns to a program on this computer. Continue only if you just started it.
                 </p>
               )}
-              <div className={styles.workspace}>
-                <label htmlFor="consent-workspace">Workspace</label>
-                <select
-                  id="consent-workspace"
-                  value={workspace}
-                  disabled={busy}
-                  onChange={(event) => {
-                    setWorkspace(event.target.value);
-                  }}
-                >
-                  {view.workspaces.length === 0 && (
-                    <option value="">No workspaces available</option>
-                  )}
-                  {view.workspaces.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} ({item.role ?? 'workspace key'}
-                      {typeof item.availableMicros === 'number'
-                        ? ` · ${formatBalanceUsd(item.availableMicros)}`
-                        : ''}
-                      )
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {hasSingleWorkspace && selectedWorkspace ? (
+                <div className={styles.singleWorkspace} data-testid="oauth-single-workspace">
+                  <span className={styles.singleWorkspaceLabel}>Workspace</span>
+                  <strong>
+                    {selectedWorkspace.name}
+                    {selectedBalanceMicros !== null
+                      ? ` · ${formatBalanceUsd(selectedBalanceMicros)}`
+                      : ''}
+                  </strong>
+                </div>
+              ) : (
+                <div className={styles.workspace}>
+                  <label htmlFor="consent-workspace">Workspace</label>
+                  <select
+                    id="consent-workspace"
+                    value={workspace}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setWorkspace(event.target.value);
+                    }}
+                  >
+                    {view.workspaces.length === 0 && (
+                      <option value="">No workspaces available</option>
+                    )}
+                    {view.workspaces.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} ({item.role ?? 'workspace key'}
+                        {typeof item.availableMicros === 'number'
+                          ? ` · ${formatBalanceUsd(item.availableMicros)}`
+                          : ''}
+                        )
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {needsFunding && !approvedRedirect && (
                 <div className={styles.fundingCallout} data-testid="oauth-zero-balance-callout">
                   <p>
@@ -477,13 +539,15 @@ export function McpConsent({
                 >
                   <p>
                     <strong>Authorized {appName}.</strong> Returning to your agent…{' '}
-                    {hasFreeStarter
+                    {showStarterPrompt
                       ? `Try your ${remainingFreeUnits} free starter ${remainingFreeUnits === 1 ? 'image' : 'images'} in ${appName} right away, or add credit anytime for video and other models.`
-                      : showBilling
-                        ? 'Need credit to start generating? Add $10 credit or try a free model in Playground.'
-                        : 'Ready to test? Open Playground or configure BYOK provider keys.'}
+                      : hasFreeStarter && !canGenerateInClient
+                        ? `This connection has read-only access — reauthorize with Generate permission from ${appName} to run your ${remainingFreeUnits} free starter ${remainingFreeUnits === 1 ? 'image' : 'images'} in chat, or try them in Playground.`
+                        : showBilling
+                          ? 'Need credit to start generating? Add $10 credit or try a free model in Playground.'
+                          : 'Ready to test? Open Playground or configure BYOK provider keys.'}
                   </p>
-                  {hasFreeStarter && (
+                  {showStarterPrompt && (
                     <div className={styles.starterPromptBox} data-testid="oauth-starter-prompt">
                       <span className={styles.eyebrow}>First prompt to try in {appName}</span>
                       <div className={styles.endpointRow}>
@@ -523,41 +587,47 @@ export function McpConsent({
                   </div>
                 </div>
               )}
-              <fieldset className={styles.permissions} disabled={busy}>
-                <legend>Permissions</legend>
-                {view.requestedScopes.map((scope) => (
-                  <label className={styles.permission} key={scope}>
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(scope)}
-                      disabled={!view.availableScopes.includes(scope)}
-                      onChange={(event) => {
-                        setSelected((values) =>
-                          event.target.checked
-                            ? [...values, scope]
-                            : values.filter((value) => value !== scope),
-                        );
-                      }}
-                    />
-                    <span>
-                      <strong>{permissionCopy[scope].title}</strong>
-                      <small>
-                        {scope === 'generate' && hasFreeStarter
-                          ? 'Run your free starter images ($0) and pay-as-you-go generations using this workspace’s credit.'
-                          : permissionCopy[scope].description}
-                      </small>
-                    </span>
-                    {scope === 'generate' &&
-                      (hasFreeStarter ? (
-                        <span className={styles.freeBadge} data-testid="oauth-free-starter-badge">
-                          {remainingFreeUnits} free included
+              <div className={styles.permissionSummary} data-testid="oauth-permissions-summary">
+                <p>{permissionSummaryText}</p>
+                <details
+                  className={styles.permissionsDetails}
+                  data-testid="oauth-customize-permissions"
+                >
+                  <summary>Customize permissions</summary>
+                  <fieldset className={styles.permissions} disabled={busy}>
+                    <legend className={styles.srOnly}>Permissions</legend>
+                    {view.requestedScopes.map((scope) => (
+                      <label className={styles.permission} key={scope}>
+                        <input
+                          type="checkbox"
+                          checked={selected.includes(scope)}
+                          disabled={!view.availableScopes.includes(scope)}
+                          onChange={(event) => {
+                            setSelected((values) =>
+                              event.target.checked
+                                ? [...values, scope]
+                                : values.filter((value) => value !== scope),
+                            );
+                          }}
+                        />
+                        <span>
+                          <strong>{permissionCopy[scope].title}</strong>
+                          <small>
+                            {scope === 'generate' && hasFreeStarter
+                              ? 'Run your free starter images ($0) and pay-as-you-go generations using this workspace’s credit.'
+                              : permissionCopy[scope].description}
+                          </small>
                         </span>
-                      ) : (
-                        <span className={styles.billable}>Billable</span>
-                      ))}
-                  </label>
-                ))}
-              </fieldset>
+                        {scope === 'generate' && hasFreeStarter && (
+                          <span className={styles.freeBadge} data-testid="oauth-free-starter-badge">
+                            {remainingFreeUnits} free included
+                          </span>
+                        )}
+                      </label>
+                    ))}
+                  </fieldset>
+                </details>
+              </div>
               <div className={styles.actions}>
                 <button
                   type="button"
@@ -573,7 +643,7 @@ export function McpConsent({
                   onClick={() => decide(true)}
                   disabled={busy || !workspace || !selected.length}
                 >
-                  Authorize client <Icon name="arrow" size={16} />
+                  Connect {appName} <Icon name="arrow" size={16} />
                 </button>
               </div>
               <p className={styles.note}>

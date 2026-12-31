@@ -34,6 +34,29 @@ export { McpOAuthError };
 export const mcpOAuthScopes = ['read', 'generate'] as const;
 export type McpOAuthScope = (typeof mcpOAuthScopes)[number];
 export type McpConsentCompletionState = 'connected' | 'pending' | 'expired';
+export interface PendingAuthorizationSummary {
+  requestId: string;
+  client: {
+    id: string;
+    name: string;
+    host: string | null;
+    redirectOrigin: string;
+    isLocal: boolean;
+    isConfirmed: boolean;
+    otherDevice: boolean;
+  };
+  assistant: AssistantFamily;
+  requestedScopes: McpOAuthScope[];
+  resource: string;
+  /** True only for non-device, host-verified remote HTTPS document clients (e.g. claude.ai, chatgpt.com). */
+  eligibleForCombinedLoginConsent: boolean;
+}
+export interface McpAutoApprovalResult {
+  redirectTo: string;
+  workspaceId: string;
+  scopes: McpOAuthScope[];
+  assistant: AssistantFamily;
+}
 /** Sign-in for a program on a machine without a browser (RFC 8628). */
 export const mcpDeviceGrantType = 'urn:ietf:params:oauth:grant-type:device_code';
 /**
@@ -855,6 +878,26 @@ export class McpOAuthStore {
     if (!row) throw new McpOAuthError('invalid_user_code', 'That code is wrong or has expired.');
     return row.id;
   }
+  private describeAuthorizationClient(
+    clientId: string,
+    redirectUri: string,
+    deviceCodeHash: unknown,
+    hasClientDocument: boolean,
+  ) {
+    const host = this.clientIdDocuments && hasClientDocument ? clientDocumentHost(clientId) : null;
+    const redirectUrl = new URL(redirectUri);
+    const isLocal = redirectUrl.protocol === 'http:';
+    const isConfirmed = Boolean(host && (isLocal || redirectUrl.hostname === host));
+    const otherDevice = Boolean(deviceCodeHash);
+    return {
+      host,
+      redirectOrigin: redirectUrl.origin,
+      isLocal,
+      isConfirmed,
+      otherDevice,
+      eligibleForAutoConsent: isConfirmed && !isLocal && !otherDevice,
+    };
+  }
   async pendingAuthorization(id: string) {
     if (!requestPattern.test(id)) return false;
     return Boolean(
@@ -866,11 +909,63 @@ export class McpOAuthStore {
       ).rowCount,
     );
   }
+  async pendingAuthorizationSummary(id: string): Promise<PendingAuthorizationSummary | null> {
+    if (!requestPattern.test(id)) return null;
+    const row = (
+      await this.pool.query<{
+        id: string;
+        client_id: string;
+        client_name: string;
+        document_expires_at: Date | null;
+        redirect_uri: string;
+        scopes: McpOAuthScope[];
+        resource: string;
+        device_code_hash: string | null;
+      }>(
+        `SELECT r.id,r.client_id,c.name AS client_name,c.document_expires_at,r.redirect_uri,r.scopes,r.resource,r.device_code_hash
+         FROM mr_mcp_oauth_requests r
+         JOIN mr_mcp_oauth_clients c ON c.id=r.client_id
+         WHERE r.id=$1
+           AND r.resource = ANY($2::text[])
+           AND r.expires_at>now()
+           AND r.completed_at IS NULL
+           AND (c.document_expires_at IS NULL OR $3)`,
+        [id, this.allowedResources, this.clientIdDocuments],
+      )
+    ).rows[0];
+    if (!row) return null;
+    const desc = this.describeAuthorizationClient(
+      row.client_id,
+      row.redirect_uri,
+      row.device_code_hash,
+      row.document_expires_at !== null,
+    );
+    return {
+      requestId: row.id,
+      client: {
+        id: row.client_id,
+        name: row.client_name,
+        host: desc.host,
+        redirectOrigin: desc.redirectOrigin,
+        isLocal: desc.isLocal,
+        isConfirmed: desc.isConfirmed,
+        otherDevice: desc.otherDevice,
+      },
+      assistant: assistantFamily({
+        clientId: row.client_id,
+        name: row.client_name,
+        redirectUri: row.redirect_uri,
+      }),
+      requestedScopes: row.scopes,
+      resource: row.resource,
+      eligibleForCombinedLoginConsent: desc.eligibleForAutoConsent,
+    };
+  }
   private async request(client: Pool | PoolClient, id: string, lock = false) {
     if (!requestPattern.test(id)) throw invalid();
     const row = (
       await client.query(
-        `SELECT r.*,c.name AS client_name FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id WHERE r.id=$1 AND r.resource = ANY($2::text[]) ${lock ? 'FOR UPDATE OF r' : ''}`,
+        `SELECT r.*,c.name AS client_name,c.document_expires_at FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id WHERE r.id=$1 AND r.resource = ANY($2::text[]) ${lock ? 'FOR UPDATE OF r' : ''}`,
         [id, this.allowedResources],
       )
     ).rows[0];
@@ -973,6 +1068,11 @@ export class McpOAuthStore {
         requestId: id,
         alreadyCompleted: true as const,
         completionState,
+        assistant: assistantFamily({
+          clientId: request.client_id,
+          name: request.client_name,
+          redirectUri: request.redirect_uri,
+        }),
         client: {
           id: request.client_id,
           name: request.client_name,
@@ -999,6 +1099,11 @@ export class McpOAuthStore {
     }
     return {
       requestId: id,
+      assistant: assistantFamily({
+        clientId: request.client_id,
+        name: request.client_name,
+        redirectUri: request.redirect_uri,
+      }),
       client: {
         id: request.client_id,
         name: request.client_name,
@@ -1030,44 +1135,60 @@ export class McpOAuthStore {
       resource: request.resource,
     };
   }
-  async approve(
-    id: string,
+  private async issueDecisionInTransaction(
+    client: PoolClient,
+    request: {
+      id: string;
+      client_id: string;
+      redirect_uri: string;
+      scopes: McpOAuthScope[];
+      state: string | null;
+      challenge: string;
+      resource: string;
+      expires_at: Date;
+      device_code_hash: string | null;
+    },
     actor: Principal,
     workspaceId: string,
     selected: McpOAuthScope[],
-    approve = true,
-  ) {
-    const workspaces = await this.actorWorkspaces(actor);
-    if (!workspaces.some((row) => row.id === workspaceId)) throw denied();
-    return this.transaction(async (client) => {
-      const request = await this.request(client, id, true);
-      const complete = async (answer: { code: string } | { error: string }) => {
-        await client.query(
-          `UPDATE mr_mcp_oauth_requests SET completed_at=now()${request.device_code_hash ? ',user_code=NULL' : ''} WHERE id=$1`,
-          [id],
-        );
-        // The program that waits is on another device and asks for the answer itself. The person
-        // stays on OpenGen, and nothing in the address is worth stealing.
-        if (request.device_code_hash)
-          return {
-            redirectTo: `${this.issuer}/oauth/device?result=${'code' in answer ? 'approved' : 'denied'}`,
-          };
-        const redirect = new URL(request.redirect_uri);
-        redirect.searchParams.set('iss', this.issuer);
-        for (const [name, value] of Object.entries(answer)) redirect.searchParams.set(name, value);
-        if (request.state !== null) redirect.searchParams.set('state', request.state);
-        return { redirectTo: redirect.href };
-      };
-      if (!approve) return complete({ error: 'access_denied' });
-      const scopes = oauthScopes(selected.join(' '));
-      if (scopes.some((scope) => !request.scopes.includes(scope)))
-        throw new McpOAuthError('invalid_scope', 'Consent may only narrow requested permissions.');
-      if (request.resource === this.readonlyResource && scopes.some((scope) => scope !== 'read'))
-        throw new McpOAuthError(
-          'invalid_scope',
-          'The read-only MCP resource only supports the read scope.',
-        );
-      await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspaceId]);
+    approve: boolean,
+    reusedGrant?: GrantRow,
+  ): Promise<{ redirectTo: string }> {
+    const complete = async (answer: { code: string } | { error: string }) => {
+      await client.query(
+        `UPDATE mr_mcp_oauth_requests SET completed_at=now()${request.device_code_hash ? ',user_code=NULL' : ''} WHERE id=$1`,
+        [request.id],
+      );
+      // The program that waits is on another device and asks for the answer itself. The person
+      // stays on OpenGen, and nothing in the address is worth stealing.
+      if (request.device_code_hash)
+        return {
+          redirectTo: `${this.issuer}/oauth/device?result=${'code' in answer ? 'approved' : 'denied'}`,
+        };
+      const redirect = new URL(request.redirect_uri);
+      redirect.searchParams.set('iss', this.issuer);
+      for (const [name, value] of Object.entries(answer)) redirect.searchParams.set(name, value);
+      if (request.state !== null) redirect.searchParams.set('state', request.state);
+      return { redirectTo: redirect.href };
+    };
+    if (!approve) return complete({ error: 'access_denied' });
+    const scopes = oauthScopes(selected.join(' '));
+    if (scopes.some((scope) => !request.scopes.includes(scope)))
+      throw new McpOAuthError('invalid_scope', 'Consent may only narrow requested permissions.');
+    if (request.resource === this.readonlyResource && scopes.some((scope) => scope !== 'read'))
+      throw new McpOAuthError(
+        'invalid_scope',
+        'The read-only MCP resource only supports the read scope.',
+      );
+    await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspaceId]);
+    let grantId: string;
+    const code = opaque('og_code_');
+    if (reusedGrant) {
+      // Re-verify active authority on the locked covering grant before renewing and issuing a code.
+      if (!(await this.authority(client, reusedGrant))) throw denied();
+      await this.renew(client, reusedGrant);
+      grantId = reusedGrant.id;
+    } else {
       let membershipId: string | null = null,
         epoch: string | null = null,
         sourceKeyId: string | null = null;
@@ -1096,8 +1217,7 @@ export class McpOAuthStore {
           'invalid_scope',
           'The current account does not hold the selected permissions.',
         );
-      const grantId = randomUUID(),
-        code = opaque('og_code_');
+      grantId = randomUUID();
       await client.query(
         `INSERT INTO mr_mcp_oauth_grants(id,client_id,workspace_id,membership_id,membership_epoch,source_key_id,scopes,policy_snapshot,max_cost_micros,resource,expires_at)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+$11::int*interval '24 hours')`,
@@ -1115,23 +1235,193 @@ export class McpOAuthStore {
           mcpConnectionIdleDays,
         ],
       );
-      // An app collects its code at once. A device code serves until it ends, because the program may
-      // ask again only later, and at least another minute, so an approval in the last second counts.
-      await client.query(
-        `INSERT INTO mr_mcp_oauth_codes(token_hash,request_id,grant_id,redirect_uri,challenge,expires_at)
-         VALUES($1,$2,$3,$4,$5,CASE WHEN $6::timestamptz IS NULL THEN now()+interval '5 minutes'
-           ELSE GREATEST($6::timestamptz,now()+interval '1 minute') END)`,
-        [
-          request.device_code_hash ?? tokenHash(code),
-          id,
-          grantId,
-          request.redirect_uri,
-          request.challenge,
-          request.device_code_hash ? request.expires_at : null,
-        ],
+    }
+    // An app collects its code at once. A device code serves until it ends, because the program may
+    // ask again only later, and at least another minute, so an approval in the last second counts.
+    await client.query(
+      `INSERT INTO mr_mcp_oauth_codes(token_hash,request_id,grant_id,redirect_uri,challenge,expires_at)
+       VALUES($1,$2,$3,$4,$5,CASE WHEN $6::timestamptz IS NULL THEN now()+interval '5 minutes'
+         ELSE GREATEST($6::timestamptz,now()+interval '1 minute') END)`,
+      [
+        request.device_code_hash ?? tokenHash(code),
+        request.id,
+        grantId,
+        request.redirect_uri,
+        request.challenge,
+        request.device_code_hash ? request.expires_at : null,
+      ],
+    );
+    return complete({ code });
+  }
+  async approve(
+    id: string,
+    actor: Principal,
+    workspaceId: string,
+    selected: McpOAuthScope[],
+    approve = true,
+  ) {
+    const workspaces = await this.actorWorkspaces(actor);
+    if (!workspaces.some((row) => row.id === workspaceId)) throw denied();
+    return this.transaction(async (client) => {
+      const request = await this.request(client, id, true);
+      return this.issueDecisionInTransaction(
+        client,
+        request,
+        actor,
+        workspaceId,
+        selected,
+        approve,
       );
-      return complete({ code });
     });
+  }
+  private async tryAutoApproveBrowserRequest(
+    id: string,
+    actor: Principal,
+    requireExistingGrant: boolean,
+  ): Promise<McpAutoApprovalResult | null> {
+    if (!requestPattern.test(id)) return null;
+    if (
+      actor.bootstrap ||
+      actor.keyKind !== 'browser' ||
+      !actor.identity ||
+      actor.policy ||
+      actor.maxCostMicros !== undefined ||
+      !actor.scopes.includes('generate')
+    ) {
+      return null;
+    }
+    const workspaces = await this.actorWorkspaces(actor);
+    if (workspaces.length !== 1) return null;
+    const workspace = workspaces[0]!;
+    return this.transaction(async (client) => {
+      const row = (
+        await client.query<{
+          id: string;
+          client_id: string;
+          client_name: string;
+          document_expires_at: Date | null;
+          redirect_uri: string;
+          scopes: McpOAuthScope[];
+          state: string | null;
+          challenge: string;
+          resource: string;
+          expires_at: Date;
+          completed_at: Date | null;
+          device_code_hash: string | null;
+        }>(
+          `SELECT r.*,c.name AS client_name,c.document_expires_at
+           FROM mr_mcp_oauth_requests r
+           JOIN mr_mcp_oauth_clients c ON c.id=r.client_id
+           WHERE r.id=$1 AND r.resource = ANY($2::text[])
+           FOR UPDATE OF r`,
+          [id, this.allowedResources],
+        )
+      ).rows[0];
+      if (!row || row.expires_at <= new Date() || row.completed_at) return null;
+      const desc = this.describeAuthorizationClient(
+        row.client_id,
+        row.redirect_uri,
+        row.device_code_hash,
+        row.document_expires_at !== null,
+      );
+      if (!desc.eligibleForAutoConsent) return null;
+      const requestedScopes = Array.isArray(row.scopes) ? row.scopes : [];
+      if (
+        !requestedScopes.length ||
+        requestedScopes.some((scope) => !actor.scopes.includes(scope)) ||
+        (row.resource === this.readonlyResource &&
+          requestedScopes.some((scope) => scope !== 'read'))
+      ) {
+        return null;
+      }
+      let reusedGrant: GrantRow | undefined;
+      if (requireExistingGrant) {
+        // Lock workspace before grant rows so lock order matches approve/revoke paths.
+        await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspace.id]);
+        const activeGrants = (
+          await client.query<GrantRow>(
+            `SELECT g.*
+             FROM mr_mcp_oauth_grants g
+             JOIN mr_memberships m ON m.id=g.membership_id
+             WHERE g.client_id=$1
+               AND g.workspace_id=$2
+               AND g.resource=$3
+               AND g.revoked_at IS NULL
+               AND g.expires_at>now()
+               AND g.created_at+$6::int*interval '24 hours'>now()+interval '1 minute'
+               AND g.source_key_id IS NULL
+               AND g.policy_snapshot IS NULL
+               AND g.max_cost_micros IS NULL
+               AND m.workspace_id=$2
+               AND m.issuer=$4
+               AND m.subject=$5
+               AND m.accepted_at IS NOT NULL
+               AND m.removed_at IS NULL
+               AND extract(epoch FROM m.accepted_at)::text=g.membership_epoch
+             ORDER BY g.created_at DESC
+             FOR UPDATE OF g`,
+            [
+              row.client_id,
+              workspace.id,
+              row.resource,
+              actor.identity!.issuer,
+              actor.identity!.subject,
+              mcpConnectionMaximumDays,
+            ],
+          )
+        ).rows;
+        const coveringGrant = activeGrants.find(
+          (grant) =>
+            Array.isArray(grant.scopes) &&
+            grant.scopes.length === requestedScopes.length &&
+            requestedScopes.every((scope) => grant.scopes.includes(scope)),
+        );
+        if (!coveringGrant) return null;
+        reusedGrant = coveringGrant;
+      }
+      const decision = await this.issueDecisionInTransaction(
+        client,
+        row,
+        actor,
+        workspace.id,
+        requestedScopes,
+        true,
+        reusedGrant,
+      );
+      return {
+        redirectTo: decision.redirectTo,
+        workspaceId: workspace.id,
+        scopes: requestedScopes,
+        assistant: assistantFamily({
+          clientId: row.client_id,
+          name: row.client_name,
+          redirectUri: row.redirect_uri,
+        }),
+      };
+    });
+  }
+  /**
+   * Auto-skips the consent screen on repeat authorization when an already-signed-in single-workspace
+   * browser user reconnects a host-verified remote HTTPS document client that already holds an
+   * active, non-revoked grant covering the requested scopes on the same resource.
+   */
+  async tryAutoApproveExistingGrant(
+    id: string,
+    actor: Principal,
+  ): Promise<McpAutoApprovalResult | null> {
+    return this.tryAutoApproveBrowserRequest(id, actor, true);
+  }
+  /**
+   * Auto-completes consent immediately after browser sign-in ONLY when the caller has already
+   * cryptographically verified that the user submitted sign-in from a consent-bound login screen
+   * naming this authorization request. Enforces host-verified remote HTTPS client, non-device, and
+   * single-workspace guardrails atomically; returns null to fall back to /oauth/consent otherwise.
+   */
+  async tryAutoApproveFromCombinedLogin(
+    id: string,
+    actor: Principal,
+  ): Promise<McpAutoApprovalResult | null> {
+    return this.tryAutoApproveBrowserRequest(id, actor, false);
   }
   private async authority(client: Pool | PoolClient, grant: GrantRow): Promise<Principal | null> {
     if (

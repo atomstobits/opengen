@@ -958,7 +958,7 @@ describe('which assistant connects', () => {
       {
         name: 'mcp_oauth_consent_approved',
         distinctId: 'user-1',
-        properties: { scopes: 'read', assistant: 'claude_code' },
+        properties: { scopes: 'read', approval_mode: 'manual', assistant: 'claude_code' },
       },
       {
         name: 'mcp_oauth_consent_denied',
@@ -983,7 +983,7 @@ describe('which assistant connects', () => {
       {
         name: 'mcp_oauth_consent_approved',
         distinctId: 'user-1',
-        properties: { scopes: 'read' },
+        properties: { scopes: 'read', approval_mode: 'manual' },
       },
     ]);
   });
