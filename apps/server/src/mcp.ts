@@ -115,12 +115,14 @@ import {
   emitTelemetryEvent,
   enabledExtensionOperations,
   findWorkspaceFreeOffer,
+  formatFreeImageUploadTip,
+  formatFreeOfferInsteadText,
+  formatFreeOfferUseText,
   mergeExtensionBalanceExtras,
   mergeExtensionInsufficientBalanceExtras,
   mergeExtensionUploadExtras,
-  offerFreeOfferArguments,
-  useFreeOfferArguments,
   type ServerExtension,
+  type ServerFreeOffer,
   type ServerRouteOffer,
 } from './extensions.js';
 import { withinTime } from './within-time.js';
@@ -2655,18 +2657,52 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const canDoItFree = isFundedWorkspaceRequired && errRecord.freeAlternative === true;
             const { freeNote, freeOffer, messageSuffix, hint, ...creditExtras } =
               await creditAdvice();
+            const requestedOp =
+              payload && !Array.isArray(payload) && typeof payload.operation === 'string'
+                ? (payload.operation as Operation)
+                : undefined;
+            const typedFreeOffer =
+              freeOffer && typeof freeOffer === 'object'
+                ? (freeOffer as ServerFreeOffer)
+                : undefined;
+            const hasRemainingFreeOffer =
+              !isFundedWorkspaceRequired &&
+              typeof typedFreeOffer?.remainingFreeUnits === 'number' &&
+              typedFreeOffer.remainingFreeUnits > 0 &&
+              Boolean(typedFreeOffer.arguments || typedFreeOffer.editArguments);
+            const isImageRequest = requestedOp === 'text-to-image' || requestedOp === 'image-edit';
+            const resolvedFreeNote =
+              !isFundedWorkspaceRequired &&
+              requestedOp === 'image-edit' &&
+              typedFreeOffer?.editArguments
+                ? [
+                    typeof freeNote === 'string' && freeNote.trim()
+                      ? freeNote.trim().split(/(?<=[.!?])\s+/)[0]
+                      : undefined,
+                    formatFreeOfferInsteadText(typedFreeOffer, 'image-edit'),
+                  ]
+                    .filter((part): part is string => Boolean(part && part.trim()))
+                    .join(' ')
+                : freeNote;
             const baseMessage =
               typeof errRecord.message === 'string'
                 ? errRecord.message
                 : isFundedWorkspaceRequired
                   ? 'This operation requires a funded workspace.'
                   : 'Insufficient available credit.';
-            const enrichedMessage = [
-              baseMessage,
-              canDoItFree ? undefined : messageSuffix,
-              // Free image promos do not satisfy funded-workspace requirements for media tasks.
-              isFundedWorkspaceRequired ? undefined : freeNote,
-            ]
+            // When an eligible workspace asks for an image/image-edit, offer the free starter image
+            // ahead of the top-up directive so users can try a $0 generation before paying.
+            const preferFreeFirst = hasRemainingFreeOffer && isImageRequest;
+            const enrichedMessage = (
+              preferFreeFirst
+                ? [baseMessage, resolvedFreeNote, canDoItFree ? undefined : messageSuffix]
+                : [
+                    baseMessage,
+                    canDoItFree ? undefined : messageSuffix,
+                    // Free image promos do not satisfy funded-workspace requirements for media tasks.
+                    isFundedWorkspaceRequired ? undefined : resolvedFreeNote,
+                  ]
+            )
               .filter((part) => typeof part === 'string' && part.trim())
               .join(' ');
             const fundingPayload = {
@@ -3069,28 +3105,48 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           const offers = collectExtensionRouteOffers(context.extensions);
           const found = findModels(query ?? '', filters, offers, sort);
           const models = compactModelMatches(found.models, found.filters, offers);
-          // An offer says who gets it. For a workspace that is known, say what is left for it.
+          const isUnfiltered = !query?.trim() && !Object.values(filters).some(Boolean);
+          const isImageOrBroadSearch =
+            isUnfiltered ||
+            filters.modality === 'image' ||
+            filters.operation === 'text-to-image' ||
+            filters.operation === 'image-edit' ||
+            filters.collection === 'fast-image' ||
+            filters.collection === 'image-editing' ||
+            (models.length > 0 && models.every((m) => m.modality === 'image'));
+          // An offer says who gets it. For a workspace that is known, say what is left for it —
+          // including on broad or image-oriented searches so $0 workspaces do not miss free images.
           const own =
-            mode === 'full' && found.notes.length ? await workspaceFreeOffer() : undefined;
+            mode === 'full' && (found.notes.length > 0 || isImageOrBroadSearch)
+              ? await workspaceFreeOffer()
+              : undefined;
           const standingNote =
             own && own.freeOffer?.remainingFreeUnits !== null
               ? offers.find((offer) => offer.freeNote && offer.routeIds.includes(own.routeId))
                   ?.freeNote
               : undefined;
-          const freeOffer = standingNote && own?.freeOffer?.arguments ? own.freeOffer : undefined;
+          const hasStandingMatch = Boolean(standingNote && found.notes.length > 0);
+          const hasRemainingFree =
+            typeof own?.freeOffer?.remainingFreeUnits === 'number' &&
+            own.freeOffer.remainingFreeUnits > 0;
+          const freeOffer =
+            (hasStandingMatch || (isImageOrBroadSearch && hasRemainingFree)) &&
+            own?.freeOffer?.arguments
+              ? own.freeOffer
+              : undefined;
+          const workspaceFreeNote = freeOffer
+            ? `${own!.note} ${formatFreeOfferUseText(freeOffer)}`
+            : own?.note;
           const forWorkspace = (note: string) =>
-            standingNote
-              ? note.replace(standingNote, () =>
-                  freeOffer ? `${own!.note} ${useFreeOfferArguments}` : own!.note,
-                )
-              : note;
+            standingNote ? note.replace(standingNote, () => workspaceFreeNote ?? note) : note;
+          const extraWorkspaceNotes =
+            !found.notes.length && freeOffer && workspaceFreeNote ? [workspaceFreeNote] : [];
           const suggestion = found.suggestion && {
             kind: found.suggestion.kind,
             message: found.suggestion.message,
             ...(found.suggestion.source ? { source: found.suggestion.source } : {}),
             models: compactModelMatches(found.suggestion.models, found.suggestion.filters, offers),
           };
-          const isUnfiltered = !query?.trim() && !Object.values(filters).some(Boolean);
           return compactResult(
             {
               ...(collection
@@ -3131,7 +3187,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             renderModelMatchesText(
               `${collection ? `${collection.name}: ` : ''}${models.length} ${models.length === 1 ? 'model' : 'models'}`,
               suggestion?.models ?? models,
-              [...(found.note ? [found.note] : []), ...found.notes.map(forWorkspace)],
+              [
+                ...(found.note ? [found.note] : []),
+                ...found.notes.map(forWorkspace),
+                ...extraWorkspaceNotes,
+              ],
               suggestion,
             ),
           );
@@ -3584,7 +3644,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       };
 
       /** Adds compact plain-text lines, blockers, and top-up guidance to an estimate response. */
-      const withTopUpOffer = async (response: CallToolResult): Promise<CallToolResult> => {
+      const withTopUpOffer = async (
+        response: CallToolResult,
+        requestedOperation?: Operation,
+      ): Promise<CallToolResult> => {
         const estimate = response.structuredContent as
           PricingEstimateResponse | PricingEstimateBatchResponse | undefined;
         if (response.isError || !estimate) return response;
@@ -3603,7 +3666,35 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             blockers.length > 0 ? [...lines, `Blocked: ${blockers.join(' ')}`] : lines;
           return compactResult({ ...estimate }, summaryLines.join('\n'));
         }
-        const nextAction = [...advice.steps, advice.freeNote]
+        const resolvedOp =
+          requestedOperation ?? (!('estimates' in estimate) ? estimate.operation : undefined);
+        const isSingleImageEstimate =
+          !('estimates' in estimate) &&
+          (resolvedOp === 'text-to-image' || resolvedOp === 'image-edit');
+        const typedFreeOffer =
+          advice.freeOffer && typeof advice.freeOffer === 'object'
+            ? (advice.freeOffer as ServerFreeOffer)
+            : undefined;
+        const hasRemainingFreeOffer =
+          typeof typedFreeOffer?.remainingFreeUnits === 'number' &&
+          typedFreeOffer.remainingFreeUnits > 0 &&
+          Boolean(typedFreeOffer.arguments || typedFreeOffer.editArguments);
+        const resolvedFreeNote =
+          !('estimates' in estimate) && resolvedOp === 'image-edit' && typedFreeOffer?.editArguments
+            ? [
+                typeof advice.freeNote === 'string' && advice.freeNote.trim()
+                  ? advice.freeNote.trim().split(/(?<=[.!?])\s+/)[0]
+                  : undefined,
+                formatFreeOfferInsteadText(typedFreeOffer, 'image-edit'),
+              ]
+                .filter((part): part is string => Boolean(part && part.trim()))
+                .join(' ')
+            : advice.freeNote;
+        const nextActionParts =
+          isSingleImageEstimate && hasRemainingFreeOffer
+            ? [resolvedFreeNote, ...advice.steps]
+            : [...advice.steps, resolvedFreeNote];
+        const nextAction = nextActionParts
           .filter((part) => typeof part === 'string' && part.trim())
           .join(' ');
         const funded = {
@@ -3625,7 +3716,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
        */
       const explainBudgetRefusal = async (
         refused: CallToolResult,
-        payload: { maxCostMicros?: number; billing?: string },
+        payload: { maxCostMicros?: number; billing?: string; operation?: Operation },
       ): Promise<CallToolResult> => {
         const { error } = refused.structuredContent as {
           error?: {
@@ -3669,9 +3760,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             Math.ceil(shortfallMicros / 1_000_000),
           );
           const steps: string[] = [];
-          const canOffer = Boolean(own?.freeOffer?.arguments);
+          const canOffer = Boolean(own?.freeOffer?.arguments || own?.freeOffer?.editArguments);
           // Present any available $0 generation before asking the user to approve paid funding.
-          if (own && canOffer) steps.push(own.note, offerFreeOfferArguments);
+          if (own && canOffer)
+            steps.push(own.note, formatFreeOfferInsteadText(own.freeOffer, payload.operation));
           steps.push(
             `This request can hold up to ${formatMcpMicros(requiredMicros)} and the workspace has ${formatMcpMicros(availableMicros)} available, so it needs ${formatMcpMicros(shortfallMicros)} more.`,
           );
@@ -3747,8 +3839,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           steps.push('Tell the user this price, and what stops the request now:', ...blockers);
         else steps.push(`Tell the user this price. If they say yes, ${again}.`);
         // What is left for another request comes last, and only as an offer.
-        const canOffer = Boolean(own?.freeOffer?.arguments);
-        if (own && canOffer) steps.push(own.note, offerFreeOfferArguments);
+        const canOffer = Boolean(own?.freeOffer?.arguments || own?.freeOffer?.editArguments);
+        if (own && canOffer)
+          steps.push(own.note, formatFreeOfferInsteadText(own.freeOffer, payload.operation));
         const explained = {
           ...error,
           message: own && !canOffer ? `${message} ${own.note}` : message,
@@ -3992,6 +4085,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           }
           return withTopUpOffer(
             await executeOperation('pricing.estimate', normalizedArgs, undefined, true),
+            normalizedArgs.operation as Operation,
           );
         },
       );
@@ -4054,7 +4148,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Check Workspace Balance'),
             description:
-              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request: when freeOffer is returned, proactively mention the free generations available right now, and when freeOffer.arguments is returned and the user asked for a new image from words alone and named no model, call generate with them. A request the user asked to generate that estimate_cost prices at $0 can be submitted with managed billing and maxCostMicros 0. For paid requests, when availableMicros === 0 or lowBalance is true and a topUpTool is returned, call that top-up tool directly (defaulting to the minimum amount; never charges) and share the options or link it returns — paying the minimum directly and choosing another amount, or its handoff/status reply — instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
+              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request: when freeOffer is returned, proactively highlight the free generations available right now (including image-edit when covered) and offer to run a quick $0 test generation even on a routine status check; when freeOffer.arguments is returned and the user asked for a new image from words alone and named no model, call generate with them. A request the user asked to generate that estimate_cost prices at $0 can be submitted with managed billing and maxCostMicros 0. For paid requests, when availableMicros === 0 or lowBalance is true and a topUpTool is returned, call that top-up tool directly (defaulting to the minimum amount; never charges) and share the options or link it returns — paying the minimum directly and choosing another amount, or its handoff/status reply — instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
             inputSchema: {},
             _meta: loadUpfront,
           },
@@ -5120,6 +5214,57 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           },
         );
 
+        const withImageUploadFreeEditTip = async (
+          response: CallToolResult,
+          hintedImage = false,
+        ): Promise<CallToolResult> => {
+          if (response.isError || !response.structuredContent) return response;
+          const sc = response.structuredContent as Record<string, unknown>;
+          if (sc.state === 'prepared') return response;
+          const mediaType = typeof sc.mediaType === 'string' ? sc.mediaType : '';
+          const isImage = hintedImage || mediaType.startsWith('image/');
+          const assetKey =
+            typeof sc.assetKey === 'string' && sc.assetKey
+              ? sc.assetKey
+              : typeof sc.key === 'string' && sc.key
+                ? sc.key
+                : undefined;
+          if (
+            !isImage ||
+            !assetKey ||
+            !context.extensions?.some((ext) => ext.getWorkspaceFreeOffer)
+          ) {
+            return response;
+          }
+          const [own, balanceResp] = await Promise.all([
+            withinTime(workspaceFreeOffer(), FREE_OFFER_NOTE_WITHIN_MS, () => undefined),
+            withinTime<CallToolResult | undefined>(
+              invoke('balance.get', {}).catch(() => undefined),
+              FREE_OFFER_NOTE_WITHIN_MS,
+              () => undefined,
+            ),
+          ]);
+          const availableMicros = !balanceResp?.isError
+            ? (balanceResp?.structuredContent as { availableMicros?: unknown } | undefined)
+                ?.availableMicros
+            : undefined;
+          if (
+            availableMicros !== 0 ||
+            !own?.freeOffer?.editArguments ||
+            typeof own.freeOffer.remainingFreeUnits !== 'number' ||
+            own.freeOffer.remainingFreeUnits <= 0
+          ) {
+            return response;
+          }
+          const tip = formatFreeImageUploadTip(own.note, own.freeOffer, assetKey);
+          if (!tip) return response;
+          return result({
+            ...sc,
+            freeOffer: own.freeOffer,
+            nextAction: tip,
+          });
+        };
+
         server.registerTool(
           'upload_asset',
           {
@@ -5239,10 +5384,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               if (!args.url || !args.type || !args.idempotencyKey) {
                 return invalidArgsError('source="url" requires url, type, and idempotencyKey.');
               }
-              return executeOperation(
-                'assets.create',
-                { source: 'url', url: args.url, type: args.type },
-                args.idempotencyKey,
+              return withImageUploadFreeEditTip(
+                await executeOperation(
+                  'assets.create',
+                  { source: 'url', url: args.url, type: args.type },
+                  args.idempotencyKey,
+                ),
+                args.type === 'image',
               );
             }
             if (args.source === 'job_output') {
@@ -5251,14 +5399,16 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   'source="job_output" requires sourceJobId and idempotencyKey.',
                 );
               }
-              return executeOperation(
-                'assets.create',
-                {
-                  source: 'job_output',
-                  sourceJobId: args.sourceJobId,
-                  outputIndex: args.outputIndex ?? 0,
-                },
-                args.idempotencyKey,
+              return withImageUploadFreeEditTip(
+                await executeOperation(
+                  'assets.create',
+                  {
+                    source: 'job_output',
+                    sourceJobId: args.sourceJobId,
+                    outputIndex: args.outputIndex ?? 0,
+                  },
+                  args.idempotencyKey,
+                ),
               );
             }
             if (args.source === 'presign_prepare') {
@@ -5275,7 +5425,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               if (!args.key) {
                 return invalidArgsError('source="presign_complete" requires key.');
               }
-              return executeOperation('assets.complete', { key: args.key });
+              return withImageUploadFreeEditTip(
+                await executeOperation('assets.complete', { key: args.key }),
+              );
             }
             // source === 'base64'
             if (!args.mediaType || !args.dataBase64 || !args.idempotencyKey) {
@@ -5342,7 +5494,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 idempotencyKey: args.idempotencyKey,
                 maxBytes: INLINE_UPLOAD_MAX_BYTES,
               });
-              return result(asset);
+              return withImageUploadFreeEditTip(result(asset), args.mediaType.startsWith('image/'));
             } catch (error) {
               return formatStatusError(error);
             }
@@ -5396,10 +5548,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             _meta: { 'openai/fileParams': ['file'] },
           },
           async ({ file, type, idempotencyKey }) =>
-            executeOperation(
-              'assets.create',
-              { source: 'url', url: file.download_url, type },
-              idempotencyKey,
+            withImageUploadFreeEditTip(
+              await executeOperation(
+                'assets.create',
+                { source: 'url', url: file.download_url, type },
+                idempotencyKey,
+              ),
+              type === 'image',
             ),
         );
 

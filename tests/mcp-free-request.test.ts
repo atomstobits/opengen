@@ -721,6 +721,327 @@ describe('a search that finds a free offer', () => {
     const { structuredContent } = await server.call('find_models', { query: 'seedance' });
     expect(structuredContent).not.toHaveProperty('freeOffer');
   });
+
+  it('surfaces remaining free starter images on broad and image-oriented searches with inline plain-text parameters', async () => {
+    const twoLeftWithEdit: ServerWorkspaceFreeOffer = {
+      ...twoLeft,
+      freeOffer: {
+        ...twoLeft.freeOffer!,
+        coveredOperations: ['text-to-image', 'image-edit'],
+        editArguments: {
+          modelId,
+          operation: 'image-edit',
+          billing: 'managed',
+          maxCostMicros: 0,
+          waitMs: 40_000,
+          imageInputField: 'references',
+        },
+      },
+    };
+    server = await start({ own: twoLeftWithEdit });
+    for (const args of [{}, { query: 'nano banana' }, { operation: 'image-edit' }]) {
+      const { structuredContent, content } = await server.call('find_models', args);
+      expect(structuredContent.freeOffer, JSON.stringify(args)).toEqual(twoLeftWithEdit.freeOffer);
+      const text = content[0].text as string;
+      expect(text, JSON.stringify(args)).toContain(twoLeft.note);
+      expect(text, JSON.stringify(args)).toContain(
+        `${modelId}, text-to-image, billing managed, maxCostMicros 0`,
+      );
+      expect(text, JSON.stringify(args)).toContain(
+        `${modelId}, image-edit, billing managed, maxCostMicros 0`,
+      );
+      expect(text, JSON.stringify(args)).not.toMatch(/[{}]|routeId|usdMicros/);
+    }
+  });
+});
+
+describe('free-first image routing, image upload free-edit tips, and OAuth consent enrichment', () => {
+  it('orders the free image-edit offer before create_topup_link on $0 image-edit estimates and refusals, while keeping video top-up first', async () => {
+    const freeOfferWithEdit = {
+      ...twoLeft.freeOffer!,
+      coveredOperations: ['text-to-image' as const, 'image-edit' as const],
+      editArguments: {
+        modelId,
+        operation: 'image-edit' as const,
+        billing: 'managed' as const,
+        maxCostMicros: 0 as const,
+        waitMs: 40_000,
+        imageInputField: 'references' as const,
+      },
+    };
+    const hosted: ServerExtension = {
+      id: 'test-free-image-first',
+      getWorkspaceFreeOffer: () => ({
+        note: twoLeft.note,
+        routeId,
+        freeOffer: freeOfferWithEdit,
+      }),
+      getInsufficientBalanceExtras: () => ({
+        topUpTool: 'create_topup_link',
+        minTopUpUsd: 10,
+        freeNote: `${twoLeft.note} You may offer the user one instead.`,
+        freeOffer: freeOfferWithEdit,
+        messageSuffix: 'Call create_topup_link({ amountUsd: 10 }) directly.',
+      }),
+    };
+    const app = await buildApp({
+      engine: {
+        accounts: {
+          authenticate: async () => ({ workspaceId: 'user-owner', scopes: ['read', 'generate'] }),
+        } as unknown as AccountStore,
+        getExecutableRouteIds: () => [routeId],
+        submit: async () => {
+          throw Object.assign(new Error('Insufficient available credit.'), {
+            statusCode: 402,
+            code: 'insufficient_balance',
+          });
+        },
+        estimateGeneration: async (input: { modelId: string; operation: string }) => ({
+          modelId: input.modelId,
+          operation: input.operation,
+          estimateOnly: true,
+          currency: 'USD',
+          selectedRouteId: routeId,
+          candidates: [{ routeId, estimatedCostMicros: 50_000, executable: true, reason: null }],
+          notices: [],
+          lowestEstimatedCostMicros: 50_000,
+          recommendedMaxCostMicros: 50_000,
+          workspaceEligibility: {
+            billingMode: 'managed',
+            policyAllowed: true,
+            sufficientBalance: false,
+            hasActiveBillingHold: false,
+            executableCandidateCount: 1,
+            blockers: ['Workspace available balance is below the estimated reservation.'],
+          },
+        }),
+        getBalance: async () => ({ availableMicros: 0, reservedMicros: 0, currency: 'USD' }),
+      } as unknown as EngineLike,
+      publicUrl: 'https://opengen.example',
+      extensions: [hosted],
+      env: { NODE_ENV: 'test' },
+    });
+    try {
+      const call = async (name: string, args: object) =>
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/mcp',
+            headers: { accept: 'application/json', authorization: 'Bearer fixture' },
+            payload: {
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'tools/call',
+              params: { name, arguments: args },
+            },
+          })
+        ).json().result;
+
+      // 1. Image-edit estimate puts free image-edit ahead of create_topup_link with inline args.
+      const editEstimate = await call('estimate_cost', {
+        modelId: 'google/nano-banana-3',
+        operation: 'image-edit',
+        input: {
+          prompt: 'Make it warmer',
+          references: [{ type: 'image', asset: { assetKey: 'inputs/user-owner/photo.png' } }],
+        },
+      });
+      const editAction = editEstimate.structuredContent.nextAction as string;
+      expect(editAction).toContain(`${modelId}, image-edit, billing managed, maxCostMicros 0`);
+      expect(editAction.indexOf('free image-edit')).toBeLessThan(
+        editAction.indexOf('create_topup_link'),
+      );
+
+      // 2. Video estimate keeps create_topup_link first and free offer second.
+      const videoEstimate = await call('estimate_cost', {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        input: { prompt: 'Ocean waves', duration: 5, resolution: '720p' },
+      });
+      const videoAction = videoEstimate.structuredContent.nextAction as string;
+      expect(videoAction.indexOf('create_topup_link')).toBeLessThan(
+        videoAction.indexOf(twoLeft.note),
+      );
+
+      // 3. Image-edit insufficient_balance refusal puts free image-edit ahead of create_topup_link.
+      const editRefusal = await call('generate', {
+        idempotencyKey: 'edit-refusal-1',
+        modelId: 'google/nano-banana-3',
+        operation: 'image-edit',
+        input: {
+          prompt: 'Make it warmer',
+          references: [{ type: 'image', asset: { assetKey: 'inputs/user-owner/photo.png' } }],
+        },
+      });
+      expect(editRefusal.isError).toBe(true);
+      const editRefusalText = editRefusal.content[0].text as string;
+      expect(editRefusalText).toContain(`${modelId}, image-edit, billing managed, maxCostMicros 0`);
+      expect(editRefusalText.indexOf('free image-edit')).toBeLessThan(
+        editRefusalText.indexOf('create_topup_link'),
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('attaches a $0 free image-edit tip to image upload_asset/upload_attachment only on $0 workspaces', async () => {
+    const freeOfferWithEdit = {
+      ...twoLeft.freeOffer!,
+      coveredOperations: ['text-to-image' as const, 'image-edit' as const],
+      editArguments: {
+        modelId,
+        operation: 'image-edit' as const,
+        billing: 'managed' as const,
+        maxCostMicros: 0 as const,
+        waitMs: 40_000,
+        imageInputField: 'references' as const,
+      },
+    };
+    let balanceMicros = 0;
+    const app = await buildApp({
+      engine: {
+        accounts: {
+          authenticate: async () => ({ workspaceId: 'user-owner', scopes: ['read', 'generate'] }),
+        } as unknown as AccountStore,
+        getBalance: async () => ({
+          availableMicros: balanceMicros,
+          reservedMicros: 0,
+          currency: 'USD',
+        }),
+        ownedAssets: {
+          uploadDirect: async () => ({
+            assetKey: 'inputs/user-owner/sample.png',
+            mediaType: 'image/png',
+            state: 'ready',
+          }),
+        },
+      } as unknown as EngineLike,
+      publicUrl: 'https://opengen.example',
+      extensions: [
+        {
+          id: 'test-upload-free-edit',
+          getWorkspaceFreeOffer: () => ({
+            note: twoLeft.note,
+            routeId,
+            freeOffer: freeOfferWithEdit,
+          }),
+        },
+      ],
+      env: { NODE_ENV: 'test' },
+    });
+    try {
+      const upload = async (mediaType: string) =>
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/mcp',
+            headers: { accept: 'application/json', authorization: 'Bearer fixture' },
+            payload: {
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'tools/call',
+              params: {
+                name: 'upload_asset',
+                arguments: {
+                  source: 'base64',
+                  mediaType,
+                  dataBase64: Buffer.from('fake-png-bytes').toString('base64'),
+                  idempotencyKey: `upload-${mediaType}-${balanceMicros}`,
+                },
+              },
+            },
+          })
+        ).json().result;
+
+      // $0 balance + image upload => attaches freeOffer & plain-text image-edit tip (valid JSON text).
+      const zeroImg = await upload('image/png');
+      expect(zeroImg.isError).not.toBe(true);
+      expect(zeroImg.structuredContent.freeOffer).toEqual(freeOfferWithEdit);
+      expect(zeroImg.structuredContent.nextAction).toContain('inputs/user-owner/sample.png');
+      expect(zeroImg.structuredContent.nextAction).toContain(
+        `${modelId}, image-edit, billing managed, maxCostMicros 0`,
+      );
+      expect(() => JSON.parse(zeroImg.content[0].text)).not.toThrow();
+
+      // Funded workspace => skips the $0 upload tip.
+      balanceMicros = 5_000_000;
+      const fundedImg = await upload('image/png');
+      expect(fundedImg.structuredContent).not.toHaveProperty('freeOffer');
+      expect(fundedImg.structuredContent).not.toHaveProperty('nextAction');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('enriches personal workspaces on GET /oauth/consent with workspace freeOffer and leaves team workspaces untouched', async () => {
+    const personalId = 'user-11111111-2222-3333-4444-555555555555';
+    const teamId = 'team-11111111-2222-3333-4444-555555555555';
+    const app = await buildApp({
+      engine: {
+        accounts: {
+          session: async () => ({
+            workspaceId: personalId,
+            scopes: ['read', 'generate'],
+            identity: { issuer: 'https://accounts.google.com', subject: 'sub-1' },
+          }),
+        } as unknown as AccountStore,
+        mcpOAuth: {
+          issuer: 'https://opengen.example',
+          consentView: async () => ({
+            requestId: `og_req_${'a'.repeat(43)}`,
+            client: {
+              id: 'client_1',
+              name: 'Claude',
+              redirectOrigin: 'https://claude.ai',
+            },
+            requestedScopes: ['read', 'generate'],
+            availableScopes: ['read', 'generate'],
+            workspaces: [
+              { id: personalId, name: 'Personal workspace', role: 'admin', availableMicros: 0 },
+              { id: teamId, name: 'Studio team', role: 'admin', availableMicros: 0 },
+            ],
+            resource: 'https://opengen.example/mcp',
+          }),
+        },
+      } as unknown as EngineLike,
+      publicUrl: 'https://opengen.example',
+      extensions: [
+        {
+          id: 'test-consent-free-offer',
+          getWorkspaceFreeOffer: ({ workspaceId }) =>
+            workspaceId === personalId
+              ? {
+                  note: twoLeft.note,
+                  routeId,
+                  freeOffer: {
+                    ...twoLeft.freeOffer!,
+                    coveredOperations: ['text-to-image', 'image-edit'],
+                  },
+                }
+              : undefined,
+        },
+      ],
+      env: { NODE_ENV: 'test' },
+    });
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/oauth/consent?request=og_req_${'a'.repeat(43)}`,
+        headers: { cookie: 'og_session=fixture-cookie' },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.workspaces[0].freeOffer).toEqual({
+        remainingFreeUnits: 2,
+        modelId,
+        operations: ['text-to-image', 'image-edit'],
+        note: twoLeft.note,
+      });
+      expect(body.workspaces[1]).not.toHaveProperty('freeOffer');
+    } finally {
+      await app.close();
+    }
+  });
 });
 
 it('asks Claude Code to load the core balance, polling, and generation tools upfront', async () => {

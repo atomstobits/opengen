@@ -474,6 +474,8 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(zeroBalanceIdx).toBeLessThan(actionsIdx);
     const zeroBalanceEnd = consentTsx.indexOf('</div>', zeroBalanceIdx);
     expect(consentTsx.slice(zeroBalanceIdx, zeroBalanceEnd)).not.toContain('<a ');
+    expect(consentTsx).toContain('data-testid="oauth-free-starter-badge"');
+    expect(consentTsx).toContain('data-testid="oauth-starter-prompt"');
   });
 
   it('prevents Playground gallery switch CLS, reserves 3D stage height, splits non-initial studio subtrees, and preloads first mobile example thumb', () => {

@@ -744,6 +744,7 @@ export async function buildApp(options: AppOptions = {}) {
     publicUrl,
     signInEnabled: oidcEnabled,
     env: runtimeEnv,
+    extensions: options.extensions,
     authenticateBrowser,
     authenticate,
     onTelemetryEvent: emitTelemetry,
