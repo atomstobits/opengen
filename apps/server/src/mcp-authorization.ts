@@ -670,17 +670,31 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         },
       });
       if (signInEnabled) {
-        let signedIn = false;
+        let actor: Principal | null = null;
         try {
-          await context.authenticateBrowser(request);
-          signedIn = true;
+          actor = await context.authenticateBrowser(request);
         } catch {
-          signedIn = false;
+          actor = null;
         }
-        if (!signedIn) {
+        if (!actor) {
           return reply.redirect(
             `${issuer}/oauth/login?request=${encodeURIComponent(auth.requestId)}`,
           );
+        }
+        if (input.prompt !== 'consent' && store().tryAutoApproveExistingGrant) {
+          const autoApproved = await store().tryAutoApproveExistingGrant(auth.requestId, actor);
+          if (autoApproved) {
+            emit({
+              name: 'mcp_oauth_consent_approved',
+              distinctId: autoApproved.workspaceId,
+              properties: {
+                scopes: [...autoApproved.scopes].sort().join(','),
+                assistant: autoApproved.assistant,
+                approval_mode: 'existing_grant',
+              },
+            });
+            return reply.redirect(autoApproved.redirectTo);
+          }
         }
       }
       return reply.redirect(auth.consentUrl);
@@ -772,6 +786,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         distinctId: input.workspaceId,
         properties: {
           scopes: [...input.scopes].sort().join(','),
+          ...(input.approve ? { approval_mode: 'manual' } : {}),
           ...(assistant ? { assistant } : {}),
         },
       });

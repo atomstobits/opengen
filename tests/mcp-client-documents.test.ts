@@ -1032,4 +1032,264 @@ databaseDescribe('signing in with the address of a client document', () => {
       await f.close();
     }
   });
+
+  it('auto-skips consent on repeat authorize for verified remote document clients with an active covering grant and enforces all safety guardrails', async () => {
+    const f = await fixture();
+    const other = await f.engine.accounts.identity('https://identity.example', randomUUID());
+    const events: Array<{
+      name: string;
+      distinctId?: string;
+      properties?: Record<string, unknown>;
+    }> = [];
+    const app = Fastify();
+    await app.register(cookie);
+    await registerMcpAuthorization(app, {
+      store: f.store,
+      publicUrl: issuer,
+      signInEnabled: true,
+      authenticateBrowser: async (request) => {
+        if (request.headers['x-test-actor'] === 'other') return other;
+        if (request.headers['x-test-actor'] === 'browser') return f.browser;
+        throw Object.assign(new Error('unauthenticated'), { statusCode: 401 });
+      },
+      authenticate: async () => f.browser,
+      onTelemetryEvent: (event) => {
+        events.push(event);
+      },
+    });
+    try {
+      // 1. pendingAuthorizationSummary identifies verified remote document clients as combined-login eligible.
+      const first = await f.begin({ scope: 'read' });
+      const summary = await f.store.pendingAuthorizationSummary(first.requestId);
+      expect(summary).toMatchObject({
+        requestId: first.requestId,
+        assistant: 'other',
+        requestedScopes: ['read'],
+        eligibleForCombinedLoginConsent: true,
+        client: {
+          id: f.url,
+          name: 'Example App',
+          host: 'app.example',
+          redirectOrigin: 'https://app.example',
+          isLocal: false,
+          isConfirmed: true,
+          otherDevice: false,
+        },
+      });
+      // consentView also exposes assistant for client-side telemetry.
+      await expect(f.store.consentView(first.requestId, f.browser)).resolves.toMatchObject({
+        assistant: 'other',
+      });
+
+      // 2. Without any existing grant yet, GET /oauth/authorize still sends a signed-in user to /oauth/consent.
+      const authorizePath = (extra = '') =>
+        `/oauth/authorize?client_id=${encodeURIComponent(f.url)}&redirect_uri=${encodeURIComponent(callback)}&response_type=code&code_challenge=${challenge}&code_challenge_method=S256${extra}`;
+      const beforeGrant = await app.inject({
+        url: authorizePath('&scope=read'),
+        headers: { 'x-test-actor': 'browser' },
+      });
+      expect(beforeGrant.statusCode).toBe(302);
+      expect(beforeGrant.headers.location).toMatch(
+        new RegExp(`^${issuer.replace('.', '\\.')}/oauth/consent\\?request=og_req_`),
+      );
+
+      // Approve only `read` scope on the first request.
+      await f.store.approve(first.requestId, f.browser, f.browser.workspaceId, ['read']);
+
+      // 3. Re-authorizing with the same/subset scope (`read`) auto-skips consent and redirects straight to the client callback.
+      events.length = 0;
+      const autoSkipped = await app.inject({
+        url: authorizePath('&scope=read&state=reconnect-1'),
+        headers: { 'x-test-actor': 'browser' },
+      });
+      expect(autoSkipped.statusCode).toBe(302);
+      const skippedUrl = new URL(autoSkipped.headers.location as string);
+      expect(skippedUrl.origin).toBe('https://app.example');
+      expect(skippedUrl.pathname).toBe('/callback');
+      expect(skippedUrl.searchParams.get('state')).toBe('reconnect-1');
+      expect(skippedUrl.searchParams.get('code')).toMatch(/^og_code_/);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          name: 'mcp_oauth_consent_approved',
+          distinctId: f.browser.workspaceId,
+          properties: expect.objectContaining({
+            scopes: 'read',
+            approval_mode: 'existing_grant',
+          }),
+        }),
+      );
+
+      // 4. Requesting a broader scope (`read generate`) MUST NOT auto-skip when the active grant only covers `read`.
+      const broader = await app.inject({
+        url: authorizePath('&scope=read%20generate'),
+        headers: { 'x-test-actor': 'browser' },
+      });
+      expect(broader.statusCode).toBe(302);
+      expect(broader.headers.location).toContain('/oauth/consent?request=');
+
+      // 5. Explicit prompt=consent MUST bypass auto-skip even when an active covering grant exists.
+      const forcedPrompt = await app.inject({
+        url: authorizePath('&scope=read&prompt=consent'),
+        headers: { 'x-test-actor': 'browser' },
+      });
+      expect(forcedPrompt.statusCode).toBe(302);
+      expect(forcedPrompt.headers.location).toContain('/oauth/consent?request=');
+
+      // 6. Another signed-in user without a grant MUST NOT auto-skip.
+      const otherUser = await app.inject({
+        url: authorizePath('&scope=read'),
+        headers: { 'x-test-actor': 'other' },
+      });
+      expect(otherUser.statusCode).toBe(302);
+      expect(otherUser.headers.location).toContain('/oauth/consent?request=');
+
+      // 7. Unconfirmed DCR clients and localhost document clients NEVER auto-skip or qualify for combined-login auto-consent.
+      const dcr = await f.store.registerClient(
+        { clientName: 'Unconfirmed DCR', redirectUris: [callback] },
+        f.subject,
+      );
+      const dcrReq = await f.begin({ clientId: dcr.client_id, scope: 'read' });
+      expect(
+        (await f.store.pendingAuthorizationSummary(dcrReq.requestId))
+          ?.eligibleForCombinedLoginConsent,
+      ).toBe(false);
+      await expect(
+        f.store.tryAutoApproveFromCombinedLogin(dcrReq.requestId, f.browser),
+      ).resolves.toBeNull();
+      await f.store.approve(dcrReq.requestId, f.browser, f.browser.workspaceId, ['read']);
+      const dcrSecond = await f.begin({ clientId: dcr.client_id, scope: 'read' });
+      await expect(
+        f.store.tryAutoApproveExistingGrant(dcrSecond.requestId, f.browser),
+      ).resolves.toBeNull();
+
+      const localDocUrl = `https://app.example/${f.subject}/local-cli.json`;
+      f.s.answer(
+        json(
+          details({
+            client_id: localDocUrl,
+            client_name: 'Local CLI',
+            redirect_uris: ['http://127.0.0.1/callback'],
+          }),
+        ),
+      );
+      const localReq = await f.begin({
+        clientId: localDocUrl,
+        redirectUri: 'http://127.0.0.1:54321/callback',
+        scope: 'read',
+      });
+      expect(
+        (await f.store.pendingAuthorizationSummary(localReq.requestId))
+          ?.eligibleForCombinedLoginConsent,
+      ).toBe(false);
+      await expect(
+        f.store.tryAutoApproveFromCombinedLogin(localReq.requestId, f.browser),
+      ).resolves.toBeNull();
+
+      // 8. Combined-login auto-approval succeeds for a single-workspace user on a verified remote client.
+      f.s.answer(json(f.document()));
+      const combinedReq = await f.begin({ scope: 'read generate' });
+      const combinedDecision = await f.store.tryAutoApproveFromCombinedLogin(
+        combinedReq.requestId,
+        f.browser,
+      );
+      expect(combinedDecision).toMatchObject({
+        workspaceId: f.browser.workspaceId,
+        scopes: ['read', 'generate'],
+      });
+      expect(new URL(combinedDecision!.redirectTo).searchParams.get('code')).toMatch(/^og_code_/);
+      // Pending summary returns null once completed.
+      await expect(f.store.pendingAuthorizationSummary(combinedReq.requestId)).resolves.toBeNull();
+
+      // 9. Multi-workspace users NEVER auto-approve on either combined-login or existing-grant reconnects.
+      const secondWsId = `team-${randomUUID()}`;
+      await f.engine.pool.query(
+        'INSERT INTO mr_workspaces(id,name,available_micros) VALUES($1,$2,0)',
+        [secondWsId, 'Second Studio'],
+      );
+      await f.engine.pool.query(
+        `INSERT INTO mr_memberships(id,workspace_id,issuer,subject,role,accepted_at)
+         VALUES($1,$2,$3,$4,'admin',now())`,
+        [randomUUID(), secondWsId, f.browser.identity!.issuer, f.browser.identity!.subject],
+      );
+      const multiWsReq = await f.begin({ scope: 'read' });
+      await expect(
+        f.store.tryAutoApproveExistingGrant(multiWsReq.requestId, f.browser),
+      ).resolves.toBeNull();
+      await expect(
+        f.store.tryAutoApproveFromCombinedLogin(multiWsReq.requestId, f.browser),
+      ).resolves.toBeNull();
+
+      // 10. Silent reconnects lock and reuse the covering grant row, preserving its grant_id and
+      // original 180-day approval deadline (never creating a duplicate grant or resetting created_at).
+      const otherGrantReq = await f.begin({ scope: 'read' });
+      await f.store.approve(otherGrantReq.requestId, other, other.workspaceId, ['read']);
+      const originalGrantId = (await f.store.grants(other))[0]!.id;
+      const originalCreatedAt = new Date(Date.now() - 175 * 24 * 60 * 60 * 1000);
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_grants SET created_at=$2, expires_at=now()+interval '2 days' WHERE id=$1`,
+        [originalGrantId, originalCreatedAt.toISOString()],
+      );
+      const nearCeilingReq = await f.begin({ scope: 'read' });
+      const nearCeilingRes = await f.store.tryAutoApproveExistingGrant(
+        nearCeilingReq.requestId,
+        other,
+      );
+      expect(nearCeilingRes).not.toBeNull();
+      const reusedRow = (
+        await f.engine.pool.query<{ id: string; created_at: Date; expires_at: Date }>(
+          `SELECT g.id, g.created_at, g.expires_at
+           FROM mr_mcp_oauth_codes oc
+           JOIN mr_mcp_oauth_grants g ON g.id=oc.grant_id
+           WHERE oc.request_id=$1`,
+          [nearCeilingReq.requestId],
+        )
+      ).rows[0]!;
+      expect(reusedRow.id).toBe(originalGrantId);
+      expect(Math.abs(reusedRow.created_at.getTime() - originalCreatedAt.getTime())).toBeLessThan(
+        1000,
+      );
+      const maxDeadlineMs = originalCreatedAt.getTime() + 180 * 24 * 60 * 60 * 1000;
+      expect(reusedRow.expires_at.getTime()).toBeLessThanOrEqual(maxDeadlineMs + 1000);
+      expect(reusedRow.expires_at.getTime()).toBeGreaterThan(maxDeadlineMs - 5000);
+
+      // Once the original 180-day approval deadline has passed, silent reconnect refuses and requires fresh consent.
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_grants SET created_at=now()-interval '180 days', expires_at=now()+interval '1 day' WHERE id=$1`,
+        [originalGrantId],
+      );
+      const pastCeilingReq = await f.begin({ scope: 'read' });
+      await expect(
+        f.store.tryAutoApproveExistingGrant(pastCeilingReq.requestId, other),
+      ).resolves.toBeNull();
+
+      // 11. Revoking the covering grant invalidates BOTH an already-issued silent-reconnect code AND future silent reconnects.
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_grants SET created_at=now(), expires_at=now()+interval '30 days' WHERE id=$1`,
+        [originalGrantId],
+      );
+      const beforeRevokeReq = await f.begin({ scope: 'read' });
+      const beforeRevokeRes = await f.store.tryAutoApproveExistingGrant(
+        beforeRevokeReq.requestId,
+        other,
+      );
+      expect(beforeRevokeRes).not.toBeNull();
+      const silentCode = new URL(beforeRevokeRes!.redirectTo).searchParams.get('code')!;
+      await f.store.revokeGrant(other, originalGrantId);
+      await expect(
+        f.store.exchangeCode({
+          clientId: f.url,
+          code: silentCode,
+          redirectUri: callback,
+          verifier,
+        }),
+      ).rejects.toMatchObject({ code: 'invalid_grant' });
+      const afterRevokeReq = await f.begin({ scope: 'read' });
+      await expect(
+        f.store.tryAutoApproveExistingGrant(afterRevokeReq.requestId, other),
+      ).resolves.toBeNull();
+    } finally {
+      await app.close();
+      await f.close();
+    }
+  });
 });
