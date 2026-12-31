@@ -128,6 +128,7 @@ export function PlaygroundInlineAuthModal({
   >(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
+  const [webviewLinkCopied, setWebviewLinkCopied] = useState(false);
 
   const loadBootstrap = useCallback(
     async (signal?: AbortSignal): Promise<BootstrapInlineAuthResult> => {
@@ -164,6 +165,8 @@ export function PlaygroundInlineAuthModal({
     const node = dialogRef.current;
     if (!node) return;
     if (open) {
+      const previouslyFocused =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       if (!node.open) node.showModal();
       setStep('providers');
       setOtpCode('');
@@ -171,10 +174,15 @@ export function PlaygroundInlineAuthModal({
       setErrorMessage('');
       setStatusMessage('');
       setBusyAction(null);
+      setWebviewLinkCopied(false);
       const controller = new AbortController();
       void loadBootstrap(controller.signal);
       return () => {
         controller.abort();
+        if (node.open) node.close();
+        if (previouslyFocused?.isConnected && document.activeElement !== previouslyFocused) {
+          previouslyFocused.focus();
+        }
       };
     } else if (node.open) {
       node.close();
@@ -512,9 +520,32 @@ export function PlaygroundInlineAuthModal({
                 : 'Opened inside an in-app browser'}
             </strong>
             <p>
-              Use an email code below for instant in-studio sign-in, or open this link in Chrome or
-              Safari for 1-tap Google sign-in.
+              Use an email code below for instant in-studio sign-in, or open the sign-in link in
+              Chrome or Safari for 1-tap Google sign-in.
             </p>
+            <div className={styles.webviewActions}>
+              <a
+                className={styles.webviewActionBtn}
+                href={bootstrap.embeddedWebview.openUrl}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                onClick={() => onPrepareRedirect('playground_modal_fallback')}
+              >
+                Open sign-in link ↗
+              </a>
+              <button
+                type="button"
+                className={styles.webviewCopyBtn}
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(bootstrap.embeddedWebview!.openUrl)
+                    .then(() => setWebviewLinkCopied(true))
+                    .catch(() => {});
+                }}
+              >
+                {webviewLinkCopied ? 'Link copied' : 'Copy sign-in link'}
+              </button>
+            </div>
           </aside>
         )}
 

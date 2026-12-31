@@ -4,6 +4,7 @@ import { usePublicSignup, signupLabel, generationSignupLabel, SignupNote } from 
 import {
   buildPlaygroundSignInPresentation,
   resolveFreeOfferPlaygroundTarget,
+  selectionMatchesFreeOfferTarget,
   type PlaygroundSignInAuthProviders,
 } from './playground-signin-state';
 import { GoogleMark } from './playground-signin-banner';
@@ -1393,7 +1394,12 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
       : null;
   const ssrModelMatchesFreeOffer = Boolean(
     ssrPublicFreeTarget &&
-    ssrPublicFreeTarget.modelId === model.id &&
+    selectionMatchesFreeOfferTarget(ssrPublicFreeTarget, {
+      modelId: model.id,
+      operation: pricingDraft.operation,
+      ...(active?.id ? { routeId: active.id } : {}),
+      direct,
+    }) &&
     promotionBanner?.requiresSignUp &&
     (promotionBanner.freeQuotaLimit ?? 0) > 0,
   );

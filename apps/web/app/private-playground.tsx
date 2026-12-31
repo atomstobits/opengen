@@ -42,6 +42,7 @@ import { usePublicSignup } from './signup-offer';
 import {
   buildPlaygroundSignedOutBanner,
   resolveFreeOfferPlaygroundTarget,
+  selectionMatchesFreeOfferTarget,
   type PlaygroundSignInSource,
 } from './playground-signin-state';
 import { PlaygroundSignInBanner } from './playground-signin-banner';
@@ -2509,16 +2510,23 @@ export function Playground({
             : {}),
         }
       : undefined;
+  const selectionMatchesFreeOffer = selectionMatchesFreeOfferTarget(activeOfferTarget, {
+    modelId: model.id,
+    operation: draft.operation,
+    ...(draft.routeId ? { routeId: draft.routeId } : {}),
+    direct: draft.billing === 'byok',
+  });
   const signedOutBanner = useMemo(
     () =>
       signInNotice && workspaceTab === 'playground'
         ? buildPlaygroundSignedOutBanner({
             modelId: model.id,
             modelName: model.name,
+            operation: draft.operation,
+            ...(draft.routeId ? { routeId: draft.routeId } : {}),
+            direct: draft.billing === 'byok',
             billingEnabled: webEditionClient.features.billing,
-            modelHasFreeOffer: Boolean(
-              activeOfferTarget?.modelId && activeOfferTarget.modelId === model.id,
-            ),
+            modelHasFreeOffer: selectionMatchesFreeOffer,
             promotionBanner: effectivePromotionBanner,
             authProviders: effectiveAuthProviders,
             catalog,
@@ -2529,7 +2537,10 @@ export function Playground({
       workspaceTab,
       model.id,
       model.name,
-      activeOfferTarget?.modelId,
+      draft.operation,
+      draft.routeId,
+      draft.billing,
+      selectionMatchesFreeOffer,
       effectivePromotionBanner,
       effectiveAuthProviders,
       catalog,
@@ -3332,9 +3343,7 @@ export function Playground({
             modelName={model.name}
             operationLabel={operationLabels[draft.operation] ?? draft.operation}
             hasDraft={hasSignedOutDraft}
-            modelHasFreeOffer={Boolean(
-              activeOfferTarget?.modelId && activeOfferTarget.modelId === model.id,
-            )}
+            modelHasFreeOffer={selectionMatchesFreeOffer}
             authProviders={effectiveAuthProviders}
             signupOffer={
               effectivePromotionBanner?.requiresSignUp &&

@@ -10,6 +10,7 @@ import {
   parseInlineAuthBootstrapResponse,
   parseInlineAuthStepResponse,
   resolveFreeOfferPlaygroundTarget,
+  selectionMatchesFreeOfferTarget,
 } from '../apps/web/app/playground-signin-state';
 
 const webAppDir = join(import.meta.dirname, '..', 'apps', 'web', 'app');
@@ -25,7 +26,7 @@ const SAMPLE_OFFER: WebPromotionBannerSummary = {
   detail: 'New accounts receive 2 free Kling Image 4.0 runs with no card required.',
   ctaLabel: 'Sign up for free generations',
   ctaHref:
-    '/auth/login?returnTo=%2Fplayground%3Fmodel%3Dkling%252Fkling-image-4.0%26operation%3Dtext-to-image',
+    '/auth/login?returnTo=%2Fplayground%3Fmodel%3Dkling%252Fkling-image-4.0%26operation%3Dtext-to-image%26route%3Dkling-ap-southeast-1%252Fkling-kling-image-4.0',
   requiresSignUp: true,
   freeQuotaLimit: 2,
 };
@@ -141,10 +142,39 @@ describe('resolveFreeOfferPlaygroundTarget and buildPlaygroundSignedOutBanner', 
   it('unwraps safe /auth/login?returnTo=/playground?... offer URLs and rejects unsafe external hosts', () => {
     const target = resolveFreeOfferPlaygroundTarget(SAMPLE_OFFER, catalog);
     expect(target).toEqual({
-      href: '/playground?model=kling%2Fkling-image-4.0&operation=text-to-image',
+      href: '/playground?model=kling%2Fkling-image-4.0&operation=text-to-image&route=kling-ap-southeast-1%2Fkling-kling-image-4.0',
       modelId: 'kling/kling-image-4.0',
       modelName: 'Kling Image 4.0',
+      operation: 'text-to-image',
+      routeId: 'kling-ap-southeast-1/kling-kling-image-4.0',
     });
+
+    expect(
+      selectionMatchesFreeOfferTarget(target, {
+        modelId: 'kling/kling-image-4.0',
+        operation: 'text-to-image',
+      }),
+    ).toBe(true);
+    expect(
+      selectionMatchesFreeOfferTarget(target, {
+        modelId: 'kling/kling-image-4.0',
+        operation: 'image-edit',
+      }),
+    ).toBe(false);
+    expect(
+      selectionMatchesFreeOfferTarget(target, {
+        modelId: 'kling/kling-image-4.0',
+        operation: 'text-to-image',
+        routeId: 'atlascloud/kling/kling-image-4.0',
+      }),
+    ).toBe(false);
+    expect(
+      selectionMatchesFreeOfferTarget(target, {
+        modelId: 'kling/kling-image-4.0',
+        operation: 'text-to-image',
+        direct: true,
+      }),
+    ).toBe(false);
 
     const unsafe = resolveFreeOfferPlaygroundTarget(
       { ...SAMPLE_OFFER, ctaHref: 'https://evil.example/playground?model=kling/kling-image-4.0' },
@@ -178,7 +208,8 @@ describe('resolveFreeOfferPlaygroundTarget and buildPlaygroundSignedOutBanner', 
       mobileHeadlineLead: '2 free Kling Image 4.0 runs',
       mobileHeadlineTail: '+ pay-as-you-go Seedance 2.5',
       mobileDetail: 'Sign up free · No card · Draft saved here',
-      tryFreeHref: '/playground?model=kling%2Fkling-image-4.0&operation=text-to-image',
+      tryFreeHref:
+        '/playground?model=kling%2Fkling-image-4.0&operation=text-to-image&route=kling-ap-southeast-1%2Fkling-kling-image-4.0',
       tryFreeLabel: 'Try Kling Image 4.0 free',
       mobileTryFreeLabel: 'Try free',
       googleLabel: 'Continue with Google',
@@ -191,6 +222,7 @@ describe('resolveFreeOfferPlaygroundTarget and buildPlaygroundSignedOutBanner', 
     const freeBanner = buildPlaygroundSignedOutBanner({
       modelId: 'kling/kling-image-4.0',
       modelName: 'Kling Image 4.0',
+      operation: 'text-to-image',
       billingEnabled: true,
       modelHasFreeOffer: false,
       promotionBanner: SAMPLE_OFFER,
@@ -203,6 +235,47 @@ describe('resolveFreeOfferPlaygroundTarget and buildPlaygroundSignedOutBanner', 
     expect(freeBanner?.tryFreeHref).toBeNull();
     expect(freeBanner?.googleLabel).toBe('Continue with Google');
     expect(freeBanner?.secondaryAuthLabel).toBe('GitHub · Email');
+
+    // Uncovered operation or pinned paid route on the same model must NOT claim free runs
+    // and must keep the link back to the covered free route.
+    const uncoveredOp = buildPlaygroundSignedOutBanner({
+      modelId: 'kling/kling-image-4.0',
+      modelName: 'Kling Image 4.0',
+      operation: 'image-edit',
+      billingEnabled: true,
+      modelHasFreeOffer: false,
+      promotionBanner: SAMPLE_OFFER,
+      authProviders: { oidc: true, oidcLabel: 'Google', github: true, emailOtp: true },
+      catalog,
+    });
+    expect(uncoveredOp?.variant).toBe('paid-model-hook');
+    expect(uncoveredOp?.tryFreeHref).toContain('operation=text-to-image');
+
+    const uncoveredRoute = buildPlaygroundSignedOutBanner({
+      modelId: 'kling/kling-image-4.0',
+      modelName: 'Kling Image 4.0',
+      operation: 'text-to-image',
+      routeId: 'atlascloud/kling/kling-image-4.0',
+      billingEnabled: true,
+      modelHasFreeOffer: false,
+      promotionBanner: SAMPLE_OFFER,
+      authProviders: { oidc: true, oidcLabel: 'Google', github: true, emailOtp: true },
+      catalog,
+    });
+    expect(uncoveredRoute?.variant).toBe('paid-model-hook');
+    expect(uncoveredRoute?.tryFreeHref).toContain('kling-ap-southeast-1');
+
+    // Regression checks for modal scrollability, focus restore, webview escape action, and Google button contrast.
+    const modalCss = readFileSync(
+      join(webAppDir, 'playground-inline-auth-modal.module.css'),
+      'utf8',
+    );
+    const modalTsx = readFileSync(join(webAppDir, 'playground-inline-auth-modal.tsx'), 'utf8');
+    const pricingCss = readFileSync(join(webAppDir, 'playground-pricing.module.css'), 'utf8');
+    expect(modalCss).toContain('overflow-y: auto');
+    expect(modalTsx).toContain('previouslyFocused');
+    expect(modalTsx).toContain('bootstrap.embeddedWebview.openUrl');
+    expect(pricingCss).toContain('.actionRow button.googleQuickAction');
 
     expect(
       buildPlaygroundSignedOutBanner({

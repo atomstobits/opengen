@@ -51,6 +51,8 @@ export interface PlaygroundFreeOfferTarget {
   readonly href: string;
   readonly modelId: string | null;
   readonly modelName: string | null;
+  readonly operation: string | null;
+  readonly routeId: string | null;
 }
 
 export interface PlaygroundSignedOutBannerPresentation {
@@ -164,6 +166,8 @@ export function resolveFreeOfferPlaygroundTarget(
 
   let modelId: string | null = null;
   let modelName: string | null = null;
+  let operation: string | null = null;
+  let routeId: string | null = null;
   try {
     const parsed = new URL(playgroundPath, 'https://opengen.invalid');
     const rawModel = parsed.searchParams.get('model');
@@ -171,11 +175,42 @@ export function resolveFreeOfferPlaygroundTarget(
       modelId = canonicalModelId(rawModel);
       modelName = catalog?.models.find((entry) => entry.id === modelId)?.name ?? null;
     }
+    const rawOp = parsed.searchParams.get('operation')?.trim();
+    if (rawOp) operation = rawOp;
+    const rawRoute = parsed.searchParams.get('route')?.trim();
+    if (rawRoute) routeId = rawRoute;
   } catch {
     modelId = null;
     modelName = null;
+    operation = null;
+    routeId = null;
   }
-  return { href: playgroundPath, modelId, modelName };
+  return { href: playgroundPath, modelId, modelName, operation, routeId };
+}
+
+/**
+ * Checks whether the currently selected Playground model, operation, and route are covered
+ * by an active free-offer target (preventing free-generation copy on uncovered operations,
+ * BYOK/direct billing, or pinned non-promoted provider routes).
+ */
+export function selectionMatchesFreeOfferTarget(
+  target: PlaygroundFreeOfferTarget | null | undefined,
+  selection: {
+    readonly modelId: string;
+    readonly operation?: string;
+    readonly routeId?: string;
+    readonly direct?: boolean;
+  },
+): boolean {
+  if (!target?.modelId || selection.direct) return false;
+  if (target.modelId !== selection.modelId) return false;
+  if (target.operation && selection.operation && target.operation !== selection.operation) {
+    return false;
+  }
+  if (target.routeId && selection.routeId && target.routeId !== selection.routeId) {
+    return false;
+  }
+  return true;
 }
 
 function inferOfferModelName(
@@ -249,6 +284,9 @@ export function buildPlaygroundSignInPresentation(
 export function buildPlaygroundSignedOutBanner(input: {
   readonly modelId: string;
   readonly modelName: string;
+  readonly operation?: string;
+  readonly routeId?: string;
+  readonly direct?: boolean;
   readonly billingEnabled: boolean;
   readonly modelHasFreeOffer: boolean;
   readonly promotionBanner: WebPromotionBannerSummary | null | undefined;
@@ -264,7 +302,13 @@ export function buildPlaygroundSignedOutBanner(input: {
   const runNoun = count === 1 ? 'run' : 'runs';
   const genNoun = count === 1 ? 'GENERATION' : 'GENERATIONS';
   const onFreeModel =
-    input.modelHasFreeOffer || Boolean(target?.modelId && target.modelId === input.modelId);
+    input.modelHasFreeOffer ||
+    selectionMatchesFreeOfferTarget(target, {
+      modelId: input.modelId,
+      ...(input.operation !== undefined ? { operation: input.operation } : {}),
+      ...(input.routeId !== undefined ? { routeId: input.routeId } : {}),
+      ...(input.direct !== undefined ? { direct: input.direct } : {}),
+    });
 
   const hasOidc = Boolean(input.authProviders?.oidc);
   const oidcLabel = input.authProviders?.oidcLabel?.trim() || 'SSO';

@@ -218,6 +218,10 @@
     background 0.15s ease,
     opacity 0.15s ease;
 }
+.actionRow button.googleQuickAction,
+.actionRow button.googleQuickAction:disabled {
+  color: #071e16;
+}
 .googleQuickAction:hover:not(:disabled) {
   background: #ffffff;
   color: #071e16;
