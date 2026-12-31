@@ -506,13 +506,25 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(playgroundTsx).toContain('worldPlayerReady &&');
     expect(playgroundTsx).toContain('data-testid="world-player-loading"');
 
-    // Mobile example row preloads the first visible thumbnail with high priority on narrow viewports only
-    // while keeping loading="lazy" so hidden desktop rows never download duplicate thumbnails.
+    // Mobile example row preloads the first visible thumbnail with high priority on narrow viewports
+    // and loads it eagerly (never combining loading="lazy" with fetchPriority="high"), while guarding
+    // hidden desktop rows with a <source media="(min-width: 961px)"> data-URI placeholder.
     expect(exampleRowTsx).toContain('media: narrowScreen');
     expect(exampleRowTsx).toContain("fetchPriority: 'high'");
     expect(exampleRowTsx).toContain('priority={index === 0}');
-    expect(thumbTsx).toContain('loading="lazy"');
-    expect(thumbTsx).toContain("const fetchPriority = priority ? 'high' : undefined");
+    expect(exampleRowTsx).toContain('hideOnMedia={wideScreen}');
+    expect(thumbTsx).toContain("loading={priority ? 'eager' : 'lazy'}");
+    expect(thumbTsx).toContain("fetchPriority={priority ? 'high' : undefined}");
+    expect(thumbTsx).toContain('<source media={hideOnMedia} srcSet={EMPTY_IMAGE_DATA_URI} />');
+    const exampleRowCss = readFileSync(join(webAppDir, 'example-row.module.css'), 'utf8');
+    expect(exampleRowCss).toContain('.picture > picture');
+    expect(exampleRowCss).toContain('.picture > picture > img');
+
+    // Signed-out Playground defaults to active SSR CTA before /api/session resolves in EE,
+    // surfaces an above-the-fold starter offer banner, and offers an in-studio auth modal.
+    expect(playgroundTsx).toContain('oidcAssumedBeforeSession');
+    expect(playgroundTsx).toContain('<PlaygroundSignInBanner');
+    expect(playgroundTsx).toContain('<PlaygroundInlineAuthModal');
   });
 
   it('protects Mobile Playground INP via debounced storage persistence with flush guards, memoized sibling subtrees, and deferred pricing validation', () => {

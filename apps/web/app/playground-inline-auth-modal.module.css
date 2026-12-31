@@ -1,0 +1,458 @@
+.dialog {
+  width: min(452px, calc(100vw - 24px));
+  max-width: 100%;
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  margin: auto;
+  background: #0b231b;
+  color: var(--ink);
+  border: 1px solid var(--control-line);
+  border-radius: 17px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-family: var(--sans);
+}
+
+.dialog::backdrop {
+  background: rgba(3, 21, 14, 0.78);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid rgba(246, 243, 236, 0.14);
+}
+
+.headTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mark {
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.head h2 {
+  margin: 0;
+  font-family: var(--heading);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.closeBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid rgba(246, 243, 236, 0.22);
+  background: #103025;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.closeBtn:hover {
+  background: #184234;
+  color: var(--ink);
+}
+
+.body {
+  padding: 16px 20px 18px;
+  display: grid;
+  gap: 13px;
+}
+
+.contextPill {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(230, 245, 152, 0.11);
+  border: 1px solid rgba(230, 245, 152, 0.34);
+  color: var(--panel-stat);
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 100%;
+}
+
+.contextDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--panel-stat);
+  flex-shrink: 0;
+}
+
+.offerCard {
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: #0d2b20;
+  border: 1px solid rgba(230, 245, 152, 0.34);
+  display: grid;
+  gap: 5px;
+}
+
+.offerTag {
+  display: inline-block;
+  justify-self: start;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--panel-stat);
+  color: var(--on-light);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.offerCard strong {
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.offerCard p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--subtle);
+}
+
+.webviewBanner {
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: rgba(247, 212, 114, 0.12);
+  border: 1px solid rgba(247, 212, 114, 0.44);
+  border-left: 3px solid #f7d472;
+  display: grid;
+  gap: 4px;
+}
+
+.webviewBanner strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.webviewBanner p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.webviewActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.webviewActionBtn,
+a.webviewActionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 7px;
+  background: #faf8f2;
+  border: 1px solid #ffffff;
+  color: #071e16;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.webviewActionBtn:hover,
+a.webviewActionBtn:hover {
+  background: #ffffff;
+  color: #071e16;
+  text-decoration: none;
+}
+
+.webviewCopyBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--raised);
+  border: 1px solid var(--control-line);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.webviewCopyBtn:hover {
+  background: #1b4a3a;
+}
+
+.webviewActionBtn:focus-visible,
+.webviewCopyBtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.alert {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--danger-surface);
+  border: 1px solid var(--danger-line);
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.statusNotice {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--success-surface);
+  border: 1px solid var(--success-line);
+  color: var(--success);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.providers {
+  display: grid;
+  gap: 9px;
+}
+
+.oauthBtn,
+a.oauthBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: #faf8f2;
+  color: #071e16;
+  font-family: var(--sans);
+  font-size: 14.5px;
+  font-weight: 650;
+  border: 1px solid #ffffff;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.oauthBtn:hover:not(:disabled),
+a.oauthBtn:hover {
+  background: #ffffff;
+  color: #071e16;
+  text-decoration: none;
+}
+
+.oauthBtn.secondary {
+  background: #eef2ee;
+}
+
+.oauthBtn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--control-line);
+  font-size: 12px;
+}
+
+.divider::before,
+.divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(246, 243, 236, 0.16);
+}
+
+.emailForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.emailInput,
+.otpInput {
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(246, 243, 236, 0.25);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+}
+
+.otpInput {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 20px;
+  letter-spacing: 0.28em;
+  text-align: center;
+}
+
+.emailSubmitBtn {
+  min-height: 42px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid var(--control-line);
+  background: var(--raised);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.emailSubmitBtn:hover:not(:disabled) {
+  background: #1b4a3a;
+}
+
+.emailSubmitBtn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.verifyStack {
+  display: grid;
+  gap: 11px;
+}
+
+.verifyCopy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.verifyCopy strong {
+  color: var(--ink);
+}
+
+.verifyHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--subtle);
+}
+
+.verifySubmitBtn {
+  min-height: 44px;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid #f23872;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-family: var(--sans);
+  font-size: 14.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.verifySubmitBtn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.verifySubmitBtn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.verifyActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.linkBtn {
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  color: var(--link);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.linkBtn:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.linkBtn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.foot {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--control-line);
+  text-align: center;
+  margin: 0;
+}
+
+.foot a {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.closeBtn:focus-visible,
+.oauthBtn:focus-visible,
+.emailInput:focus-visible,
+.otpInput:focus-visible,
+.emailSubmitBtn:focus-visible,
+.verifySubmitBtn:focus-visible,
+.linkBtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .emailForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

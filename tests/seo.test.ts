@@ -392,6 +392,8 @@ describe('public canonical identity', () => {
           '/media/',
           '/auth/',
           '/oauth/',
+          '/playground?',
+          '/playground/selection',
           '/v1/generations',
           '/v1/keys',
           '/v1/assets',
@@ -412,8 +414,19 @@ describe('public canonical identity', () => {
         rule.endsWith('$') ? path === rule.slice(0, -1) : path.startsWith(rule),
       );
     // Google makes few visits, so signed-in screens linked from every page must not use them up.
-    for (const path of ['/app', '/app/keys', '/app/providers', '/billing', '/feedback'])
+    for (const path of [
+      '/app',
+      '/app/keys',
+      '/app/providers',
+      '/billing',
+      '/feedback',
+      '/playground?model=bytedance%2Fseedance-2.5',
+      '/playground/selection',
+      '/playground/selection/bytedance/seedance-2.5/text-to-video',
+    ])
       expect(blocked(path), `robots.txt must block ${path}`).toBe(true);
+    // Keep bare /playground open for link unfurlers while blocking parameterized selection noise.
+    expect(blocked('/playground'), 'robots.txt must not block bare /playground').toBe(false);
     // Every page we ask search engines to index has to stay open, whatever gets added later.
     for (const path of [...sitemapPaths(), '/apple-icon.png', '/v1/models', '/v1/pricing'])
       expect(blocked(path), `robots.txt must not block ${path}`).toBe(false);

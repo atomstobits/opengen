@@ -38,6 +38,18 @@ import {
   safeReturnToPath,
   type BrowserSession,
 } from './gateway-access';
+import { usePublicSignup } from './signup-offer';
+import {
+  buildPlaygroundSignedOutBanner,
+  resolveFreeOfferPlaygroundTarget,
+  selectionMatchesFreeOfferTarget,
+  type PlaygroundSignInSource,
+} from './playground-signin-state';
+import { PlaygroundSignInBanner } from './playground-signin-banner';
+import {
+  bootstrapPlaygroundInlineAuth,
+  PlaygroundInlineAuthModal,
+} from './playground-inline-auth-modal';
 import {
   buildLoginHref,
   notifyHeaderBalanceChanged,
@@ -916,6 +928,11 @@ export function Playground({
   const [quickTopUpBusy, setQuickTopUpBusy] = useState(false);
   const [quickTopUpError, setQuickTopUpError] = useState('');
   const quickTopUpBusyRef = useRef(false);
+  const [inlineAuthOpen, setInlineAuthOpen] = useState(false);
+  const [googleAuthBusy, setGoogleAuthBusy] = useState(false);
+  const googleAuthBusyRef = useRef(false);
+  const publicSignup = usePublicSignup();
+  const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
   const headerSession = useHeaderSession();
   const wasAuthenticated = useRef(Boolean(session.authenticated));
   const lastOwner = useRef(draftOwner(session));
@@ -2147,9 +2164,7 @@ export function Playground({
       writeSignInHandoff(expired.draft, expired.owner);
     else if (signedOutEdited.current || hasSignedOutDraft) writeSignInHandoff(draft);
   };
-  const trackSignInClick = (
-    source: 'playground_cta' | 'playground_shortcut' | 'playground_gate',
-  ) => {
+  const trackSignInClick = (source: PlaygroundSignInSource) => {
     trackClientEvent('playground_signin_clicked', {
       model_id: model.id,
       operation: draft.operation,
@@ -2382,6 +2397,13 @@ export function Playground({
       }
     : undefined;
   const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const effectivePromotionBanner = promotionsPending
+    ? (publicSignup?.offer ?? null)
+    : promotionBanner;
+  const activeOfferTarget = useMemo(
+    () => resolveFreeOfferPlaygroundTarget(effectivePromotionBanner, catalog),
+    [effectivePromotionBanner, catalog],
+  );
   const remainingFreeUnits =
     promotionBanner &&
     !promotionBanner.requiresSignUp &&
@@ -2411,19 +2433,119 @@ export function Playground({
           ...(onChooseOtherAmount ? { onChooseOtherAmount } : {}),
         } as const)
       : undefined;
+  useEffect(() => {
+    if (session.authenticated) setInlineAuthOpen(false);
+  }, [session.authenticated]);
+  useEffect(() => {
+    const onPageShow = () => {
+      googleAuthBusyRef.current = false;
+      setGoogleAuthBusy(false);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+  const oidcAssumedBeforeSession =
+    !sessionResolved && (webEditionClient.edition === 'ee' || Boolean(publicSignup));
+  const effectiveOidcEnabled = sessionResolved
+    ? Boolean(session.oidcEnabled)
+    : oidcAssumedBeforeSession;
+  const effectiveAuthProviders = sessionResolved
+    ? session.authProviders
+    : oidcAssumedBeforeSession
+      ? { oidc: true, oidcLabel: 'Google', github: true, emailOtp: true }
+      : undefined;
+  const canUseInlineAuth = Boolean(
+    effectiveAuthProviders &&
+    (effectiveAuthProviders.oidc ||
+      effectiveAuthProviders.github ||
+      effectiveAuthProviders.emailOtp),
+  );
+  const handleDirectGoogleAuth = async (source: PlaygroundSignInSource) => {
+    if (googleAuthBusyRef.current) return;
+    googleAuthBusyRef.current = true;
+    setGoogleAuthBusy(true);
+    keepDraftForSignIn();
+    trackSignInClick(source);
+    try {
+      const result = await bootstrapPlaygroundInlineAuth(loginHref);
+      if (result.kind === 'ready' && result.data.googleHref) {
+        window.location.assign(result.data.googleHref);
+        return;
+      }
+      if (result.kind === 'redirect') {
+        window.location.assign(result.redirectTo);
+        return;
+      }
+      window.location.assign(loginHref);
+    } finally {
+      googleAuthBusyRef.current = false;
+      setGoogleAuthBusy(false);
+    }
+  };
   const signInNotice =
-    !authorityPending && sessionResolved && !session.authenticated && session.oidcEnabled
+    !authorityPending && !session.authenticated && effectiveOidcEnabled
       ? {
           loginHref,
           billingEnabled: webEditionClient.features.billing,
           hasDraft: hasSignedOutDraft,
-          authProviders: session.authProviders,
+          authProviders: effectiveAuthProviders,
           onNavigate: () => {
             keepDraftForSignIn();
             trackSignInClick('playground_cta');
           },
+          ...(canUseInlineAuth
+            ? {
+                onOpenInlineAuth: () => {
+                  setInlineAuthOpen(true);
+                },
+              }
+            : {}),
+          ...(canUseInlineAuth && effectiveAuthProviders?.oidc
+            ? {
+                onContinueWithGoogle: () => {
+                  void handleDirectGoogleAuth('playground_google_direct');
+                },
+                googleBusy: googleAuthBusy,
+              }
+            : {}),
         }
       : undefined;
+  const selectionMatchesFreeOffer = selectionMatchesFreeOfferTarget(activeOfferTarget, {
+    modelId: model.id,
+    operation: draft.operation,
+    ...(draft.routeId ? { routeId: draft.routeId } : {}),
+    direct: draft.billing === 'byok',
+  });
+  const signedOutBanner = useMemo(
+    () =>
+      signInNotice && workspaceTab === 'playground'
+        ? buildPlaygroundSignedOutBanner({
+            modelId: model.id,
+            modelName: model.name,
+            operation: draft.operation,
+            ...(draft.routeId ? { routeId: draft.routeId } : {}),
+            direct: draft.billing === 'byok',
+            billingEnabled: webEditionClient.features.billing,
+            modelHasFreeOffer: selectionMatchesFreeOffer,
+            promotionBanner: effectivePromotionBanner,
+            authProviders: effectiveAuthProviders,
+            catalog,
+          })
+        : null,
+    [
+      signInNotice,
+      workspaceTab,
+      model.id,
+      model.name,
+      draft.operation,
+      draft.routeId,
+      draft.billing,
+      selectionMatchesFreeOffer,
+      effectivePromotionBanner,
+      effectiveAuthProviders,
+      catalog,
+    ],
+  );
   const ownScript = draft.modelId === OWN_SCRIPT_MODEL;
   const starterPrompts = ownScript ? [] : (starterPromptsByOperation[draft.operation] ?? []);
   const emptyScript =
@@ -2933,7 +3055,11 @@ export function Playground({
       });
       keepDraftForSignIn();
       trackSignInClick('playground_shortcut');
-      window.location.assign(signInNotice.loginHref);
+      if (signInNotice.onOpenInlineAuth) {
+        signInNotice.onOpenInlineAuth();
+      } else {
+        window.location.assign(signInNotice.loginHref);
+      }
       return;
     }
     if (isWorldSession) {
@@ -3197,9 +3323,37 @@ export function Playground({
       )}
       <div
         className={styles.workspace}
+        data-has-signin-banner={signedOutBanner ? 'true' : undefined}
         style={authorityPending ? { visibility: 'hidden' } : undefined}
         onKeyDown={handleWorkspaceKeyDown}
       >
+        {signInNotice && inlineAuthOpen && (
+          <PlaygroundInlineAuthModal
+            open={inlineAuthOpen}
+            onClose={() => setInlineAuthOpen(false)}
+            onAuthenticated={() => {
+              keepDraftForSignIn();
+              setInlineAuthOpen(false);
+            }}
+            onPrepareRedirect={(source) => {
+              keepDraftForSignIn();
+              trackSignInClick(source);
+            }}
+            loginHref={signInNotice.loginHref}
+            modelName={model.name}
+            operationLabel={operationLabels[draft.operation] ?? draft.operation}
+            hasDraft={hasSignedOutDraft}
+            modelHasFreeOffer={selectionMatchesFreeOffer}
+            authProviders={effectiveAuthProviders}
+            signupOffer={
+              effectivePromotionBanner?.requiresSignUp &&
+              (effectivePromotionBanner.freeQuotaLimit ?? 0) > 0
+                ? effectivePromotionBanner
+                : null
+            }
+            offerModelName={signedOutBanner?.offerModelName ?? activeOfferTarget?.modelName ?? null}
+          />
+        )}
         {ideasOpen && (
           <PromptDialog items={ideas} close={() => setIdeasOpen(false)} preview={openPreview} />
         )}
@@ -3298,6 +3452,26 @@ export function Playground({
             <a href="/playground/compare">Compare</a>
           </div>
         </div>
+
+        {signedOutBanner && signInNotice && (
+          <PlaygroundSignInBanner
+            banner={signedOutBanner}
+            loginHref={signInNotice.loginHref}
+            googleBusy={googleAuthBusy}
+            onContinueWithGoogle={
+              canUseInlineAuth && effectiveAuthProviders?.oidc
+                ? () => {
+                    void handleDirectGoogleAuth('playground_banner_google');
+                  }
+                : undefined
+            }
+            onOpenInlineAuth={signInNotice.onOpenInlineAuth}
+            onNavigate={() => {
+              keepDraftForSignIn();
+              trackSignInClick('playground_banner_cta');
+            }}
+          />
+        )}
 
         {workspaceTab === 'api' && (
           <div
