@@ -4552,6 +4552,10 @@ export class Engine {
         );
       }
     }
+    const inputMedia: InputMediaHints | undefined =
+      manifestMedia || (draftMedia && Object.keys(draftMedia).length > 0)
+        ? { ...manifestMedia, ...draftMedia }
+        : undefined;
     // Files are measured only now, so this is the first step that can tell which suppliers take them.
     const refusedFiles = new Map<string, DetailedMediaRuleIssue>();
     for (const routeId of admissionExecutableRouteIds) {
@@ -4573,7 +4577,43 @@ export class Engine {
       );
       const pinnedIssue = pinnedRouteId ? refusedFiles.get(pinnedRouteId) : undefined;
       if (pinnedRouteId ? pinnedIssue : !admissionExecutableRouteIds.length) {
-        const alternativeRouteIds = pinnedRouteId ? admissionExecutableRouteIds.slice(0, 5) : [];
+        let alternativeRouteIds: string[] = [];
+        if (pinnedRouteId && admissionExecutableRouteIds.length > 0) {
+          const { routeId: _pinned, maxCostMicros: _requestCap, ...unpinnedBase } = prepared;
+          const unpinnedPrepared: GenerateInput = {
+            ...unpinnedBase,
+            ...(current?.maxCostMicros !== undefined
+              ? { maxCostMicros: current.maxCostMicros }
+              : {}),
+          };
+          const {
+            routeId: _storedPinned,
+            maxCostMicros: _storedCap,
+            ...unpinnedStoredBase
+          } = storedInput;
+          const unpinnedScopeInput: GenerateInput = {
+            ...unpinnedStoredBase,
+            ...(current?.maxCostMicros !== undefined
+              ? { maxCostMicros: current.maxCostMicros }
+              : {}),
+          };
+          const alternativePlan = this.generationPlan(unpinnedPrepared, {
+            executableRouteIds: admissionExecutableRouteIds,
+            metrics,
+            scopeInput: unpinnedScopeInput,
+            ...(inputMedia ? { inputMedia } : {}),
+          });
+          alternativeRouteIds = alternativePlan.plan.candidates
+            .filter(
+              (value) =>
+                value.executable &&
+                value.reason === null &&
+                (value.estimatedCostMicros !== null || input.billing === 'byok') &&
+                admissionExecutableRouteIds.includes(value.routeId),
+            )
+            .map((value) => value.routeId)
+            .slice(0, 5);
+        }
         const rawIssues: InputMediaIssueDetail[] = pinnedRouteId
           ? pinnedIssue
             ? [{ ...pinnedIssue, routeId: pinnedRouteId }]
@@ -4595,7 +4635,7 @@ export class Engine {
               ? `No other executable route for ${prepared.modelId} accepts this file. Change the file and submit again with a new idempotency key.`
               : 'Change the file and submit again with a new idempotency key.';
         throw new InputMediaNotAcceptedEngineError(
-          withReasons('', [...issues.map((item) => item.message), guidance]),
+          withReasons('', [...issues.slice(0, 4).map((item) => item.message), guidance]),
           {
             issues,
             ...(alternativeRouteIds.length > 0 ? { alternativeRouteIds } : {}),
@@ -4604,10 +4644,6 @@ export class Engine {
         );
       }
     }
-    const inputMedia: InputMediaHints | undefined =
-      manifestMedia || (draftMedia && Object.keys(draftMedia).length > 0)
-        ? { ...manifestMedia, ...draftMedia }
-        : undefined;
     const deprioritizedRouteIds =
       input.billing === 'byok'
         ? new Set<string>()

@@ -1429,7 +1429,7 @@ export class McpOAuthStore {
           grace_ciphertext: string | null;
           db_now: Date;
         }>(
-          `SELECT token_hash,grant_id,expires_at,consumed_at,replaced_by_hash,grace_until,grace_ciphertext,now() AS db_now
+          `SELECT token_hash,grant_id,expires_at,consumed_at,replaced_by_hash,grace_until,grace_ciphertext,clock_timestamp() AS db_now
            FROM mr_mcp_oauth_refresh WHERE token_hash=$1 FOR UPDATE`,
           [presentedHash],
         )
@@ -1457,7 +1457,7 @@ export class McpOAuthStore {
               expires_at: Date;
               db_now: Date;
             }>(
-              `SELECT consumed_at,expires_at,now() AS db_now
+              `SELECT consumed_at,expires_at,clock_timestamp() AS db_now
                FROM mr_mcp_oauth_refresh
                WHERE token_hash=$1 AND grant_id=$2 FOR UPDATE`,
               [refresh.replaced_by_hash, grant.id],
@@ -1597,9 +1597,9 @@ export class McpOAuthStore {
           : null;
       await client.query(
         `UPDATE mr_mcp_oauth_refresh
-         SET consumed_at=now(),
+         SET consumed_at=clock_timestamp(),
              replaced_by_hash=$2,
-             grace_until=CASE WHEN $3::int > 0 THEN now()+$3::int*interval '1 millisecond' ELSE NULL END,
+             grace_until=CASE WHEN $3::int > 0 THEN clock_timestamp()+$3::int*interval '1 millisecond' ELSE NULL END,
              grace_ciphertext=$4
          WHERE token_hash=$1`,
         [presentedHash, minted.refreshHash, this.refreshGraceMs, graceCiphertext],

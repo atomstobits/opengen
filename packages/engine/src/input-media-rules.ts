@@ -220,13 +220,19 @@ function fileIssue(limits: MediaLimits, file: MeasuredInput): FileIssueDetail | 
 }
 
 function inferRuleFromMessage(message: string): MediaRuleViolationKind {
-  if (/\b(?:transparent|transparency|alpha|PNG|JPEG|WebP|MP4|MOV|WebM|MP3|WAV)\b/i.test(message))
+  const lower = message.toLowerCase();
+  if (/\b(?:transparent|transparency|alpha|png|jpeg|webp|mp4|mov|webm|mp3|wav)\b/.test(lower))
     return 'format';
-  if (/\bMB\b|file size|in total\b.*\bMB\b/i.test(message)) return 'file_size';
-  if (/\bin total\b.*\bseconds\b|\bseconds\b.*\bin total\b/i.test(message)) return 'total_duration';
-  if (/\bshorter than\b|\bseconds\b/i.test(message)) return 'duration';
-  if (/\baspectRatio\b|shape of|wide as they are high/i.test(message)) return 'aspect_ratio';
-  if (/\d+x\d+|\bpixels\b|\bdimensions\b/i.test(message)) return 'dimensions';
+  if (/\bmb\b/.test(lower) || lower.includes('file size')) return 'file_size';
+  if (/\bseconds\b/.test(lower)) return lower.includes('in total') ? 'total_duration' : 'duration';
+  if (
+    lower.includes('aspectratio') ||
+    lower.includes('shape of') ||
+    lower.includes('wide as they are high')
+  )
+    return 'aspect_ratio';
+  if (/\b\d{1,6}x\d{1,6}\b/.test(lower) || /\b(?:pixels|dimensions)\b/.test(lower))
+    return 'dimensions';
   return 'other';
 }
 

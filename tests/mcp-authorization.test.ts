@@ -1199,6 +1199,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
       expect(badSchema.statusCode).toBe(400);
 
       const allLogs = rawLines.join('\n');
+      expect(allLogs).not.toContain(first.access_token);
+      expect(allLogs).not.toContain(rotated.json().access_token);
       expect(allLogs).not.toContain(first.refresh_token);
       expect(allLogs).not.toContain(rotated.json().refresh_token);
       expect(allLogs).not.toContain('og_mcp_r_secret_bad_token_value');

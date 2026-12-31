@@ -406,6 +406,19 @@ describe.skipIf(!databaseUrl)('Engine reasons for a route that cannot run', () =
         });
         expect(mcpNoAlt.structuredContent.error.alternativeRouteIds).toBeUndefined();
         expect(String(mcpNoAlt.structuredContent.error.message)).not.toMatch(/leave routeId out/);
+
+        // 3. Request routing policy excludes fal -> pinned Pika WebP refusal must NOT advertise fal.
+        const mcpPolicyRestricted = await mcpCall(
+          character(webpImages, { routeId: KLING, routing: { providerIds: ['pika'] } }),
+        );
+        expect(mcpPolicyRestricted.isError).toBe(true);
+        expect(mcpPolicyRestricted.structuredContent.error.alternativeRouteIds).toBeUndefined();
+        expect(String(mcpPolicyRestricted.structuredContent.error.message)).not.toMatch(
+          /leave routeId out|fal-undisclosed/,
+        );
+        expect(String(mcpPolicyRestricted.structuredContent.error.nextAction)).not.toContain(
+          'fal-undisclosed',
+        );
       } finally {
         await app.close();
       }
