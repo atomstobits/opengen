@@ -461,12 +461,19 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
       /@media\s*\(max-width:\s*740px\)\s*\{[\s\S]*?grid-template-areas:\s*'intro'\s*'request'\s*'meta';/s,
     );
 
-    // Keep Authorize client above the $0.00 informational note so users aren't diverted off consent before approving.
+    // 1-click consent: no redundant 3rd trust checkbox gating Authorize client, neutral Workspace label,
+    // above-the-fold $0.00 reassurance without distracting links, and friendly already-connected state.
+    expect(consentTsx).not.toContain('I trust this client');
+    expect(consentTsx).not.toContain('Paying workspace');
+    expect(consentTsx).toContain('<label htmlFor="consent-workspace">Workspace</label>');
+    expect(consentTsx).toContain('data-testid="oauth-already-connected"');
     const actionsIdx = consentTsx.indexOf('className={styles.actions}');
     const zeroBalanceIdx = consentTsx.indexOf('data-testid="oauth-zero-balance-callout"');
     expect(actionsIdx).toBeGreaterThan(-1);
-    expect(zeroBalanceIdx).toBeGreaterThan(actionsIdx);
-    expect(consentCss).toMatch(/\.confirmation\s*\{[^}]*border:\s*1px solid/s);
+    expect(zeroBalanceIdx).toBeGreaterThan(-1);
+    expect(zeroBalanceIdx).toBeLessThan(actionsIdx);
+    const zeroBalanceEnd = consentTsx.indexOf('</div>', zeroBalanceIdx);
+    expect(consentTsx.slice(zeroBalanceIdx, zeroBalanceEnd)).not.toContain('<a ');
   });
 
   it('prevents Playground gallery switch CLS, reserves 3D stage height, splits non-initial studio subtrees, and preloads first mobile example thumb', () => {

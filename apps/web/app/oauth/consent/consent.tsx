@@ -12,6 +12,8 @@ import styles from './consent.module.css';
 import { returnAddress } from './return-address';
 
 interface View {
+  /** True when the signed-in actor already approved this request and the grant is still active. */
+  alreadyCompleted?: boolean;
   /** `host` serves the app's details. It is null when the app registered instead. */
   client: {
     id: string;
@@ -59,8 +61,7 @@ export function McpConsent({
   const canonicalMcpUrl = new URL('/mcp', publicOrigin).href;
   const [view, setView] = useState<View | null>(null),
     [workspace, setWorkspace] = useState('');
-  const [selected, setSelected] = useState<('read' | 'generate')[]>([]),
-    [confirmed, setConfirmed] = useState(false);
+  const [selected, setSelected] = useState<('read' | 'generate')[]>([]);
   const [needsLogin, setNeedsLogin] = useState(initialNeedsLogin),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
@@ -74,7 +75,6 @@ export function McpConsent({
     const controller = new AbortController();
     setView(null);
     setError('');
-    setConfirmed(false);
     if (!/^og_req_[A-Za-z0-9_-]{43}$/.test(requestId)) {
       setError('This authorization link is invalid. Start again from your agent.');
       return;
@@ -100,9 +100,11 @@ export function McpConsent({
         setView(data);
         setWorkspace(data.workspaces[0]?.id ?? '');
         setSelected(data.availableScopes);
-        trackClientEvent('mcp_oauth_consent_viewed', {
-          scopes: Array.isArray(data.availableScopes) ? data.availableScopes.join(',') : '',
-        });
+        if (!data.alreadyCompleted) {
+          trackClientEvent('mcp_oauth_consent_viewed', {
+            scopes: Array.isArray(data.availableScopes) ? data.availableScopes.join(',') : '',
+          });
+        }
       })
       .catch((cause) => {
         if (!controller.signal.aborted)
@@ -111,7 +113,7 @@ export function McpConsent({
     return () => controller.abort();
   }, [requestId, sessionVersion]);
   async function decide(approve: boolean) {
-    if (!view || !workspace || (approve && (!confirmed || !selected.length))) return;
+    if (!view || !workspace || (approve && !selected.length)) return;
     setBusy(true);
     setError('');
     try {
@@ -234,7 +236,61 @@ export function McpConsent({
               </details>
             </section>
           )}
-          {view && (
+          {view && view.alreadyCompleted && (
+            <section
+              className={`${styles.card} og-private-content`}
+              data-og-private="true"
+              data-testid="oauth-already-connected"
+              aria-label="Agent authorization"
+            >
+              <div className={styles.client}>
+                <span className={styles.clientMark} aria-hidden="true">
+                  <Icon name="check" size={24} />
+                </span>
+                <div>
+                  <span className={styles.eyebrow}>Already connected</span>
+                  <h2>{appName}</h2>
+                  {view.client.host && (
+                    <p className={styles.origin}>
+                      App name: <bdi>{view.client.name}</bdi>
+                    </p>
+                  )}
+                  <p className={styles.origin}>Client origin: {view.client.redirectOrigin}</p>
+                </div>
+              </div>
+              <p>
+                <strong>Already connected — return to your agent.</strong> This authorization
+                request was already approved
+                {selectedWorkspace ? ` for ${selectedWorkspace.name}` : ''}. You can manage or
+                revoke access anytime in Connected apps.
+              </p>
+              <div className={styles.fundingLinks}>
+                {showBilling && selectedBalanceMicros === 0 ? (
+                  <>
+                    <a href={billingHref} className="button button-dark">
+                      Add $10 credit
+                    </a>
+                    <a href="/app/keys" className="button button-outline">
+                      Connected apps
+                    </a>
+                    <a href="/playground" className={styles.secondaryLink}>
+                      Try a free model
+                    </a>
+                  </>
+                ) : (
+                  <>
+                    <a href="/app/keys" className="button button-dark">
+                      Connected apps
+                    </a>
+                    <a href="/playground" className="button button-outline">
+                      Open Playground
+                    </a>
+                  </>
+                )}
+              </div>
+            </section>
+          )}
+          {view && !view.alreadyCompleted && (
             <section
               className={`${styles.card} og-private-content`}
               data-og-private="true"
@@ -266,14 +322,14 @@ export function McpConsent({
                   It returns to a program on this computer. Continue only if you just started it.
                 </p>
               )}
-              <label className={styles.workspace}>
-                <span>Paying workspace</span>
+              <div className={styles.workspace}>
+                <label htmlFor="consent-workspace">Workspace</label>
                 <select
+                  id="consent-workspace"
                   value={workspace}
                   disabled={busy}
                   onChange={(event) => {
                     setWorkspace(event.target.value);
-                    setConfirmed(false);
                   }}
                 >
                   {view.workspaces.length === 0 && (
@@ -289,7 +345,17 @@ export function McpConsent({
                     </option>
                   ))}
                 </select>
-              </label>
+              </div>
+              {needsFunding && !approvedRedirect && (
+                <div className={styles.fundingCallout} data-testid="oauth-zero-balance-callout">
+                  <p>
+                    <strong>No credit needed to connect ($0.00 balance).</strong>{' '}
+                    {showBilling
+                      ? 'Free starter generations are included for verified Google & GitHub accounts, or add credit / BYOK anytime afterward.'
+                      : 'Connect BYOK keys or request operator credit anytime afterward.'}
+                  </p>
+                </div>
+              )}
               {approvedRedirect && (
                 <div
                   className={styles.fundingCallout}
@@ -341,7 +407,6 @@ export function McpConsent({
                             ? [...values, scope]
                             : values.filter((value) => value !== scope),
                         );
-                        setConfirmed(false);
                       }}
                     />
                     <span>
@@ -352,17 +417,6 @@ export function McpConsent({
                   </label>
                 ))}
               </fieldset>
-              <label className={styles.confirmation}>
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  disabled={busy}
-                  onChange={(event) => setConfirmed(event.target.checked)}
-                />
-                <span>
-                  I trust this client and authorize the selected permissions for this workspace.
-                </span>
-              </label>
               <div className={styles.actions}>
                 <button
                   type="button"
@@ -376,21 +430,11 @@ export function McpConsent({
                   type="button"
                   className="button button-dark"
                   onClick={() => decide(true)}
-                  disabled={busy || !workspace || !confirmed || !selected.length}
+                  disabled={busy || !workspace || !selected.length}
                 >
                   Authorize client <Icon name="arrow" size={16} />
                 </button>
               </div>
-              {needsFunding && !approvedRedirect && (
-                <div className={styles.fundingCallout} data-testid="oauth-zero-balance-callout">
-                  <p>
-                    <strong>No credit needed to connect ($0.00 balance).</strong>{' '}
-                    {showBilling
-                      ? `Authorize ${appName} above first — verified Google & GitHub accounts can run free starter generations directly inside ${appName}, or top up / configure BYOK anytime afterward.`
-                      : `Authorize ${appName} above first — you can connect BYOK provider keys or request operator credit anytime afterward.`}
-                  </p>
-                </div>
-              )}
               <p className={styles.note}>
                 Workspace budgets and regional restrictions still apply. This connection ends after{' '}
                 {mcpConnectionIdleDays} days without use, and at the latest{' '}

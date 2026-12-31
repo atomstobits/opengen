@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { createEngine, McpOAuthError, type Principal } from '@media-router/engine';
 import {
   McpOAuthStore,
+  mcpEndedRequestRetentionDays,
   validateOAuthRedirect,
   matchesRegisteredRedirect,
   intersectOAuthPolicy,
@@ -1700,6 +1701,129 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
       expect(response.headers['access-control-allow-origin']).toBe('*');
     } finally {
       await app.close();
+      await f.engine.close();
+    }
+  });
+
+  it('retains expired browser OAuth requests for 30 days for drop-off auditing while still rejecting their use', async () => {
+    const f = await fixture();
+    try {
+      const abandoned = await f.store.beginAuthorization(
+        {
+          clientId: f.client.client_id,
+          redirectUri: f.client.redirect_uris[0]!,
+          responseType: 'code',
+          codeChallenge: challenge,
+          codeChallengeMethod: 'S256',
+        },
+        f.subject,
+      );
+      const stale = await f.store.beginAuthorization(
+        {
+          clientId: f.client.client_id,
+          redirectUri: f.client.redirect_uris[0]!,
+          responseType: 'code',
+          codeChallenge: challenge,
+          codeChallengeMethod: 'S256',
+        },
+        f.subject,
+      );
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_requests SET expires_at=now()-interval '2 hours' WHERE id=$1`,
+        [abandoned.requestId],
+      );
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_requests SET expires_at=now()-($2::int+1)*interval '24 hours' WHERE id=$1`,
+        [stale.requestId, mcpEndedRequestRetentionDays],
+      );
+
+      // A new authorization triggers removeEndedRequests(): recent expired browser request stays, >30d stale row is pruned.
+      await f.store.beginAuthorization(
+        {
+          clientId: f.client.client_id,
+          redirectUri: f.client.redirect_uris[0]!,
+          responseType: 'code',
+          codeChallenge: challenge,
+          codeChallengeMethod: 'S256',
+        },
+        f.subject,
+      );
+
+      const remaining = (
+        await f.engine.pool.query<{ id: string }>(
+          'SELECT id FROM mr_mcp_oauth_requests WHERE id=ANY($1::text[])',
+          [[abandoned.requestId, stale.requestId]],
+        )
+      ).rows.map((row) => row.id);
+      expect(remaining).toEqual([abandoned.requestId]);
+      expect(await f.store.pendingAuthorization(abandoned.requestId)).toBe(false);
+      await expect(f.store.consentView(abandoned.requestId, f.browser)).rejects.toMatchObject({
+        code: 'invalid_grant',
+      });
+      await expect(
+        f.store.approve(abandoned.requestId, f.browser, f.browser.workspaceId, ['read']),
+      ).rejects.toMatchObject({ code: 'invalid_grant' });
+    } finally {
+      await f.engine.close();
+    }
+  });
+
+  it('returns alreadyCompleted only for the actor who approved an active grant, without cross-tenant leakage or re-approval', async () => {
+    const f = await fixture();
+    try {
+      const { request } = await consent(f);
+      // Even after the 10-minute request expiry window passes, reloading consent shows Already connected to the approving actor.
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_requests SET expires_at=now()-interval '2 hours' WHERE id=$1`,
+        [request.requestId],
+      );
+      const reloaded = await f.store.consentView(request.requestId, f.browser);
+      expect(reloaded).toMatchObject({
+        requestId: request.requestId,
+        alreadyCompleted: true,
+        client: {
+          id: f.client.client_id,
+          name: 'Synthetic hosted client',
+          redirectOrigin: 'https://client.example',
+        },
+        availableScopes: ['read', 'generate'],
+        workspaces: [expect.objectContaining({ id: f.browser.workspaceId })],
+      });
+
+      // Another signed-in user cannot learn anything about this completed request.
+      await expect(f.store.consentView(request.requestId, f.other)).rejects.toMatchObject({
+        code: 'invalid_grant',
+      });
+
+      // Double approval remains strictly refused.
+      await expect(
+        f.store.approve(request.requestId, f.browser, f.browser.workspaceId, ['read']),
+      ).rejects.toMatchObject({ code: 'invalid_grant' });
+
+      // Once the grant is revoked, alreadyCompleted is no longer returned.
+      const grants = await f.store.grants(f.browser);
+      expect(grants.length).toBeGreaterThan(0);
+      await f.store.revokeGrant(f.browser, grants[0]!.id);
+      await expect(f.store.consentView(request.requestId, f.browser)).rejects.toMatchObject({
+        code: 'invalid_grant',
+      });
+
+      // A denied request also returns invalid_grant instead of alreadyCompleted.
+      const deniedReq = await f.store.beginAuthorization(
+        {
+          clientId: f.client.client_id,
+          redirectUri: f.client.redirect_uris[0]!,
+          responseType: 'code',
+          codeChallenge: challenge,
+          codeChallengeMethod: 'S256',
+        },
+        f.subject,
+      );
+      await f.store.approve(deniedReq.requestId, f.browser, f.browser.workspaceId, [], false);
+      await expect(f.store.consentView(deniedReq.requestId, f.browser)).rejects.toMatchObject({
+        code: 'invalid_grant',
+      });
+    } finally {
       await f.engine.close();
     }
   });

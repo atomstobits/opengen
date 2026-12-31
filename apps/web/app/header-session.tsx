@@ -26,6 +26,7 @@ export interface HeaderSessionSnapshot {
   session: BrowserSession | null;
   checked: boolean;
   checkingAuthority: boolean;
+  sessionError: string;
   balance: WorkspaceBalance | null;
   balanceStatus: HeaderBalanceStatus;
   signingOut: boolean;
@@ -109,6 +110,7 @@ const initialSnapshot: HeaderSessionSnapshot = {
   session: null,
   checked: false,
   checkingAuthority: false,
+  sessionError: '',
   balance: null,
   balanceStatus: 'idle',
   signingOut: false,
@@ -187,10 +189,13 @@ function suspendPrivateHeader() {
   if (state.session?.authenticated || verifiedSession?.authenticated) {
     update({
       session: null,
+      sessionError: '',
       balance: null,
       balanceStatus: 'idle',
       checkingAuthority: true,
     });
+  } else if (state.sessionError) {
+    update({ sessionError: '' });
   }
 }
 
@@ -302,14 +307,16 @@ function refreshSession(options: { suspend?: boolean } = {}) {
   pendingPassiveSession = !suspend;
   const version = ++sessionVersion;
   if (suspend) suspendPrivateHeader();
+  else if (state.sessionError) update({ sessionError: '' });
 
   void fetch('/api/session', { signal: controller.signal, cache: 'no-store' })
     .then(async (response) => {
-      if (!response.ok) throw new Error('Session unavailable');
+      if (!response.ok) throw new Error('Your session could not be checked.');
       const body = await response.json();
       if (controller.signal.aborted || version !== sessionVersion) return;
       const current = (body.data ?? body) as BrowserSession;
-      if (typeof current?.authenticated !== 'boolean') throw new Error('Invalid session');
+      if (typeof current?.authenticated !== 'boolean')
+        throw new Error('Your session could not be checked.');
 
       const previous = verifiedSession;
       const identityChanged = sessionIdentity(previous) !== sessionIdentity(current);
@@ -326,6 +333,7 @@ function refreshSession(options: { suspend?: boolean } = {}) {
           session: verified,
           checked: true,
           checkingAuthority: false,
+          sessionError: '',
           balance: null,
           balanceStatus: 'idle',
           signOutError: '',
@@ -339,6 +347,7 @@ function refreshSession(options: { suspend?: boolean } = {}) {
         session: verified,
         checked: true,
         checkingAuthority: false,
+        sessionError: '',
         ...(keepCurrentBalance
           ? {}
           : {
@@ -353,7 +362,7 @@ function refreshSession(options: { suspend?: boolean } = {}) {
       if (canReadBalance(verified)) startBalancePolling();
       else stopBalancePolling();
     })
-    .catch(() => {
+    .catch((cause) => {
       if (controller.signal.aborted || version !== sessionVersion) return;
       verifiedSession = null;
       writeCachedBrowserSession(null);
@@ -365,6 +374,7 @@ function refreshSession(options: { suspend?: boolean } = {}) {
         session: null,
         checked: true,
         checkingAuthority: false,
+        sessionError: cause instanceof Error ? cause.message : 'Your session could not be checked.',
         balance: null,
         balanceStatus: 'idle',
         signOutError: '',
@@ -412,6 +422,7 @@ async function signOut(): Promise<boolean> {
       session: current,
       checked: true,
       checkingAuthority: false,
+      sessionError: '',
       balance: null,
       balanceStatus: 'idle',
       signOutError: '',
