@@ -5258,11 +5258,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           }
           const tip = formatFreeImageUploadTip(own.note, own.freeOffer, assetKey);
           if (!tip) return response;
-          return result({
-            ...sc,
-            freeOffer: own.freeOffer,
-            nextAction: tip,
-          });
+          const summary = `Uploaded image assetKey ${assetKey}${mediaType ? ` (${mediaType})` : ''}. ${tip}`;
+          return compactResult(
+            {
+              ...sc,
+              freeOffer: own.freeOffer,
+              nextAction: tip,
+            },
+            summary,
+          );
         };
 
         server.registerTool(

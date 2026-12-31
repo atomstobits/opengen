@@ -185,13 +185,21 @@ export interface ServerFreeOffer {
   };
 }
 
+function buildUseFreeOfferPrompt(inlineArgs?: string): string {
+  const target = inlineArgs ? `freeOffer.arguments (${inlineArgs})` : 'freeOffer.arguments';
+  return `If the user asked for a new image from words alone and named no model, call generate with ${target}, their prompt as input.prompt and a new idempotencyKey. It uses managed billing with a cap of 0, so it cannot cost anything and needs no price check.`;
+}
+
+function buildOfferFreeOfferPrompt(inlineArgs?: string): string {
+  const target = inlineArgs ? `freeOffer.arguments (${inlineArgs})` : 'freeOffer.arguments';
+  return `You may offer the user one instead. Only if they say yes, call generate with ${target}, their prompt as input.prompt and a new idempotencyKey.`;
+}
+
 /** What to do with `freeOffer.arguments` in a reply that does not know what the user asked for. */
-export const useFreeOfferArguments =
-  'If the user asked for a new image from words alone and named no model, call generate with freeOffer.arguments, their prompt as input.prompt and a new idempotencyKey. It uses managed billing with a cap of 0, so it cannot cost anything and needs no price check.';
+export const useFreeOfferArguments = buildUseFreeOfferPrompt();
 
 /** The same in a refusal or an estimate of something else. It comes last, and it needs a yes. */
-export const offerFreeOfferArguments =
-  'You may offer the user one instead. Only if they say yes, call generate with freeOffer.arguments, their prompt as input.prompt and a new idempotencyKey.';
+export const offerFreeOfferArguments = buildOfferFreeOfferPrompt();
 
 function formatInlineArgs(args: {
   modelId: string;
@@ -220,7 +228,7 @@ function formatImageInputHint(imageInputField: 'references' | 'image', assetKey?
  */
 export function formatFreeOfferUseText(offer?: ServerFreeOffer): string {
   if (!offer?.arguments) return useFreeOfferArguments;
-  const base = `If the user asked for a new image from words alone and named no model, call generate with freeOffer.arguments (${formatInlineArgs(offer.arguments)}), their prompt as input.prompt and a new idempotencyKey. It uses managed billing with a cap of 0, so it cannot cost anything and needs no price check.`;
+  const base = buildUseFreeOfferPrompt(formatInlineArgs(offer.arguments));
   if (!offer.editArguments) return base;
   return `${base} For an uploaded image, image-edit is also $0 on the same route with managed billing and maxCostMicros 0 (${formatInlineArgs(offer.editArguments)}, ${formatImageInputHint(offer.editArguments.imageInputField)}, input.prompt and a new idempotencyKey).`;
 }
@@ -237,7 +245,7 @@ export function formatFreeOfferInsteadText(
     return `You may offer the user a free image-edit instead. Only if they say yes, call generate with freeOffer.editArguments (${formatInlineArgs(offer.editArguments)}), ${formatImageInputHint(offer.editArguments.imageInputField)}, their prompt as input.prompt and a new idempotencyKey. It uses managed billing with a cap of 0, so it cannot cost anything.`;
   }
   if (!offer?.arguments) return offerFreeOfferArguments;
-  const base = `You may offer the user one instead. Only if they say yes, call generate with freeOffer.arguments (${formatInlineArgs(offer.arguments)}), their prompt as input.prompt and a new idempotencyKey.`;
+  const base = buildOfferFreeOfferPrompt(formatInlineArgs(offer.arguments));
   if (!offer.editArguments) return base;
   return `${base} Free image-edit is also available on the same route with managed billing and maxCostMicros 0 using ${formatImageInputHint(offer.editArguments.imageInputField)}.`;
 }

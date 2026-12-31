@@ -3,7 +3,14 @@ import { catalog } from '@media-router/catalog';
 import { modelLifecycles } from '@media-router/contracts';
 import type { AccountStore } from '@media-router/engine';
 import { buildApp, type EngineLike } from '../apps/server/src/app';
-import type { ServerExtension, ServerWorkspaceFreeOffer } from '../apps/server/src/extensions';
+import {
+  formatFreeOfferInsteadText,
+  formatFreeOfferUseText,
+  offerFreeOfferArguments,
+  useFreeOfferArguments,
+  type ServerExtension,
+  type ServerWorkspaceFreeOffer,
+} from '../apps/server/src/extensions';
 
 const id = 'acb44a4c-3cc8-4c24-a44c-8c78829d585d';
 const modelId = 'kling/kling-image-4.0';
@@ -953,7 +960,7 @@ describe('free-first image routing, image upload free-edit tips, and OAuth conse
           })
         ).json().result;
 
-      // $0 balance + image upload => attaches freeOffer & plain-text image-edit tip (valid JSON text).
+      // $0 balance + image upload => attaches freeOffer & plain-text image-edit tip (never duplicating JSON).
       const zeroImg = await upload('image/png');
       expect(zeroImg.isError).not.toBe(true);
       expect(zeroImg.structuredContent.freeOffer).toEqual(freeOfferWithEdit);
@@ -961,7 +968,12 @@ describe('free-first image routing, image upload free-edit tips, and OAuth conse
       expect(zeroImg.structuredContent.nextAction).toContain(
         `${modelId}, image-edit, billing managed, maxCostMicros 0`,
       );
-      expect(() => JSON.parse(zeroImg.content[0].text)).not.toThrow();
+      const zeroText = zeroImg.content[0].text as string;
+      expect(zeroText).toContain(
+        'Uploaded image assetKey inputs/user-owner/sample.png (image/png).',
+      );
+      expect(zeroText).toContain(zeroImg.structuredContent.nextAction);
+      expect(zeroText).not.toMatch(/[{}]|"\w+":/);
 
       // Funded workspace => skips the $0 upload tip.
       balanceMicros = 5_000_000;
@@ -971,6 +983,17 @@ describe('free-first image routing, image upload free-edit tips, and OAuth conse
     } finally {
       await app.close();
     }
+  });
+
+  it('keeps inline free-offer text variants in strict parity with the canonical prompt templates', () => {
+    const normalizeInlineArgs = (text: string) =>
+      text.replace(/freeOffer\.arguments \([^)]+\)/g, 'freeOffer.arguments');
+    expect(normalizeInlineArgs(formatFreeOfferUseText(twoLeft.freeOffer))).toBe(
+      useFreeOfferArguments,
+    );
+    expect(normalizeInlineArgs(formatFreeOfferInsteadText(twoLeft.freeOffer))).toBe(
+      offerFreeOfferArguments,
+    );
   });
 
   it('enriches personal workspaces on GET /oauth/consent with workspace freeOffer and leaves team workspaces untouched', async () => {
