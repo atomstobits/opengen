@@ -68,7 +68,11 @@
   .all:hover {
     border-color: var(--control-line-hover);
   }
+  .picture > picture {
+    display: contents;
+  }
   .picture > img,
+  .picture > picture > img,
   .picture > video {
     display: block;
     width: 100%;

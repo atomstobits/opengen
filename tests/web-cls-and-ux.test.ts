@@ -516,6 +516,9 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(thumbTsx).toContain("loading={priority ? 'eager' : 'lazy'}");
     expect(thumbTsx).toContain("fetchPriority={priority ? 'high' : undefined}");
     expect(thumbTsx).toContain('<source media={hideOnMedia} srcSet={EMPTY_IMAGE_DATA_URI} />');
+    const exampleRowCss = readFileSync(join(webAppDir, 'example-row.module.css'), 'utf8');
+    expect(exampleRowCss).toContain('.picture > picture');
+    expect(exampleRowCss).toContain('.picture > picture > img');
 
     // Signed-out Playground defaults to active SSR CTA before /api/session resolves in EE,
     // surfaces an above-the-fold starter offer banner, and offers an in-studio auth modal.
