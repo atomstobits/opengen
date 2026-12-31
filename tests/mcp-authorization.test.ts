@@ -1013,11 +1013,229 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
           scope: 'read generate',
         }),
       ).rejects.toMatchObject({ code: 'invalid_scope' });
+      // Once the short rotation grace window expires, replaying the rotated token revokes the family.
+      await f.engine.pool.query(
+        "UPDATE mr_mcp_oauth_refresh SET grace_until=now()-interval '1 second' WHERE grace_until IS NOT NULL",
+      );
       await expect(
         f.store.refresh({ clientId: f.client.client_id, refreshToken: first.refresh_token }),
       ).rejects.toMatchObject({ code: 'invalid_grant' });
       expect(await f.store.authenticate(second.access_token)).toBeNull();
     } finally {
+      await f.engine.close();
+    }
+  });
+  it('replays the replacement tokens for concurrent or retried refresh within the rotation grace window and revokes after grace or successor use', async () => {
+    const f = await fixture();
+    try {
+      const first = await exchange(f, (await consent(f)).code);
+
+      // Concurrent refreshes presenting the exact same token succeed with the identical replacement pair.
+      const [a, b, c] = await Promise.all([
+        f.store.refresh({ clientId: f.client.client_id, refreshToken: first.refresh_token }),
+        f.store.refresh({ clientId: f.client.client_id, refreshToken: first.refresh_token }),
+        f.store.refresh({ clientId: f.client.client_id, refreshToken: first.refresh_token }),
+      ]);
+      expect(b.access_token).toBe(a.access_token);
+      expect(b.refresh_token).toBe(a.refresh_token);
+      expect(c.access_token).toBe(a.access_token);
+      expect(c.refresh_token).toBe(a.refresh_token);
+      expect(a.refresh_token).not.toBe(first.refresh_token);
+      expect(await f.store.authenticate(a.access_token)).not.toBeNull();
+
+      // Database never stores plaintext replacement tokens in grace_ciphertext.
+      const refreshRows = (
+        await f.engine.pool.query<{ grace_ciphertext: string | null }>(
+          'SELECT grace_ciphertext FROM mr_mcp_oauth_refresh WHERE grace_ciphertext IS NOT NULL',
+        )
+      ).rows;
+      expect(refreshRows).toHaveLength(1);
+      expect(refreshRows[0]!.grace_ciphertext).not.toContain(a.access_token);
+      expect(refreshRows[0]!.grace_ciphertext).not.toContain(a.refresh_token);
+
+      // Requesting a mismatched resource or narrower scope during grace rejects without revoking the grant.
+      await expect(
+        f.store.refresh({
+          clientId: f.client.client_id,
+          refreshToken: first.refresh_token,
+          resource: f.store.readonlyResource,
+        }),
+      ).rejects.toMatchObject({ code: 'invalid_target' });
+      await expect(
+        f.store.refresh({
+          clientId: f.client.client_id,
+          refreshToken: first.refresh_token,
+          scope: 'read',
+        }),
+      ).rejects.toMatchObject({ code: 'invalid_scope' });
+      expect(await f.store.authenticate(a.access_token)).not.toBeNull();
+
+      // Sequential retry inside grace still returns the same pair and triggers onGraceReplay.
+      let replayed = false;
+      const retry = await f.store.refresh({
+        clientId: f.client.client_id,
+        refreshToken: first.refresh_token,
+        onGraceReplay: () => {
+          replayed = true;
+        },
+      });
+      expect(replayed).toBe(true);
+      expect(retry.access_token).toBe(a.access_token);
+      expect(retry.refresh_token).toBe(a.refresh_token);
+
+      // As soon as the successor rotates (a -> next), the prior token's grace window ends immediately
+      // and replaying first.refresh_token revokes the entire grant family.
+      const next = await f.store.refresh({
+        clientId: f.client.client_id,
+        refreshToken: a.refresh_token,
+      });
+      expect(await f.store.authenticate(next.access_token)).not.toBeNull();
+      await expect(
+        f.store.refresh({ clientId: f.client.client_id, refreshToken: first.refresh_token }),
+      ).rejects.toMatchObject({ code: 'invalid_grant' });
+      expect(await f.store.authenticate(next.access_token)).toBeNull();
+      await expect(
+        f.store.refresh({ clientId: f.client.client_id, refreshToken: next.refresh_token }),
+      ).rejects.toMatchObject({ code: 'invalid_grant' });
+      // Grace ciphertexts are wiped once the grant is revoked.
+      const remainingGrace = (
+        await f.engine.pool.query(
+          'SELECT count(*) AS count FROM mr_mcp_oauth_refresh WHERE grace_ciphertext IS NOT NULL',
+        )
+      ).rows[0]!.count;
+      expect(Number(remainingGrace)).toBe(0);
+    } finally {
+      await f.engine.close();
+    }
+  });
+  it('stops serving the grace replay immediately when a grant is revoked', async () => {
+    const f = await fixture();
+    try {
+      const first = await exchange(f, (await consent(f)).code);
+      const second = await f.store.refresh({
+        clientId: f.client.client_id,
+        refreshToken: first.refresh_token,
+      });
+      await f.store.revoke(f.client.client_id, second.refresh_token);
+      await expect(
+        f.store.refresh({ clientId: f.client.client_id, refreshToken: first.refresh_token }),
+      ).rejects.toMatchObject({ code: 'invalid_grant' });
+      const remainingGrace = (
+        await f.engine.pool.query(
+          'SELECT count(*) AS count FROM mr_mcp_oauth_refresh WHERE grace_ciphertext IS NOT NULL',
+        )
+      ).rows[0]!.count;
+      expect(Number(remainingGrace)).toBe(0);
+    } finally {
+      await f.engine.close();
+    }
+  });
+  it('logs structured non-PII oauth_token_rejected and oauth_refresh_grace_replayed diagnostics on POST /oauth/token', async () => {
+    const f = await fixture();
+    const rawLines: string[] = [];
+    const stream = new Writable({
+      write(chunk, _encoding, callback) {
+        rawLines.push(chunk.toString());
+        callback();
+      },
+    });
+    const app = Fastify({ logger: { stream } });
+    const refuse = async (): Promise<Principal> => {
+      throw new Error('No session');
+    };
+    await registerMcpAuthorization(app, {
+      store: f.store,
+      publicUrl: issuer,
+      signInEnabled: false,
+      authenticateBrowser: refuse,
+      authenticate: refuse,
+    });
+    try {
+      const first = await exchange(f, (await consent(f)).code);
+      const rotated = await app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        payload: {
+          grant_type: 'refresh_token',
+          client_id: f.client.client_id,
+          refresh_token: first.refresh_token,
+        },
+      });
+      expect(rotated.statusCode).toBe(200);
+      const replayed = await app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        payload: {
+          grant_type: 'refresh_token',
+          client_id: f.client.client_id,
+          refresh_token: first.refresh_token,
+        },
+      });
+      expect(replayed.statusCode).toBe(200);
+      expect(replayed.json()).toMatchObject({
+        access_token: rotated.json().access_token,
+        refresh_token: rotated.json().refresh_token,
+      });
+
+      const badFormat = await app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        payload: {
+          grant_type: 'refresh_token',
+          client_id: f.client.client_id,
+          refresh_token: 'og_mcp_r_secret_bad_token_value',
+        },
+      });
+      expect(badFormat.statusCode).toBe(400);
+
+      const badSchema = await app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        payload: {
+          grant_type: 'client_credentials',
+          client_id: f.client.client_id,
+        },
+      });
+      expect(badSchema.statusCode).toBe(400);
+
+      const allLogs = rawLines.join('\n');
+      expect(allLogs).not.toContain(first.refresh_token);
+      expect(allLogs).not.toContain(rotated.json().refresh_token);
+      expect(allLogs).not.toContain('og_mcp_r_secret_bad_token_value');
+      expect(allLogs).not.toContain(f.client.client_id);
+
+      const entries = rawLines
+        .map((line) => {
+          try {
+            return JSON.parse(line) as Record<string, unknown>;
+          } catch {
+            return null;
+          }
+        })
+        .filter((entry): entry is Record<string, unknown> => entry !== null);
+      expect(entries.some((e) => e.event === 'oauth_refresh_grace_replayed')).toBe(true);
+      const rejected = entries.filter((e) => e.event === 'oauth_token_rejected');
+      expect(rejected).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            event: 'oauth_token_rejected',
+            route: '/oauth/token',
+            statusCode: 400,
+            errorCode: 'invalid_grant',
+            grantType: 'refresh_token',
+            reason: 'invalid_refresh_token_format',
+          }),
+          expect.objectContaining({
+            event: 'oauth_token_rejected',
+            route: '/oauth/token',
+            statusCode: 400,
+            errorCode: 'invalid_request',
+            grantType: 'client_credentials',
+          }),
+        ]),
+      );
+    } finally {
+      await app.close();
       await f.engine.close();
     }
   });
@@ -1174,7 +1392,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
         f.browser.workspaceId,
       ]);
 
-      // Replaying a used refresh token still ends the whole connection.
+      // Replaying a used refresh token after the grace window ends the whole connection.
+      await f.engine.pool.query(
+        "UPDATE mr_mcp_oauth_refresh SET grace_until=now()-interval '1 second' WHERE grace_until IS NOT NULL",
+      );
       await expect(refresh(f, first.refresh_token)).rejects.toMatchObject({
         code: 'invalid_grant',
       });

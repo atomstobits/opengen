@@ -120,6 +120,7 @@ describe.skipIf(!databaseUrl)('Private comparison admission and recovery', () =>
       '058.sql',
       '059.sql',
       '060.sql',
+      '061.sql',
     ]);
     const core034Migration = before.find((row) => row.name === '034-core.sql');
     expect(core034Migration).toBeDefined();

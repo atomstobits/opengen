@@ -70,9 +70,18 @@ export interface InputMediaRule {
   check?(manifest: readonly MeasuredInput[], args: GenerationArguments): MediaRuleIssue | undefined;
 }
 
+export type MediaRuleViolationKind =
+  'format' | 'file_size' | 'dimensions' | 'aspect_ratio' | 'duration' | 'total_duration' | 'other';
+
 export interface MediaRuleIssue {
   path: string;
   message: string;
+}
+
+export interface DetailedMediaRuleIssue extends MediaRuleIssue {
+  mediaKind?: ReferenceType;
+  rule?: MediaRuleViolationKind;
+  acceptedFormats?: string[];
 }
 
 type Adapter = NonNullable<Route['adapter']>;
@@ -131,51 +140,102 @@ const number = (value: number) =>
 const known = (value: number | undefined): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
 
+interface FileIssueDetail {
+  expected: string;
+  actual: string;
+  rule: MediaRuleViolationKind;
+  acceptedFormats?: string[];
+}
+
 /** What is wrong with one file: what the supplier takes, and what this file has. */
-function fileIssue(limits: MediaLimits, file: MeasuredInput): [string, string] | undefined {
+function fileIssue(limits: MediaLimits, file: MeasuredInput): FileIssueDetail | undefined {
   const { mediaTypes, maxBytes, minSide, maxSide, minPixels, maxPixels, ratio } = limits;
-  if (mediaTypes && !mediaTypes.includes(file.mediaType))
-    return [`as ${listed(mediaTypes.map(formatName))}`, `is ${formatName(file.mediaType)}`];
+  if (mediaTypes && !mediaTypes.includes(file.mediaType)) {
+    const acceptedFormats = [...new Set(mediaTypes.map(formatName))];
+    return {
+      expected: `as ${listed(acceptedFormats)}`,
+      actual: `is ${formatName(file.mediaType)}`,
+      rule: 'format',
+      acceptedFormats,
+    };
+  }
   if (maxBytes !== undefined && file.byteLength > maxBytes)
-    return [
-      `up to ${number(maxBytes / megabyte)} MB`,
-      `has ${number(file.byteLength / megabyte)} MB`,
-    ];
+    return {
+      expected: `up to ${number(maxBytes / megabyte)} MB`,
+      actual: `has ${number(file.byteLength / megabyte)} MB`,
+      rule: 'file_size',
+    };
   if (known(file.width) && known(file.height)) {
     const { width, height } = file;
-    const has = `is ${width}x${height}`;
+    const actual = `is ${width}x${height}`;
     if (minSide !== undefined && Math.min(width, height) < minSide)
-      return [`with sides of at least ${number(minSide)} pixels`, has];
+      return {
+        expected: `with sides of at least ${number(minSide)} pixels`,
+        actual,
+        rule: 'dimensions',
+      };
     if (maxSide !== undefined && Math.max(width, height) > maxSide)
-      return [`with sides of at most ${number(maxSide)} pixels`, has];
+      return {
+        expected: `with sides of at most ${number(maxSide)} pixels`,
+        actual,
+        rule: 'dimensions',
+      };
     if (minPixels !== undefined && width * height < minPixels)
-      return [`of at least ${number(minPixels)} pixels, width times height`, has];
+      return {
+        expected: `of at least ${number(minPixels)} pixels, width times height`,
+        actual,
+        rule: 'dimensions',
+      };
     if (maxPixels !== undefined && width * height > maxPixels)
-      return [`of at most ${number(maxPixels)} pixels, width times height`, has];
+      return {
+        expected: `of at most ${number(maxPixels)} pixels, width times height`,
+        actual,
+        rule: 'dimensions',
+      };
     if (ratio && (width < ratio[0] * height || width > ratio[1] * height))
-      return [
-        `that are ${number(ratio[0])} to ${number(ratio[1])} times as wide as they are high`,
-        has,
-      ];
+      return {
+        expected: `that are ${number(ratio[0])} to ${number(ratio[1])} times as wide as they are high`,
+        actual,
+        rule: 'aspect_ratio',
+      };
   }
   if (known(file.durationSeconds)) {
     const seconds = file.durationSeconds;
     const grace = secondsOfGrace(file.type);
-    const has = `has ${number(seconds)} seconds`;
+    const actual = `has ${number(seconds)} seconds`;
     if (limits.minSeconds !== undefined && seconds <= limits.minSeconds - grace)
-      return [`of at least ${number(limits.minSeconds)} seconds`, has];
+      return {
+        expected: `of at least ${number(limits.minSeconds)} seconds`,
+        actual,
+        rule: 'duration',
+      };
     if (limits.maxSeconds !== undefined && seconds >= limits.maxSeconds + grace)
-      return [`of at most ${number(limits.maxSeconds)} seconds`, has];
+      return {
+        expected: `of at most ${number(limits.maxSeconds)} seconds`,
+        actual,
+        rule: 'duration',
+      };
   }
   return undefined;
 }
 
+function inferRuleFromMessage(message: string): MediaRuleViolationKind {
+  if (/\b(?:transparent|transparency|alpha|PNG|JPEG|WebP|MP4|MOV|WebM|MP3|WAV)\b/i.test(message))
+    return 'format';
+  if (/\bMB\b|file size|in total\b.*\bMB\b/i.test(message)) return 'file_size';
+  if (/\bin total\b.*\bseconds\b|\bseconds\b.*\bin total\b/i.test(message)) return 'total_duration';
+  if (/\bshorter than\b|\bseconds\b/i.test(message)) return 'duration';
+  if (/\baspectRatio\b|shape of|wide as they are high/i.test(message)) return 'aspect_ratio';
+  if (/\d+x\d+|\bpixels\b|\bdimensions\b/i.test(message)) return 'dimensions';
+  return 'other';
+}
+
 /** Files that could not be measured pass, because the supplier may well accept them. */
-export function mediaRuleIssue(
+function detailedMediaRuleIssue(
   supplier: string,
   rule: InputMediaRule,
   manifest: readonly MeasuredInput[],
-): MediaRuleIssue | null {
+): DetailedMediaRuleIssue | null {
   for (const type of ['image', 'video', 'audio'] as const) {
     const limits = rule[type];
     if (!limits) continue;
@@ -189,7 +249,10 @@ export function mediaRuleIssue(
       if (issue)
         return {
           path: file.path,
-          message: `${supplier} takes ${plural[type]} ${issue[0]}. input.${file.path} ${issue[1]}.`,
+          mediaKind: type,
+          rule: issue.rule,
+          ...(issue.acceptedFormats ? { acceptedFormats: issue.acceptedFormats } : {}),
+          message: `${supplier} takes ${plural[type]} ${issue.expected}. input.${file.path} ${issue.actual}.`,
         };
     }
     const total = files.reduce((sum, file) => sum + (file.durationSeconds ?? 0), 0);
@@ -199,6 +262,8 @@ export function mediaRuleIssue(
     )
       return {
         path: files[0]!.path,
+        mediaKind: type,
+        rule: 'total_duration',
         message: `${supplier} takes at most ${number(limits.totalSeconds)} seconds of ${
           type === 'audio' ? 'audio' : 'video'
         } in total. These files have ${number(total)} seconds in total.`,
@@ -207,13 +272,22 @@ export function mediaRuleIssue(
   return null;
 }
 
-/** Why the supplier behind this route would refuse these files. */
-export function inputMediaIssue(
+export function mediaRuleIssue(
+  supplier: string,
+  rule: InputMediaRule,
+  manifest: readonly MeasuredInput[],
+): MediaRuleIssue | null {
+  const issue = detailedMediaRuleIssue(supplier, rule, manifest);
+  return issue ? { path: issue.path, message: issue.message } : null;
+}
+
+/** Structured refusal metadata for API and MCP recovery guidance. */
+export function detailedInputMediaIssue(
   route: Route,
   operation: Operation,
   manifest: readonly MeasuredInput[],
   args: GenerationArguments = {},
-): MediaRuleIssue | null {
+): DetailedMediaRuleIssue | null {
   if (!route.adapter || !manifest.length) return null;
   // Limits are about what plays. The longer length, with hidden frames, is only for money.
   const files = manifest.map((file) =>
@@ -226,9 +300,28 @@ export function inputMediaIssue(
       (rule.deploymentIds && !rule.deploymentIds.includes(route.deploymentId))
     )
       continue;
-    const issue =
-      mediaRuleIssue(supplierNames[route.adapter], rule, files) ?? rule.check?.(files, args);
-    if (issue) return issue;
+    const issue: DetailedMediaRuleIssue | null | undefined =
+      detailedMediaRuleIssue(supplierNames[route.adapter], rule, files) ??
+      rule.check?.(files, args);
+    if (issue) {
+      const matchedFile = files.find((file) => file.path === issue.path);
+      return {
+        ...issue,
+        ...(issue.mediaKind ? {} : matchedFile?.type ? { mediaKind: matchedFile.type } : {}),
+        rule: issue.rule ?? inferRuleFromMessage(issue.message),
+      };
+    }
   }
   return null;
+}
+
+/** Why the supplier behind this route would refuse these files. */
+export function inputMediaIssue(
+  route: Route,
+  operation: Operation,
+  manifest: readonly MeasuredInput[],
+  args: GenerationArguments = {},
+): MediaRuleIssue | null {
+  const issue = detailedInputMediaIssue(route, operation, manifest, args);
+  return issue ? { path: issue.path, message: issue.message } : null;
 }

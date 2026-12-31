@@ -1,4 +1,13 @@
-import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  hkdfSync,
+  randomBytes,
+  randomInt,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {
   mcpConnectionIdleDays,
@@ -84,13 +93,106 @@ export const mcpEndedRequestRetentionDays = 30;
 const maximumUnapprovedClients = 5_000;
 /** How long the last good copy of an app's document serves while its site gives no answer. */
 const documentGraceHours = 24;
+/**
+ * Short window during which a concurrent or retried refresh with the just-rotated token returns
+ * the exact replacement token pair instead of revoking the whole grant family. Ends immediately
+ * once the replacement refresh token is used, the grant is revoked, or the window expires.
+ */
+export const mcpRefreshRotationGraceSeconds = 15;
+const refreshGraceInfo = Buffer.from('opengen-mcp-oauth-refresh-grace-v1', 'utf8');
+const refreshGraceIvBytes = 12;
 const opaque = (prefix: string) => `${prefix}${randomBytes(32).toString('base64url')}`;
 const requestPattern = /^og_req_[A-Za-z0-9_-]{43}$/;
 const accessPattern = /^og_mcp_a_[A-Za-z0-9_-]{43}$/;
 const refreshPattern = /^og_mcp_r_[A-Za-z0-9_-]{43}$/;
 const deviceCodePattern = /^og_dev_[A-Za-z0-9_-]{43}$/;
-const invalid = (message = 'The authorization is invalid, expired or no longer permitted.') =>
-  new McpOAuthError('invalid_grant', message);
+const invalid = (
+  message = 'The authorization is invalid, expired or no longer permitted.',
+  reason?: string,
+) => new McpOAuthError('invalid_grant', message, 400, reason);
+
+interface RefreshGracePayload {
+  access_token: string;
+  refresh_token: string;
+  scope: string;
+  access_expires_at: string;
+}
+
+function deriveRefreshGraceKey(refreshToken: string, grantId: string): Buffer {
+  return Buffer.from(
+    hkdfSync(
+      'sha256',
+      Buffer.from(refreshToken, 'utf8'),
+      Buffer.from(grantId, 'utf8'),
+      refreshGraceInfo,
+      32,
+    ),
+  );
+}
+
+function refreshGraceAad(grantId: string, clientId: string, refreshTokenHash: string): Buffer {
+  return Buffer.from(`${grantId}:${clientId}:${refreshTokenHash}`, 'utf8');
+}
+
+function sealRefreshGracePayload(
+  payload: RefreshGracePayload,
+  refreshToken: string,
+  grantId: string,
+  clientId: string,
+  refreshTokenHash: string,
+): string {
+  const key = deriveRefreshGraceKey(refreshToken, grantId);
+  const iv = randomBytes(refreshGraceIvBytes);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(refreshGraceAad(grantId, clientId, refreshTokenHash));
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1.${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+function openRefreshGracePayload(
+  sealed: string,
+  refreshToken: string,
+  grantId: string,
+  clientId: string,
+  refreshTokenHash: string,
+): RefreshGracePayload | null {
+  const parts = sealed.split('.');
+  if (parts.length !== 4 || parts[0] !== 'v1') return null;
+  try {
+    const iv = Buffer.from(parts[1]!, 'base64url');
+    const tag = Buffer.from(parts[2]!, 'base64url');
+    const ciphertext = Buffer.from(parts[3]!, 'base64url');
+    if (iv.length !== refreshGraceIvBytes || tag.length !== 16) return null;
+    const key = deriveRefreshGraceKey(refreshToken, grantId);
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(refreshGraceAad(grantId, clientId, refreshTokenHash));
+    decipher.setAuthTag(tag);
+    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString(
+      'utf8',
+    );
+    const parsed = JSON.parse(plaintext) as Partial<RefreshGracePayload>;
+    if (
+      typeof parsed.access_token !== 'string' ||
+      !accessPattern.test(parsed.access_token) ||
+      typeof parsed.refresh_token !== 'string' ||
+      !refreshPattern.test(parsed.refresh_token) ||
+      typeof parsed.scope !== 'string' ||
+      typeof parsed.access_expires_at !== 'string' ||
+      !Number.isFinite(Date.parse(parsed.access_expires_at))
+    ) {
+      return null;
+    }
+    return {
+      access_token: parsed.access_token,
+      refresh_token: parsed.refresh_token,
+      scope: parsed.scope,
+      access_expires_at: parsed.access_expires_at,
+    };
+  } catch {
+    return null;
+  }
+}
 const denied = () =>
   new McpOAuthError(
     'access_denied',
@@ -281,6 +383,7 @@ export class McpOAuthStore {
   readonly allowedResources: readonly string[];
   private readonly clientIdDocuments: boolean;
   private readonly clientDocumentNetwork?: ClientDocumentNetwork;
+  private readonly refreshGraceMs: number;
   constructor(
     readonly pool: Pool,
     readonly accounts: AccountStore,
@@ -289,10 +392,17 @@ export class McpOAuthStore {
       /** Let an app use the address of its own document as its client ID. On unless false. */
       clientIdDocuments?: boolean;
       clientDocumentNetwork?: ClientDocumentNetwork;
+      /** Concurrent refresh-token rotation grace window in ms (0 disables grace replay). */
+      refreshGraceMs?: number;
     },
   ) {
     this.clientIdDocuments = options.clientIdDocuments ?? true;
     this.clientDocumentNetwork = options.clientDocumentNetwork;
+    const configuredGraceMs = options.refreshGraceMs ?? mcpRefreshRotationGraceSeconds * 1000;
+    this.refreshGraceMs =
+      Number.isFinite(configuredGraceMs) && configuredGraceMs > 0
+        ? Math.floor(configuredGraceMs)
+        : 0;
     const url = new URL(options.issuer);
     if (
       url.username ||
@@ -1098,30 +1208,44 @@ export class McpOAuthStore {
       )
     ).rows[0]!.expires_at;
   }
-  private async mint(client: PoolClient, grant: GrantRow) {
-    if (!(await this.authority(client, grant))) throw invalid();
+  private async mintWithMeta(client: PoolClient, grant: GrantRow) {
+    const authority = await this.authority(client, grant);
+    if (!authority) throw invalid(undefined, 'authority_inactive');
     const accessToken = opaque('og_mcp_a_'),
       refreshToken = opaque('og_mcp_r_');
-    await client.query(
-      `INSERT INTO mr_mcp_oauth_access(token_hash,grant_id,expires_at) VALUES($1,$2,LEAST(now()+interval '1 hour',$3))`,
-      [tokenHash(accessToken), grant.id, grant.expires_at],
-    );
+    const accessHash = tokenHash(accessToken),
+      refreshHash = tokenHash(refreshToken);
+    const accessRow = (
+      await client.query<{ expires_at: Date; db_now: Date }>(
+        `INSERT INTO mr_mcp_oauth_access(token_hash,grant_id,expires_at) VALUES($1,$2,LEAST(now()+interval '1 hour',$3)) RETURNING expires_at,now() AS db_now`,
+        [accessHash, grant.id, grant.expires_at],
+      )
+    ).rows[0]!;
     await client.query(
       'INSERT INTO mr_mcp_oauth_refresh(token_hash,grant_id,expires_at) VALUES($1,$2,$3)',
-      [tokenHash(refreshToken), grant.id, grant.expires_at],
+      [refreshHash, grant.id, grant.expires_at],
     );
-    const authority = await this.authority(client, grant);
     return {
-      access_token: accessToken,
-      token_type: 'Bearer',
-      expires_in: Math.max(
-        1,
-        Math.min(3600, Math.floor((grant.expires_at.getTime() - Date.now()) / 1000)),
-      ),
-      refresh_token: refreshToken,
-      scope: authority!.scopes.join(' '),
-      workspace_id: grant.workspace_id,
+      refreshHash,
+      accessExpiresAt: accessRow.expires_at,
+      tokens: {
+        access_token: accessToken,
+        token_type: 'Bearer',
+        expires_in: Math.max(
+          1,
+          Math.min(
+            3600,
+            Math.floor((accessRow.expires_at.getTime() - accessRow.db_now.getTime()) / 1000),
+          ),
+        ),
+        refresh_token: refreshToken,
+        scope: authority.scopes.join(' '),
+        workspace_id: grant.workspace_id,
+      },
     };
+  }
+  private async mint(client: PoolClient, grant: GrantRow) {
+    return (await this.mintWithMeta(client, grant)).tokens;
   }
   async exchangeCode(input: {
     clientId: string;
@@ -1131,7 +1255,8 @@ export class McpOAuthStore {
     resource?: string;
   }) {
     this.resourceMatches(input.resource);
-    if (!/^[A-Za-z0-9._~-]{43,128}$/.test(input.verifier)) throw invalid();
+    if (!/^[A-Za-z0-9._~-]{43,128}$/.test(input.verifier))
+      throw invalid(undefined, 'invalid_code_verifier_format');
     const outcome = await this.transaction(async (client) => {
       const row = (
         await client.query(
@@ -1145,14 +1270,15 @@ export class McpOAuthStore {
         row.redirect_uri !== input.redirectUri ||
         row.expires_at <= new Date()
       )
-        throw invalid();
+        throw invalid(undefined, 'authorization_code_invalid');
       const challenge = createHash('sha256').update(input.verifier).digest('base64url'),
         expected = Buffer.from(row.challenge),
         actual = Buffer.from(challenge);
-      if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw invalid();
+      if (expected.length !== actual.length || !timingSafeEqual(expected, actual))
+        throw invalid(undefined, 'pkce_verification_failed');
       return this.redeem(client, row, input.resource);
     });
-    if (!outcome) throw invalid();
+    if (!outcome) throw invalid(undefined, 'authorization_code_reused');
     return outcome;
   }
   /**
@@ -1247,44 +1373,200 @@ export class McpOAuthStore {
     refreshToken: string;
     scope?: string;
     resource?: string;
+    onGraceReplay?: () => void;
   }) {
     this.resourceMatches(input.resource);
-    if (!refreshPattern.test(input.refreshToken)) throw invalid();
+    if (!refreshPattern.test(input.refreshToken))
+      throw invalid(undefined, 'invalid_refresh_token_format');
+    const presentedHash = tokenHash(input.refreshToken);
+    type RefreshOutcome =
+      | {
+          kind: 'ok';
+          graceReplayed: boolean;
+          tokens: {
+            access_token: string;
+            token_type: string;
+            expires_in: number;
+            refresh_token: string;
+            scope: string;
+            workspace_id: string;
+          };
+        }
+      | { kind: 'reject'; error: McpOAuthError };
+
     // Reuse must commit family revocation even though the protocol returns invalid_grant.
-    const result = await this.transaction(async (client) => {
-      const refresh = (
-        await client.query('SELECT * FROM mr_mcp_oauth_refresh WHERE token_hash=$1 FOR UPDATE', [
-          tokenHash(input.refreshToken),
-        ])
+    const outcome = await this.transaction<RefreshOutcome>(async (client) => {
+      // Lock the grant row first so concurrent refreshes on R1/R2 and revocations share one lock order.
+      const lookup = (
+        await client.query<{ grant_id: string }>(
+          'SELECT grant_id FROM mr_mcp_oauth_refresh WHERE token_hash=$1',
+          [presentedHash],
+        )
       ).rows[0];
-      if (!refresh) return null;
+      if (!lookup) return { kind: 'reject', error: invalid(undefined, 'refresh_token_not_found') };
       const grant = (
         await client.query<GrantRow>('SELECT * FROM mr_mcp_oauth_grants WHERE id=$1 FOR UPDATE', [
-          refresh.grant_id,
+          lookup.grant_id,
         ])
       ).rows[0];
       if (!grant || grant.client_id !== input.clientId || !this.isAllowedResource(grant.resource))
-        return null;
-      if (refresh.consumed_at) {
-        await client.query(
-          'UPDATE mr_mcp_oauth_grants SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1',
-          [grant.id],
-        );
-        return null;
-      }
+        return { kind: 'reject', error: invalid(undefined, 'refresh_client_mismatch') };
       if (input.resource !== undefined && input.resource !== grant.resource)
         throw new McpOAuthError(
           'invalid_target',
           'The resource must match the authorized OpenGen MCP resource.',
+          400,
+          'refresh_resource_mismatch',
         );
-      if (refresh.expires_at <= new Date() || !(await this.authority(client, grant))) return null;
+      const refresh = (
+        await client.query<{
+          token_hash: string;
+          grant_id: string;
+          expires_at: Date;
+          consumed_at: Date | null;
+          replaced_by_hash: string | null;
+          grace_until: Date | null;
+          grace_ciphertext: string | null;
+          db_now: Date;
+        }>(
+          `SELECT token_hash,grant_id,expires_at,consumed_at,replaced_by_hash,grace_until,grace_ciphertext,now() AS db_now
+           FROM mr_mcp_oauth_refresh WHERE token_hash=$1 FOR UPDATE`,
+          [presentedHash],
+        )
+      ).rows[0];
+      if (!refresh) return { kind: 'reject', error: invalid(undefined, 'refresh_token_not_found') };
+      if (refresh.consumed_at) {
+        const withinGrace =
+          this.refreshGraceMs > 0 &&
+          refresh.grace_until !== null &&
+          refresh.grace_until.getTime() > refresh.db_now.getTime() &&
+          typeof refresh.grace_ciphertext === 'string' &&
+          typeof refresh.replaced_by_hash === 'string';
+        if (withinGrace) {
+          const authority = await this.authority(client, grant);
+          if (!authority) {
+            await client.query(
+              'UPDATE mr_mcp_oauth_refresh SET grace_until=NULL,grace_ciphertext=NULL WHERE grant_id=$1 AND grace_ciphertext IS NOT NULL',
+              [grant.id],
+            );
+            return { kind: 'reject', error: invalid(undefined, 'refresh_authority_inactive') };
+          }
+          const successor = (
+            await client.query<{
+              consumed_at: Date | null;
+              expires_at: Date;
+              db_now: Date;
+            }>(
+              `SELECT consumed_at,expires_at,now() AS db_now
+               FROM mr_mcp_oauth_refresh
+               WHERE token_hash=$1 AND grant_id=$2 FOR UPDATE`,
+              [refresh.replaced_by_hash, grant.id],
+            )
+          ).rows[0];
+          if (successor && !successor.consumed_at) {
+            if (successor.expires_at.getTime() <= successor.db_now.getTime()) {
+              await client.query(
+                'UPDATE mr_mcp_oauth_refresh SET grace_until=NULL,grace_ciphertext=NULL WHERE grant_id=$1 AND grace_ciphertext IS NOT NULL',
+                [grant.id],
+              );
+              return { kind: 'reject', error: invalid(undefined, 'refresh_token_expired') };
+            }
+            const cached = openRefreshGracePayload(
+              refresh.grace_ciphertext!,
+              input.refreshToken,
+              grant.id,
+              grant.client_id,
+              presentedHash,
+            );
+            if (cached) {
+              const cachedScopes = oauthScopes(cached.scope);
+              if (cachedScopes.some((scope) => !authority.scopes.includes(scope))) {
+                await client.query(
+                  'UPDATE mr_mcp_oauth_refresh SET grace_until=NULL,grace_ciphertext=NULL WHERE grant_id=$1 AND grace_ciphertext IS NOT NULL',
+                  [grant.id],
+                );
+                return {
+                  kind: 'reject',
+                  error: invalid(undefined, 'refresh_authority_inactive'),
+                };
+              }
+              if (input.scope !== undefined) {
+                const requested = oauthScopes(input.scope);
+                if (
+                  requested.some((scope) => !grant.scopes.includes(scope)) ||
+                  (grant.resource === this.readonlyResource &&
+                    requested.some((scope) => scope !== 'read'))
+                )
+                  throw new McpOAuthError(
+                    'invalid_scope',
+                    'Refresh cannot expand permissions.',
+                    400,
+                    'refresh_scope_expansion',
+                  );
+                if (
+                  requested.length !== cachedScopes.length ||
+                  requested.some((scope) => !cachedScopes.includes(scope))
+                )
+                  throw new McpOAuthError(
+                    'invalid_scope',
+                    'Retry with the latest refresh token to change scopes.',
+                    400,
+                    'refresh_grace_scope_mismatch',
+                  );
+              }
+              const accessExpiresMs = Date.parse(cached.access_expires_at);
+              if (accessExpiresMs <= successor.db_now.getTime()) {
+                await client.query(
+                  'UPDATE mr_mcp_oauth_refresh SET grace_until=NULL,grace_ciphertext=NULL WHERE grant_id=$1 AND grace_ciphertext IS NOT NULL',
+                  [grant.id],
+                );
+                return { kind: 'reject', error: invalid(undefined, 'refresh_token_expired') };
+              }
+              const remainingSeconds = Math.max(
+                1,
+                Math.min(3600, Math.floor((accessExpiresMs - successor.db_now.getTime()) / 1000)),
+              );
+              return {
+                kind: 'ok',
+                graceReplayed: true,
+                tokens: {
+                  access_token: cached.access_token,
+                  token_type: 'Bearer',
+                  expires_in: remainingSeconds,
+                  refresh_token: cached.refresh_token,
+                  scope: cached.scope,
+                  workspace_id: grant.workspace_id,
+                },
+              };
+            }
+          }
+        }
+        await client.query(
+          'UPDATE mr_mcp_oauth_grants SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1',
+          [grant.id],
+        );
+        await client.query(
+          'UPDATE mr_mcp_oauth_refresh SET grace_until=NULL,grace_ciphertext=NULL WHERE grant_id=$1 AND grace_ciphertext IS NOT NULL',
+          [grant.id],
+        );
+        return { kind: 'reject', error: invalid(undefined, 'refresh_token_reused') };
+      }
+      if (refresh.expires_at.getTime() <= refresh.db_now.getTime())
+        return { kind: 'reject', error: invalid(undefined, 'refresh_token_expired') };
+      if (!(await this.authority(client, grant)))
+        return { kind: 'reject', error: invalid(undefined, 'refresh_authority_inactive') };
       if (input.scope !== undefined) {
         const requested = oauthScopes(input.scope);
         if (
           requested.some((scope) => !grant.scopes.includes(scope)) ||
           (grant.resource === this.readonlyResource && requested.some((scope) => scope !== 'read'))
         )
-          throw new McpOAuthError('invalid_scope', 'Refresh cannot expand permissions.');
+          throw new McpOAuthError(
+            'invalid_scope',
+            'Refresh cannot expand permissions.',
+            400,
+            'refresh_scope_expansion',
+          );
         grant.scopes = requested;
         await client.query('UPDATE mr_mcp_oauth_grants SET scopes=$2 WHERE id=$1', [
           grant.id,
@@ -1292,14 +1574,41 @@ export class McpOAuthStore {
         ]);
       }
       await this.renew(client, grant);
-      const tokens = await this.mint(client, grant);
-      await client.query('UPDATE mr_mcp_oauth_refresh SET consumed_at=now() WHERE token_hash=$1', [
-        tokenHash(input.refreshToken),
-      ]);
-      return tokens;
+      const minted = await this.mintWithMeta(client, grant);
+      // Once this successor rotates, any earlier refresh token's grace window ends immediately.
+      await client.query(
+        'UPDATE mr_mcp_oauth_refresh SET grace_until=NULL,grace_ciphertext=NULL WHERE grant_id=$1 AND token_hash<>$2 AND grace_ciphertext IS NOT NULL',
+        [grant.id, presentedHash],
+      );
+      const graceCiphertext =
+        this.refreshGraceMs > 0
+          ? sealRefreshGracePayload(
+              {
+                access_token: minted.tokens.access_token,
+                refresh_token: minted.tokens.refresh_token,
+                scope: minted.tokens.scope,
+                access_expires_at: minted.accessExpiresAt.toISOString(),
+              },
+              input.refreshToken,
+              grant.id,
+              grant.client_id,
+              presentedHash,
+            )
+          : null;
+      await client.query(
+        `UPDATE mr_mcp_oauth_refresh
+         SET consumed_at=now(),
+             replaced_by_hash=$2,
+             grace_until=CASE WHEN $3::int > 0 THEN now()+$3::int*interval '1 millisecond' ELSE NULL END,
+             grace_ciphertext=$4
+         WHERE token_hash=$1`,
+        [presentedHash, minted.refreshHash, this.refreshGraceMs, graceCiphertext],
+      );
+      return { kind: 'ok', graceReplayed: false, tokens: minted.tokens };
     });
-    if (!result) throw invalid();
-    return result;
+    if (outcome.kind === 'reject') throw outcome.error;
+    if (outcome.graceReplayed) input.onGraceReplay?.();
+    return outcome.tokens;
   }
   async authenticate(token: string): Promise<Principal | null> {
     if (!accessPattern.test(token)) return null;
@@ -1322,10 +1631,16 @@ export class McpOAuthStore {
         ? 'mr_mcp_oauth_refresh'
         : null;
     if (!table) return;
-    await this.pool.query(
-      `UPDATE mr_mcp_oauth_grants SET revoked_at=COALESCE(revoked_at,now()) WHERE client_id=$1 AND resource = ANY($3::text[]) AND id IN (SELECT grant_id FROM ${table} WHERE token_hash=$2)`,
+    const revoked = await this.pool.query<{ id: string }>(
+      `UPDATE mr_mcp_oauth_grants SET revoked_at=COALESCE(revoked_at,now()) WHERE client_id=$1 AND resource = ANY($3::text[]) AND id IN (SELECT grant_id FROM ${table} WHERE token_hash=$2) RETURNING id`,
       [clientId, tokenHash(token), this.allowedResources],
     );
+    if (revoked.rows.length) {
+      await this.pool.query(
+        'UPDATE mr_mcp_oauth_refresh SET grace_until=NULL,grace_ciphertext=NULL WHERE grant_id = ANY($1::uuid[]) AND grace_ciphertext IS NOT NULL',
+        [revoked.rows.map((row) => row.id)],
+      );
+    }
   }
   async grants(actor: Principal) {
     const admin = actor.scopes.includes('keys:write');
@@ -1358,6 +1673,10 @@ export class McpOAuthStore {
       ],
     );
     if (!result.rowCount) throw new McpOAuthError('not_found', 'App authorization not found.', 404);
+    await this.pool.query(
+      'UPDATE mr_mcp_oauth_refresh SET grace_until=NULL,grace_ciphertext=NULL WHERE grant_id=$1 AND grace_ciphertext IS NOT NULL',
+      [id],
+    );
     return { revoked: true };
   }
 }
