@@ -1,6 +1,17 @@
 'use client';
 
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  memo,
+  startTransition,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { AgentIcon, McpIcon } from '../brand-icons';
 import { connectActions, mcpAddress } from '../docs/clients/connect-actions';
@@ -111,6 +122,7 @@ const SkillsStaticLowerSections = memo(function SkillsStaticLowerSections({
   );
 });
 
+const MemoSiteHeader = memo(SiteHeader);
 const MemoFooter = memo(Footer);
 
 export function SkillsHome({
@@ -176,14 +188,18 @@ export function SkillsHome({
     const fields = editor.current?.querySelector('div[data-fields]');
     if (!fields || !('IntersectionObserver' in window)) return;
     const obs = new IntersectionObserver(
-      ([entry]) => setInDraft(!!entry && entry.intersectionRatio > 0.48),
+      ([entry]) => {
+        const next = !!entry && entry.intersectionRatio > 0.48;
+        startTransition(() => setInDraft(next));
+      },
       { threshold: [0, 0.48, 1] },
     );
     obs.observe(fields);
     const action = handoffAction.current;
-    const actions = new IntersectionObserver(([entry]) =>
-      setActionsVisible(Boolean(entry?.isIntersecting)),
-    );
+    const actions = new IntersectionObserver(([entry]) => {
+      const next = Boolean(entry?.isIntersecting);
+      startTransition(() => setActionsVisible(next));
+    });
     if (action) actions.observe(action);
     return () => {
       obs.disconnect();
@@ -239,16 +255,23 @@ export function SkillsHome({
     [client, origin],
   );
 
-  const copyText = useMemo(
-    () =>
-      buildReverseVideoMcpPrompt(draft, origin, activeInspectedClip) +
+  const buildCopyText = useCallback(
+    (currentDraft: Draft) =>
+      buildReverseVideoMcpPrompt(currentDraft, origin, activeInspectedClip) +
       '\nFirst check that OpenGen is available in this conversation and confirm workspace access and permissions. If setup is needed, ask before making changes and use the guide for ' +
       (visitor || access === 'checking' ? 'your MCP client' : name) +
       ' at ' +
       origin +
       (visitor || access === 'checking' ? '/docs/clients' : setupUrl) +
       '.md. Do not request secrets.',
-    [draft, origin, activeInspectedClip, visitor, access, name, setupUrl],
+    [origin, activeInspectedClip, visitor, access, name, setupUrl],
+  );
+  // Defer recomputing the read-only prompt preview while <details> is closed so typing and
+  // example selection never block mobile INP; open preview and copy() always use live draft.
+  const deferredDraft = useDeferredValue(draft);
+  const copyText = useMemo(
+    () => buildCopyText(showText ? draft : deferredDraft),
+    [buildCopyText, showText, draft, deferredDraft],
   );
   const mode = draft.workMode;
   const detected =
@@ -380,8 +403,9 @@ export function SkillsHome({
       return;
     }
     const id = ++turn.current;
+    const liveCopyText = buildCopyText(draft);
     try {
-      await navigator.clipboard.writeText(copyText);
+      await navigator.clipboard.writeText(liveCopyText);
       if (id !== turn.current) return;
       window.clearTimeout(timer.current);
       setError('');
@@ -701,7 +725,7 @@ export function SkillsHome({
 
   return (
     <>
-      <SiteHeader active="skills" skillLanding skillAuth={headerSkillAuth} />
+      <MemoSiteHeader active="skills" skillLanding skillAuth={headerSkillAuth} />
       <main className={s.page} ref={main}>
         <section className={s.hero} aria-labelledby="headline">
           <div className={s.intro}>
@@ -859,24 +883,19 @@ export function SkillsHome({
                     onChange={(e) => change({ sourceUrl: e.target.value })}
                   />
                   <SocialVideoSources id="reference-sources" />
-                  {(loadedExample || detected) && (
-                    <p className={s.hint}>
-                      {loadedExample ? (
-                        <>
-                          Example · {loadedExample.title} · {loadedExample.workflow.shotCount} shots
-                          · {lengthLabel(loadedExample)}
-                          {loadedEstimate?.totalEstimatedMicros != null && (
-                            <>
-                              {' '}
-                              · Sample {formatUsdPrice(loadedEstimate.totalEstimatedMicros, true)}
-                            </>
-                          )}
-                        </>
-                      ) : (
-                        detected?.label
-                      )}
-                    </p>
-                  )}
+                  <p className={s.hint + ' ' + s.sourceHint} aria-live="polite">
+                    {loadedExample ? (
+                      <>
+                        Example · {loadedExample.title} · {loadedExample.workflow.shotCount} shots ·{' '}
+                        {lengthLabel(loadedExample)} ·{' '}
+                        {loadedEstimate?.totalEstimatedMicros != null
+                          ? `Sample ${formatUsdPrice(loadedEstimate.totalEstimatedMicros, true)}`
+                          : 'Pricing…'}
+                      </>
+                    ) : (
+                      (detected?.label ?? '\u00A0')
+                    )}
+                  </p>
                 </>
               ) : draft.sourceMode === 'local' ? (
                 <>

@@ -1,6 +1,16 @@
 'use client';
 
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  startTransition,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { trackClientEvent } from '../edition-analytics';
 import { PreviewMotionButton, usePreviewMotion } from './comparison-preview';
 import { Icon } from '../ui';
@@ -11,9 +21,12 @@ import { ComparisonMasonryTile } from './comparison-tile';
 import { ExamplePlayer } from './example-player';
 import tiles from './skills-showcase.module.css';
 
-const Pair = lazy(() =>
-  import('./comparison-dialog').then((m) => ({ default: m.ComparisonDetailDialog })),
-);
+const loadComparisonDialog = () =>
+  import('./comparison-dialog').then((m) => ({ default: m.ComparisonDetailDialog }));
+const preloadComparisonDialog = () => {
+  void loadComparisonDialog().catch(() => {});
+};
+const Pair = lazy(loadComparisonDialog);
 
 export function SkillGallery({
   examples,
@@ -28,34 +41,41 @@ export function SkillGallery({
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [filter, setFilter] = useState('all');
   const [active, setActive] = useState<string | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
-  function open(ex: Example) {
-    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    onViewerChange?.(true);
-    setActive(ex.id);
-    trackClientEvent('skills_example_opened', {
-      example_id: ex.id,
-      source: related ? 'related' : 'gallery',
-    });
-  }
-  const needle = query.trim().toLowerCase();
-  const shown = examples.filter(
-    (e) =>
-      (filter === 'all' || e.mode === filter) &&
-      [
-        e.title,
-        e.summary,
-        e.source.authorHandle,
-        platform(e),
-        ...e.workflow.models,
-        ...e.workflow.models.map(exampleModelName),
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(needle),
+  const open = useCallback(
+    (ex: Example) => {
+      trigger.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      onViewerChange?.(true);
+      setActive(ex.id);
+      trackClientEvent('skills_example_opened', {
+        example_id: ex.id,
+        source: related ? 'related' : 'gallery',
+      });
+    },
+    [onViewerChange, related],
   );
+  const shown = useMemo(() => {
+    const needle = deferredQuery.trim().toLowerCase();
+    return examples.filter(
+      (e) =>
+        (filter === 'all' || e.mode === filter) &&
+        [
+          e.title,
+          e.summary,
+          e.source.authorHandle,
+          platform(e),
+          ...e.workflow.models,
+          ...e.workflow.models.map(exampleModelName),
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(needle),
+    );
+  }, [examples, filter, deferredQuery]);
   const index = shown.findIndex((e) => e.id === active);
   const selected = shown[index];
   const count = shown.length;
@@ -104,7 +124,7 @@ export function SkillGallery({
                   key={v}
                   disabled={!ready}
                   aria-pressed={filter === v}
-                  onClick={() => setFilter(v)}
+                  onClick={() => startTransition(() => setFilter(v))}
                 >
                   {t}
                 </button>
@@ -114,7 +134,13 @@ export function SkillGallery({
           </div>
         </div>
       )}
-      <div data-hub="true" className={tiles.showcase + ' ' + tiles.waterfall} data-count={count}>
+      <div
+        data-hub="true"
+        className={tiles.showcase + ' ' + tiles.waterfall}
+        data-count={count}
+        onPointerEnter={preloadComparisonDialog}
+        onFocusCapture={preloadComparisonDialog}
+      >
         {shown.map((ex, i) => (
           <ComparisonMasonryTile
             key={ex.id}

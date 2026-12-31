@@ -657,6 +657,13 @@ export function Dashboard({
               className={`account-sidebar ${consoleStyles.workspaceSkeletonSidebar}`}
               aria-hidden="true"
             />
+          ) : appMode ? (
+            <div className={consoleStyles.signedOutExploreBar} data-testid="app-signedout-explore">
+              <AppLink href="/playground">Playground</AppLink>
+              <AppLink href="/skills/reverse-video">MCP Skills</AppLink>
+              {showPricing && <AppLink href="/pricing">Pricing</AppLink>}
+              <AppLink href="/models">Models</AppLink>
+            </div>
           ) : null}
           <div className={appMode ? 'account-content' : undefined}>
             <header className={appMode ? 'account-view-header' : 'workspace-heading'}>
