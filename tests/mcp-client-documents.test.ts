@@ -1219,13 +1219,15 @@ databaseDescribe('signing in with the address of a client document', () => {
         f.store.tryAutoApproveFromCombinedLogin(multiWsReq.requestId, f.browser),
       ).resolves.toBeNull();
 
-      // 10. Silent reconnects preserve the original 180-day approval deadline (never reset created_at or extend past created_at + 180d).
+      // 10. Silent reconnects lock and reuse the covering grant row, preserving its grant_id and
+      // original 180-day approval deadline (never creating a duplicate grant or resetting created_at).
       const otherGrantReq = await f.begin({ scope: 'read' });
       await f.store.approve(otherGrantReq.requestId, other, other.workspaceId, ['read']);
+      const originalGrantId = (await f.store.grants(other))[0]!.id;
       const originalCreatedAt = new Date(Date.now() - 175 * 24 * 60 * 60 * 1000);
       await f.engine.pool.query(
-        `UPDATE mr_mcp_oauth_grants SET created_at=$2, expires_at=now()+interval '10 days' WHERE workspace_id=$1`,
-        [other.workspaceId, originalCreatedAt.toISOString()],
+        `UPDATE mr_mcp_oauth_grants SET created_at=$2, expires_at=now()+interval '2 days' WHERE id=$1`,
+        [originalGrantId, originalCreatedAt.toISOString()],
       );
       const nearCeilingReq = await f.begin({ scope: 'read' });
       const nearCeilingRes = await f.store.tryAutoApproveExistingGrant(
@@ -1233,40 +1235,54 @@ databaseDescribe('signing in with the address of a client document', () => {
         other,
       );
       expect(nearCeilingRes).not.toBeNull();
-      const replacedGrant = (
-        await f.engine.pool.query<{ created_at: Date; expires_at: Date }>(
-          `SELECT g.created_at, g.expires_at
+      const reusedRow = (
+        await f.engine.pool.query<{ id: string; created_at: Date; expires_at: Date }>(
+          `SELECT g.id, g.created_at, g.expires_at
            FROM mr_mcp_oauth_codes oc
            JOIN mr_mcp_oauth_grants g ON g.id=oc.grant_id
            WHERE oc.request_id=$1`,
           [nearCeilingReq.requestId],
         )
       ).rows[0]!;
-      expect(
-        Math.abs(replacedGrant.created_at.getTime() - originalCreatedAt.getTime()),
-      ).toBeLessThan(1000);
+      expect(reusedRow.id).toBe(originalGrantId);
+      expect(Math.abs(reusedRow.created_at.getTime() - originalCreatedAt.getTime())).toBeLessThan(
+        1000,
+      );
       const maxDeadlineMs = originalCreatedAt.getTime() + 180 * 24 * 60 * 60 * 1000;
-      expect(replacedGrant.expires_at.getTime()).toBeLessThanOrEqual(maxDeadlineMs + 1000);
-      expect(replacedGrant.expires_at.getTime()).toBeGreaterThan(maxDeadlineMs - 5000);
+      expect(reusedRow.expires_at.getTime()).toBeLessThanOrEqual(maxDeadlineMs + 1000);
+      expect(reusedRow.expires_at.getTime()).toBeGreaterThan(maxDeadlineMs - 5000);
 
       // Once the original 180-day approval deadline has passed, silent reconnect refuses and requires fresh consent.
       await f.engine.pool.query(
-        `UPDATE mr_mcp_oauth_grants SET created_at=now()-interval '180 days', expires_at=now()+interval '1 day' WHERE workspace_id=$1`,
-        [other.workspaceId],
+        `UPDATE mr_mcp_oauth_grants SET created_at=now()-interval '180 days', expires_at=now()+interval '1 day' WHERE id=$1`,
+        [originalGrantId],
       );
       const pastCeilingReq = await f.begin({ scope: 'read' });
       await expect(
         f.store.tryAutoApproveExistingGrant(pastCeilingReq.requestId, other),
       ).resolves.toBeNull();
 
-      // 11. Revoking grants stops existing-grant auto-skip.
+      // 11. Revoking the covering grant invalidates BOTH an already-issued silent-reconnect code AND future silent reconnects.
       await f.engine.pool.query(
-        `UPDATE mr_mcp_oauth_grants SET created_at=now(), expires_at=now()+interval '30 days' WHERE workspace_id=$1`,
-        [other.workspaceId],
+        `UPDATE mr_mcp_oauth_grants SET created_at=now(), expires_at=now()+interval '30 days' WHERE id=$1`,
+        [originalGrantId],
       );
-      for (const grant of await f.store.grants(other)) {
-        await f.store.revokeGrant(other, grant.id);
-      }
+      const beforeRevokeReq = await f.begin({ scope: 'read' });
+      const beforeRevokeRes = await f.store.tryAutoApproveExistingGrant(
+        beforeRevokeReq.requestId,
+        other,
+      );
+      expect(beforeRevokeRes).not.toBeNull();
+      const silentCode = new URL(beforeRevokeRes!.redirectTo).searchParams.get('code')!;
+      await f.store.revokeGrant(other, originalGrantId);
+      await expect(
+        f.store.exchangeCode({
+          clientId: f.url,
+          code: silentCode,
+          redirectUri: callback,
+          verifier,
+        }),
+      ).rejects.toMatchObject({ code: 'invalid_grant' });
       const afterRevokeReq = await f.begin({ scope: 'read' });
       await expect(
         f.store.tryAutoApproveExistingGrant(afterRevokeReq.requestId, other),

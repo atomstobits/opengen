@@ -1152,7 +1152,7 @@ export class McpOAuthStore {
     workspaceId: string,
     selected: McpOAuthScope[],
     approve: boolean,
-    inheritedCreatedAt?: Date,
+    reusedGrant?: GrantRow,
   ): Promise<{ redirectTo: string }> {
     const complete = async (answer: { code: string } | { error: string }) => {
       await client.query(
@@ -1181,57 +1181,43 @@ export class McpOAuthStore {
         'The read-only MCP resource only supports the read scope.',
       );
     await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspaceId]);
-    let membershipId: string | null = null,
-      epoch: string | null = null,
-      sourceKeyId: string | null = null;
-    let authority = actor;
-    if (actor.keyKind === 'browser' && actor.identity) {
-      const member = (
-        await client.query(
-          `SELECT id,extract(epoch FROM accepted_at)::text AS epoch FROM mr_memberships WHERE workspace_id=$1 AND issuer=$2 AND subject=$3 AND accepted_at IS NOT NULL AND removed_at IS NULL`,
-          [workspaceId, actor.identity.issuer, actor.identity.subject],
-        )
-      ).rows[0];
-      if (!member) throw denied();
-      membershipId = member.id;
-      epoch = member.epoch;
-      // Both current team roles permit read/generate; no administrative permission is delegated.
-      authority = { workspaceId, scopes: ['read', 'generate'] };
+    let grantId: string;
+    const code = opaque('og_code_');
+    if (reusedGrant) {
+      // Re-verify active authority on the locked covering grant before renewing and issuing a code.
+      if (!(await this.authority(client, reusedGrant))) throw denied();
+      await this.renew(client, reusedGrant);
+      grantId = reusedGrant.id;
     } else {
-      if (!actor.keyId || actor.workspaceId !== workspaceId) throw denied();
-      const current = await revalidateGovernanceAuthority(client, actor, scopes[0]);
-      if (current.workspaceId !== workspaceId) throw denied();
-      authority = current;
-      sourceKeyId = actor.keyId;
-    }
-    if (scopes.some((scope) => !authority.scopes.includes(scope)))
-      throw new McpOAuthError(
-        'invalid_scope',
-        'The current account does not hold the selected permissions.',
-      );
-    const grantId = randomUUID(),
-      code = opaque('og_code_');
-    if (inheritedCreatedAt) {
-      await client.query(
-        `INSERT INTO mr_mcp_oauth_grants(id,client_id,workspace_id,membership_id,membership_epoch,source_key_id,scopes,policy_snapshot,max_cost_micros,resource,created_at,expires_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamptz,LEAST(now()+$12::int*interval '24 hours',$11::timestamptz+$13::int*interval '24 hours'))`,
-        [
-          grantId,
-          request.client_id,
-          workspaceId,
-          membershipId,
-          epoch,
-          sourceKeyId,
-          JSON.stringify(scopes),
-          authority.policy ? JSON.stringify(authority.policy) : null,
-          authority.maxCostMicros ?? null,
-          request.resource,
-          inheritedCreatedAt.toISOString(),
-          mcpConnectionIdleDays,
-          mcpConnectionMaximumDays,
-        ],
-      );
-    } else {
+      let membershipId: string | null = null,
+        epoch: string | null = null,
+        sourceKeyId: string | null = null;
+      let authority = actor;
+      if (actor.keyKind === 'browser' && actor.identity) {
+        const member = (
+          await client.query(
+            `SELECT id,extract(epoch FROM accepted_at)::text AS epoch FROM mr_memberships WHERE workspace_id=$1 AND issuer=$2 AND subject=$3 AND accepted_at IS NOT NULL AND removed_at IS NULL`,
+            [workspaceId, actor.identity.issuer, actor.identity.subject],
+          )
+        ).rows[0];
+        if (!member) throw denied();
+        membershipId = member.id;
+        epoch = member.epoch;
+        // Both current team roles permit read/generate; no administrative permission is delegated.
+        authority = { workspaceId, scopes: ['read', 'generate'] };
+      } else {
+        if (!actor.keyId || actor.workspaceId !== workspaceId) throw denied();
+        const current = await revalidateGovernanceAuthority(client, actor, scopes[0]);
+        if (current.workspaceId !== workspaceId) throw denied();
+        authority = current;
+        sourceKeyId = actor.keyId;
+      }
+      if (scopes.some((scope) => !authority.scopes.includes(scope)))
+        throw new McpOAuthError(
+          'invalid_scope',
+          'The current account does not hold the selected permissions.',
+        );
+      grantId = randomUUID();
       await client.query(
         `INSERT INTO mr_mcp_oauth_grants(id,client_id,workspace_id,membership_id,membership_epoch,source_key_id,scopes,policy_snapshot,max_cost_micros,resource,expires_at)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+$11::int*interval '24 hours')`,
@@ -1348,11 +1334,13 @@ export class McpOAuthStore {
       ) {
         return null;
       }
-      let inheritedCreatedAt: Date | undefined;
+      let reusedGrant: GrantRow | undefined;
       if (requireExistingGrant) {
+        // Lock workspace before grant rows so lock order matches approve/revoke paths.
+        await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspace.id]);
         const activeGrants = (
-          await client.query<{ scopes: McpOAuthScope[]; created_at: Date }>(
-            `SELECT g.scopes,g.created_at
+          await client.query<GrantRow>(
+            `SELECT g.*
              FROM mr_mcp_oauth_grants g
              JOIN mr_memberships m ON m.id=g.membership_id
              WHERE g.client_id=$1
@@ -1370,7 +1358,8 @@ export class McpOAuthStore {
                AND m.accepted_at IS NOT NULL
                AND m.removed_at IS NULL
                AND extract(epoch FROM m.accepted_at)::text=g.membership_epoch
-             ORDER BY g.created_at DESC`,
+             ORDER BY g.created_at DESC
+             FOR UPDATE OF g`,
             [
               row.client_id,
               workspace.id,
@@ -1384,10 +1373,11 @@ export class McpOAuthStore {
         const coveringGrant = activeGrants.find(
           (grant) =>
             Array.isArray(grant.scopes) &&
+            grant.scopes.length === requestedScopes.length &&
             requestedScopes.every((scope) => grant.scopes.includes(scope)),
         );
         if (!coveringGrant) return null;
-        inheritedCreatedAt = coveringGrant.created_at;
+        reusedGrant = coveringGrant;
       }
       const decision = await this.issueDecisionInTransaction(
         client,
@@ -1396,7 +1386,7 @@ export class McpOAuthStore {
         workspace.id,
         requestedScopes,
         true,
-        inheritedCreatedAt,
+        reusedGrant,
       );
       return {
         redirectTo: decision.redirectTo,
