@@ -276,29 +276,16 @@
   line-height: 1.4;
   font-weight: 600;
 }
-.permission,
-.confirmation {
+.permission {
   display: flex;
   align-items: flex-start;
   gap: 12px;
   font-size: 15px;
   line-height: 1.45;
-}
-.permission {
   padding: 14px;
   border: 1px solid var(--line-subtle);
   border-radius: 6px;
   background: var(--canvas);
-}
-.confirmation {
-  padding: 13px 14px;
-  border: 1px solid var(--control-line);
-  border-radius: 6px;
-  background: var(--canvas);
-  cursor: pointer;
-}
-.confirmation:has(input:checked) {
-  border-color: var(--success-line);
 }
 .permission:has(input:checked) {
   border-color: var(--success-line);
@@ -306,8 +293,7 @@
 .permission:has(input:disabled) {
   opacity: 0.62;
 }
-.permission input,
-.confirmation input {
+.permission input {
   accent-color: var(--accent);
   flex: 0 0 18px;
   width: 18px;
@@ -374,11 +360,6 @@
   font-size: 14px;
   font-weight: 500;
 }
-.confirmation {
-  border-top: 1px solid var(--line-subtle);
-  padding-top: 18px;
-  line-height: 1.5;
-}
 .actions {
   display: flex;
   justify-content: flex-end;
@@ -399,6 +380,9 @@
   outline-offset: 3px;
 }
 @media (max-width: 740px) {
+  .page {
+    padding: 12px 16px 28px;
+  }
   .layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
@@ -406,20 +390,30 @@
       'request'
       'meta';
     grid-template-rows: auto;
-    row-gap: 20px;
+    row-gap: 10px;
     column-gap: 0;
     max-width: 520px;
   }
+  .intro {
+    padding-top: 0;
+  }
   .brand {
-    margin-bottom: 18px;
+    margin-bottom: 8px;
+  }
+  .brand img {
+    height: 26px;
   }
   .intro h1 {
+    margin: 4px 0;
     max-width: none;
-    font-size: clamp(1.65rem, 6.2vw, 2.25rem);
+    font-size: clamp(1.5rem, 6vw, 2rem);
     text-wrap: initial;
   }
   .intro p {
+    margin: 0;
     max-width: 44ch;
+    font-size: 0.875rem;
+    line-height: 1.4;
   }
   .assurance {
     margin-top: 0;
@@ -431,7 +425,51 @@
   }
   .card {
     border-radius: 8px;
-    gap: 18px;
+    padding: 14px 16px;
+    gap: 10px;
+  }
+  .card h2 {
+    font-size: 1.25rem;
+  }
+  .client {
+    gap: 10px;
+    padding-bottom: 10px;
+  }
+  .clientMark {
+    flex: 0 0 40px;
+    height: 40px;
+    font-size: 19px;
+  }
+  .workspace {
+    gap: 5px;
+  }
+  .workspace select {
+    min-height: 40px;
+    padding: 8px 10px;
+  }
+  .fundingCallout {
+    padding: 9px 12px;
+    gap: 8px;
+  }
+  .fundingCallout p {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .permissions {
+    gap: 6px;
+  }
+  .permissions legend {
+    margin-bottom: 6px;
+  }
+  .permission {
+    padding: 9px 11px;
+    gap: 10px;
+    font-size: 14px;
+  }
+  .permission small {
+    margin-top: 2px;
+    font-size: 12.5px;
+    line-height: 1.35;
   }
 }
 @media (max-width: 410px) {

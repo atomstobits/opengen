@@ -368,8 +368,9 @@ describe('Phase 3: Assets, Output Purge, fal-Style 4-Tier MCP Uploads, and Ed255
       '057.sql',
       '058.sql',
       '059.sql',
+      '060.sql',
     ]);
-    expect(migrations.slice(-20)).toEqual([
+    expect(migrations.slice(-21)).toEqual([
       '039.sql',
       '041.sql',
       '042.sql',
@@ -390,6 +391,7 @@ describe('Phase 3: Assets, Output Purge, fal-Style 4-Tier MCP Uploads, and Ed255
       '057.sql',
       '058.sql',
       '059.sql',
+      '060.sql',
     ]);
 
     const index = await pool.query(

@@ -1135,8 +1135,9 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
         '057.sql',
         '058.sql',
         '059.sql',
+        '060.sql',
       ]);
-      expect(applied.at(-1)).toBe('059.sql');
+      expect(applied.at(-1)).toBe('060.sql');
 
       const deliveryDb: DeliveryDatabase = {
         query: (text, values) => pool.query(text, values),

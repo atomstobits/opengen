@@ -24,6 +24,7 @@ import { revalidateGovernanceAuthority } from './governance-authority.js';
 export { McpOAuthError };
 export const mcpOAuthScopes = ['read', 'generate'] as const;
 export type McpOAuthScope = (typeof mcpOAuthScopes)[number];
+export type McpConsentCompletionState = 'connected' | 'pending' | 'expired';
 /** Sign-in for a program on a machine without a browser (RFC 8628). */
 export const mcpDeviceGrantType = 'urn:ietf:params:oauth:grant-type:device_code';
 /**
@@ -69,6 +70,11 @@ const devicePollSeconds = 5;
  * back later than this has to connect again.
  */
 export const mcpUnapprovedClientDays = 14;
+/**
+ * How long ended browser authorization requests stay in the database for drop-off auditing.
+ * Device-code requests still clear an hour after expiry so their short codes do not linger.
+ */
+export const mcpEndedRequestRetentionDays = 30;
 /**
  * Registered apps nobody approved that an installation keeps. Approved ones do not count. Neither do
  * apps with a document: they need no record to come back, and anyone can make up addresses for them,
@@ -463,12 +469,28 @@ export class McpOAuthStore {
     ).rows.map((row) => row.id);
     if (!ids.length) return;
     // These rows are locked now, so nothing new can point at them. Look again for what was saved
-    // between the search and the lock.
+    // between the search and the lock, archiving browser requests within the 30-day retention
+    // window into mr_mcp_oauth_ended_requests before deleting them so drop-off history survives
+    // unapproved client and expired document-copy cleanup.
     await client.query(
-      `DELETE FROM mr_mcp_oauth_requests WHERE id IN (
-         SELECT r.id FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id
-         WHERE c.id=ANY($1::text[]) AND NOT (${inUse}) FOR UPDATE OF r SKIP LOCKED)`,
-      [ids],
+      `WITH doomed AS (
+         SELECT r.id,r.client_id,c.name AS client_name,r.redirect_uri,r.resource,
+                r.scopes,r.expires_at,r.completed_at,r.device_code_hash
+         FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id
+         WHERE c.id=ANY($1::text[]) AND NOT (${inUse}) FOR UPDATE OF r SKIP LOCKED
+       ),
+       archived AS (
+         INSERT INTO mr_mcp_oauth_ended_requests(
+           id,client_id,client_name,redirect_uri,resource,scopes,expires_at,completed_at
+         )
+         SELECT id,client_id,client_name,redirect_uri,resource,scopes,expires_at,completed_at
+         FROM doomed
+         WHERE device_code_hash IS NULL
+           AND expires_at>=now()-$2::int*interval '24 hours'
+         ON CONFLICT (id) DO NOTHING
+       )
+       DELETE FROM mr_mcp_oauth_requests WHERE id IN (SELECT id FROM doomed)`,
+      [ids, mcpEndedRequestRetentionDays],
     );
     await client.query(
       `DELETE FROM mr_mcp_oauth_clients c WHERE c.id=ANY($1::text[])
@@ -536,14 +558,24 @@ export class McpOAuthStore {
     return scopes;
   }
   /**
-   * Removes sign-ins that ran out. One from another device stays an hour longer, so that a program
-   * that still asks hears that its code has ended, not that the code never existed.
+   * Removes sign-ins that ran out. Browser authorization requests stay for 30 days so consent
+   * abandonment remains observable in analytics and database audits; device sign-ins still clear an
+   * hour after expiry so polling clients receive `expired_token` briefly and short codes do not linger.
    */
   private async removeEndedRequests() {
     await this.pool.query(
       `DELETE FROM mr_mcp_oauth_requests
-       WHERE expires_at<now() AND (device_code_hash IS NULL OR expires_at<now()-interval '1 hour')
+       WHERE (
+         (device_code_hash IS NULL AND expires_at<now()-$1::int*interval '24 hours')
+         OR (device_code_hash IS NOT NULL AND expires_at<now()-interval '1 hour')
+       )
          AND id NOT IN (SELECT request_id FROM mr_mcp_oauth_codes)`,
+      [mcpEndedRequestRetentionDays],
+    );
+    await this.pool.query(
+      `DELETE FROM mr_mcp_oauth_ended_requests
+       WHERE expires_at<now()-$1::int*interval '24 hours'`,
+      [mcpEndedRequestRetentionDays],
     );
   }
   async beginAuthorization(input: AuthorizationParameters, requester: string) {
@@ -611,7 +643,12 @@ export class McpOAuthStore {
       await this.pool.query<{ client_id: string; name: string; redirect_uri: string }>(
         `SELECT r.client_id,r.redirect_uri,c.name
          FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id
-         WHERE r.id=$1`,
+         WHERE r.id=$1
+         UNION ALL
+         SELECT e.client_id,e.redirect_uri,e.client_name AS name
+         FROM mr_mcp_oauth_ended_requests e
+         WHERE e.id=$1
+         LIMIT 1`,
         [id],
       )
     ).rows[0];
@@ -762,8 +799,94 @@ export class McpOAuthStore {
     throw denied();
   }
   async consentView(id: string, actor: Principal) {
-    const request = await this.request(this.pool, id);
+    if (!requestPattern.test(id)) throw invalid();
+    const request = (
+      await this.pool.query(
+        `SELECT r.*,c.name AS client_name FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id WHERE r.id=$1 AND r.resource = ANY($2::text[])`,
+        [id, this.allowedResources],
+      )
+    ).rows[0];
+    if (!request || (!request.completed_at && request.expires_at <= new Date())) throw invalid();
     const workspaces = await this.actorWorkspaces(actor);
+    if (request.completed_at) {
+      const workspaceIds = workspaces.map((row) => row.id);
+      const completedGrant = workspaceIds.length
+        ? (
+            await this.pool.query<{
+              id: string;
+              workspace_id: string;
+              scopes: McpOAuthScope[];
+              consumed_at: Date | null;
+              code_expired: boolean;
+            }>(
+              `SELECT g.id,g.workspace_id,g.scopes,oc.consumed_at,(oc.expires_at<=now()) AS code_expired
+               FROM mr_mcp_oauth_codes oc
+               JOIN mr_mcp_oauth_grants g ON g.id=oc.grant_id
+               LEFT JOIN mr_memberships m ON m.id=g.membership_id
+               WHERE oc.request_id=$1
+                 AND g.resource = ANY($2::text[])
+                 AND g.workspace_id = ANY($3::text[])
+                 AND g.revoked_at IS NULL
+                 AND g.expires_at>now()
+                 AND (
+                   ($4::text IS NOT NULL AND $5::text IS NOT NULL
+                     AND m.issuer=$4 AND m.subject=$5
+                     AND m.accepted_at IS NOT NULL AND m.removed_at IS NULL
+                     AND extract(epoch FROM m.accepted_at)::text=g.membership_epoch)
+                   OR ($6::uuid IS NOT NULL AND g.source_key_id=$6::uuid)
+                 )
+               LIMIT 1`,
+              [
+                id,
+                this.allowedResources,
+                workspaceIds,
+                actor.keyKind === 'browser' ? (actor.identity?.issuer ?? null) : null,
+                actor.keyKind === 'browser' ? (actor.identity?.subject ?? null) : null,
+                actor.keyKind === 'api' ? (actor.keyId ?? null) : null,
+              ],
+            )
+          ).rows[0]
+        : undefined;
+      if (!completedGrant) throw invalid();
+      const completionState: McpConsentCompletionState = completedGrant.consumed_at
+        ? 'connected'
+        : completedGrant.code_expired
+          ? 'expired'
+          : 'pending';
+      const matchedWorkspace = workspaces.find((row) => row.id === completedGrant.workspace_id);
+      const parsedBalance =
+        matchedWorkspace?.available_micros !== undefined &&
+        matchedWorkspace?.available_micros !== null
+          ? Number(matchedWorkspace.available_micros)
+          : undefined;
+      return {
+        requestId: id,
+        alreadyCompleted: true as const,
+        completionState,
+        client: {
+          id: request.client_id,
+          name: request.client_name,
+          host: clientDocumentHost(request.client_id),
+          redirectOrigin: new URL(request.redirect_uri).origin,
+          ...(request.device_code_hash ? { otherDevice: true } : {}),
+        },
+        requestedScopes: request.scopes,
+        availableScopes: completedGrant.scopes,
+        workspaces: matchedWorkspace
+          ? [
+              {
+                id: matchedWorkspace.id,
+                name: matchedWorkspace.name,
+                role: matchedWorkspace.role ?? null,
+                ...(parsedBalance !== undefined && Number.isSafeInteger(parsedBalance)
+                  ? { availableMicros: parsedBalance }
+                  : {}),
+              },
+            ]
+          : [],
+        resource: request.resource,
+      };
+    }
     return {
       requestId: id,
       client: {
