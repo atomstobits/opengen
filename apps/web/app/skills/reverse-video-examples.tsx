@@ -95,6 +95,9 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
   const row1TrackRef = useRef<HTMLDivElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const interactionPausedRef = useRef(false);
+  const hoverPausedRef = useRef(false);
+  const focusPausedRef = useRef(false);
+  const tapPausedRef = useRef(false);
   const resumeTimerRef = useRef<number | null>(null);
 
   const { autoplay, toggleMotion, ready } = usePreviewMotion();
@@ -219,11 +222,11 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
 
     let tapPauseTimer: number | null = null;
     const onGlobalPointerDown = () => {
-      interactionPausedRef.current = true;
+      tapPausedRef.current = true;
       if (tapPauseTimer !== null) window.clearTimeout(tapPauseTimer);
       tapPauseTimer = window.setTimeout(() => {
         tapPauseTimer = null;
-        if (resumeTimerRef.current === null) interactionPausedRef.current = false;
+        tapPausedRef.current = false;
       }, 650);
     };
     window.addEventListener('pointerdown', onGlobalPointerDown, { passive: true, capture: true });
@@ -239,7 +242,13 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
       const dt = Math.min(0.05, (ts - lastTs) / 1000);
       lastTs = ts;
 
-      if (!interactionPausedRef.current && !document.hidden) {
+      if (
+        !interactionPausedRef.current &&
+        !hoverPausedRef.current &&
+        !focusPausedRef.current &&
+        !tapPausedRef.current &&
+        !document.hidden
+      ) {
         carryPx += pixelsPerSecond * dt;
         const step = Math.floor(carryPx);
         carryPx -= step;
@@ -266,7 +275,11 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('pointerdown', onGlobalPointerDown, true);
-      if (tapPauseTimer !== null) window.clearTimeout(tapPauseTimer);
+      if (tapPauseTimer !== null) {
+        window.clearTimeout(tapPauseTimer);
+        tapPauseTimer = null;
+      }
+      tapPausedRef.current = false;
       resizeObserver?.disconnect();
       if (resumeTimerRef.current !== null) {
         window.clearTimeout(resumeTimerRef.current);
@@ -276,26 +289,16 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
     };
   }, [autoplay, ready, suspended, inViewport, row0Items, row1Items]);
 
-  const pauseAutoScrollTemporarily = useCallback((resumeAfterMs?: number) => {
+  const pauseAutoScrollTemporarily = useCallback((resumeAfterMs: number) => {
     interactionPausedRef.current = true;
     if (resumeTimerRef.current !== null) {
       window.clearTimeout(resumeTimerRef.current);
       resumeTimerRef.current = null;
     }
-    if (resumeAfterMs !== undefined) {
-      resumeTimerRef.current = window.setTimeout(() => {
-        interactionPausedRef.current = false;
-        resumeTimerRef.current = null;
-      }, resumeAfterMs);
-    }
-  }, []);
-
-  const resumeAutoScroll = useCallback(() => {
-    if (resumeTimerRef.current !== null) {
-      window.clearTimeout(resumeTimerRef.current);
+    resumeTimerRef.current = window.setTimeout(() => {
+      interactionPausedRef.current = false;
       resumeTimerRef.current = null;
-    }
-    interactionPausedRef.current = false;
+    }, resumeAfterMs);
   }, []);
 
   const stepOpenExample = useCallback(
@@ -390,16 +393,18 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
         data-testid="reverse-video-examples-reel"
         onMouseEnter={() => {
           preloadComparisonDialog();
-          pauseAutoScrollTemporarily();
+          hoverPausedRef.current = true;
         }}
-        onMouseLeave={resumeAutoScroll}
+        onMouseLeave={() => {
+          hoverPausedRef.current = false;
+        }}
         onFocusCapture={() => {
           preloadComparisonDialog();
-          pauseAutoScrollTemporarily();
+          focusPausedRef.current = true;
         }}
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-            resumeAutoScroll();
+            focusPausedRef.current = false;
           }
         }}
         onPointerDown={() => {

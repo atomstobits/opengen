@@ -77,8 +77,12 @@ export function SkillGallery({
     );
   }, [examples, filter, deferredQuery]);
   const index = shown.findIndex((e) => e.id === active);
-  const selected = shown[index];
+  // Keep an already-opened dialog mounted even if a deferred query removes it from `shown`,
+  // so `active` and `Pair` stay synchronized until the user explicitly closes it.
+  const selected = index >= 0 ? shown[index] : examples.find((e) => e.id === active);
   const count = shown.length;
+  const stepList = index >= 0 ? shown : examples;
+  const stepIndex = index >= 0 ? index : stepList.findIndex((e) => e.id === active);
   function close() {
     setActive(null);
     onViewerChange?.(false);
@@ -171,9 +175,9 @@ export function SkillGallery({
         <Suspense fallback={<span role="status">Opening comparison…</span>}>
           <Pair
             example={selected}
-            examplesCount={count}
+            examplesCount={stepList.length}
             onStep={(d) => {
-              const next = shown[(index + d + count) % count]!;
+              const next = stepList[(stepIndex + d + stepList.length) % stepList.length]!;
               setActive(next.id);
               trackClientEvent('skills_example_stepped', {
                 example_id: next.id,

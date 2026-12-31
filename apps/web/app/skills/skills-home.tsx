@@ -166,6 +166,7 @@ export function SkillsHome({
   const loadedExample = examples.find((item) => item.id === exampleId) ?? matchedSampleExample;
   const loaded = loadedExample?.title;
   const [loadedEstimate, setLoadedEstimate] = useState<LiveWorkflowEstimate | null>(null);
+  const [loadedEstimatePending, setLoadedEstimatePending] = useState(false);
   const [inDraft, setInDraft] = useState(false);
   const [autoInspect, setAutoInspect] = useState(false);
   const [inspectedClip, setInspectedClip] = useState<InspectedClipSummary | null>(null);
@@ -211,19 +212,26 @@ export function SkillsHome({
   useEffect(() => {
     if (!loadedExample) {
       setLoadedEstimate(null);
+      setLoadedEstimatePending(false);
       return;
     }
     const controller = new AbortController();
     setLoadedEstimate(null);
+    setLoadedEstimatePending(true);
     const plan = buildExampleEstimatePlan(loadedExample);
     fetchWorkflowBatchEstimate(plan, {
       signal: controller.signal,
     })
       .then((res) => {
-        if (!controller.signal.aborted) setLoadedEstimate(res);
+        if (!controller.signal.aborted) {
+          setLoadedEstimate(res);
+          setLoadedEstimatePending(false);
+        }
       })
       .catch(() => {
-        /* Optional live price badge */
+        if (!controller.signal.aborted) {
+          setLoadedEstimatePending(false);
+        }
       });
     return () => controller.abort();
   }, [loadedExample]);
@@ -269,10 +277,8 @@ export function SkillsHome({
   // Defer recomputing the read-only prompt preview while <details> is closed so typing and
   // example selection never block mobile INP; open preview and copy() always use live draft.
   const deferredDraft = useDeferredValue(draft);
-  const copyText = useMemo(
-    () => buildCopyText(showText ? draft : deferredDraft),
-    [buildCopyText, showText, draft, deferredDraft],
-  );
+  const previewDraft = showText ? draft : deferredDraft;
+  const copyText = useMemo(() => buildCopyText(previewDraft), [buildCopyText, previewDraft]);
   const mode = draft.workMode;
   const detected =
     draft.sourceMode === 'url' && validUrl(draft.sourceUrl)
@@ -890,7 +896,9 @@ export function SkillsHome({
                         {lengthLabel(loadedExample)} ·{' '}
                         {loadedEstimate?.totalEstimatedMicros != null
                           ? `Sample ${formatUsdPrice(loadedEstimate.totalEstimatedMicros, true)}`
-                          : 'Pricing…'}
+                          : loadedEstimatePending
+                            ? 'Pricing…'
+                            : 'Quote before run'}
                       </>
                     ) : (
                       (detected?.label ?? '\u00A0')

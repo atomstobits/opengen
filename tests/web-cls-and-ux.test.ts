@@ -715,11 +715,15 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(tileTsx).toContain('scrollerNearObservers');
     expect(examplesTsx).toContain('preloadComparisonDialog');
     expect(examplesTsx).toContain('onGlobalPointerDown');
+    expect(examplesTsx).toContain('tapPausedRef.current = false;');
+    expect(examplesTsx).toContain('focusPausedRef.current = true;');
     expect(examplesTsx).toContain('startTransition(() => setInViewport(next))');
 
     // SkillsHome memoizes SiteHeader, defers closed prompt preview text, reserves example hint height, and defers below-fold sections.
     expect(skillsHomeTsx).toContain('const MemoSiteHeader = memo(SiteHeader);');
     expect(skillsHomeTsx).toContain('const deferredDraft = useDeferredValue(draft);');
+    expect(skillsHomeTsx).toContain('const previewDraft = showText ? draft : deferredDraft;');
+    expect(skillsHomeTsx).toContain('loadedEstimatePending');
     expect(skillsHomeTsx).toContain('startTransition(() => setInDraft(next))');
     expect(skillsHomeTsx).toContain('startTransition(() => setActionsVisible(next))');
     expect(skillsHomeCss).toMatch(/\.fields \.sourceHint\s*\{[^}]*min-height:\s*2\.9em;/s);
@@ -730,18 +734,20 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(inspectorTsx).not.toContain("{(hasValidUrl || guestPromptOpen || phase !== 'idle') &&");
     expect(inspectorCss).toMatch(/\.card\s*\{[^}]*min-height:\s*112px;/s);
 
-    // SkillGallery stabilizes tile callbacks and defers search/filter; ComparisonDetailDialog reserves workflowNote height.
+    // SkillGallery stabilizes tile callbacks, keeps opened dialogs synced across deferred queries, and defers search/filter; ComparisonDetailDialog reserves workflowNote height.
     expect(skillRailTsx).toContain('const deferredQuery = useDeferredValue(query);');
     expect(skillRailTsx).toContain('const open = useCallback(');
     expect(skillRailTsx).toContain('startTransition(() => setFilter(v))');
+    expect(skillRailTsx).toContain('examples.find((e) => e.id === active)');
     expect(viewerCss).toMatch(/\.workflowNote\s*\{[^}]*min-height:\s*2\.9em;/s);
 
-    // SiteHeader preserves /skills* returnTo on Credit & billing links; signed-out /app avoids 54px mobile CLS and offers inline auth.
+    // SiteHeader preserves /skills* returnTo on Credit & billing links; signed-out /app avoids 54px mobile CLS and offers inline auth with chunk-error fallback.
     expect(uiTsx).toContain(
       "currentPathname === '/skills' || currentPathname.startsWith('/skills/')",
     );
     expect(workspaceTsx).toContain('data-testid="app-signedout-explore"');
     expect(consoleCss).toMatch(/\.signedOutExploreBar\s*\{[^}]*min-height:\s*54px;/s);
     expect(gatewayTsx).toContain('testId="app-inline-auth-modal"');
+    expect(gatewayTsx).toContain('InlineAuthErrorBoundary');
   });
 });
