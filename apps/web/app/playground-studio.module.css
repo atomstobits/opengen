@@ -81,6 +81,9 @@
   .layout:not(.solo) > .editor {
     min-height: 100%;
   }
+  :global([data-has-signin-banner='true']) .editor {
+    max-height: max(560px, calc(100dvh - 246px));
+  }
   .layout:not(.solo) .side :global(.job-panel) {
     min-height: 540px;
   }

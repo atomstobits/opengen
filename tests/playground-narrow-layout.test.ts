@@ -111,7 +111,12 @@ describe('example row on narrow screens', () => {
     expect(html).not.toContain('.mp4');
     const pictures = html.match(/<img[^>]*src="\/media\/[^>]*>/g) ?? [];
     expect(pictures).toHaveLength(2);
-    for (const picture of pictures) expect(picture).toContain('loading="lazy"');
+    // First mobile thumbnail is eager + high priority (guarded by a desktop empty <source>),
+    // avoiding conflicting loading="lazy" + fetchPriority="high" without downloading on desktop.
+    expect(pictures[0]).toContain('loading="eager"');
+    expect(pictures[0]).toContain('fetchPriority="high"');
+    expect(html).toContain('<source media="(min-width: 961px)" srcSet="data:image/gif;base64,');
+    expect(pictures[1]).toContain('loading="lazy"');
   });
 
   it.each([

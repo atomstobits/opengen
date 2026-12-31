@@ -3,8 +3,10 @@
 import { usePublicSignup, signupLabel, generationSignupLabel, SignupNote } from './signup-offer';
 import {
   buildPlaygroundSignInPresentation,
+  resolveFreeOfferPlaygroundTarget,
   type PlaygroundSignInAuthProviders,
 } from './playground-signin-state';
+import { GoogleMark } from './playground-signin-banner';
 import { memo, useDeferredValue, useMemo, useRef, useState } from 'react';
 import { ModelIcon, ProviderIcon } from './brand-icons';
 import studio from './playground-studio.module.css';
@@ -1109,6 +1111,9 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
     hasDraft: boolean;
     authProviders?: PlaygroundSignInAuthProviders;
     onNavigate?: () => void;
+    onOpenInlineAuth?: () => void;
+    onContinueWithGoogle?: () => void;
+    googleBusy?: boolean;
   };
   metrics?: RouteMetrics[];
   workspaceId?: string;
@@ -1382,11 +1387,25 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
       (estimateAwaitsFirstBill(item.route) ? 0 : percentOff(item.price, highest));
     return <DiscountBadge percent={percent} className={studio.discount} />;
   }
+  const ssrPublicFreeTarget =
+    signInNotice && promotionsPending && !direct && requestedCount === 1
+      ? resolveFreeOfferPlaygroundTarget(promotionBanner, catalog)
+      : null;
+  const ssrModelMatchesFreeOffer = Boolean(
+    ssrPublicFreeTarget &&
+    ssrPublicFreeTarget.modelId === model.id &&
+    promotionBanner?.requiresSignUp &&
+    (promotionBanner.freeQuotaLimit ?? 0) > 0,
+  );
   const teaser =
-    signInNotice && requestedCount === 1 && activePromotion
-      ? activePromotion.kind === 'free-generations' && !activePromotion.coversFullCost
-        ? activePromotion.badgeLabel
-        : activePromotion.secondaryBadgeLabel
+    signInNotice && requestedCount === 1
+      ? activePromotion
+        ? activePromotion.kind === 'free-generations' && !activePromotion.coversFullCost
+          ? activePromotion.badgeLabel
+          : activePromotion.secondaryBadgeLabel
+        : ssrModelMatchesFreeOffer && promotionBanner
+          ? promotionBanner.headline
+          : undefined
       : undefined;
   const effectiveCreditNotice =
     creditNotice?.kind === 'zero-balance' &&
@@ -2063,22 +2082,61 @@ export const PlaygroundPricing = memo(function PlaygroundPricing({
             )}
           </div>
         </dialog>
-        <div className={styles.actionRow}>
+        <div
+          className={`${styles.actionRow}${
+            signInNotice && signInNotice.onContinueWithGoogle && signInNotice.authProviders?.oidc
+              ? ` ${styles.actionRowSplit}`
+              : ''
+          }`}
+        >
           {signInNotice && signInPresentation ? (
-            <a
-              className={`button button-dark ${styles.primaryAction}`}
-              href={signInNotice.loginHref}
-              rel="nofollow"
-              onClick={signInNotice.onNavigate}
-              data-testid="playground-signin-cta"
-              data-has-draft={signInNotice.hasDraft ? 'true' : undefined}
-            >
-              <span>{signInPresentation.ctaLabel}</span>
-              <kbd className={styles.shortcutHint} aria-hidden="true">
-                ⌘↵
-              </kbd>
-              <Icon name="arrow" size={14} />
-            </a>
+            <>
+              <a
+                className={`button button-dark ${styles.primaryAction}`}
+                href={signInNotice.loginHref}
+                rel="nofollow"
+                onClick={(event) => {
+                  signInNotice.onNavigate?.();
+                  if (
+                    signInNotice.onOpenInlineAuth &&
+                    event.button === 0 &&
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !event.shiftKey &&
+                    !event.altKey
+                  ) {
+                    event.preventDefault();
+                    signInNotice.onOpenInlineAuth();
+                  }
+                }}
+                data-testid="playground-signin-cta"
+                data-has-draft={signInNotice.hasDraft ? 'true' : undefined}
+              >
+                <span>{signInPresentation.ctaLabel}</span>
+                <kbd className={styles.shortcutHint} aria-hidden="true">
+                  ⌘↵
+                </kbd>
+                <Icon name="arrow" size={14} />
+              </a>
+              {signInNotice.onContinueWithGoogle && signInNotice.authProviders?.oidc && (
+                <button
+                  type="button"
+                  className={styles.googleQuickAction}
+                  disabled={signInNotice.googleBusy}
+                  onClick={signInNotice.onContinueWithGoogle}
+                  data-testid="playground-signin-google-cta"
+                >
+                  {/google/i.test(signInNotice.authProviders.oidcLabel ?? '') && (
+                    <GoogleMark size={16} />
+                  )}
+                  <span>
+                    {signInNotice.googleBusy
+                      ? 'Opening…'
+                      : signInNotice.authProviders.oidcLabel?.trim() || 'SSO'}
+                  </span>
+                </button>
+              )}
+            </>
           ) : (
             <button
               className="button button-dark"

@@ -1,10 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { catalog } from '@media-router/catalog';
 import type { WebPromotionBannerSummary } from '../apps/web/app/edition-contract';
 import {
+  buildPlaygroundSignedOutBanner,
   buildPlaygroundSignInPresentation,
   formatAuthMethodsSummary,
+  parseInlineAuthBootstrapResponse,
+  parseInlineAuthStepResponse,
+  resolveFreeOfferPlaygroundTarget,
 } from '../apps/web/app/playground-signin-state';
 
 const webAppDir = join(import.meta.dirname, '..', 'apps', 'web', 'app');
@@ -19,7 +24,8 @@ const SAMPLE_OFFER: WebPromotionBannerSummary = {
   headline: '2 free Kling Image 4.0 generations',
   detail: 'New accounts receive 2 free Kling Image 4.0 runs with no card required.',
   ctaLabel: 'Sign up for free generations',
-  ctaHref: '/auth/login?returnTo=%2Fplayground',
+  ctaHref:
+    '/auth/login?returnTo=%2Fplayground%3Fmodel%3Dkling%252Fkling-image-4.0%26operation%3Dtext-to-image',
   requiresSignUp: true,
   freeQuotaLimit: 2,
 };
@@ -128,5 +134,161 @@ describe('buildPlaygroundSignInPresentation', () => {
     expect(pricingTsx).toContain('<SignupNote offer={signupOffer} />');
     expect(pricingTsx).toContain('data-testid="playground-draft-saved-badge"');
     expect(pricingTsx).toContain('data-testid="playground-signin-promo"');
+  });
+});
+
+describe('resolveFreeOfferPlaygroundTarget and buildPlaygroundSignedOutBanner', () => {
+  it('unwraps safe /auth/login?returnTo=/playground?... offer URLs and rejects unsafe external hosts', () => {
+    const target = resolveFreeOfferPlaygroundTarget(SAMPLE_OFFER, catalog);
+    expect(target).toEqual({
+      href: '/playground?model=kling%2Fkling-image-4.0&operation=text-to-image',
+      modelId: 'kling/kling-image-4.0',
+      modelName: 'Kling Image 4.0',
+    });
+
+    const unsafe = resolveFreeOfferPlaygroundTarget(
+      { ...SAMPLE_OFFER, ctaHref: 'https://evil.example/playground?model=kling/kling-image-4.0' },
+      catalog,
+    );
+    expect(unsafe).toBeNull();
+
+    const unsafeReturnTo = resolveFreeOfferPlaygroundTarget(
+      { ...SAMPLE_OFFER, ctaHref: '/auth/login?returnTo=https%3A%2F%2Fevil.example%2Fsteal' },
+      catalog,
+    );
+    expect(unsafeReturnTo).toBeNull();
+  });
+
+  it('renders prominent above-the-fold Free + Pay-as-you-go hook on deep-linked paid models', () => {
+    const banner = buildPlaygroundSignedOutBanner({
+      modelId: 'bytedance/seedance-2.5',
+      modelName: 'Seedance 2.5',
+      billingEnabled: true,
+      modelHasFreeOffer: false,
+      promotionBanner: SAMPLE_OFFER,
+      authProviders: { oidc: true, oidcLabel: 'Google', github: true, emailOtp: true },
+      catalog,
+    });
+    expect(banner).toEqual({
+      variant: 'paid-model-hook',
+      eyebrow: 'FREE STARTER OFFER',
+      headline: 'Sign up free — includes 2 free Kling Image 4.0 runs + pay-as-you-go Seedance 2.5',
+      detail:
+        'No subscription · 0% markup · Your Seedance 2.5 prompt & settings stay loaded in this tab',
+      mobileHeadlineLead: '2 free Kling Image 4.0 runs',
+      mobileHeadlineTail: '+ pay-as-you-go Seedance 2.5',
+      mobileDetail: 'Sign up free · No card · Draft saved here',
+      tryFreeHref: '/playground?model=kling%2Fkling-image-4.0&operation=text-to-image',
+      tryFreeLabel: 'Try Kling Image 4.0 free',
+      mobileTryFreeLabel: 'Try free',
+      googleLabel: 'Continue with Google',
+      secondaryAuthLabel: 'GitHub · Email',
+      offerModelName: 'Kling Image 4.0',
+    });
+  });
+
+  it('renders direct 2 FREE GENERATIONS strip on the free-eligible model itself and hides when no offer is active', () => {
+    const freeBanner = buildPlaygroundSignedOutBanner({
+      modelId: 'kling/kling-image-4.0',
+      modelName: 'Kling Image 4.0',
+      billingEnabled: true,
+      modelHasFreeOffer: false,
+      promotionBanner: SAMPLE_OFFER,
+      authProviders: { oidc: true, oidcLabel: 'Google', github: true, emailOtp: true },
+      catalog,
+    });
+    expect(freeBanner?.variant).toBe('free-model');
+    expect(freeBanner?.eyebrow).toBe('2 FREE GENERATIONS');
+    expect(freeBanner?.headline).toBe('Try Kling Image 4.0 free — no card needed');
+    expect(freeBanner?.tryFreeHref).toBeNull();
+    expect(freeBanner?.googleLabel).toBe('Continue with Google');
+    expect(freeBanner?.secondaryAuthLabel).toBe('GitHub · Email');
+
+    expect(
+      buildPlaygroundSignedOutBanner({
+        modelId: 'bytedance/seedance-2.5',
+        modelName: 'Seedance 2.5',
+        billingEnabled: true,
+        modelHasFreeOffer: false,
+        promotionBanner: null,
+        catalog,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('inline auth JSON protocol parsers', () => {
+  it('parses valid bootstrap payloads and rejects non-inline or external redirect targets', () => {
+    const parsed = parseInlineAuthBootstrapResponse({
+      inline: true,
+      actionToken: 'tok_123',
+      providers: { oidc: true, oidcLabel: 'Google', github: true, emailOtp: true },
+      googleHref: '/auth/start/google?t=tok_123',
+      githubHref: '/auth/start/github?t=tok_123',
+      embeddedWebview: {
+        kind: 'ios-webview',
+        openUrl: 'https://opengen.dev/auth/login?returnTo=%2Fplayground',
+      },
+    });
+    expect(parsed).toEqual({
+      inline: true,
+      actionToken: 'tok_123',
+      providers: { oidc: true, oidcLabel: 'Google', github: true, emailOtp: true },
+      googleHref: '/auth/start/google?t=tok_123',
+      githubHref: '/auth/start/github?t=tok_123',
+      embeddedWebview: {
+        kind: 'ios-webview',
+        openUrl: 'https://opengen.dev/auth/login?returnTo=%2Fplayground',
+      },
+    });
+
+    const unsafeOAuth = parseInlineAuthBootstrapResponse({
+      inline: true,
+      actionToken: 'tok_123',
+      providers: { oidc: true, github: false, emailOtp: false },
+      googleHref: 'https://evil.example/auth/start/google?t=1',
+      githubHref: '//evil.example/auth/start/github',
+    });
+    expect(unsafeOAuth?.googleHref).toBeNull();
+    expect(unsafeOAuth?.githubHref).toBeNull();
+
+    expect(parseInlineAuthBootstrapResponse({ inline: false })).toBeNull();
+  });
+
+  it('parses verify, authenticated, and safe internal redirect step responses', () => {
+    expect(
+      parseInlineAuthStepResponse({
+        step: 'verify',
+        maskedEmail: 'a***@example.com',
+        displayEmail: 'alice@example.com',
+        senderEmail: 'noreply@opengen.dev',
+        verifyActionToken: 'vtok_456',
+        resent: true,
+      }),
+    ).toEqual({
+      step: 'verify',
+      maskedEmail: 'a***@example.com',
+      displayEmail: 'alice@example.com',
+      senderEmail: 'noreply@opengen.dev',
+      verifyActionToken: 'vtok_456',
+      resent: true,
+    });
+
+    expect(
+      parseInlineAuthStepResponse({
+        step: 'authenticated',
+        returnTo: '/playground?model=bytedance%2Fseedance-2.5',
+      }),
+    ).toEqual({
+      step: 'authenticated',
+      returnTo: '/playground?model=bytedance%2Fseedance-2.5',
+    });
+
+    expect(
+      parseInlineAuthStepResponse({
+        step: 'redirect',
+        redirectTo: 'https://evil.example/phish',
+      }),
+    ).toBeNull();
   });
 });

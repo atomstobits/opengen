@@ -11,6 +11,7 @@ import styles from './example-row.module.css';
 
 const maxIdeas = 6;
 const narrowScreen = '(max-width: 960px)';
+const wideScreen = '(min-width: 961px)';
 
 export function exampleBadge(example: GalleryExample): string | null {
   if (example.kind === '3d') return '3D';
@@ -45,7 +46,7 @@ function ExampleCard({
         onClick={() => preview(example)}
       >
         <span className={styles.picture}>
-          <ExampleThumbnail example={example} priority={priority} />
+          <ExampleThumbnail example={example} priority={priority} hideOnMedia={wideScreen} />
           {badge && <span className={styles.badge}>{badge}</span>}
         </span>
         <span className={styles.name}>
