@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { planGeneration } from '@media-router/catalog';
 import type { GenerateInput } from '@media-router/contracts';
 import { createEngine, type Engine, type ProviderAdapter } from '@media-router/engine';
+import { buildApp } from '../apps/server/src/app.js';
 import { createDefaultAdapters } from '../packages/engine/src/providers.js';
 import { isolatedEngineDatabase } from './helpers/isolated-engine.js';
 import {
@@ -218,23 +219,40 @@ describe.skipIf(!databaseUrl)('Engine reasons for a route that cannot run', () =
       expect(await jobs()).toBe(0);
     });
 
-    it('names the file when the only supplier would refuse it', async () => {
+    it('names the file when the only supplier would refuse it and does not suggest omitting routeId when no alternative accepts it', async () => {
       await start([accepts('pika')]);
       const pictures = [await picture(), await picture()];
-      for (const routeId of [undefined, KLING])
-        await expect(submit(character(pictures, routeId ? { routeId } : {}))).rejects.toMatchObject(
-          {
-            code: 'input_media_not_accepted',
-            statusCode: 422,
-            message: expect.stringMatching(
-              /Pika takes images with sides of at least 300 pixels\. input\.elements\[0\]\.images\[0\] is 1x1\..*submit again with a new idempotency key\./,
-            ),
-          },
+      for (const routeId of [undefined, KLING]) {
+        const rejection = await submit(character(pictures, routeId ? { routeId } : {})).catch(
+          (error: unknown) => error,
         );
+        expect(rejection).toMatchObject({
+          code: 'input_media_not_accepted',
+          statusCode: 422,
+          message: expect.stringMatching(
+            /Pika takes images with sides of at least 300 pixels\. input\.elements\[0\]\.images\[0\] is 1x1\..*submit again with a new idempotency key\./,
+          ),
+          details: {
+            issues: [
+              expect.objectContaining({
+                path: 'elements[0].images[0]',
+                mediaKind: 'image',
+                rule: 'dimensions',
+                routeId: KLING,
+              }),
+            ],
+          },
+        });
+        expect((rejection as { message: string }).message).not.toMatch(/leave routeId out/);
+        expect(
+          (rejection as { details?: { alternativeRouteIds?: unknown } }).details
+            ?.alternativeRouteIds,
+        ).toBeUndefined();
+      }
       expect(await jobs()).toBe(0);
     });
 
-    it('refuses a file on a chosen route, and leaves no job, hold or used key behind', async () => {
+    it('refuses a file on a chosen route, surfaces structured alternativeRouteIds, and leaves no job, hold or used key behind', async () => {
       await start([accepts('pika'), accepts('fal')]);
       const input = character([await webp(), await webp()], { routeId: KLING });
       const request = { workspaceId, idempotencyKey: randomUUID(), input };
@@ -243,13 +261,167 @@ describe.skipIf(!databaseUrl)('Engine reasons for a route that cannot run', () =
       for (let attempt = 0; attempt < 2; attempt += 1)
         await expect(engine.submit(request)).rejects.toMatchObject({
           code: 'input_media_not_accepted',
-          message: expect.stringMatching(/leave routeId out.*new idempotency key\./),
+          message: expect.stringMatching(
+            /leave routeId out to use another supplier \(fal-undisclosed\/kling-kling-4\.0\).*new idempotency key\./,
+          ),
+          details: {
+            pinnedRouteId: KLING,
+            alternativeRouteIds: ['fal-undisclosed/kling-kling-4.0'],
+            issues: [
+              expect.objectContaining({
+                path: 'elements[0].images[0]',
+                mediaKind: 'image',
+                rule: 'format',
+                acceptedFormats: ['JPEG', 'PNG'],
+                routeId: KLING,
+              }),
+            ],
+          },
         });
       expect(await jobs()).toBe(0);
       expect(await engine.getBalance(workspaceId)).toEqual(before);
       expect(await engine.lookupJob(workspaceId, request.idempotencyKey)).toBeNull();
       const { routeId: _, ...anyRoute } = input;
       expect(await submit(anyRoute)).toMatchObject({ status: 'queued' });
+    });
+
+    it('exposes structured input_media_not_accepted details on REST and actionable recovery hints on MCP generate', async () => {
+      await start([accepts('pika'), accepts('fal')]);
+      const key = await engine.accounts.createKey(workspaceId, {
+        name: 'media-refusal-mcp',
+        scopes: ['read', 'generate'],
+      });
+      const app = await buildApp({
+        engine,
+        ...(engine.mcpOAuth ? { publicUrl: engine.mcpOAuth.issuer } : {}),
+        extensions: [
+          {
+            id: 'test-upload-link',
+            getUploadExtras: () => ({
+              uploadLinkTool: 'create_upload_link',
+            }),
+          },
+        ],
+      });
+      try {
+        const webpImages = [await webp(), await webp()];
+        const restRes = await app.inject({
+          method: 'POST',
+          url: '/v1/generations',
+          headers: {
+            authorization: `Bearer ${key.token}`,
+            'idempotency-key': randomUUID(),
+          },
+          payload: character(webpImages, { routeId: KLING }),
+        });
+        expect(restRes.statusCode).toBe(422);
+        expect(restRes.json()).toMatchObject({
+          error: {
+            code: 'input_media_not_accepted',
+            pinnedRouteId: KLING,
+            alternativeRouteIds: ['fal-undisclosed/kling-kling-4.0'],
+            issues: [
+              expect.objectContaining({
+                path: 'elements[0].images[0]',
+                mediaKind: 'image',
+                rule: 'format',
+                acceptedFormats: ['JPEG', 'PNG'],
+                routeId: KLING,
+              }),
+            ],
+          },
+        });
+
+        const mcpCall = async (payload: GenerateInput) => {
+          const res = await app.inject({
+            method: 'POST',
+            url: '/mcp',
+            headers: {
+              authorization: `Bearer ${key.token}`,
+              accept: 'application/json, text/event-stream',
+              'content-type': 'application/json',
+              'mcp-protocol-version': '2026-07-28',
+              'mcp-method': 'tools/call',
+              'mcp-name': 'generate',
+            },
+            payload: {
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'tools/call',
+              params: {
+                name: 'generate',
+                arguments: {
+                  ...payload,
+                  idempotencyKey: randomUUID(),
+                },
+                _meta: {
+                  'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+                  'io.modelcontextprotocol/clientInfo': { name: 'test-client', version: '1.0.0' },
+                  'io.modelcontextprotocol/clientCapabilities': {},
+                },
+              },
+            },
+          });
+          expect(res.statusCode).toBe(200);
+          return res.json().result as {
+            isError: boolean;
+            content: Array<{ type: string; text: string }>;
+            structuredContent: { error: Record<string, unknown> };
+          };
+        };
+
+        // 1. Pinned route refusal with viable alternative -> recommends estimate_cost + upload tools.
+        const mcpAlt = await mcpCall(character(webpImages, { routeId: KLING }));
+        expect(mcpAlt.isError).toBe(true);
+        expect(mcpAlt.structuredContent.error).toMatchObject({
+          code: 'input_media_not_accepted',
+          alternativeRouteIds: ['fal-undisclosed/kling-kling-4.0'],
+          uploadLinkTool: 'create_upload_link',
+          recommendedTools: expect.arrayContaining([
+            'estimate_cost',
+            'upload_asset',
+            'create_upload_link',
+          ]),
+          nextAction: expect.stringMatching(
+            /call estimate_cost without routeId.*fal-undisclosed\/kling-kling-4\.0.*Convert the image to JPEG\/PNG.*create_upload_link/,
+          ),
+        });
+        expect(mcpAlt.content[0]!.text).toContain('estimate_cost');
+        expect(mcpAlt.content[0]!.text.startsWith('{')).toBe(false);
+
+        // 2. Small image refused by every route -> no alternativeRouteIds, no misleading "leave routeId out".
+        const tinyImages = [await picture(), await picture()];
+        const mcpNoAlt = await mcpCall(character(tinyImages, { routeId: KLING }));
+        expect(mcpNoAlt.isError).toBe(true);
+        expect(mcpNoAlt.structuredContent.error).toMatchObject({
+          code: 'input_media_not_accepted',
+          recommendedTools: expect.arrayContaining([
+            'upload_asset',
+            'create_upload_link',
+            'find_models',
+          ]),
+          nextAction: expect.stringMatching(
+            /Resize, crop, or convert the image.*fresh idempotencyKey/,
+          ),
+        });
+        expect(mcpNoAlt.structuredContent.error.alternativeRouteIds).toBeUndefined();
+        expect(String(mcpNoAlt.structuredContent.error.message)).not.toMatch(/leave routeId out/);
+
+        // 3. Request routing policy excludes fal -> pinned Pika WebP refusal must NOT advertise fal.
+        const mcpPolicyRestricted = await mcpCall(
+          character(webpImages, { routeId: KLING, routing: { providerIds: ['pika'] } }),
+        );
+        expect(mcpPolicyRestricted.isError).toBe(true);
+        expect(mcpPolicyRestricted.structuredContent.error.alternativeRouteIds).toBeUndefined();
+        expect(String(mcpPolicyRestricted.structuredContent.error.message)).not.toMatch(
+          /leave routeId out|fal-undisclosed/,
+        );
+        expect(String(mcpPolicyRestricted.structuredContent.error.nextAction)).not.toContain(
+          'fal-undisclosed',
+        );
+      } finally {
+        await app.close();
+      }
     });
 
     it('sends the request to a supplier that takes the file', async () => {
@@ -300,7 +472,75 @@ describe.skipIf(!databaseUrl)('Engine reasons for a route that cannot run', () =
       await expect(submit(await request(wavFixture(16)))).rejects.toMatchObject({
         code: 'input_media_not_accepted',
         message: expect.stringMatching(/at most 15 seconds.*has 16 seconds/),
+        details: {
+          issues: [
+            expect.objectContaining({
+              path: 'references[0].asset',
+              mediaKind: 'audio',
+              rule: 'duration',
+            }),
+          ],
+        },
       });
+      // Over MCP generate, audio duration refusals also recommend prepare_video_clip.
+      const key = await engine.accounts.createKey(workspaceId, {
+        name: 'audio-refusal-mcp',
+        scopes: ['read', 'generate'],
+      });
+      const app = await buildApp({
+        engine,
+        ...(engine.mcpOAuth ? { publicUrl: engine.mcpOAuth.issuer } : {}),
+      });
+      try {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/mcp',
+          headers: {
+            authorization: `Bearer ${key.token}`,
+            accept: 'application/json, text/event-stream',
+            'content-type': 'application/json',
+            'mcp-protocol-version': '2026-07-28',
+            'mcp-method': 'tools/call',
+            'mcp-name': 'generate',
+          },
+          payload: {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: {
+              name: 'generate',
+              arguments: {
+                ...(await request(wavFixture(16))),
+                idempotencyKey: randomUUID(),
+              },
+              _meta: {
+                'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+                'io.modelcontextprotocol/clientInfo': { name: 'test-client', version: '1.0.0' },
+                'io.modelcontextprotocol/clientCapabilities': {},
+              },
+            },
+          },
+        });
+        expect(res.statusCode).toBe(200);
+        const toolResult = res.json().result as {
+          isError: boolean;
+          content: Array<{ text: string }>;
+          structuredContent: { error: Record<string, unknown> };
+        };
+        expect(toolResult.isError).toBe(true);
+        expect(toolResult.structuredContent.error).toMatchObject({
+          code: 'input_media_not_accepted',
+          recommendedTools: expect.arrayContaining([
+            'prepare_video_clip',
+            'upload_asset',
+            'find_models',
+          ]),
+          nextAction: expect.stringMatching(/call prepare_video_clip.*fresh idempotencyKey/),
+        });
+        expect(toolResult.content[0]!.text).toContain('prepare_video_clip');
+      } finally {
+        await app.close();
+      }
     });
 
     it('finishes a Seedance draft only with the prompt of the draft', async () => {

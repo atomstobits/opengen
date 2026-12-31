@@ -47,6 +47,18 @@ import {
   dynamic as glamaDynamic,
 } from '../apps/web/app/.well-known/glama.json/route';
 import {
+  GET as mcpGlamaGet,
+  HEAD as mcpGlamaHead,
+  OPTIONS as mcpGlamaOptions,
+  dynamic as mcpGlamaDynamic,
+} from '../apps/web/app/mcp/.well-known/glama.json/route';
+import {
+  GET as mcpReadonlyGlamaGet,
+  HEAD as mcpReadonlyGlamaHead,
+  OPTIONS as mcpReadonlyGlamaOptions,
+  dynamic as mcpReadonlyGlamaDynamic,
+} from '../apps/web/app/mcp/readonly/.well-known/glama.json/route';
+import {
   GET as mcpPointerGet,
   HEAD as mcpPointerHead,
   OPTIONS as mcpPointerOptions,
@@ -247,14 +259,16 @@ afterEach(() => {
 });
 
 describe('/.well-known/* discovery manifests', () => {
-  it('marks all 4 well-known routes force-dynamic so runtime OPENGEN_PUBLIC_URL and env overrides always apply', () => {
+  it('marks all 6 well-known routes force-dynamic so runtime OPENGEN_PUBLIC_URL and env overrides always apply', () => {
     expect(serverCardDynamic).toBe('force-dynamic');
     expect(apiCatalogDynamic).toBe('force-dynamic');
     expect(glamaDynamic).toBe('force-dynamic');
+    expect(mcpGlamaDynamic).toBe('force-dynamic');
+    expect(mcpReadonlyGlamaDynamic).toBe('force-dynamic');
     expect(mcpPointerDynamic).toBe('force-dynamic');
   });
 
-  it('supports GET, HEAD (matching Content-Length, empty body), and 204 OPTIONS across all 4 endpoints', async () => {
+  it('supports GET, HEAD (matching Content-Length, empty body), and 204 OPTIONS across all 6 endpoints', async () => {
     const jsonEndpoints = [
       {
         path: '/.well-known/mcp/server-card.json',
@@ -275,6 +289,20 @@ describe('/.well-known/* discovery manifests', () => {
         get: glamaGet,
         head: glamaHead,
         options: glamaOptions,
+        contentType: 'application/json; charset=utf-8',
+      },
+      {
+        path: '/mcp/.well-known/glama.json',
+        get: mcpGlamaGet,
+        head: mcpGlamaHead,
+        options: mcpGlamaOptions,
+        contentType: 'application/json; charset=utf-8',
+      },
+      {
+        path: '/mcp/readonly/.well-known/glama.json',
+        get: mcpReadonlyGlamaGet,
+        head: mcpReadonlyGlamaHead,
+        options: mcpReadonlyGlamaOptions,
         contentType: 'application/json; charset=utf-8',
       },
       {
@@ -597,6 +625,8 @@ describe('/.well-known/* discovery manifests', () => {
       $schema: GLAMA_SERVER_SCHEMA_URL,
       maintainers: [...DEFAULT_GLAMA_MAINTAINERS],
     });
+    expect(await mcpGlamaGet().json()).toEqual(defaultBody);
+    expect(await mcpReadonlyGlamaGet().json()).toEqual(defaultBody);
     expect(validateGlamaServer(defaultBody), JSON.stringify(validateGlamaServer.errors)).toBe(true);
     expect(JSON.stringify(defaultBody)).not.toContain('@');
 
@@ -631,6 +661,8 @@ describe('/.well-known/* discovery manifests', () => {
       $schema: GLAMA_SERVER_SCHEMA_URL,
       maintainers: ['octocat', 'atomstobits-bot'],
     });
+    expect(await mcpGlamaGet().json()).toEqual(customHandles);
+    expect(await mcpReadonlyGlamaGet().json()).toEqual(customHandles);
     expect(validateGlamaServer(customHandles), JSON.stringify(validateGlamaServer.errors)).toBe(
       true,
     );
@@ -696,6 +728,8 @@ describe('/.well-known/* discovery manifests', () => {
       serverCardGet().text(),
       apiCatalogGet().text(),
       glamaGet().text(),
+      mcpGlamaGet().text(),
+      mcpReadonlyGlamaGet().text(),
       mcpPointerGet().text(),
     ]);
 
@@ -706,7 +740,7 @@ describe('/.well-known/* discovery manifests', () => {
     expect(payloads[0]).toContain('https://media.example.com/mcp');
     expect(payloads[0]).toContain('"name": "com.example.media/opengen"');
     expect(payloads[1]).toContain('https://media.example.com/openapi.json');
-    expect(payloads[3]).toContain('https://media.example.com/llms.txt');
+    expect(payloads[5]).toContain('https://media.example.com/llms.txt');
   });
 
   it('keeps all /.well-known/* manifest paths unblocked by proxy matcher and crawlable in robots.txt', () => {
@@ -714,6 +748,8 @@ describe('/.well-known/* discovery manifests', () => {
       '/.well-known/mcp/server-card.json',
       '/.well-known/api-catalog',
       '/.well-known/glama.json',
+      '/mcp/.well-known/glama.json',
+      '/mcp/readonly/.well-known/glama.json',
       '/.well-known/mcp.json',
     ];
 

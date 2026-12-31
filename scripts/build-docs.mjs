@@ -82,6 +82,8 @@ const KNOWN_STATIC_ROUTES = new Set([
   '/.well-known/mcp.json',
   '/.well-known/api-catalog',
   '/.well-known/glama.json',
+  '/mcp/.well-known/glama.json',
+  '/mcp/readonly/.well-known/glama.json',
 ]);
 
 function normalizeNewlines(raw) {

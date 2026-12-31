@@ -376,6 +376,6 @@ export const config = {
      * dedicated API/auth/media/webhook/well-known path prefixes. Exact prefix
      * roots (e.g. /mcp, /v1) and static assets are also guarded inside proxy().
      */
-    '/((?!_next/static|_next/image|v1/|api/|oauth/|auth/|media/|\\.well-known/|webhooks/).*)',
+    '/((?!_next/static|_next/image|v1/|api/|oauth/|auth/|media/|\\.well-known/|mcp/\\.well-known/|mcp/readonly/\\.well-known/|webhooks/).*)',
   ],
 };

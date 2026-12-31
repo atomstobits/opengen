@@ -4714,6 +4714,125 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       // =========================================================================
 
       if (mode === 'full') {
+        const staticUploadExtras = mergeExtensionUploadExtras(context.extensions, {
+          mode: 'full',
+          publicUrl: context.publicUrl,
+        });
+        const advertisedUploadLinkTool =
+          typeof staticUploadExtras.uploadLinkTool === 'string' &&
+          staticUploadExtras.uploadLinkTool.trim().length > 0
+            ? staticUploadExtras.uploadLinkTool.trim()
+            : undefined;
+        const advertisedUploadLinkHint =
+          typeof staticUploadExtras.uploadLinkHint === 'string' &&
+          staticUploadExtras.uploadLinkHint.trim().length > 0
+            ? staticUploadExtras.uploadLinkHint.trim()
+            : undefined;
+
+        const explainInputMediaRefusal = (refused: CallToolResult): CallToolResult => {
+          const { error } = refused.structuredContent as {
+            error?: {
+              code?: unknown;
+              message?: unknown;
+              issues?: unknown;
+              alternativeRouteIds?: unknown;
+              pinnedRouteId?: unknown;
+            };
+          };
+          if (error?.code !== 'input_media_not_accepted') return refused;
+          const issues = Array.isArray(error.issues)
+            ? error.issues.filter(
+                (
+                  item,
+                ): item is {
+                  path?: string;
+                  mediaKind?: string;
+                  rule?: string;
+                  message?: string;
+                  acceptedFormats?: string[];
+                  routeId?: string;
+                } => Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+              )
+            : [];
+          const alternativeRouteIds = Array.isArray(error.alternativeRouteIds)
+            ? error.alternativeRouteIds.filter((id): id is string => typeof id === 'string')
+            : [];
+          const uploadHint = advertisedUploadLinkTool
+            ? `upload_asset, upload_attachment, or ${advertisedUploadLinkTool}`
+            : 'upload_asset or upload_attachment';
+          const recommendedTools: string[] = [];
+          const steps: string[] = [];
+          if (alternativeRouteIds.length > 0) {
+            recommendedTools.push('estimate_cost');
+            steps.push(
+              `To keep this file on another supplier, call estimate_cost without routeId (or with routeId ${alternativeRouteIds.slice(0, 3).join(', ')}), confirm the route and recommendedMaxCostMicros with the user, then call generate with a fresh idempotencyKey.`,
+            );
+          }
+          const hasVideo = issues.some((issue) => issue.mediaKind === 'video');
+          const hasAudio = issues.some((issue) => issue.mediaKind === 'audio');
+          const hasImage = issues.some((issue) => issue.mediaKind === 'image');
+          const hasDuration = issues.some(
+            (issue) => issue.rule === 'duration' || issue.rule === 'total_duration',
+          );
+          if (hasVideo) {
+            recommendedTools.push('prepare_video_clip', 'upload_asset');
+            if (advertisedUploadLinkTool) recommendedTools.push(advertisedUploadLinkTool);
+            steps.push(
+              hasDuration
+                ? `To adjust the video server-side, call prepare_video_clip to trim startSec/endSec within the limit (registering a new assetKey), or upload a replacement via ${uploadHint}, then re-estimate and call generate with a fresh idempotencyKey.`
+                : `To replace or re-encode the video, use prepare_video_clip or ingest a compliant file via ${uploadHint}, then re-estimate and call generate with a fresh idempotencyKey.`,
+            );
+          } else if (hasAudio) {
+            recommendedTools.push('prepare_video_clip', 'upload_asset');
+            if (advertisedUploadLinkTool) recommendedTools.push(advertisedUploadLinkTool);
+            steps.push(
+              `To adjust the audio server-side, call prepare_video_clip to trim or extract a compliant clip, or upload a replacement via ${uploadHint}, then re-estimate and call generate with a fresh idempotencyKey.`,
+            );
+          } else if (hasImage) {
+            recommendedTools.push('upload_asset');
+            if (advertisedUploadLinkTool) recommendedTools.push(advertisedUploadLinkTool);
+            const acceptedFormats = [
+              ...new Set(
+                issues.flatMap((issue) =>
+                  Array.isArray(issue.acceptedFormats) ? issue.acceptedFormats : [],
+                ),
+              ),
+            ];
+            const formatFix =
+              acceptedFormats.length > 0
+                ? `Convert the image to ${acceptedFormats.join('/')}`
+                : 'Resize, crop, or convert the image to match the stated limit';
+            steps.push(
+              `${formatFix}, ingest the updated file via ${uploadHint}, then re-estimate and call generate with a fresh idempotencyKey.`,
+            );
+          } else {
+            recommendedTools.push('upload_asset');
+            if (advertisedUploadLinkTool) recommendedTools.push(advertisedUploadLinkTool);
+            steps.push(
+              `Ingest a compliant replacement file via ${uploadHint} (or check another model with find_models), then re-estimate and call generate with a fresh idempotencyKey.`,
+            );
+          }
+          if (alternativeRouteIds.length === 0) {
+            recommendedTools.push('find_models');
+          }
+          const message =
+            typeof error.message === 'string'
+              ? error.message
+              : 'The supplier does not accept one of the input media files.';
+          const nextAction = steps.join(' ');
+          const explained = {
+            ...error,
+            message,
+            ...(advertisedUploadLinkTool ? { uploadLinkTool: advertisedUploadLinkTool } : {}),
+            recommendedTools: [...new Set(recommendedTools)],
+            nextAction,
+          };
+          return {
+            ...compactResult({ error: explained }, `${explained.message} ${explained.nextAction}`),
+            isError: true,
+          };
+        };
+
         server.registerTool(
           'generate',
           {
@@ -4833,8 +4952,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const submitAndWait = async (): Promise<CallToolResult> => {
               const submitted = await executeOperation('media.generate', payload, idempotencyKey);
               if (submitted.isError) {
-                known = () => submitted;
-                return explainBudgetRefusal(submitted, payload);
+                const mediaExplained = explainInputMediaRefusal(submitted);
+                known = () => mediaExplained;
+                return explainBudgetRefusal(mediaExplained, payload);
               }
               const created = submitted.structuredContent as Partial<Job> | undefined;
               if (!created || typeof created.id !== 'string') return submitted;
@@ -4999,21 +5119,6 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             return cancelRes;
           },
         );
-
-        const staticUploadExtras = mergeExtensionUploadExtras(context.extensions, {
-          mode: 'full',
-          publicUrl: context.publicUrl,
-        });
-        const advertisedUploadLinkTool =
-          typeof staticUploadExtras.uploadLinkTool === 'string' &&
-          staticUploadExtras.uploadLinkTool.trim().length > 0
-            ? staticUploadExtras.uploadLinkTool.trim()
-            : undefined;
-        const advertisedUploadLinkHint =
-          typeof staticUploadExtras.uploadLinkHint === 'string' &&
-          staticUploadExtras.uploadLinkHint.trim().length > 0
-            ? staticUploadExtras.uploadLinkHint.trim()
-            : undefined;
 
         server.registerTool(
           'upload_asset',

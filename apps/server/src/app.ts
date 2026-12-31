@@ -609,6 +609,44 @@ export async function buildApp(options: AppOptions = {}) {
               : {}),
           }
         : undefined;
+    const safeInputMediaDetails =
+      responseStatus < 500 &&
+      e.code === 'input_media_not_accepted' &&
+      e.details &&
+      typeof e.details === 'object' &&
+      !Array.isArray(e.details)
+        ? {
+            ...(Array.isArray(e.details.issues)
+              ? {
+                  issues: e.details.issues
+                    .filter(
+                      (item): item is Record<string, unknown> =>
+                        Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+                    )
+                    .slice(0, 5)
+                    .map((item) => ({
+                      ...(typeof item.path === 'string' ? { path: item.path } : {}),
+                      ...(typeof item.mediaKind === 'string' ? { mediaKind: item.mediaKind } : {}),
+                      ...(typeof item.rule === 'string' ? { rule: item.rule } : {}),
+                      ...(typeof item.message === 'string' ? { message: item.message } : {}),
+                      ...(Array.isArray(item.acceptedFormats) &&
+                      item.acceptedFormats.every((fmt): fmt is string => typeof fmt === 'string')
+                        ? { acceptedFormats: item.acceptedFormats.slice(0, 10) }
+                        : {}),
+                      ...(typeof item.routeId === 'string' ? { routeId: item.routeId } : {}),
+                    })),
+                }
+              : {}),
+            ...(Array.isArray(e.details.alternativeRouteIds) &&
+            e.details.alternativeRouteIds.every((id): id is string => typeof id === 'string') &&
+            e.details.alternativeRouteIds.length > 0
+              ? { alternativeRouteIds: e.details.alternativeRouteIds.slice(0, 5) }
+              : {}),
+            ...(typeof e.details.pinnedRouteId === 'string'
+              ? { pinnedRouteId: e.details.pinnedRouteId }
+              : {}),
+          }
+        : undefined;
     const refused = responseStatus === 401 && e.code === 'unauthorized';
     if (refused)
       reply.header(
@@ -619,6 +657,7 @@ export async function buildApp(options: AppOptions = {}) {
       error: {
         ...(safeCancelDetails ?? {}),
         ...(safeCatalogDetails ?? {}),
+        ...(safeInputMediaDetails ?? {}),
         ...(e.freeOffer && typeof e.freeOffer === 'object' ? { freeOffer: e.freeOffer } : {}),
         code: e.code ?? 'invalid_request',
         message:

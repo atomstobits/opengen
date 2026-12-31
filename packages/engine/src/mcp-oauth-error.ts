@@ -3,6 +3,7 @@ export class McpOAuthError extends Error {
     public code: string,
     message: string,
     public statusCode = 400,
+    public reason?: string,
   ) {
     super(message);
     this.name = 'McpOAuthError';

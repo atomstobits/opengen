@@ -216,6 +216,79 @@ function safeOAuthRegisterLogDetails(body: unknown, rejectedField?: string) {
   };
 }
 
+const KNOWN_OAUTH_TOKEN_FIELDS = new Set([
+  'grant_type',
+  'client_id',
+  'code',
+  'redirect_uri',
+  'code_verifier',
+  'refresh_token',
+  'device_code',
+  'scope',
+  'resource',
+  'client_secret',
+]);
+
+function safeOAuthTokenLogDetails(body: unknown, error: unknown) {
+  let grantType: string;
+  let hasResource = false;
+  let hasScope = false;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    grantType = 'missing';
+  } else {
+    const record = body as Record<string, unknown>;
+    const rawGrant = record.grant_type;
+    grantType =
+      typeof rawGrant === 'string'
+        ? KNOWN_OAUTH_GRANT_TYPES.has(rawGrant.trim())
+          ? rawGrant.trim()
+          : 'other'
+        : rawGrant === undefined
+          ? 'missing'
+          : typeof rawGrant;
+    hasResource = typeof record.resource === 'string' && record.resource.length > 0;
+    hasScope = typeof record.scope === 'string' && record.scope.length > 0;
+  }
+  if (error instanceof McpOAuthError) {
+    return {
+      statusCode: error.statusCode,
+      errorCode: error.code,
+      grantType,
+      ...(error.reason ? { reason: error.reason } : {}),
+      hasResource,
+      hasScope,
+    };
+  }
+  if (error instanceof z.ZodError) {
+    const first = error.issues[0];
+    const field = first?.path?.[0];
+    const rejectedField =
+      typeof field === 'string' && KNOWN_OAUTH_TOKEN_FIELDS.has(field) ? field : 'body';
+    return {
+      statusCode: 400,
+      errorCode: 'invalid_request',
+      grantType,
+      reason: `invalid_${rejectedField}`,
+      rejectedField,
+      hasResource,
+      hasScope,
+    };
+  }
+  const statusCode =
+    error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number'
+      ? error.statusCode
+      : 400;
+  return {
+    statusCode,
+    errorCode: 'invalid_request',
+    grantType,
+    reason: 'malformed_body',
+    rejectedField: 'body',
+    hasResource,
+    hasScope,
+  };
+}
+
 function protocolError(error: unknown, reply: FastifyReply) {
   if (error instanceof McpOAuthError) {
     if (error.statusCode === 429) reply.header('Retry-After', '3600');
@@ -400,20 +473,31 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
       if (programPaths.includes(path)) reply.header('Access-Control-Allow-Origin', '*');
       if (
-        path === '/oauth/register' &&
+        (path === '/oauth/register' || path === '/oauth/token') &&
         error instanceof McpOAuthError &&
         error.statusCode === 400
       ) {
-        request.log.info(
-          {
-            event: 'oauth_register_rejected',
-            route: '/oauth/register',
-            statusCode: error.statusCode,
-            errorCode: error.code,
-            rejectedField: 'body',
-          },
-          'OAuth client registration rejected.',
-        );
+        if (path === '/oauth/register') {
+          request.log.info(
+            {
+              event: 'oauth_register_rejected',
+              route: '/oauth/register',
+              statusCode: error.statusCode,
+              errorCode: error.code,
+              rejectedField: 'body',
+            },
+            'OAuth client registration rejected.',
+          );
+        } else {
+          request.log.info(
+            {
+              event: 'oauth_token_rejected',
+              route: '/oauth/token',
+              ...safeOAuthTokenLogDetails(request.body, error),
+            },
+            'OAuth token request rejected.',
+          );
+        }
         return protocolError(error, reply);
       }
       if ([400, 413, 415].includes(error.statusCode ?? 0) && !(error instanceof McpOAuthError)) {
@@ -427,6 +511,15 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
               rejectedField: 'body',
             },
             'OAuth client registration rejected.',
+          );
+        } else if (path === '/oauth/token') {
+          request.log.info(
+            {
+              event: 'oauth_token_rejected',
+              route: '/oauth/token',
+              ...safeOAuthTokenLogDetails(request.body, error),
+            },
+            'OAuth token request rejected.',
           );
         }
         return reply.code(error.statusCode!).send({
@@ -735,38 +828,68 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
     '/oauth/token',
     protocolBody,
     oauth(async (request) => {
-      const { token, devicePoll } = mcpOAuthHourlyLimits;
-      // A program waiting for an approval asks every few seconds. That must not use up what every
-      // connected app needs to renew its access.
-      const polls =
-        (request.body as { grant_type?: unknown } | null | undefined)?.grant_type ===
-        mcpDeviceGrantType;
-      if (polls) await store().rateLimit('device-poll', callerAddress(request), devicePoll.address);
-      else {
-        await store().rateLimit('token', callerAddress(request), token.address);
-        await store().rateLimit('token-global', 'installation', token.installation);
-      }
-      const input = tokenSchema.parse(request.body);
-      if (input.grant_type === mcpDeviceGrantType)
-        return store().exchangeDevice({
-          clientId: input.client_id,
-          deviceCode: input.device_code,
-          resource: input.resource,
-        });
-      return input.grant_type === 'authorization_code'
-        ? store().exchangeCode({
+      try {
+        const { token, devicePoll } = mcpOAuthHourlyLimits;
+        // A program waiting for an approval asks every few seconds. That must not use up what every
+        // connected app needs to renew its access.
+        const polls =
+          (request.body as { grant_type?: unknown } | null | undefined)?.grant_type ===
+          mcpDeviceGrantType;
+        if (polls)
+          await store().rateLimit('device-poll', callerAddress(request), devicePoll.address);
+        else {
+          await store().rateLimit('token', callerAddress(request), token.address);
+          await store().rateLimit('token-global', 'installation', token.installation);
+        }
+        const input = tokenSchema.parse(request.body);
+        if (input.grant_type === mcpDeviceGrantType)
+          return await store().exchangeDevice({
             clientId: input.client_id,
-            code: input.code,
-            redirectUri: input.redirect_uri,
-            verifier: input.code_verifier,
-            resource: input.resource,
-          })
-        : store().refresh({
-            clientId: input.client_id,
-            refreshToken: input.refresh_token,
-            scope: input.scope,
+            deviceCode: input.device_code,
             resource: input.resource,
           });
+        return input.grant_type === 'authorization_code'
+          ? await store().exchangeCode({
+              clientId: input.client_id,
+              code: input.code,
+              redirectUri: input.redirect_uri,
+              verifier: input.code_verifier,
+              resource: input.resource,
+            })
+          : await store().refresh({
+              clientId: input.client_id,
+              refreshToken: input.refresh_token,
+              scope: input.scope,
+              resource: input.resource,
+              onGraceReplay: () => {
+                request.log.info(
+                  {
+                    event: 'oauth_refresh_grace_replayed',
+                    route: '/oauth/token',
+                    grantType: 'refresh_token',
+                  },
+                  'OAuth refresh token served within rotation grace window.',
+                );
+              },
+            });
+      } catch (error) {
+        const isExpectedPendingPoll =
+          error instanceof McpOAuthError && error.code === 'authorization_pending';
+        const isClientError =
+          error instanceof z.ZodError ||
+          (error instanceof McpOAuthError && error.statusCode >= 400 && error.statusCode < 500);
+        if (isClientError && !isExpectedPendingPoll) {
+          request.log.info(
+            {
+              event: 'oauth_token_rejected',
+              route: '/oauth/token',
+              ...safeOAuthTokenLogDetails(request.body, error),
+            },
+            'OAuth token request rejected.',
+          );
+        }
+        throw error;
+      }
     }),
   );
   app.post(
