@@ -824,7 +824,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
           : 'Could not open Stripe Checkout directly. Use Choose other amount to open Billing.',
       );
     } finally {
-      if (!redirected) {
+      if (!redirected && authorityEpochRef.current === epoch) {
         setQuickTopUpBusy(false);
         quickTopUpBusyRef.current = false;
       }

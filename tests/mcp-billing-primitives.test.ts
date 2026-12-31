@@ -566,7 +566,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
         minTopUpUsd: 5,
         topUpTool: 'create_topup_link',
         nextAction:
-          'This request can hold up to $6.00 and the workspace has $1.10 available, so it needs $4.90 more. Call create_topup_link with amountUsd 5 directly (never charges; reuses any open $5 link) and give the user both options it returns: (1) Pay $5 directly on Stripe via checkoutUrl, or (2) Choose another amount via chooseOtherAmountUrl (do not link raw /billing).',
+          'This request can hold up to $6.00 and the workspace has $1.10 available, so it needs $4.90 more. Call create_topup_link with amountUsd 5 directly (never charges; reuses any open $5 link) and share the options or link it returns — Pay $5 directly on Stripe via checkoutUrl and Choose another amount via chooseOtherAmountUrl, or its handoff/status reply (do not link raw /billing).',
       });
     });
 
@@ -658,7 +658,7 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
       expect(reply).toMatchObject({ fundingRequired: true, topUpTool: 'create_topup_link' });
       expect(reply).not.toHaveProperty('shortfallMicros');
       expect(reply.nextAction).toBe(
-        'The workspace has too little credit for this request. Call create_topup_link with amountUsd 5 directly (never charges; reuses any open $5 link) and give the user both options it returns: (1) Pay $5 directly on Stripe via checkoutUrl, or (2) Choose another amount via chooseOtherAmountUrl (do not link raw /billing).',
+        'The workspace has too little credit for this request. Call create_topup_link with amountUsd 5 directly (never charges; reuses any open $5 link) and share the options or link it returns — Pay $5 directly on Stripe via checkoutUrl and Choose another amount via chooseOtherAmountUrl, or its handoff/status reply (do not link raw /billing).',
       );
     });
 

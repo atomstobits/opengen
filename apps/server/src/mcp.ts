@@ -971,13 +971,13 @@ const loadUpfront = { 'anthropic/alwaysLoad': true };
 // Some clients cut this text at 2,048 characters, and an operator's own lines come before it. Keep
 // what an assistant must know before it calls anything, and put the rest in each tool's description.
 function formatTopUpToolDirective(topUpTool: string, topUpUsd: number): string {
-  return `Call ${topUpTool} with amountUsd ${topUpUsd} directly (never charges; reuses any open $${topUpUsd} link) and give the user both options it returns: (1) Pay $${topUpUsd} directly on Stripe via checkoutUrl, or (2) Choose another amount via chooseOtherAmountUrl (do not link raw /billing).`;
+  return `Call ${topUpTool} with amountUsd ${topUpUsd} directly (never charges; reuses any open $${topUpUsd} link) and share the options or link it returns — Pay $${topUpUsd} directly on Stripe via checkoutUrl and Choose another amount via chooseOtherAmountUrl, or its handoff/status reply (do not link raw /billing).`;
 }
 
 const fullInstructions = [
   'Find a model with find_models, read inputs and routes with get_model, and price the request with estimate_cost.',
   'Unless billing is managed and maxCostMicros is 0, confirm the route, price and maxCostMicros with the user before generate; use recommendedMaxCostMicros, not estimatedCostMicros.',
-  'If the user asked to generate and estimate_cost returns selectedRouteId with recommendedMaxCostMicros 0, submit managed with maxCostMicros 0: no credit needed. Otherwise, when balance is $0 or low, or a tool returns fundingRequired, insufficient_balance, budget_exceeded (without credit/BYOK), or funded_workspace_required, call the tool named in topUpTool directly (never charges) and share both links instead of /billing. Use billingUrl only without a topUpTool.',
+  'If the user asked to generate and estimate_cost returns selectedRouteId with recommendedMaxCostMicros 0, submit managed with maxCostMicros 0: no credit needed. Otherwise, when balance is $0 or low for a paid request, or a tool returns fundingRequired, insufficient_balance, budget_exceeded (without credit/BYOK), or funded_workspace_required, call the tool named in topUpTool directly (never charges) and share what it returns instead of /billing. Use billingUrl only without a topUpTool.',
   'Save one idempotencyKey per generate call. To wait, call job_get with id. If the reply was lost, pass idempotencyKey. If it finds no job, repeat the same generate call with the same key. Never recover with a new key. On structuredError.alternativeRoute, confirm its cap and use a new key.',
   'For world-session use world_session_create and share playgroundUrl. Give the user every output link in your reply. See upload_asset for inputs.',
 ].join('\n');
@@ -4054,7 +4054,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Check Workspace Balance'),
             description:
-              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request: when freeOffer is returned, proactively mention the free generations available right now, and when freeOffer.arguments is returned and the user asked for a new image from words alone and named no model, call generate with them. A request the user asked to generate that estimate_cost prices at $0 can be submitted with managed billing and maxCostMicros 0. For paid requests, when availableMicros === 0 or lowBalance is true and a topUpTool is returned, call that top-up tool directly (defaulting to the minimum amount) and present both options it returns — paying the minimum directly or choosing another amount — instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
+              'Read the authenticated workspace available and reserved USD balance, workspace ID, and funding guidance. A $0 balance does not block a free request: when freeOffer is returned, proactively mention the free generations available right now, and when freeOffer.arguments is returned and the user asked for a new image from words alone and named no model, call generate with them. A request the user asked to generate that estimate_cost prices at $0 can be submitted with managed billing and maxCostMicros 0. For paid requests, when availableMicros === 0 or lowBalance is true and a topUpTool is returned, call that top-up tool directly (defaulting to the minimum amount; never charges) and share the options or link it returns — paying the minimum directly and choosing another amount, or its handoff/status reply — instead of sending the user to raw /billing (which hits a sign-in wall inside embedded desktop/mobile browsers). Use billingUrl only when no topUpTool is returned. Read-only.',
             inputSchema: {},
             _meta: loadUpfront,
           },
