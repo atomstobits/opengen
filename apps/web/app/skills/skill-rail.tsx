@@ -2,7 +2,6 @@
 
 import {
   lazy,
-  startTransition,
   Suspense,
   useCallback,
   useDeferredValue,
@@ -128,7 +127,7 @@ export function SkillGallery({
                   key={v}
                   disabled={!ready}
                   aria-pressed={filter === v}
-                  onClick={() => startTransition(() => setFilter(v))}
+                  onClick={() => setFilter(v)}
                 >
                   {t}
                 </button>
