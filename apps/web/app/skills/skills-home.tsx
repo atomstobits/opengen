@@ -6,7 +6,6 @@ import {
   startTransition,
   Suspense,
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -263,22 +262,17 @@ export function SkillsHome({
     [client, origin],
   );
 
-  const buildCopyText = useCallback(
-    (currentDraft: Draft) =>
-      buildReverseVideoMcpPrompt(currentDraft, origin, activeInspectedClip) +
+  const copyText = useMemo(
+    () =>
+      buildReverseVideoMcpPrompt(draft, origin, activeInspectedClip) +
       '\nFirst check that OpenGen is available in this conversation and confirm workspace access and permissions. If setup is needed, ask before making changes and use the guide for ' +
       (visitor || access === 'checking' ? 'your MCP client' : name) +
       ' at ' +
       origin +
       (visitor || access === 'checking' ? '/docs/clients' : setupUrl) +
       '.md. Do not request secrets.',
-    [origin, activeInspectedClip, visitor, access, name, setupUrl],
+    [draft, origin, activeInspectedClip, visitor, access, name, setupUrl],
   );
-  // Defer recomputing the read-only prompt preview while <details> is closed so typing and
-  // example selection never block mobile INP; open preview and copy() always use live draft.
-  const deferredDraft = useDeferredValue(draft);
-  const previewDraft = showText ? draft : deferredDraft;
-  const copyText = useMemo(() => buildCopyText(previewDraft), [buildCopyText, previewDraft]);
   const mode = draft.workMode;
   const detected =
     draft.sourceMode === 'url' && validUrl(draft.sourceUrl)
@@ -409,9 +403,8 @@ export function SkillsHome({
       return;
     }
     const id = ++turn.current;
-    const liveCopyText = buildCopyText(draft);
     try {
-      await navigator.clipboard.writeText(liveCopyText);
+      await navigator.clipboard.writeText(copyText);
       if (id !== turn.current) return;
       window.clearTimeout(timer.current);
       setError('');

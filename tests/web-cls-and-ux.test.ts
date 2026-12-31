@@ -719,10 +719,8 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(examplesTsx).toContain('focusPausedRef.current = true;');
     expect(examplesTsx).toContain('startTransition(() => setInViewport(next))');
 
-    // SkillsHome memoizes SiteHeader, defers closed prompt preview text, reserves example hint height, and defers below-fold sections.
+    // SkillsHome memoizes SiteHeader, wraps observer transitions, reserves example hint height, and defers below-fold sections.
     expect(skillsHomeTsx).toContain('const MemoSiteHeader = memo(SiteHeader);');
-    expect(skillsHomeTsx).toContain('const deferredDraft = useDeferredValue(draft);');
-    expect(skillsHomeTsx).toContain('const previewDraft = showText ? draft : deferredDraft;');
     expect(skillsHomeTsx).toContain('loadedEstimatePending');
     expect(skillsHomeTsx).toContain('startTransition(() => setInDraft(next))');
     expect(skillsHomeTsx).toContain('startTransition(() => setActionsVisible(next))');
