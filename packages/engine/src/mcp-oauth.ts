@@ -1152,6 +1152,7 @@ export class McpOAuthStore {
     workspaceId: string,
     selected: McpOAuthScope[],
     approve: boolean,
+    inheritedCreatedAt?: Date,
   ): Promise<{ redirectTo: string }> {
     const complete = async (answer: { code: string } | { error: string }) => {
       await client.query(
@@ -1210,23 +1211,45 @@ export class McpOAuthStore {
       );
     const grantId = randomUUID(),
       code = opaque('og_code_');
-    await client.query(
-      `INSERT INTO mr_mcp_oauth_grants(id,client_id,workspace_id,membership_id,membership_epoch,source_key_id,scopes,policy_snapshot,max_cost_micros,resource,expires_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+$11::int*interval '24 hours')`,
-      [
-        grantId,
-        request.client_id,
-        workspaceId,
-        membershipId,
-        epoch,
-        sourceKeyId,
-        JSON.stringify(scopes),
-        authority.policy ? JSON.stringify(authority.policy) : null,
-        authority.maxCostMicros ?? null,
-        request.resource,
-        mcpConnectionIdleDays,
-      ],
-    );
+    if (inheritedCreatedAt) {
+      await client.query(
+        `INSERT INTO mr_mcp_oauth_grants(id,client_id,workspace_id,membership_id,membership_epoch,source_key_id,scopes,policy_snapshot,max_cost_micros,resource,created_at,expires_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamptz,LEAST(now()+$12::int*interval '24 hours',$11::timestamptz+$13::int*interval '24 hours'))`,
+        [
+          grantId,
+          request.client_id,
+          workspaceId,
+          membershipId,
+          epoch,
+          sourceKeyId,
+          JSON.stringify(scopes),
+          authority.policy ? JSON.stringify(authority.policy) : null,
+          authority.maxCostMicros ?? null,
+          request.resource,
+          inheritedCreatedAt.toISOString(),
+          mcpConnectionIdleDays,
+          mcpConnectionMaximumDays,
+        ],
+      );
+    } else {
+      await client.query(
+        `INSERT INTO mr_mcp_oauth_grants(id,client_id,workspace_id,membership_id,membership_epoch,source_key_id,scopes,policy_snapshot,max_cost_micros,resource,expires_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+$11::int*interval '24 hours')`,
+        [
+          grantId,
+          request.client_id,
+          workspaceId,
+          membershipId,
+          epoch,
+          sourceKeyId,
+          JSON.stringify(scopes),
+          authority.policy ? JSON.stringify(authority.policy) : null,
+          authority.maxCostMicros ?? null,
+          request.resource,
+          mcpConnectionIdleDays,
+        ],
+      );
+    }
     // An app collects its code at once. A device code serves until it ends, because the program may
     // ask again only later, and at least another minute, so an approval in the last second counts.
     await client.query(
@@ -1325,10 +1348,11 @@ export class McpOAuthStore {
       ) {
         return null;
       }
+      let inheritedCreatedAt: Date | undefined;
       if (requireExistingGrant) {
         const activeGrants = (
-          await client.query<{ scopes: McpOAuthScope[] }>(
-            `SELECT g.scopes
+          await client.query<{ scopes: McpOAuthScope[]; created_at: Date }>(
+            `SELECT g.scopes,g.created_at
              FROM mr_mcp_oauth_grants g
              JOIN mr_memberships m ON m.id=g.membership_id
              WHERE g.client_id=$1
@@ -1336,6 +1360,7 @@ export class McpOAuthStore {
                AND g.resource=$3
                AND g.revoked_at IS NULL
                AND g.expires_at>now()
+               AND g.created_at+$6::int*interval '24 hours'>now()+interval '1 minute'
                AND g.source_key_id IS NULL
                AND g.policy_snapshot IS NULL
                AND g.max_cost_micros IS NULL
@@ -1344,22 +1369,25 @@ export class McpOAuthStore {
                AND m.subject=$5
                AND m.accepted_at IS NOT NULL
                AND m.removed_at IS NULL
-               AND extract(epoch FROM m.accepted_at)::text=g.membership_epoch`,
+               AND extract(epoch FROM m.accepted_at)::text=g.membership_epoch
+             ORDER BY g.created_at DESC`,
             [
               row.client_id,
               workspace.id,
               row.resource,
               actor.identity!.issuer,
               actor.identity!.subject,
+              mcpConnectionMaximumDays,
             ],
           )
         ).rows;
-        const hasCoveringGrant = activeGrants.some(
+        const coveringGrant = activeGrants.find(
           (grant) =>
             Array.isArray(grant.scopes) &&
             requestedScopes.every((scope) => grant.scopes.includes(scope)),
         );
-        if (!hasCoveringGrant) return null;
+        if (!coveringGrant) return null;
+        inheritedCreatedAt = coveringGrant.created_at;
       }
       const decision = await this.issueDecisionInTransaction(
         client,
@@ -1368,6 +1396,7 @@ export class McpOAuthStore {
         workspace.id,
         requestedScopes,
         true,
+        inheritedCreatedAt,
       );
       return {
         redirectTo: decision.redirectTo,

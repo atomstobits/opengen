@@ -168,11 +168,11 @@ export function McpConsent({
   const canGenerate = selected.includes('generate');
   const permissionSummaryText =
     canRead && canGenerate
-      ? `Allows ${appName} to view workspace activity & models, and submit generations using this workspace’s credit (you confirm cost before paid runs).`
+      ? `Allows ${appName} to view workspace activity & models and submit paid generations using this workspace’s credit.`
       : canRead
         ? `Allows ${appName} to view jobs, balance, and the model catalog (read-only).`
         : canGenerate
-          ? `Allows ${appName} to submit generations using this workspace’s credit (you confirm cost before paid runs).`
+          ? `Allows ${appName} to submit paid generations using this workspace’s credit.`
           : 'Select at least one permission below to connect.';
   const endpointTroubleshooting = (
     <div className={styles.endpointBox} data-testid="oauth-canonical-mcp-endpoint">

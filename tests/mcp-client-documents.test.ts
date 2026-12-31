@@ -1219,9 +1219,51 @@ databaseDescribe('signing in with the address of a client document', () => {
         f.store.tryAutoApproveFromCombinedLogin(multiWsReq.requestId, f.browser),
       ).resolves.toBeNull();
 
-      // 10. Revoking grants stops existing-grant auto-skip (verify on `other` after single grant + revoke).
+      // 10. Silent reconnects preserve the original 180-day approval deadline (never reset created_at or extend past created_at + 180d).
       const otherGrantReq = await f.begin({ scope: 'read' });
       await f.store.approve(otherGrantReq.requestId, other, other.workspaceId, ['read']);
+      const originalCreatedAt = new Date(Date.now() - 175 * 24 * 60 * 60 * 1000);
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_grants SET created_at=$2, expires_at=now()+interval '10 days' WHERE workspace_id=$1`,
+        [other.workspaceId, originalCreatedAt.toISOString()],
+      );
+      const nearCeilingReq = await f.begin({ scope: 'read' });
+      const nearCeilingRes = await f.store.tryAutoApproveExistingGrant(
+        nearCeilingReq.requestId,
+        other,
+      );
+      expect(nearCeilingRes).not.toBeNull();
+      const replacedGrant = (
+        await f.engine.pool.query<{ created_at: Date; expires_at: Date }>(
+          `SELECT g.created_at, g.expires_at
+           FROM mr_mcp_oauth_codes oc
+           JOIN mr_mcp_oauth_grants g ON g.id=oc.grant_id
+           WHERE oc.request_id=$1`,
+          [nearCeilingReq.requestId],
+        )
+      ).rows[0]!;
+      expect(
+        Math.abs(replacedGrant.created_at.getTime() - originalCreatedAt.getTime()),
+      ).toBeLessThan(1000);
+      const maxDeadlineMs = originalCreatedAt.getTime() + 180 * 24 * 60 * 60 * 1000;
+      expect(replacedGrant.expires_at.getTime()).toBeLessThanOrEqual(maxDeadlineMs + 1000);
+      expect(replacedGrant.expires_at.getTime()).toBeGreaterThan(maxDeadlineMs - 5000);
+
+      // Once the original 180-day approval deadline has passed, silent reconnect refuses and requires fresh consent.
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_grants SET created_at=now()-interval '180 days', expires_at=now()+interval '1 day' WHERE workspace_id=$1`,
+        [other.workspaceId],
+      );
+      const pastCeilingReq = await f.begin({ scope: 'read' });
+      await expect(
+        f.store.tryAutoApproveExistingGrant(pastCeilingReq.requestId, other),
+      ).resolves.toBeNull();
+
+      // 11. Revoking grants stops existing-grant auto-skip.
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_grants SET created_at=now(), expires_at=now()+interval '30 days' WHERE workspace_id=$1`,
+        [other.workspaceId],
+      );
       for (const grant of await f.store.grants(other)) {
         await f.store.revokeGrant(other, grant.id);
       }
