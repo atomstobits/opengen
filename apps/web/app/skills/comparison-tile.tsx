@@ -52,6 +52,43 @@ export interface ReelItem {
   readonly isClone: boolean;
 }
 
+interface ScrollerNearObserver {
+  observer: IntersectionObserver;
+  callbacks: WeakMap<Element, () => void>;
+}
+
+const scrollerNearObservers = new WeakMap<Element, ScrollerNearObserver>();
+let viewportNearObserver: ScrollerNearObserver | null = null;
+
+function observeTileNear(tile: Element, root: Element | null, onNear: () => void): () => void {
+  let entry = root ? scrollerNearObservers.get(root) : (viewportNearObserver ?? undefined);
+  if (!entry) {
+    const callbacks = new WeakMap<Element, () => void>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const item of entries) {
+          if (!item.isIntersecting) continue;
+          const cb = callbacks.get(item.target);
+          callbacks.delete(item.target);
+          observer.unobserve(item.target);
+          cb?.();
+        }
+      },
+      { root, rootMargin: '0px 110px' },
+    );
+    entry = { observer, callbacks };
+    if (root) scrollerNearObservers.set(root, entry);
+    else viewportNearObserver = entry;
+  }
+  entry.callbacks.set(tile, onNear);
+  entry.observer.observe(tile);
+  const active = entry;
+  return () => {
+    active.callbacks.delete(tile);
+    active.observer.unobserve(tile);
+  };
+}
+
 // Preserve the existing two-row reel. Each public example has a crawlable page.
 // Decorative repeat tiles stay out of the tab order and load only as they approach.
 export const ComparisonMasonryTile = memo(function ComparisonMasonryTile({
@@ -88,17 +125,9 @@ export const ComparisonMasonryTile = memo(function ComparisonMasonryTile({
       setNear(true);
       return;
     }
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) {
-          setNear(true);
-          observer.disconnect();
-        }
-      },
-      { root: tile.parentElement?.parentElement, rootMargin: '0px 110px' },
-    );
-    observer.observe(tile);
-    return () => observer.disconnect();
+    return observeTileNear(tile, tile.parentElement?.parentElement ?? null, () => {
+      setNear(true);
+    });
   }, [near]);
   return (
     <article

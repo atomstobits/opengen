@@ -157,6 +157,11 @@
   padding: 40px 0 48px;
   scroll-margin-top: 20px;
 }
+.read,
+.questions {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 380px;
+}
 .sectionTitle {
   margin-bottom: 22px;
 }
@@ -265,6 +270,9 @@
   font-size: 13px;
   line-height: 1.45;
   margin-top: 7px;
+}
+.fields .sourceHint {
+  min-height: 2.9em;
 }
 .attach,
 .handoff > p,

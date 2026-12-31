@@ -683,4 +683,69 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(pricingCss).toMatch(/\.creditCallout,\s*\.signInCallout\s*\{\s*order:\s*2;/);
     expect(pricingCss).not.toContain('.pricing:has(.actionDock :global(.generation-signup-note))');
   });
+
+  it('prevents Mobile /skills INP & CLS regressions, preserves /skills billing returnTo, and stabilizes signed-out /app mobile CLS with inline auth', () => {
+    const previewTsx = readFileSync(join(webAppDir, 'skills', 'comparison-preview.tsx'), 'utf8');
+    const tileTsx = readFileSync(join(webAppDir, 'skills', 'comparison-tile.tsx'), 'utf8');
+    const examplesTsx = readFileSync(
+      join(webAppDir, 'skills', 'reverse-video-examples.tsx'),
+      'utf8',
+    );
+    const inspectorTsx = readFileSync(
+      join(webAppDir, 'skills', 'reverse-video-inspector.tsx'),
+      'utf8',
+    );
+    const inspectorCss = readFileSync(
+      join(webAppDir, 'skills', 'reverse-video-inspector.module.css'),
+      'utf8',
+    );
+    const skillsHomeTsx = readFileSync(join(webAppDir, 'skills', 'skills-home.tsx'), 'utf8');
+    const skillsHomeCss = readFileSync(join(webAppDir, 'skills', 'skills-home.module.css'), 'utf8');
+    const skillRailTsx = readFileSync(join(webAppDir, 'skills', 'skill-rail.tsx'), 'utf8');
+    const viewerCss = readFileSync(join(webAppDir, 'example-viewer.module.css'), 'utf8');
+    const uiTsx = readFileSync(join(webAppDir, 'ui.tsx'), 'utf8');
+    const workspaceTsx = readFileSync(join(webAppDir, 'dashboard', 'workspace.tsx'), 'utf8');
+    const consoleCss = readFileSync(join(webAppDir, 'dashboard', 'console.module.css'), 'utf8');
+    const gatewayTsx = readFileSync(join(webAppDir, 'gateway-access.tsx'), 'utf8');
+
+    // Shared IntersectionObservers and deferred video.load() release avoid mobile INP stalls on tile tap/scroll/pause.
+    expect(previewTsx).toContain('sharedVisibleObserver');
+    expect(previewTsx).toContain('if (!video.isConnected) video.load();');
+    expect(previewTsx).toContain('startTransition(() => setAutoplay(!autoplay))');
+    expect(tileTsx).toContain('scrollerNearObservers');
+    expect(examplesTsx).toContain('preloadComparisonDialog');
+    expect(examplesTsx).toContain('onGlobalPointerDown');
+    expect(examplesTsx).toContain('tapPausedRef.current = false;');
+    expect(examplesTsx).toContain('focusPausedRef.current = true;');
+    expect(examplesTsx).toContain('startTransition(() => setInViewport(next))');
+
+    // SkillsHome memoizes SiteHeader, wraps observer transitions, reserves example hint height, and defers below-fold sections.
+    expect(skillsHomeTsx).toContain('const MemoSiteHeader = memo(SiteHeader);');
+    expect(skillsHomeTsx).toContain('loadedEstimatePending');
+    expect(skillsHomeTsx).toContain('startTransition(() => setInDraft(next))');
+    expect(skillsHomeTsx).toContain('startTransition(() => setActionsVisible(next))');
+    expect(skillsHomeCss).toMatch(/\.fields \.sourceHint\s*\{[^}]*min-height:\s*2\.9em;/s);
+    expect(skillsHomeCss).toMatch(/\.read,\s*\.questions\s*\{[^}]*content-visibility:\s*auto;/s);
+
+    // ReverseVideoInspector stays mounted in a stable card slot so loading examples never shifts #handoff.
+    expect(inspectorTsx).toContain('data-testid="reverse-video-inspector-card"');
+    expect(inspectorTsx).not.toContain("{(hasValidUrl || guestPromptOpen || phase !== 'idle') &&");
+    expect(inspectorCss).toMatch(/\.card\s*\{[^}]*min-height:\s*112px;/s);
+
+    // SkillGallery stabilizes tile callbacks, keeps opened dialogs synced across deferred queries, and defers search/filter; ComparisonDetailDialog reserves workflowNote height.
+    expect(skillRailTsx).toContain('const deferredQuery = useDeferredValue(query);');
+    expect(skillRailTsx).toContain('const open = useCallback(');
+    expect(skillRailTsx).toContain('startTransition(() => setFilter(v))');
+    expect(skillRailTsx).toContain('examples.find((e) => e.id === active)');
+    expect(viewerCss).toMatch(/\.workflowNote\s*\{[^}]*min-height:\s*2\.9em;/s);
+
+    // SiteHeader preserves /skills* returnTo on Credit & billing links; signed-out /app avoids 54px mobile CLS and offers inline auth with chunk-error fallback.
+    expect(uiTsx).toContain(
+      "currentPathname === '/skills' || currentPathname.startsWith('/skills/')",
+    );
+    expect(workspaceTsx).toContain('data-testid="app-signedout-explore"');
+    expect(consoleCss).toMatch(/\.signedOutExploreBar\s*\{[^}]*min-height:\s*54px;/s);
+    expect(gatewayTsx).toContain('testId="app-inline-auth-modal"');
+    expect(gatewayTsx).toContain('InlineAuthErrorBoundary');
+  });
 });

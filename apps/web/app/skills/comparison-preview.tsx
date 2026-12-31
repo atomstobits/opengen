@@ -11,7 +11,7 @@ export function usePreviewMotion() {
   const pausedByUser = useRef(false);
   function toggleMotion() {
     pausedByUser.current = autoplay;
-    setAutoplay(!autoplay);
+    startTransition(() => setAutoplay(!autoplay));
   }
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -95,22 +95,42 @@ export function PreviewMotionButton({
   );
 }
 
+// Share one viewport IntersectionObserver across all preview tiles instead of allocating
+// an observer per tile across two mirrored scrolling tracks.
+let sharedVisibleObserver: IntersectionObserver | null = null;
+const visibleListeners = new WeakMap<Element, (visible: boolean) => void>();
+
+function observeVisible(node: Element, onChange: (visible: boolean) => void): () => void {
+  if (!('IntersectionObserver' in window)) return () => {};
+  if (!sharedVisibleObserver) {
+    sharedVisibleObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const cb = visibleListeners.get(entry.target);
+          if (!cb) continue;
+          cb(entry.isIntersecting && entry.intersectionRatio >= 0.001);
+        }
+      },
+      { threshold: 0.001 },
+    );
+  }
+  visibleListeners.set(node, onChange);
+  sharedVisibleObserver.observe(node);
+  return () => {
+    visibleListeners.delete(node);
+    sharedVisibleObserver?.unobserve(node);
+  };
+}
+
 // Viewport-rooted intersection also clips each row at its horizontal scrollport.
 export function useVisible(ref: RefObject<HTMLElement | null>) {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     const node = ref.current;
-    if (!node || !('IntersectionObserver' in window)) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const last = entries.at(-1);
-        const next = !!last?.isIntersecting && last.intersectionRatio >= 0.001;
-        startTransition(() => setVisible(next));
-      },
-      { threshold: 0.001 },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!node) return;
+    return observeVisible(node, (next) => {
+      startTransition(() => setVisible(next));
+    });
   }, [ref]);
   return visible;
 }
@@ -138,11 +158,21 @@ function Loop({ example }: { example: SkillShowcaseExample }) {
     left.muted = true;
     left.src = comparisonPreviewUrl ?? originalVideoUrl;
     const dispose = () => {
+      const detached: HTMLVideoElement[] = [];
       for (const video of [left, right]) {
         if (!video) continue;
         video.pause();
         video.removeAttribute('src');
-        video.load();
+        detached.push(video);
+      }
+      // Defer synchronous video.load() decoder release off the interaction frame so tapping
+      // a tile, pausing previews, or scrolling away never stalls mobile Chrome INP.
+      if (detached.length > 0) {
+        window.setTimeout(() => {
+          for (const video of detached) {
+            if (!video.isConnected) video.load();
+          }
+        }, 0);
       }
     };
     if (!right) {

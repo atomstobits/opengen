@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { useLegalPresentation } from './legal/presentation';
 import { subscribeBroadcastChannel } from './session-broadcast';
@@ -8,6 +8,32 @@ import styles from './onboarding/onboarding.module.css';
 import { freeImages } from './agent-setup-prompt';
 import { buildLoginHref } from './login-href';
 export { buildLoginHref, safeReturnToPath } from './login-href';
+
+const InlineAuthModal = lazy(() =>
+  import('./playground-inline-auth-modal').then((mod) => ({
+    default: mod.PlaygroundInlineAuthModal,
+  })),
+);
+
+class InlineAuthErrorBoundary extends Component<
+  { loginHref: string; onError: () => void; children: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch() {
+    this.props.onError();
+    if (typeof window !== 'undefined') {
+      window.location.assign(this.props.loginHref);
+    }
+  }
+  override render() {
+    if (this.state.failed) return null;
+    return this.props.children;
+  }
+}
 
 export type AuthProviders = {
   oidc: boolean;
@@ -129,6 +155,8 @@ export function GatewayAccess({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [inlineAuthOpen, setInlineAuthOpen] = useState(false);
+  const [inlineAuthUnavailable, setInlineAuthUnavailable] = useState(false);
   const [checkingAuthority, setCheckingAuthority] = useState(false);
   const sessionVersion = useRef(0);
   const verifiedSession = useRef<BrowserSession | null>(session);
@@ -328,6 +356,23 @@ export function GatewayAccess({
     Boolean(providers?.oidcLabel) ||
     Boolean(providers?.github) ||
     Boolean(providers?.emailOtp);
+  const supportsInlineAuth =
+    webEditionClient.edition === 'ee' && signInAvailable && !inlineAuthUnavailable;
+  const openInlineAuth = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (
+      !supportsInlineAuth ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.defaultPrevented
+    ) {
+      return;
+    }
+    event.preventDefault();
+    setInlineAuthOpen(true);
+  };
 
   if (compact) {
     return (
@@ -482,7 +527,12 @@ export function GatewayAccess({
           {signInAvailable && (
             <>
               <div className={styles.actions}>
-                <a className={styles.primary} href={resolvedLoginUrl} rel="nofollow">
+                <a
+                  className={styles.primary}
+                  href={resolvedLoginUrl}
+                  rel="nofollow"
+                  onClick={openInlineAuth}
+                >
                   Sign in or create account
                 </a>
                 <a className={styles.quiet} href="/docs/clients">
@@ -546,6 +596,32 @@ export function GatewayAccess({
             Try again
           </button>
         </div>
+      )}
+      {supportsInlineAuth && inlineAuthOpen && (
+        <InlineAuthErrorBoundary
+          loginHref={resolvedLoginUrl}
+          onError={() => {
+            setInlineAuthOpen(false);
+            setInlineAuthUnavailable(true);
+          }}
+        >
+          <Suspense fallback={null}>
+            <InlineAuthModal
+              open={inlineAuthOpen}
+              onClose={() => setInlineAuthOpen(false)}
+              onAuthenticated={() => {
+                setInlineAuthOpen(false);
+                refreshAuthority.current({ suspend: false });
+              }}
+              loginHref={resolvedLoginUrl}
+              authProviders={session?.authProviders}
+              heading="Sign in to your workspace"
+              contextText="Personal workspace · Pay as you go or BYOK"
+              footerText="Stays on this page — your workspace opens as soon as you sign in."
+              testId="app-inline-auth-modal"
+            />
+          </Suspense>
+        </InlineAuthErrorBoundary>
       )}
     </section>
   );

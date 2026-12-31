@@ -140,7 +140,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [quickTopUpBusy, setQuickTopUpBusy] = useState(false);
   const [quickTopUpError, setQuickTopUpError] = useState('');
-  const [guestPromptOpen, setGuestPromptOpen] = useState(false);
+  const [guestPromptHighlighted, setGuestPromptHighlighted] = useState(false);
   const [task, setTask] = useState<MediaTask | null>(null);
   const [pendingReceipt, setPendingReceipt] = useState<PendingInspectReceipt | null>(null);
   const [inspectedAssetKey, setInspectedAssetKey] = useState<string | null>(null);
@@ -149,6 +149,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   const [showAllShots, setShowAllShots] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const signInCtaRef = useRef<HTMLAnchorElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const quickTopUpBusyRef = useRef(false);
   const urlAssetCacheRef = useRef<Map<string, string>>(new Map());
@@ -869,7 +870,8 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
       fileInputRef.current?.click();
       return;
     }
-    setGuestPromptOpen((open) => !open);
+    setGuestPromptHighlighted(true);
+    signInCtaRef.current?.focus({ preventScroll: true });
   };
 
   const inspectResult = task && isInspectResult(task.result) ? task.result : null;
@@ -883,45 +885,50 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
 
   return (
     <div className={styles.wrap}>
-      {/* Fixed-height single-row upload trigger: identical height for guest and signed-in users so auth transitions cause 0 CLS. */}
-      <div className={styles.uploadRow}>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={ACCEPT_BY_MEDIA_KIND.video}
-          className={styles.fileInput}
-          aria-label="Upload reference video clip"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (file) void inspectFile(file);
-          }}
-        />
-        <button
-          type="button"
-          className={styles.uploadBtn}
-          disabled={busy}
-          onClick={handleUploadTriggerClick}
-        >
-          <Icon name="plus" size={14} />
-          <span>Upload video clip to inspect free</span>
-        </button>
-      </div>
-
-      {/* Contextual inspect panel appears only after a valid URL is entered, upload is clicked as guest, or a clip was inspected. */}
-      {(hasValidUrl || guestPromptOpen || phase !== 'idle') && (
-        <div className={styles.card} data-phase={phase}>
-          {!signedIn ? (
-            <div className={styles.guestBar}>
-              <div className={styles.guestCopy}>
-                <strong>Preview exact shot cuts, timing &amp; OpenGen cost</strong>
-                <span>
-                  Free Google or GitHub account includes 2 social links &amp; 10 uploaded clips (≤ 2
-                  min). No card needed.
-                </span>
-              </div>
+      {/* Always-mounted compact inspect card: identical baseline height across empty, URL-loaded,
+          input-mode switches, and guest/signed-in states so loading an example never pushes #handoff (0 CLS). */}
+      <div
+        className={styles.card}
+        data-phase={phase}
+        data-highlight={guestPromptHighlighted && !signedIn ? 'true' : undefined}
+        data-testid="reverse-video-inspector-card"
+      >
+        <div className={styles.uploadRow}>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={ACCEPT_BY_MEDIA_KIND.video}
+            className={styles.fileInput}
+            aria-label="Upload reference video clip"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (file) void inspectFile(file);
+            }}
+          />
+          <button
+            type="button"
+            className={styles.uploadBtn}
+            disabled={busy}
+            onClick={handleUploadTriggerClick}
+          >
+            <Icon name="plus" size={14} />
+            <span>Upload video clip to inspect free</span>
+          </button>
+        </div>
+        {!signedIn ? (
+          <div className={styles.guestBar}>
+            <div className={styles.guestCopy}>
+              <strong>Preview exact shot cuts, timing &amp; OpenGen cost</strong>
+              <span>
+                Free Google or GitHub account includes 2 social links &amp; 10 uploaded clips (≤ 2
+                min). No card needed.
+              </span>
+            </div>
+            <div className={styles.actionBtns}>
               {canSignUp ? (
                 <a
+                  ref={signInCtaRef}
                   href={loginHref}
                   rel="nofollow"
                   className={styles.primaryBtn}
@@ -930,263 +937,267 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
                   Sign in free to inspect <Icon name="arrow" size={14} />
                 </a>
               ) : (
-                <a href="#handoff" className={styles.primaryBtn}>
+                <a ref={signInCtaRef} href="#handoff" className={styles.primaryBtn}>
                   Connect agent <Icon name="arrow" size={14} />
                 </a>
               )}
             </div>
-          ) : (
-            <>
-              <div className={styles.actionBar}>
-                <div className={styles.actionCopy}>
-                  <strong>
-                    {inspectedFilename
-                      ? `Inspected · ${inspectedFilename}`
+          </div>
+        ) : (
+          <>
+            <div className={styles.actionBar}>
+              <div className={styles.actionCopy}>
+                <strong>
+                  {inspectedFilename
+                    ? `Inspected · ${inspectedFilename}`
+                    : phase === 'ready'
+                      ? 'Clip breakdown ready'
+                      : phase === 'pending'
+                        ? 'Inspection in progress'
+                        : 'Live browser clip inspection'}
+                </strong>
+                <span>
+                  {busy || phase === 'pending'
+                    ? statusLabel
+                    : phase === 'ready'
+                      ? 'Saved privately to your workspace and added to your MCP prompt.'
+                      : hasValidUrl
+                        ? 'Inspect shot cuts, contact sheet & estimated cost before opening your agent.'
+                        : 'Paste a video link above or upload a clip (10 free) to inspect cuts & cost.'}
+                </span>
+              </div>
+              <div className={styles.actionBtns}>
+                {hasResumablePending && !busy ? (
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    onClick={() => void resumePendingInspect()}
+                  >
+                    Check inspection status
+                  </button>
+                ) : hasValidUrl ? (
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    disabled={busy}
+                    onClick={() => void inspectUrl()}
+                  >
+                    {busy
+                      ? 'Inspecting…'
                       : phase === 'ready'
-                        ? 'Clip breakdown ready'
-                        : phase === 'pending'
-                          ? 'Inspection in progress'
-                          : 'Live browser clip inspection'}
-                  </strong>
-                  <span>
-                    {busy || phase === 'pending'
-                      ? statusLabel
-                      : phase === 'ready'
-                        ? 'Saved privately to your workspace and added to your MCP prompt.'
-                        : 'Inspect shot cuts, contact sheet & estimated cost before opening your agent.'}
-                  </span>
-                </div>
-                <div className={styles.actionBtns}>
-                  {hasResumablePending && !busy ? (
-                    <button
-                      type="button"
-                      className={styles.primaryBtn}
-                      onClick={() => void resumePendingInspect()}
-                    >
-                      Check inspection status
-                    </button>
-                  ) : hasValidUrl ? (
-                    <button
-                      type="button"
-                      className={styles.primaryBtn}
-                      disabled={busy}
-                      onClick={() => void inspectUrl()}
-                    >
-                      {busy
-                        ? 'Inspecting…'
-                        : phase === 'ready'
-                          ? 'Re-inspect link'
-                          : 'Inspect clip free'}
-                    </button>
-                  ) : null}
-                  {busy && (
+                        ? 'Re-inspect link'
+                        : 'Inspect clip free'}
+                  </button>
+                ) : (
+                  <span className={styles.idleHint}>Paste an HTTPS video link above to enable</span>
+                )}
+                {busy && (
+                  <button
+                    type="button"
+                    className={styles.ghostBtn}
+                    onClick={() => {
+                      abortRef.current?.abort();
+                      if (pendingReceiptRef.current) {
+                        setPhase('pending');
+                        setStatusLabel(
+                          'Inspection continues server-side. Click Check inspection status to resume without resubmitting.',
+                        );
+                      } else {
+                        setPhase('idle');
+                        setStatusLabel('');
+                      }
+                    }}
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {phase === 'error' && errorMessage && (
+              <div className={styles.errorBox} role="alert">
+                <p>{errorMessage}</p>
+                <div className={styles.errorActions}>
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    Upload video file (10 free)
+                  </button>
+                  {hasValidUrl && !busy && (
                     <button
                       type="button"
                       className={styles.ghostBtn}
-                      onClick={() => {
-                        abortRef.current?.abort();
-                        if (pendingReceiptRef.current) {
-                          setPhase('pending');
-                          setStatusLabel(
-                            'Inspection continues server-side. Click Check inspection status to resume without resubmitting.',
-                          );
-                        } else {
-                          setPhase('idle');
-                          setStatusLabel('');
-                        }
-                      }}
+                      onClick={() => void inspectUrl()}
                     >
-                      Cancel
+                      Retry link
+                    </button>
+                  )}
+                  {onTryExample && !hasSampleOverride && (
+                    <button type="button" className={styles.ghostBtn} onClick={onTryExample}>
+                      Try a sample clip
+                    </button>
+                  )}
+                  {onTryFreePreview && errorCode !== 'funded_workspace_required' && (
+                    <button
+                      type="button"
+                      className={styles.ghostBtn}
+                      onClick={() => onTryFreePreview('inspector_error')}
+                    >
+                      Try 2 free preview frames
+                    </button>
+                  )}
+                  {errorCode === 'funded_workspace_required' &&
+                    isEe &&
+                    (quickTopUpClient &&
+                    quickTopUpLabel &&
+                    authority.workspaceId &&
+                    authority.recoveryScope ? (
+                      <>
+                        <button
+                          type="button"
+                          className={styles.primaryBtn}
+                          disabled={quickTopUpBusy}
+                          onClick={() => void handleQuickTopUp()}
+                          data-testid="skills-error-quick-topup-cta"
+                        >
+                          {quickTopUpBusy ? 'Opening Stripe…' : quickTopUpLabel}
+                        </button>
+                        <a
+                          href={chooseOtherHref}
+                          className={styles.secondaryBtn}
+                          onClick={handleChooseOtherAmount}
+                          data-testid="skills-error-choose-amount-cta"
+                        >
+                          Choose other amount
+                        </a>
+                      </>
+                    ) : (
+                      <a
+                        href={chooseOtherHref}
+                        className={styles.inlineLink}
+                        onClick={handleChooseOtherAmount}
+                      >
+                        Add workspace credit →
+                      </a>
+                    ))}
+                </div>
+                {quickTopUpError && (
+                  <p
+                    className={styles.quickTopUpError}
+                    role="status"
+                    data-testid="skills-quick-topup-error"
+                  >
+                    {quickTopUpError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {phase === 'ready' && inspectResult && (
+              <div className={styles.result}>
+                <div className={styles.stats}>
+                  <span>{formatSeconds(inspectResult.probe.durationSeconds)}</span>
+                  <span>
+                    {inspectResult.probe.width}×{inspectResult.probe.height}
+                  </span>
+                  <span>{Math.round(inspectResult.probe.fps)} fps</span>
+                  <span>{inspectResult.probe.hasAudio ? 'Audio track' : 'Silent'}</span>
+                  <span>
+                    {Math.max(1, shots.length)} {shots.length === 1 ? 'shot' : 'shots'}
+                  </span>
+                  {inspectResult.beats?.bpm ? (
+                    <span>{Math.round(inspectResult.beats.bpm)} BPM</span>
+                  ) : null}
+                </div>
+
+                {contactSheet?.url && (
+                  <figure className={styles.sheet}>
+                    <img
+                      src={contactSheet.url}
+                      alt="Detected keyframe contact sheet for the inspected reference clip"
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                    />
+                  </figure>
+                )}
+
+                {shots.length > 0 && (
+                  <div className={styles.shots}>
+                    <div className={styles.shotsHead}>
+                      <strong>Detected cuts</strong>
+                      {shots.length > 6 && (
+                        <button
+                          type="button"
+                          className={styles.textBtn}
+                          onClick={() => setShowAllShots((v) => !v)}
+                        >
+                          {showAllShots ? 'Show fewer' : `Show all ${shots.length}`}
+                        </button>
+                      )}
+                    </div>
+                    <ol className={styles.shotList}>
+                      {visibleShots.map((shot) => (
+                        <li key={shot.index}>
+                          <b>#{shot.index + 1}</b>
+                          <span>
+                            {formatSeconds(shot.startSeconds)}–{formatSeconds(shot.endSeconds)}
+                          </span>
+                          <small>{formatSeconds(shot.durationSeconds)}</small>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
+
+                {estimate && estimate.totalEstimatedMicros !== null && (
+                  <div className={styles.estimate}>
+                    <div className={styles.estimateHead}>
+                      <span>
+                        Estimated OpenGen cost (full {formatSeconds(estimate.quotedDurationSeconds)}
+                        )
+                      </span>
+                      <strong>{formatUsdPrice(estimate.totalEstimatedMicros, true)}</strong>
+                    </div>
+                    <p className={styles.estimateBreakdown}>
+                      {estimate.items
+                        .map(
+                          (item) =>
+                            `${item.count}× ${exampleModelName(item.modelId)}${item.subtotalMicros !== null ? ` (${formatUsdPrice(item.subtotalMicros)})` : ''}`,
+                        )
+                        .join(' · ')}
+                      {' · '}Live catalog quote; your agent confirms final models before spending.
+                    </p>
+                  </div>
+                )}
+
+                {inspectedAssetKey && (
+                  <p className={styles.assetNote}>
+                    Ready private asset: <code>{inspectedAssetKey}</code>
+                  </p>
+                )}
+
+                <div className={styles.readyActions}>
+                  <a href="#handoff" className={styles.primaryBtn}>
+                    Continue to agent setup <Icon name="arrow" size={14} />
+                  </a>
+                  {onTryFreePreview && (
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={() => onTryFreePreview('inspector_ready')}
+                    >
+                      <Icon name="spark" size={14} />
+                      Try 2 free still frames ($0)
                     </button>
                   )}
                 </div>
               </div>
-
-              {phase === 'error' && errorMessage && (
-                <div className={styles.errorBox} role="alert">
-                  <p>{errorMessage}</p>
-                  <div className={styles.errorActions}>
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      Upload video file (10 free)
-                    </button>
-                    {hasValidUrl && !busy && (
-                      <button
-                        type="button"
-                        className={styles.ghostBtn}
-                        onClick={() => void inspectUrl()}
-                      >
-                        Retry link
-                      </button>
-                    )}
-                    {onTryExample && !hasSampleOverride && (
-                      <button type="button" className={styles.ghostBtn} onClick={onTryExample}>
-                        Try a sample clip
-                      </button>
-                    )}
-                    {onTryFreePreview && errorCode !== 'funded_workspace_required' && (
-                      <button
-                        type="button"
-                        className={styles.ghostBtn}
-                        onClick={() => onTryFreePreview('inspector_error')}
-                      >
-                        Try 2 free preview frames
-                      </button>
-                    )}
-                    {errorCode === 'funded_workspace_required' &&
-                      isEe &&
-                      (quickTopUpClient &&
-                      quickTopUpLabel &&
-                      authority.workspaceId &&
-                      authority.recoveryScope ? (
-                        <>
-                          <button
-                            type="button"
-                            className={styles.primaryBtn}
-                            disabled={quickTopUpBusy}
-                            onClick={() => void handleQuickTopUp()}
-                            data-testid="skills-error-quick-topup-cta"
-                          >
-                            {quickTopUpBusy ? 'Opening Stripe…' : quickTopUpLabel}
-                          </button>
-                          <a
-                            href={chooseOtherHref}
-                            className={styles.secondaryBtn}
-                            onClick={handleChooseOtherAmount}
-                            data-testid="skills-error-choose-amount-cta"
-                          >
-                            Choose other amount
-                          </a>
-                        </>
-                      ) : (
-                        <a
-                          href={chooseOtherHref}
-                          className={styles.inlineLink}
-                          onClick={handleChooseOtherAmount}
-                        >
-                          Add workspace credit →
-                        </a>
-                      ))}
-                  </div>
-                  {quickTopUpError && (
-                    <p
-                      className={styles.quickTopUpError}
-                      role="status"
-                      data-testid="skills-quick-topup-error"
-                    >
-                      {quickTopUpError}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {phase === 'ready' && inspectResult && (
-                <div className={styles.result}>
-                  <div className={styles.stats}>
-                    <span>{formatSeconds(inspectResult.probe.durationSeconds)}</span>
-                    <span>
-                      {inspectResult.probe.width}×{inspectResult.probe.height}
-                    </span>
-                    <span>{Math.round(inspectResult.probe.fps)} fps</span>
-                    <span>{inspectResult.probe.hasAudio ? 'Audio track' : 'Silent'}</span>
-                    <span>
-                      {Math.max(1, shots.length)} {shots.length === 1 ? 'shot' : 'shots'}
-                    </span>
-                    {inspectResult.beats?.bpm ? (
-                      <span>{Math.round(inspectResult.beats.bpm)} BPM</span>
-                    ) : null}
-                  </div>
-
-                  {contactSheet?.url && (
-                    <figure className={styles.sheet}>
-                      <img
-                        src={contactSheet.url}
-                        alt="Detected keyframe contact sheet for the inspected reference clip"
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                      />
-                    </figure>
-                  )}
-
-                  {shots.length > 0 && (
-                    <div className={styles.shots}>
-                      <div className={styles.shotsHead}>
-                        <strong>Detected cuts</strong>
-                        {shots.length > 6 && (
-                          <button
-                            type="button"
-                            className={styles.textBtn}
-                            onClick={() => setShowAllShots((v) => !v)}
-                          >
-                            {showAllShots ? 'Show fewer' : `Show all ${shots.length}`}
-                          </button>
-                        )}
-                      </div>
-                      <ol className={styles.shotList}>
-                        {visibleShots.map((shot) => (
-                          <li key={shot.index}>
-                            <b>#{shot.index + 1}</b>
-                            <span>
-                              {formatSeconds(shot.startSeconds)}–{formatSeconds(shot.endSeconds)}
-                            </span>
-                            <small>{formatSeconds(shot.durationSeconds)}</small>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  )}
-
-                  {estimate && estimate.totalEstimatedMicros !== null && (
-                    <div className={styles.estimate}>
-                      <div className={styles.estimateHead}>
-                        <span>
-                          Estimated OpenGen cost (full{' '}
-                          {formatSeconds(estimate.quotedDurationSeconds)})
-                        </span>
-                        <strong>{formatUsdPrice(estimate.totalEstimatedMicros, true)}</strong>
-                      </div>
-                      <p className={styles.estimateBreakdown}>
-                        {estimate.items
-                          .map(
-                            (item) =>
-                              `${item.count}× ${exampleModelName(item.modelId)}${item.subtotalMicros !== null ? ` (${formatUsdPrice(item.subtotalMicros)})` : ''}`,
-                          )
-                          .join(' · ')}
-                        {' · '}Live catalog quote; your agent confirms final models before spending.
-                      </p>
-                    </div>
-                  )}
-
-                  {inspectedAssetKey && (
-                    <p className={styles.assetNote}>
-                      Ready private asset: <code>{inspectedAssetKey}</code>
-                    </p>
-                  )}
-
-                  <div className={styles.readyActions}>
-                    <a href="#handoff" className={styles.primaryBtn}>
-                      Continue to agent setup <Icon name="arrow" size={14} />
-                    </a>
-                    {onTryFreePreview && (
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        onClick={() => onTryFreePreview('inspector_ready')}
-                      >
-                        <Icon name="spark" size={14} />
-                        Try 2 free still frames ($0)
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 });

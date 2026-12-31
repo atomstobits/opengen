@@ -5,7 +5,7 @@ import { webEditionClient } from '@opengen/web-edition/client';
 import type { WebPromotionBannerSummary } from './edition-contract';
 import { notifyBrowserSessionChanged } from './gateway-access';
 import { useLegalPresentation } from './legal/presentation';
-import { GoogleMark } from './playground-signin-banner';
+import { GoogleMark } from './google-mark';
 import {
   isSafeInternalAuthPath,
   parseInlineAuthBootstrapResponse,
@@ -90,19 +90,29 @@ export function PlaygroundInlineAuthModal({
   authProviders,
   signupOffer,
   offerModelName,
+  heading,
+  contextText,
+  offerHeadlineOverride,
+  footerText,
+  testId = 'playground-inline-auth-modal',
 }: {
   open: boolean;
   onClose: () => void;
   onAuthenticated: () => void;
-  onPrepareRedirect: (source: PlaygroundSignInSource) => void;
+  onPrepareRedirect?: (source: PlaygroundSignInSource) => void;
   loginHref: string;
-  modelName: string;
-  operationLabel: string;
-  hasDraft: boolean;
-  modelHasFreeOffer: boolean;
+  modelName?: string;
+  operationLabel?: string;
+  hasDraft?: boolean;
+  modelHasFreeOffer?: boolean;
   authProviders?: PlaygroundSignInAuthProviders;
-  signupOffer: WebPromotionBannerSummary | null;
+  signupOffer?: WebPromotionBannerSummary | null;
   offerModelName?: string | null;
+  heading?: string;
+  contextText?: string | null;
+  offerHeadlineOverride?: string | null;
+  footerText?: string;
+  testId?: string;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const pointerDownOutside = useRef(false);
@@ -204,7 +214,7 @@ export function PlaygroundInlineAuthModal({
     setErrorMessage('');
     const source: PlaygroundSignInSource =
       provider === 'google' ? 'playground_modal_google' : 'playground_modal_github';
-    onPrepareRedirect(source);
+    onPrepareRedirect?.(source);
     let active = bootstrap;
     if (!active && !fallbackOnly) {
       const refreshed = await loadBootstrap();
@@ -235,7 +245,7 @@ export function PlaygroundInlineAuthModal({
         else if (refreshed.kind === 'redirect') return;
       }
       if (!active) {
-        onPrepareRedirect('playground_modal_email_fallback');
+        onPrepareRedirect?.('playground_modal_email_fallback');
         window.location.assign(loginHref);
         return;
       }
@@ -266,7 +276,7 @@ export function PlaygroundInlineAuthModal({
       }
       const contentType = response.headers.get('content-type') ?? '';
       if (!/^application\/json\b/i.test(contentType)) {
-        onPrepareRedirect('playground_modal_email_fallback');
+        onPrepareRedirect?.('playground_modal_email_fallback');
         window.location.assign(loginHref);
         return;
       }
@@ -299,7 +309,7 @@ export function PlaygroundInlineAuthModal({
         window.location.assign(stepResult.redirectTo);
         return;
       }
-      onPrepareRedirect('playground_modal_email_fallback');
+      onPrepareRedirect?.('playground_modal_email_fallback');
       window.location.assign(loginHref);
     } catch {
       setErrorMessage('Could not reach OpenGen sign-in. Check your connection and try again.');
@@ -335,7 +345,7 @@ export function PlaygroundInlineAuthModal({
       });
       const contentType = response.headers.get('content-type') ?? '';
       if (!/^application\/json\b/i.test(contentType)) {
-        onPrepareRedirect('playground_modal_verify_fallback');
+        onPrepareRedirect?.('playground_modal_verify_fallback');
         window.location.assign(loginHref);
         return;
       }
@@ -437,18 +447,31 @@ export function PlaygroundInlineAuthModal({
     );
   };
 
-  const offerHeadline = signupOffer
-    ? modelHasFreeOffer
-      ? signupOffer.headline
-      : `Includes ${signupOffer.freeQuotaLimit ?? 2} free ${offerModelName ?? 'starter'} runs + pay-as-you-go ${modelName}`
-    : null;
+  const offerHeadline =
+    offerHeadlineOverride !== undefined
+      ? offerHeadlineOverride
+      : signupOffer
+        ? modelHasFreeOffer
+          ? signupOffer.headline
+          : `Includes ${signupOffer.freeQuotaLimit ?? 2} free ${offerModelName ?? 'starter'} runs + pay-as-you-go ${modelName ?? 'OpenGen'}`
+        : null;
+
+  const resolvedContextText =
+    contextText !== undefined
+      ? contextText
+      : modelName && operationLabel
+        ? `${hasDraft ? 'Draft saved' : 'Ready in Playground'} · ${modelName} · ${operationLabel}`
+        : null;
+  const resolvedHeading = heading ?? 'Sign up free to generate';
+  const resolvedFooterText =
+    footerText ?? 'Stays in Playground — your prompt stays ready after sign-in.';
 
   return (
     <dialog
       ref={dialogRef}
       className={styles.dialog}
       aria-labelledby={titleId}
-      data-testid="playground-inline-auth-modal"
+      data-testid={testId}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
@@ -482,9 +505,7 @@ export function PlaygroundInlineAuthModal({
               <rect x="9.5" y="9.5" width="5" height="5" fill="#d81757" />
             </svg>
           </span>
-          <h2 id={titleId}>
-            {step === 'verify' ? 'Check your email' : 'Sign up free to generate'}
-          </h2>
+          <h2 id={titleId}>{step === 'verify' ? 'Check your email' : resolvedHeading}</h2>
         </div>
         <button
           type="button"
@@ -497,12 +518,12 @@ export function PlaygroundInlineAuthModal({
       </div>
 
       <div className={styles.body}>
-        <span className={styles.contextPill} data-testid="playground-modal-draft-context">
-          <span className={styles.contextDot} aria-hidden="true" />
-          <span>
-            {hasDraft ? 'Draft saved' : 'Ready in Playground'} · {modelName} · {operationLabel}
+        {resolvedContextText && (
+          <span className={styles.contextPill} data-testid="playground-modal-draft-context">
+            <span className={styles.contextDot} aria-hidden="true" />
+            <span>{resolvedContextText}</span>
           </span>
-        </span>
+        )}
 
         {step === 'providers' && offerHeadline && signupOffer && (
           <div className={styles.offerCard} data-testid="playground-modal-offer-card">
@@ -529,7 +550,7 @@ export function PlaygroundInlineAuthModal({
                 href={bootstrap.embeddedWebview.openUrl}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                onClick={() => onPrepareRedirect('playground_modal_fallback')}
+                onClick={() => onPrepareRedirect?.('playground_modal_fallback')}
               >
                 Open sign-in link ↗
               </a>
@@ -706,7 +727,7 @@ export function PlaygroundInlineAuthModal({
                 className={styles.oauthBtn}
                 href={loginHref}
                 rel="nofollow"
-                onClick={() => onPrepareRedirect('playground_modal_fallback')}
+                onClick={() => onPrepareRedirect?.('playground_modal_fallback')}
               >
                 Continue to sign in
               </a>
@@ -715,7 +736,7 @@ export function PlaygroundInlineAuthModal({
         )}
 
         <p className={styles.foot}>
-          Stays in Playground — your prompt stays ready after sign-in.
+          {resolvedFooterText}
           {webEditionClient.features.hostedLegal && (
             <>
               <br />

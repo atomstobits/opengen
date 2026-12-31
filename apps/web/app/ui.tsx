@@ -773,6 +773,13 @@ export function SiteHeader({
         setBillingHref(`/billing?topup=1&returnTo=${encodeURIComponent(returnTo)}`);
         return;
       }
+      const isSkills = currentPathname === '/skills' || currentPathname.startsWith('/skills/');
+      if (isSkills) {
+        const currentLocation = `${currentPathname}${window.location.search}`;
+        const returnTo = safeReturnToPath(currentLocation) ?? currentPathname;
+        setBillingHref(`/billing?returnTo=${encodeURIComponent(returnTo)}`);
+        return;
+      }
       setBillingHref('/billing');
     };
     syncBillingHref();

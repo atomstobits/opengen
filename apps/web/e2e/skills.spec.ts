@@ -1390,6 +1390,21 @@ for (const phone of [false, true]) {
       expect(await positions()).toEqual(paused);
       await play.click();
       await expect.poll(playing, { timeout: 10000 }).toBe(true);
+      await expect
+        .poll(
+          async () => {
+            const [nextTop, nextBottom] = await positions();
+            return (
+              nextTop !== undefined &&
+              nextBottom !== undefined &&
+              nextTop > paused[0]! &&
+              nextBottom > paused[1]! &&
+              nextTop === nextBottom
+            );
+          },
+          { timeout: 10000 },
+        )
+        .toBe(true);
       await page.getByRole('link', { name: /View more/ }).click();
       const gallery = page.locator('#examples article video').first();
       await expect(gallery).toBeVisible();

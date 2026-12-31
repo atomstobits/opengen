@@ -1,6 +1,16 @@
 'use client';
 
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  memo,
+  startTransition,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { AgentIcon, McpIcon } from '../brand-icons';
 import { connectActions, mcpAddress } from '../docs/clients/connect-actions';
@@ -111,6 +121,7 @@ const SkillsStaticLowerSections = memo(function SkillsStaticLowerSections({
   );
 });
 
+const MemoSiteHeader = memo(SiteHeader);
 const MemoFooter = memo(Footer);
 
 export function SkillsHome({
@@ -154,6 +165,7 @@ export function SkillsHome({
   const loadedExample = examples.find((item) => item.id === exampleId) ?? matchedSampleExample;
   const loaded = loadedExample?.title;
   const [loadedEstimate, setLoadedEstimate] = useState<LiveWorkflowEstimate | null>(null);
+  const [loadedEstimatePending, setLoadedEstimatePending] = useState(false);
   const [inDraft, setInDraft] = useState(false);
   const [autoInspect, setAutoInspect] = useState(false);
   const [inspectedClip, setInspectedClip] = useState<InspectedClipSummary | null>(null);
@@ -176,14 +188,18 @@ export function SkillsHome({
     const fields = editor.current?.querySelector('div[data-fields]');
     if (!fields || !('IntersectionObserver' in window)) return;
     const obs = new IntersectionObserver(
-      ([entry]) => setInDraft(!!entry && entry.intersectionRatio > 0.48),
+      ([entry]) => {
+        const next = !!entry && entry.intersectionRatio > 0.48;
+        startTransition(() => setInDraft(next));
+      },
       { threshold: [0, 0.48, 1] },
     );
     obs.observe(fields);
     const action = handoffAction.current;
-    const actions = new IntersectionObserver(([entry]) =>
-      setActionsVisible(Boolean(entry?.isIntersecting)),
-    );
+    const actions = new IntersectionObserver(([entry]) => {
+      const next = Boolean(entry?.isIntersecting);
+      startTransition(() => setActionsVisible(next));
+    });
     if (action) actions.observe(action);
     return () => {
       obs.disconnect();
@@ -195,19 +211,26 @@ export function SkillsHome({
   useEffect(() => {
     if (!loadedExample) {
       setLoadedEstimate(null);
+      setLoadedEstimatePending(false);
       return;
     }
     const controller = new AbortController();
     setLoadedEstimate(null);
+    setLoadedEstimatePending(true);
     const plan = buildExampleEstimatePlan(loadedExample);
     fetchWorkflowBatchEstimate(plan, {
       signal: controller.signal,
     })
       .then((res) => {
-        if (!controller.signal.aborted) setLoadedEstimate(res);
+        if (!controller.signal.aborted) {
+          setLoadedEstimate(res);
+          setLoadedEstimatePending(false);
+        }
       })
       .catch(() => {
-        /* Optional live price badge */
+        if (!controller.signal.aborted) {
+          setLoadedEstimatePending(false);
+        }
       });
     return () => controller.abort();
   }, [loadedExample]);
@@ -701,7 +724,7 @@ export function SkillsHome({
 
   return (
     <>
-      <SiteHeader active="skills" skillLanding skillAuth={headerSkillAuth} />
+      <MemoSiteHeader active="skills" skillLanding skillAuth={headerSkillAuth} />
       <main className={s.page} ref={main}>
         <section className={s.hero} aria-labelledby="headline">
           <div className={s.intro}>
@@ -859,24 +882,21 @@ export function SkillsHome({
                     onChange={(e) => change({ sourceUrl: e.target.value })}
                   />
                   <SocialVideoSources id="reference-sources" />
-                  {(loadedExample || detected) && (
-                    <p className={s.hint}>
-                      {loadedExample ? (
-                        <>
-                          Example · {loadedExample.title} · {loadedExample.workflow.shotCount} shots
-                          · {lengthLabel(loadedExample)}
-                          {loadedEstimate?.totalEstimatedMicros != null && (
-                            <>
-                              {' '}
-                              · Sample {formatUsdPrice(loadedEstimate.totalEstimatedMicros, true)}
-                            </>
-                          )}
-                        </>
-                      ) : (
-                        detected?.label
-                      )}
-                    </p>
-                  )}
+                  <p className={s.hint + ' ' + s.sourceHint} aria-live="polite">
+                    {loadedExample ? (
+                      <>
+                        Example · {loadedExample.title} · {loadedExample.workflow.shotCount} shots ·{' '}
+                        {lengthLabel(loadedExample)} ·{' '}
+                        {loadedEstimate?.totalEstimatedMicros != null
+                          ? `Sample ${formatUsdPrice(loadedEstimate.totalEstimatedMicros, true)}`
+                          : loadedEstimatePending
+                            ? 'Pricing…'
+                            : 'Quote before run'}
+                      </>
+                    ) : (
+                      (detected?.label ?? '\u00A0')
+                    )}
+                  </p>
                 </>
               ) : draft.sourceMode === 'local' ? (
                 <>

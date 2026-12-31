@@ -63,30 +63,36 @@
 }
 
 .card {
-  margin-top: 10px;
-  padding: 13px 14px;
+  margin-top: 2px;
+  padding: 12px 14px;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: #0a2019;
   display: grid;
-  gap: 11px;
+  gap: 10px;
+  min-height: 112px;
+  transition: border-color 0.15s ease;
+}
+
+.card[data-highlight='true'] {
+  border-color: var(--panel-stat);
 }
 
 .guestBar,
 .actionBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 10px;
 }
 
 .guestCopy,
 .actionCopy {
   display: grid;
+  align-content: start;
   gap: 3px;
   min-width: 0;
-  flex: 1 1 200px;
+  min-height: 76px;
 }
 
 .guestCopy strong,
@@ -104,8 +110,14 @@
 .actionBtns {
   display: inline-flex;
   align-items: center;
+  min-height: 36px;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.idleHint {
+  font: 460 12px/1.35 var(--sans);
+  color: var(--muted);
 }
 
 .primaryBtn {

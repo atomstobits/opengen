@@ -1,6 +1,16 @@
 'use client';
 
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  memo,
+  startTransition,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { trackClientEvent } from '../edition-analytics';
 import { galleryPath } from './example-paths';
 import { PreviewMotionButton, usePreviewMotion } from './comparison-preview';
@@ -12,9 +22,12 @@ import { ComparisonMasonryTile, type ReelItem } from './comparison-tile';
 
 import styles from './skills-showcase.module.css';
 
-const ComparisonDetailDialog = lazy(() =>
-  import('./comparison-dialog').then((m) => ({ default: m.ComparisonDetailDialog })),
-);
+const loadComparisonDialog = () =>
+  import('./comparison-dialog').then((m) => ({ default: m.ComparisonDetailDialog }));
+const preloadComparisonDialog = () => {
+  void loadComparisonDialog().catch(() => {});
+};
+const ComparisonDetailDialog = lazy(loadComparisonDialog);
 /**
  * Builds two horizontally scrolling staggered rows from the ordered examples.
  * Each row repeats enough pairs so one half-cycle fills a wide desktop viewport, then mirrors
@@ -82,6 +95,9 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
   const row1TrackRef = useRef<HTMLDivElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const interactionPausedRef = useRef(false);
+  const hoverPausedRef = useRef(false);
+  const focusPausedRef = useRef(false);
+  const tapPausedRef = useRef(false);
   const resumeTimerRef = useRef<number | null>(null);
 
   const { autoplay, toggleMotion, ready } = usePreviewMotion();
@@ -134,7 +150,10 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
-        if (entry) setInViewport(entry.isIntersecting);
+        if (entry) {
+          const next = entry.isIntersecting;
+          startTransition(() => setInViewport(next));
+        }
       },
       { threshold: 0.01 },
     );
@@ -201,6 +220,17 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
       }
     }
 
+    let tapPauseTimer: number | null = null;
+    const onGlobalPointerDown = () => {
+      tapPausedRef.current = true;
+      if (tapPauseTimer !== null) window.clearTimeout(tapPauseTimer);
+      tapPauseTimer = window.setTimeout(() => {
+        tapPauseTimer = null;
+        tapPausedRef.current = false;
+      }, 650);
+    };
+    window.addEventListener('pointerdown', onGlobalPointerDown, { passive: true, capture: true });
+
     let rafId = 0;
     let lastTs = 0;
     // Both tracks advance by the same whole pixels, even after fractional frames.
@@ -212,7 +242,13 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
       const dt = Math.min(0.05, (ts - lastTs) / 1000);
       lastTs = ts;
 
-      if (!interactionPausedRef.current && !document.hidden) {
+      if (
+        !interactionPausedRef.current &&
+        !hoverPausedRef.current &&
+        !focusPausedRef.current &&
+        !tapPausedRef.current &&
+        !document.hidden
+      ) {
         carryPx += pixelsPerSecond * dt;
         const step = Math.floor(carryPx);
         carryPx -= step;
@@ -238,6 +274,12 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
     rafId = window.requestAnimationFrame(tick);
     return () => {
       window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointerdown', onGlobalPointerDown, true);
+      if (tapPauseTimer !== null) {
+        window.clearTimeout(tapPauseTimer);
+        tapPauseTimer = null;
+      }
+      tapPausedRef.current = false;
       resizeObserver?.disconnect();
       if (resumeTimerRef.current !== null) {
         window.clearTimeout(resumeTimerRef.current);
@@ -247,26 +289,16 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
     };
   }, [autoplay, ready, suspended, inViewport, row0Items, row1Items]);
 
-  const pauseAutoScrollTemporarily = useCallback((resumeAfterMs?: number) => {
+  const pauseAutoScrollTemporarily = useCallback((resumeAfterMs: number) => {
     interactionPausedRef.current = true;
     if (resumeTimerRef.current !== null) {
       window.clearTimeout(resumeTimerRef.current);
       resumeTimerRef.current = null;
     }
-    if (resumeAfterMs !== undefined) {
-      resumeTimerRef.current = window.setTimeout(() => {
-        interactionPausedRef.current = false;
-        resumeTimerRef.current = null;
-      }, resumeAfterMs);
-    }
-  }, []);
-
-  const resumeAutoScroll = useCallback(() => {
-    if (resumeTimerRef.current !== null) {
-      window.clearTimeout(resumeTimerRef.current);
+    resumeTimerRef.current = window.setTimeout(() => {
+      interactionPausedRef.current = false;
       resumeTimerRef.current = null;
-    }
-    interactionPausedRef.current = false;
+    }, resumeAfterMs);
   }, []);
 
   const stepOpenExample = useCallback(
@@ -359,15 +391,26 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
         ref={reelContainerRef}
         className={styles.masonryRows}
         data-testid="reverse-video-examples-reel"
-        onMouseEnter={() => pauseAutoScrollTemporarily()}
-        onMouseLeave={resumeAutoScroll}
-        onFocusCapture={() => pauseAutoScrollTemporarily()}
+        onMouseEnter={() => {
+          preloadComparisonDialog();
+          hoverPausedRef.current = true;
+        }}
+        onMouseLeave={() => {
+          hoverPausedRef.current = false;
+        }}
+        onFocusCapture={() => {
+          preloadComparisonDialog();
+          focusPausedRef.current = true;
+        }}
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-            resumeAutoScroll();
+            focusPausedRef.current = false;
           }
         }}
-        onPointerDown={() => pauseAutoScrollTemporarily(3500)}
+        onPointerDown={() => {
+          preloadComparisonDialog();
+          pauseAutoScrollTemporarily(3500);
+        }}
         onWheel={() => pauseAutoScrollTemporarily(2500)}
       >
         <div ref={row0ScrollerRef} className={styles.masonryScroller} data-reel-row="0">
