@@ -128,6 +128,7 @@ let balanceVersion = 0;
 let sessionController: AbortController | null = null;
 let sessionInFlight = false;
 let pendingPassiveSession = false;
+let lastVerifiedAt = 0;
 let balanceController: AbortController | null = null;
 let balanceInFlight = false;
 let balancePollTimer: number | null = null;
@@ -181,6 +182,7 @@ function startBalancePolling() {
 }
 
 function suspendPrivateHeader() {
+  lastVerifiedAt = 0;
   writeCachedBrowserSession(null);
   balanceVersion++;
   balanceInFlight = false;
@@ -322,6 +324,7 @@ function refreshSession(options: { suspend?: boolean } = {}) {
       const identityChanged = sessionIdentity(previous) !== sessionIdentity(current);
       const verified = identityChanged ? current : previous!;
       verifiedSession = verified;
+      lastVerifiedAt = Date.now();
       writeCachedBrowserSession(verified);
 
       if (!verified.authenticated) {
@@ -365,6 +368,7 @@ function refreshSession(options: { suspend?: boolean } = {}) {
     .catch((cause) => {
       if (controller.signal.aborted || version !== sessionVersion) return;
       verifiedSession = null;
+      lastVerifiedAt = 0;
       writeCachedBrowserSession(null);
       balanceVersion++;
       balanceInFlight = false;
@@ -416,6 +420,7 @@ async function signOut(): Promise<boolean> {
     if (version !== sessionVersion) return false;
     const current = (body.data ?? body) as BrowserSession;
     verifiedSession = current;
+    lastVerifiedAt = Date.now();
     writeCachedBrowserSession(current);
     clearPlaygroundPrefill();
     update({
@@ -507,6 +512,7 @@ function attachListeners() {
     balanceInFlight = false;
     idleBalancePolls = 0;
     verifiedSession = null;
+    lastVerifiedAt = 0;
     writeCachedBrowserSession(null);
     stopBalancePolling();
     sessionController?.abort();
@@ -542,7 +548,8 @@ export function useHeaderSession(): HeaderSessionState {
     const hadVerified = Boolean(verifiedSession);
     if (activeConsumers === 1 && !teardownListeners) attachListeners();
     sync();
-    if (!sessionInFlight) refreshSession({ suspend: !hadVerified });
+    const recentlyVerified = hadVerified && Date.now() - lastVerifiedAt < 5_000;
+    if (!sessionInFlight && !recentlyVerified) refreshSession({ suspend: !hadVerified });
 
     return () => {
       listeners.delete(sync);

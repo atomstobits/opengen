@@ -24,6 +24,7 @@ import { revalidateGovernanceAuthority } from './governance-authority.js';
 export { McpOAuthError };
 export const mcpOAuthScopes = ['read', 'generate'] as const;
 export type McpOAuthScope = (typeof mcpOAuthScopes)[number];
+export type McpConsentCompletionState = 'connected' | 'pending' | 'expired';
 /** Sign-in for a program on a machine without a browser (RFC 8628). */
 export const mcpDeviceGrantType = 'urn:ietf:params:oauth:grant-type:device_code';
 /**
@@ -468,12 +469,28 @@ export class McpOAuthStore {
     ).rows.map((row) => row.id);
     if (!ids.length) return;
     // These rows are locked now, so nothing new can point at them. Look again for what was saved
-    // between the search and the lock.
+    // between the search and the lock, archiving browser requests within the 30-day retention
+    // window into mr_mcp_oauth_ended_requests before deleting them so drop-off history survives
+    // unapproved client and expired document-copy cleanup.
     await client.query(
-      `DELETE FROM mr_mcp_oauth_requests WHERE id IN (
-         SELECT r.id FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id
-         WHERE c.id=ANY($1::text[]) AND NOT (${inUse}) FOR UPDATE OF r SKIP LOCKED)`,
-      [ids],
+      `WITH doomed AS (
+         SELECT r.id,r.client_id,c.name AS client_name,r.redirect_uri,r.resource,
+                r.scopes,r.expires_at,r.completed_at,r.device_code_hash
+         FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id
+         WHERE c.id=ANY($1::text[]) AND NOT (${inUse}) FOR UPDATE OF r SKIP LOCKED
+       ),
+       archived AS (
+         INSERT INTO mr_mcp_oauth_ended_requests(
+           id,client_id,client_name,redirect_uri,resource,scopes,expires_at,completed_at
+         )
+         SELECT id,client_id,client_name,redirect_uri,resource,scopes,expires_at,completed_at
+         FROM doomed
+         WHERE device_code_hash IS NULL
+           AND expires_at>=now()-$2::int*interval '24 hours'
+         ON CONFLICT (id) DO NOTHING
+       )
+       DELETE FROM mr_mcp_oauth_requests WHERE id IN (SELECT id FROM doomed)`,
+      [ids, mcpEndedRequestRetentionDays],
     );
     await client.query(
       `DELETE FROM mr_mcp_oauth_clients c WHERE c.id=ANY($1::text[])
@@ -555,6 +572,11 @@ export class McpOAuthStore {
          AND id NOT IN (SELECT request_id FROM mr_mcp_oauth_codes)`,
       [mcpEndedRequestRetentionDays],
     );
+    await this.pool.query(
+      `DELETE FROM mr_mcp_oauth_ended_requests
+       WHERE expires_at<now()-$1::int*interval '24 hours'`,
+      [mcpEndedRequestRetentionDays],
+    );
   }
   async beginAuthorization(input: AuthorizationParameters, requester: string) {
     const { authorize } = mcpOAuthHourlyLimits;
@@ -621,7 +643,12 @@ export class McpOAuthStore {
       await this.pool.query<{ client_id: string; name: string; redirect_uri: string }>(
         `SELECT r.client_id,r.redirect_uri,c.name
          FROM mr_mcp_oauth_requests r JOIN mr_mcp_oauth_clients c ON c.id=r.client_id
-         WHERE r.id=$1`,
+         WHERE r.id=$1
+         UNION ALL
+         SELECT e.client_id,e.redirect_uri,e.client_name AS name
+         FROM mr_mcp_oauth_ended_requests e
+         WHERE e.id=$1
+         LIMIT 1`,
         [id],
       )
     ).rows[0];
@@ -789,8 +816,10 @@ export class McpOAuthStore {
               id: string;
               workspace_id: string;
               scopes: McpOAuthScope[];
+              consumed_at: Date | null;
+              code_expired: boolean;
             }>(
-              `SELECT g.id,g.workspace_id,g.scopes
+              `SELECT g.id,g.workspace_id,g.scopes,oc.consumed_at,(oc.expires_at<=now()) AS code_expired
                FROM mr_mcp_oauth_codes oc
                JOIN mr_mcp_oauth_grants g ON g.id=oc.grant_id
                LEFT JOIN mr_memberships m ON m.id=g.membership_id
@@ -819,6 +848,11 @@ export class McpOAuthStore {
           ).rows[0]
         : undefined;
       if (!completedGrant) throw invalid();
+      const completionState: McpConsentCompletionState = completedGrant.consumed_at
+        ? 'connected'
+        : completedGrant.code_expired
+          ? 'expired'
+          : 'pending';
       const matchedWorkspace = workspaces.find((row) => row.id === completedGrant.workspace_id);
       const parsedBalance =
         matchedWorkspace?.available_micros !== undefined &&
@@ -828,6 +862,7 @@ export class McpOAuthStore {
       return {
         requestId: id,
         alreadyCompleted: true as const,
+        completionState,
         client: {
           id: request.client_id,
           name: request.client_name,

@@ -1763,24 +1763,95 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
       await expect(
         f.store.approve(abandoned.requestId, f.browser, f.browser.workspaceId, ['read']),
       ).rejects.toMatchObject({ code: 'invalid_grant' });
+
+      // When an unapproved client is pruned after 14 days, its browser abandonment record is
+      // archived into mr_mcp_oauth_ended_requests for the remainder of the 30-day window.
+      const unapproved = await f.store.registerClient(
+        {
+          clientName: 'Claude Desktop Abandoned',
+          redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
+        },
+        f.subject,
+      );
+      const clientAbandoned = await f.store.beginAuthorization(
+        {
+          clientId: unapproved.client_id,
+          redirectUri: unapproved.redirect_uris[0]!,
+          responseType: 'code',
+          codeChallenge: challenge,
+          codeChallengeMethod: 'S256',
+        },
+        f.subject,
+      );
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_requests SET expires_at=now()-interval '2 hours' WHERE id=$1`,
+        [clientAbandoned.requestId],
+      );
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_clients SET created_at=now()-interval '15 days' WHERE id=$1`,
+        [unapproved.client_id],
+      );
+      // Trigger removeUnapprovedClients() via a new registration.
+      await f.store.registerClient(
+        { clientName: 'Trigger cleanup', redirectUris: ['https://client.example/callback'] },
+        f.subject,
+      );
+      const clientStillThere = (
+        await f.engine.pool.query('SELECT 1 FROM mr_mcp_oauth_clients WHERE id=$1', [
+          unapproved.client_id,
+        ])
+      ).rowCount;
+      expect(clientStillThere).toBe(0);
+      const archivedRows = (
+        await f.engine.pool.query<{ id: string; client_id: string; client_name: string }>(
+          'SELECT id,client_id,client_name FROM mr_mcp_oauth_ended_requests WHERE id=$1',
+          [clientAbandoned.requestId],
+        )
+      ).rows;
+      expect(archivedRows).toEqual([
+        {
+          id: clientAbandoned.requestId,
+          client_id: unapproved.client_id,
+          client_name: 'Claude Desktop Abandoned',
+        },
+      ]);
+      expect(await f.store.authorizationAssistant(clientAbandoned.requestId)).toBe('claude');
+
+      // Once archived row exceeds the 30-day window, removeEndedRequests() prunes it cleanly.
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_ended_requests SET expires_at=now()-($2::int+1)*interval '24 hours' WHERE id=$1`,
+        [clientAbandoned.requestId, mcpEndedRequestRetentionDays],
+      );
+      await f.store.beginAuthorization(
+        {
+          clientId: f.client.client_id,
+          redirectUri: f.client.redirect_uris[0]!,
+          responseType: 'code',
+          codeChallenge: challenge,
+          codeChallengeMethod: 'S256',
+        },
+        f.subject,
+      );
+      const archivedAfterRetention = (
+        await f.engine.pool.query('SELECT 1 FROM mr_mcp_oauth_ended_requests WHERE id=$1', [
+          clientAbandoned.requestId,
+        ])
+      ).rowCount;
+      expect(archivedAfterRetention).toBe(0);
     } finally {
       await f.engine.close();
     }
   });
 
-  it('returns alreadyCompleted only for the actor who approved an active grant, without cross-tenant leakage or re-approval', async () => {
+  it('distinguishes pending, redeemed, and expired approvals in consentView without cross-tenant leakage or re-approval', async () => {
     const f = await fixture();
     try {
-      const { request } = await consent(f);
-      // Even after the 10-minute request expiry window passes, reloading consent shows Already connected to the approving actor.
-      await f.engine.pool.query(
-        `UPDATE mr_mcp_oauth_requests SET expires_at=now()-interval '2 hours' WHERE id=$1`,
-        [request.requestId],
-      );
-      const reloaded = await f.store.consentView(request.requestId, f.browser);
-      expect(reloaded).toMatchObject({
+      // 1. Approved but code not yet redeemed (still valid) -> completionState: 'pending'.
+      const { request, code } = await consent(f);
+      expect(await f.store.consentView(request.requestId, f.browser)).toMatchObject({
         requestId: request.requestId,
         alreadyCompleted: true,
+        completionState: 'pending',
         client: {
           id: f.client.client_id,
           name: 'Synthetic hosted client',
@@ -1788,6 +1859,30 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
         },
         availableScopes: ['read', 'generate'],
         workspaces: [expect.objectContaining({ id: f.browser.workspaceId })],
+      });
+
+      // 2. Once code is redeemed via exchangeCode -> completionState: 'connected' even after request expires.
+      await exchange(f, code);
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_requests SET expires_at=now()-interval '2 hours' WHERE id=$1`,
+        [request.requestId],
+      );
+      expect(await f.store.consentView(request.requestId, f.browser)).toMatchObject({
+        requestId: request.requestId,
+        alreadyCompleted: true,
+        completionState: 'connected',
+      });
+
+      // 3. Approved but code expired before client redeemed it -> completionState: 'expired'.
+      const unredeemed = await consent(f);
+      await f.engine.pool.query(
+        `UPDATE mr_mcp_oauth_codes SET expires_at=now()-interval '1 minute' WHERE request_id=$1`,
+        [unredeemed.request.requestId],
+      );
+      expect(await f.store.consentView(unredeemed.request.requestId, f.browser)).toMatchObject({
+        requestId: unredeemed.request.requestId,
+        alreadyCompleted: true,
+        completionState: 'expired',
       });
 
       // Another signed-in user cannot learn anything about this completed request.
@@ -1803,7 +1898,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('durable MCP OAuth authorization
       // Once the grant is revoked, alreadyCompleted is no longer returned.
       const grants = await f.store.grants(f.browser);
       expect(grants.length).toBeGreaterThan(0);
-      await f.store.revokeGrant(f.browser, grants[0]!.id);
+      for (const grant of grants) {
+        await f.store.revokeGrant(f.browser, grant.id);
+      }
       await expect(f.store.consentView(request.requestId, f.browser)).rejects.toMatchObject({
         code: 'invalid_grant',
       });

@@ -305,19 +305,19 @@ test('consent supports 1-click $0 approval with above-fold reassurance and frien
 }) => {
   const callbackOrigin = new URL(baseURL!).origin;
   const requestId = `og_req_${'a'.repeat(43)}`;
-  let approvedOnce = false;
+  let completionState: 'connected' | 'pending' | 'expired' | null = null;
   let decision: Record<string, unknown> | undefined;
   await page.route('**/api/oauth/consent**', async (route) => {
     if (route.request().method() === 'POST') {
       decision = route.request().postDataJSON();
-      approvedOnce = true;
+      completionState = 'connected';
       await route.fulfill({
         json: { redirectTo: `${callbackOrigin}/docs/clients?code=fixture_code` },
       });
     } else {
       await route.fulfill({
         json: {
-          ...(approvedOnce ? { alreadyCompleted: true } : {}),
+          ...(completionState ? { alreadyCompleted: true, completionState } : {}),
           client: {
             id: 'https://claude.ai/oauth/mcp-oauth-client-metadata',
             name: 'Claude',
@@ -344,17 +344,29 @@ test('consent supports 1-click $0 approval with above-fold reassurance and frien
   await expect(callout.locator('a')).toHaveCount(0);
   const authorize = card.getByRole('button', { name: 'Authorize client', exact: true });
   expect((await callout.boundingBox())!.y).toBeLessThan((await authorize.boundingBox())!.y);
+  await expect(authorize).toBeInViewport({ ratio: 1 });
   await expect(card.getByRole('checkbox')).toHaveCount(2);
   await expect(authorize).toBeEnabled();
   await authorize.click();
   await expect.poll(() => decision?.approve).toBe(true);
   await expect(page).toHaveURL(/code=fixture_code/);
 
-  // Reloading or hitting Back onto the consumed consent link renders a calm Already connected card.
+  // Reloading after code redemption renders a calm Already connected card.
   await page.goto(`/oauth/consent?request=${requestId}`);
   const already = page.getByTestId('oauth-already-connected');
   await expect(already).toBeVisible();
+  await expect(already).toHaveAttribute('data-completion-state', 'connected');
   await expect(already).toContainText('Already connected — return to your agent.');
+  await expect(page.locator('main').getByRole('alert')).toHaveCount(0);
+
+  // If the client never exchanged the code before expiry, show restart guidance instead of "Already connected".
+  completionState = 'expired';
+  await page.goto(`/oauth/consent?request=${requestId}`);
+  await expect(already).toHaveAttribute('data-completion-state', 'expired');
+  await expect(already).toContainText(
+    'Authorization expired before your agent finished connecting.',
+  );
+  await expect(already).not.toContainText('Already connected');
   await expect(page.locator('main').getByRole('alert')).toHaveCount(0);
 });
 

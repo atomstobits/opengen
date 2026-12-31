@@ -381,7 +381,7 @@
 }
 @media (max-width: 740px) {
   .page {
-    padding: 18px 16px 32px;
+    padding: 12px 16px 28px;
   }
   .layout {
     grid-template-columns: minmax(0, 1fr);
@@ -390,7 +390,7 @@
       'request'
       'meta';
     grid-template-rows: auto;
-    row-gap: 14px;
+    row-gap: 10px;
     column-gap: 0;
     max-width: 520px;
   }
@@ -398,18 +398,22 @@
     padding-top: 0;
   }
   .brand {
-    margin-bottom: 12px;
+    margin-bottom: 8px;
+  }
+  .brand img {
+    height: 26px;
   }
   .intro h1 {
-    margin: 8px 0 6px;
+    margin: 4px 0;
     max-width: none;
-    font-size: clamp(1.75rem, 6.4vw, 2.25rem);
+    font-size: clamp(1.5rem, 6vw, 2rem);
     text-wrap: initial;
   }
   .intro p {
     margin: 0;
     max-width: 44ch;
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
+    line-height: 1.4;
   }
   .assurance {
     margin-top: 0;
@@ -421,11 +425,51 @@
   }
   .card {
     border-radius: 8px;
-    padding: 18px;
-    gap: 14px;
+    padding: 14px 16px;
+    gap: 10px;
+  }
+  .card h2 {
+    font-size: 1.25rem;
   }
   .client {
-    padding-bottom: 14px;
+    gap: 10px;
+    padding-bottom: 10px;
+  }
+  .clientMark {
+    flex: 0 0 40px;
+    height: 40px;
+    font-size: 19px;
+  }
+  .workspace {
+    gap: 5px;
+  }
+  .workspace select {
+    min-height: 40px;
+    padding: 8px 10px;
+  }
+  .fundingCallout {
+    padding: 9px 12px;
+    gap: 8px;
+  }
+  .fundingCallout p {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .permissions {
+    gap: 6px;
+  }
+  .permissions legend {
+    margin-bottom: 6px;
+  }
+  .permission {
+    padding: 9px 11px;
+    gap: 10px;
+    font-size: 14px;
+  }
+  .permission small {
+    margin-top: 2px;
+    font-size: 12.5px;
+    line-height: 1.35;
   }
 }
 @media (max-width: 410px) {

@@ -14,6 +14,8 @@ import { returnAddress } from './return-address';
 interface View {
   /** True when the signed-in actor already approved this request and the grant is still active. */
   alreadyCompleted?: boolean;
+  /** Distinguishes redeemed token exchange from an in-flight or expired code handoff. */
+  completionState?: 'connected' | 'pending' | 'expired';
   /** `host` serves the app's details. It is null when the app registered instead. */
   client: {
     id: string;
@@ -236,60 +238,104 @@ export function McpConsent({
               </details>
             </section>
           )}
-          {view && view.alreadyCompleted && (
-            <section
-              className={`${styles.card} og-private-content`}
-              data-og-private="true"
-              data-testid="oauth-already-connected"
-              aria-label="Agent authorization"
-            >
-              <div className={styles.client}>
-                <span className={styles.clientMark} aria-hidden="true">
-                  <Icon name="check" size={24} />
-                </span>
-                <div>
-                  <span className={styles.eyebrow}>Already connected</span>
-                  <h2>{appName}</h2>
-                  {view.client.host && (
-                    <p className={styles.origin}>
-                      App name: <bdi>{view.client.name}</bdi>
+          {view &&
+            view.alreadyCompleted &&
+            (() => {
+              const completionState = view.completionState ?? 'connected';
+              return (
+                <section
+                  className={`${styles.card} og-private-content`}
+                  data-og-private="true"
+                  data-testid="oauth-already-connected"
+                  data-completion-state={completionState}
+                  aria-label="Agent authorization"
+                >
+                  <div className={styles.client}>
+                    <span className={styles.clientMark} aria-hidden="true">
+                      {completionState === 'expired' ? (
+                        appName.trim().slice(0, 1).toUpperCase() || 'A'
+                      ) : (
+                        <Icon name="check" size={24} />
+                      )}
+                    </span>
+                    <div>
+                      <span className={styles.eyebrow}>
+                        {completionState === 'expired'
+                          ? 'Connection incomplete'
+                          : completionState === 'pending'
+                            ? 'Authorization approved'
+                            : 'Already connected'}
+                      </span>
+                      <h2>{appName}</h2>
+                      {view.client.host && (
+                        <p className={styles.origin}>
+                          App name: <bdi>{view.client.name}</bdi>
+                        </p>
+                      )}
+                      <p className={styles.origin}>Client origin: {view.client.redirectOrigin}</p>
+                    </div>
+                  </div>
+                  {completionState === 'expired' ? (
+                    <p>
+                      <strong>Authorization expired before your agent finished connecting.</strong>{' '}
+                      You approved this request
+                      {selectedWorkspace ? ` for ${selectedWorkspace.name}` : ''}, but {appName} did
+                      not finish exchanging its code in time. Start the connection again from{' '}
+                      {appName}.
+                    </p>
+                  ) : completionState === 'pending' ? (
+                    <p>
+                      <strong>Authorization approved — waiting for your agent.</strong> Return to{' '}
+                      {appName} to finish connecting
+                      {selectedWorkspace ? ` to ${selectedWorkspace.name}` : ''}. If it did not
+                      finish connecting, start again from {appName}.
+                    </p>
+                  ) : (
+                    <p>
+                      <strong>Already connected — return to your agent.</strong> This authorization
+                      request was already approved
+                      {selectedWorkspace ? ` for ${selectedWorkspace.name}` : ''}. You can manage or
+                      revoke access anytime in Connected apps.
                     </p>
                   )}
-                  <p className={styles.origin}>Client origin: {view.client.redirectOrigin}</p>
-                </div>
-              </div>
-              <p>
-                <strong>Already connected — return to your agent.</strong> This authorization
-                request was already approved
-                {selectedWorkspace ? ` for ${selectedWorkspace.name}` : ''}. You can manage or
-                revoke access anytime in Connected apps.
-              </p>
-              <div className={styles.fundingLinks}>
-                {showBilling && selectedBalanceMicros === 0 ? (
-                  <>
-                    <a href={billingHref} className="button button-dark">
-                      Add $10 credit
-                    </a>
-                    <a href="/app/keys" className="button button-outline">
-                      Connected apps
-                    </a>
-                    <a href="/playground" className={styles.secondaryLink}>
-                      Try a free model
-                    </a>
-                  </>
-                ) : (
-                  <>
-                    <a href="/app/keys" className="button button-dark">
-                      Connected apps
-                    </a>
-                    <a href="/playground" className="button button-outline">
-                      Open Playground
-                    </a>
-                  </>
-                )}
-              </div>
-            </section>
-          )}
+                  <div className={styles.fundingLinks}>
+                    {completionState === 'expired' ? (
+                      <>
+                        <a href="/docs/clients" className="button button-dark">
+                          Setup guides
+                        </a>
+                        <a href="/app/keys" className="button button-outline">
+                          Connected apps
+                        </a>
+                      </>
+                    ) : showBilling &&
+                      selectedBalanceMicros === 0 &&
+                      completionState === 'connected' ? (
+                      <>
+                        <a href={billingHref} className="button button-dark">
+                          Add $10 credit
+                        </a>
+                        <a href="/app/keys" className="button button-outline">
+                          Connected apps
+                        </a>
+                        <a href="/playground" className={styles.secondaryLink}>
+                          Try a free model
+                        </a>
+                      </>
+                    ) : (
+                      <>
+                        <a href="/app/keys" className="button button-dark">
+                          Connected apps
+                        </a>
+                        <a href="/playground" className="button button-outline">
+                          Open Playground
+                        </a>
+                      </>
+                    )}
+                  </div>
+                </section>
+              );
+            })()}
           {view && !view.alreadyCompleted && (
             <section
               className={`${styles.card} og-private-content`}
