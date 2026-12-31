@@ -69,7 +69,9 @@
     border-color: var(--control-line-hover);
   }
   .picture > picture {
-    display: contents;
+    display: block;
+    width: 100%;
+    height: 100%;
   }
   .picture > img,
   .picture > picture > img,
