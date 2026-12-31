@@ -13,13 +13,18 @@ import {
   type Principal,
 } from '@media-router/engine';
 import { resolveTrustedClientIp } from './client-ip.js';
-import type { ServerTelemetryEvent } from './extensions.js';
+import {
+  findWorkspaceFreeOffer,
+  type ServerExtension,
+  type ServerTelemetryEvent,
+} from './extensions.js';
 
 interface Context {
   store?: McpOAuthStore;
   publicUrl: string;
   signInEnabled?: boolean;
   env?: Readonly<Record<string, string | undefined>>;
+  extensions?: readonly ServerExtension[];
   /** Cookie session only: never treat a caller-supplied bearer token as browser consent. */
   authenticateBrowser(request: FastifyRequest): Promise<Principal>;
   authenticate(request: FastifyRequest): Promise<Principal>;
@@ -750,7 +755,36 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
           loginUrl: signInEnabled ? `/oauth/login?request=${encodeURIComponent(requestId)}` : null,
         });
       }
-      return store().consentView(requestId, actor);
+      const view = await store().consentView(requestId, actor);
+      if (!context.extensions?.length || !view.workspaces.length) return view;
+      const enrichedWorkspaces = await Promise.all(
+        view.workspaces.map(async (ws) => {
+          if (!ws.id.startsWith('user-')) return ws;
+          const offer = await findWorkspaceFreeOffer(context.extensions, {
+            mode: 'full',
+            publicUrl: context.publicUrl,
+            workspaceId: ws.id,
+            principal: { ...actor, workspaceId: ws.id },
+          });
+          if (!offer) return ws;
+          const remaining = offer.freeOffer?.remainingFreeUnits;
+          return {
+            ...ws,
+            freeOffer: {
+              remainingFreeUnits:
+                typeof remaining === 'number' ? remaining : remaining === null ? null : 0,
+              ...(offer.freeOffer
+                ? {
+                    modelId: offer.freeOffer.modelId,
+                    operations: offer.freeOffer.coveredOperations ?? [offer.freeOffer.operation],
+                  }
+                : {}),
+              note: offer.note,
+            },
+          };
+        }),
+      );
+      return { ...view, workspaces: enrichedWorkspaces };
     }),
   );
   app.post(

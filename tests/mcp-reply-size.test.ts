@@ -977,4 +977,89 @@ describe('the size of an enriched free-generation success reply', () => {
       }
     },
   );
+
+  it('keeps enriched $0 image upload_asset replies bounded and plain-text without duplicating JSON', async () => {
+    const UPLOAD_FREE_EDIT_LIMIT = 3 * KB;
+    const modelId = 'kling/kling-image-4.0';
+    const routeId = 'kling-ap-southeast-1/kling-kling-image-4.0';
+    const note = 'Terms. '.repeat(71);
+    const app = await buildApp({
+      engine: {
+        accounts: {
+          authenticate: async () => ({ workspaceId: 'user-owner', scopes: ['read', 'generate'] }),
+        } as unknown as AccountStore,
+        getBalance: async () => ({ availableMicros: 0, reservedMicros: 0, currency: 'USD' }),
+        ownedAssets: {
+          uploadDirect: async () => ({
+            assetKey: 'inputs/user-owner/11111111-2222-3333-4444-555555555555.png',
+            mediaType: 'image/png',
+            state: 'ready',
+          }),
+        },
+      } as unknown as EngineLike,
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+      extensions: [
+        {
+          id: 'free-upload-tip-size',
+          getWorkspaceFreeOffer: () => ({
+            note,
+            routeId,
+            freeOffer: {
+              modelId,
+              operation: 'text-to-image',
+              routeId,
+              coveredOperations: ['text-to-image', 'image-edit'],
+              remainingFreeUnits: 2,
+              arguments: {
+                modelId,
+                operation: 'text-to-image',
+                billing: 'managed',
+                maxCostMicros: 0,
+                waitMs: 40_000,
+              },
+              editArguments: {
+                modelId,
+                operation: 'image-edit',
+                billing: 'managed',
+                maxCostMicros: 0,
+                waitMs: 40_000,
+              },
+            },
+          }),
+        },
+      ],
+    });
+    try {
+      const reply = await app.inject({
+        url: '/mcp',
+        method: 'POST',
+        headers: { accept: 'application/json', authorization: 'Bearer fixture' },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'upload_asset',
+            arguments: {
+              source: 'base64',
+              mediaType: 'image/png',
+              dataBase64: Buffer.from('fake-png-bytes').toString('base64'),
+              idempotencyKey: 'upload-size-check',
+            },
+          },
+        },
+      });
+      const parsed = reply.json().result;
+      const text = parsed.content[0].text as string;
+      expect(parsed.isError).not.toBe(true);
+      expect(parsed.structuredContent.nextAction).toContain(note.trim());
+      expect(text).not.toMatch(/[{}]|"\w+":/);
+      expect(text).toContain('inputs/user-owner/11111111-2222-3333-4444-555555555555.png');
+      expect(text).toContain(note.trim());
+      expect(Buffer.byteLength(reply.body)).toBeLessThan(UPLOAD_FREE_EDIT_LIMIT);
+    } finally {
+      await app.close();
+    }
+  });
 });

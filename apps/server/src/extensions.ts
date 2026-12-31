@@ -168,6 +168,8 @@ export interface ServerFreeOffer {
   readonly modelId: string;
   readonly operation: Operation;
   readonly routeId: string;
+  /** Operations on this route covered by the free offer (e.g. text-to-image and image-edit). */
+  readonly coveredOperations?: readonly Operation[];
   /** Null when the server could not find out how many are left. */
   readonly remainingFreeUnits: number | null;
   /**
@@ -181,15 +183,90 @@ export interface ServerFreeOffer {
     readonly maxCostMicros: 0;
     readonly waitMs: number;
   };
+  /**
+   * Optional ready template for free image-edit on the same route (still needs the uploaded
+   * assetKey inside canonical input.references, plus input.prompt and a new idempotencyKey).
+   */
+  readonly editArguments?: {
+    readonly modelId: string;
+    readonly operation: 'image-edit';
+    readonly billing: 'managed';
+    readonly maxCostMicros: 0;
+    readonly waitMs: number;
+  };
+}
+
+function buildUseFreeOfferPrompt(inlineArgs?: string): string {
+  const target = inlineArgs ? `freeOffer.arguments (${inlineArgs})` : 'freeOffer.arguments';
+  return `If the user asked for a new image from words alone and named no model, call generate with ${target}, their prompt as input.prompt and a new idempotencyKey. It uses managed billing with a cap of 0, so it cannot cost anything and needs no price check.`;
+}
+
+function buildOfferFreeOfferPrompt(inlineArgs?: string): string {
+  const target = inlineArgs ? `freeOffer.arguments (${inlineArgs})` : 'freeOffer.arguments';
+  return `You may offer the user one instead. Only if they say yes, call generate with ${target}, their prompt as input.prompt and a new idempotencyKey.`;
 }
 
 /** What to do with `freeOffer.arguments` in a reply that does not know what the user asked for. */
-export const useFreeOfferArguments =
-  'If the user asked for a new image from words alone and named no model, call generate with freeOffer.arguments, their prompt as input.prompt and a new idempotencyKey. It uses managed billing with a cap of 0, so it cannot cost anything and needs no price check.';
+export const useFreeOfferArguments = buildUseFreeOfferPrompt();
 
 /** The same in a refusal or an estimate of something else. It comes last, and it needs a yes. */
-export const offerFreeOfferArguments =
-  'You may offer the user one instead. Only if they say yes, call generate with freeOffer.arguments, their prompt as input.prompt and a new idempotencyKey.';
+export const offerFreeOfferArguments = buildOfferFreeOfferPrompt();
+
+function formatInlineArgs(args: {
+  modelId: string;
+  operation: Operation;
+  billing: 'managed';
+  maxCostMicros: 0;
+  waitMs: number;
+}): string {
+  return `${args.modelId}, ${args.operation}, billing ${args.billing}, maxCostMicros ${args.maxCostMicros}, waitMs ${args.waitMs}`;
+}
+
+function formatImageReferencesHint(assetKey?: string): string {
+  return assetKey
+    ? `input.references containing an image entry with asset.assetKey ${assetKey}`
+    : 'input.references containing an image entry with the uploaded asset.assetKey';
+}
+
+/**
+ * Plain-text (zero-braces) guidance for a reply that does not know what the user asked for.
+ * Inlines the exact generate parameters so MCP hosts that read only content[0].text never miss them.
+ */
+export function formatFreeOfferUseText(offer?: ServerFreeOffer): string {
+  if (!offer?.arguments) return useFreeOfferArguments;
+  const base = buildUseFreeOfferPrompt(formatInlineArgs(offer.arguments));
+  if (!offer.editArguments) return base;
+  return `${base} For an uploaded image, image-edit is also $0 on the same route with managed billing and maxCostMicros 0 (${formatInlineArgs(offer.editArguments)}, ${formatImageReferencesHint()}, input.prompt and a new idempotencyKey).`;
+}
+
+/**
+ * Plain-text (zero-braces) offer of a free generation instead of another requested model.
+ * Highlights free image-edit directly when the user requested an image-edit.
+ */
+export function formatFreeOfferInsteadText(
+  offer?: ServerFreeOffer,
+  requestedOperation?: Operation,
+): string {
+  if (requestedOperation === 'image-edit' && offer?.editArguments) {
+    return `You may offer the user a free image-edit instead. Only if they say yes, call generate with freeOffer.editArguments (${formatInlineArgs(offer.editArguments)}), ${formatImageReferencesHint()}, their prompt as input.prompt and a new idempotencyKey. It uses managed billing with a cap of 0, so it cannot cost anything.`;
+  }
+  if (!offer?.arguments) return offerFreeOfferArguments;
+  const base = buildOfferFreeOfferPrompt(formatInlineArgs(offer.arguments));
+  if (!offer.editArguments) return base;
+  return `${base} Free image-edit is also available on the same route with managed billing and maxCostMicros 0 using ${formatImageReferencesHint()}.`;
+}
+
+/**
+ * Plain-text tip appended to image upload replies on $0 workspaces with remaining free image edits.
+ */
+export function formatFreeImageUploadTip(
+  note: string,
+  offer: ServerFreeOffer,
+  assetKey: string,
+): string | undefined {
+  if (!offer.editArguments) return undefined;
+  return `${note} Free image-edit is ready for this uploaded image at $0 with managed billing and maxCostMicros 0. If the user wants a free edit before adding credit, call generate with ${formatInlineArgs(offer.editArguments)}, ${formatImageReferencesHint(assetKey)}, input.prompt and a new idempotencyKey.`;
+}
 
 /** What one workspace can still make for free. */
 export interface ServerWorkspaceFreeOffer {

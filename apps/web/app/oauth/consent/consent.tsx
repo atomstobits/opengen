@@ -31,7 +31,18 @@ interface View {
   };
   requestedScopes: ('read' | 'generate')[];
   availableScopes: ('read' | 'generate')[];
-  workspaces: { id: string; name: string; role: string | null; availableMicros?: number }[];
+  workspaces: {
+    id: string;
+    name: string;
+    role: string | null;
+    availableMicros?: number;
+    freeOffer?: {
+      remainingFreeUnits: number | null;
+      modelId?: string;
+      operations?: string[];
+      note: string;
+    };
+  }[];
   resource: string;
 }
 function formatBalanceUsd(micros: number): string {
@@ -157,22 +168,37 @@ export function McpConsent({
     typeof selectedWorkspace?.availableMicros === 'number'
       ? selectedWorkspace.availableMicros
       : null;
+  const workspaceFreeOffer = selectedWorkspace?.freeOffer;
+  const remainingFreeUnits =
+    typeof workspaceFreeOffer?.remainingFreeUnits === 'number'
+      ? workspaceFreeOffer.remainingFreeUnits
+      : null;
+  const hasFreeStarter = remainingFreeUnits !== null && remainingFreeUnits > 0;
+  const starterPrompt =
+    'Use OpenGen to generate a free starter image of coffee dripping through a ceramic dripper in warm morning light.';
   const hasSingleWorkspace = Boolean(view && view.workspaces.length === 1 && selectedWorkspace);
   const isActiveConsent = Boolean(view && !view.alreadyCompleted);
-  const needsFunding = selectedBalanceMicros === 0 && selected.includes('generate');
+  const canRead = selected.includes('read');
+  const canGenerate = selected.includes('generate');
+  const canGenerateInClient = view?.alreadyCompleted
+    ? view.availableScopes.includes('generate')
+    : canGenerate;
+  const showStarterPrompt = hasFreeStarter && canGenerateInClient;
+  const needsFunding = selectedBalanceMicros === 0 && canGenerate;
   const billingHref = workspace
     ? `/billing?workspace=${encodeURIComponent(workspace)}&source=mcp&topup=1&amount=10`
     : '/billing?source=mcp&topup=1&amount=10';
   const showBilling = webEditionClient.features.billing;
-  const canRead = selected.includes('read');
-  const canGenerate = selected.includes('generate');
+  const generateSummaryPhrase = hasFreeStarter
+    ? `run your ${remainingFreeUnits} free starter ${remainingFreeUnits === 1 ? 'image' : 'images'} ($0) and pay-as-you-go generations using this workspace’s credit`
+    : 'submit paid generations using this workspace’s credit';
   const permissionSummaryText =
     canRead && canGenerate
-      ? `Allows ${appName} to view workspace activity & models and submit paid generations using this workspace’s credit.`
+      ? `Allows ${appName} to view workspace activity & models and ${generateSummaryPhrase}.`
       : canRead
         ? `Allows ${appName} to view jobs, balance, and the model catalog (read-only).`
         : canGenerate
-          ? `Allows ${appName} to submit paid generations using this workspace’s credit.`
+          ? `Allows ${appName} to ${generateSummaryPhrase}.`
           : 'Select at least one permission below to connect.';
   const endpointTroubleshooting = (
     <div className={styles.endpointBox} data-testid="oauth-canonical-mcp-endpoint">
@@ -333,6 +359,32 @@ export function McpConsent({
                       revoke access anytime in Connected apps.
                     </p>
                   )}
+                  {showStarterPrompt && completionState !== 'expired' && (
+                    <div className={styles.starterPromptBox} data-testid="oauth-starter-prompt">
+                      <span className={styles.eyebrow}>
+                        Try your {remainingFreeUnits} free starter{' '}
+                        {remainingFreeUnits === 1 ? 'image' : 'images'} in {appName}
+                      </span>
+                      <div className={styles.endpointRow}>
+                        <code>{starterPrompt}</code>
+                        <CopyButton
+                          text={starterPrompt}
+                          label="Copy prompt"
+                          ariaLabel="Copy starter prompt"
+                          manualCopyLabel="Starter prompt"
+                          className={styles.endpointCopy}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {hasFreeStarter && !canGenerateInClient && completionState !== 'expired' && (
+                    <p className={styles.note} data-testid="oauth-readonly-reauth-note">
+                      This connection has read-only access. Reauthorize with Generate permission
+                      from {appName} to run your {remainingFreeUnits} free starter{' '}
+                      {remainingFreeUnits === 1 ? 'image' : 'images'} in chat, or try them in
+                      Playground.
+                    </p>
+                  )}
                   <div className={styles.fundingLinks}>
                     {completionState === 'expired' ? (
                       <>
@@ -346,17 +398,31 @@ export function McpConsent({
                     ) : showBilling &&
                       selectedBalanceMicros === 0 &&
                       completionState === 'connected' ? (
-                      <>
-                        <a href={billingHref} className="button button-dark">
-                          Add $10 credit
-                        </a>
-                        <a href="/app/keys" className="button button-outline">
-                          Connected apps
-                        </a>
-                        <a href="/playground" className={styles.secondaryLink}>
-                          Try a free model
-                        </a>
-                      </>
+                      hasFreeStarter ? (
+                        <>
+                          <a href="/playground" className="button button-dark">
+                            Try a free image
+                          </a>
+                          <a href={billingHref} className="button button-outline">
+                            Add $10 credit
+                          </a>
+                          <a href="/app/keys" className={styles.secondaryLink}>
+                            Connected apps
+                          </a>
+                        </>
+                      ) : (
+                        <>
+                          <a href={billingHref} className="button button-dark">
+                            Add $10 credit
+                          </a>
+                          <a href="/app/keys" className="button button-outline">
+                            Connected apps
+                          </a>
+                          <a href="/playground" className={styles.secondaryLink}>
+                            Try a free model
+                          </a>
+                        </>
+                      )
                     ) : (
                       <>
                         <a href="/app/keys" className="button button-dark">
@@ -442,10 +508,26 @@ export function McpConsent({
               {needsFunding && !approvedRedirect && (
                 <div className={styles.fundingCallout} data-testid="oauth-zero-balance-callout">
                   <p>
-                    <strong>No credit needed to connect ($0.00 balance).</strong>{' '}
-                    {showBilling
-                      ? 'Free starter generations are included for verified Google & GitHub accounts, or add credit / BYOK anytime afterward.'
-                      : 'Connect BYOK keys or request operator credit anytime afterward.'}
+                    {hasFreeStarter ? (
+                      <>
+                        <strong>
+                          {remainingFreeUnits} free starter{' '}
+                          {remainingFreeUnits === 1 ? 'image' : 'images'} included ($0.00 needed to
+                          start).
+                        </strong>{' '}
+                        {workspaceFreeOffer!.note} Add credit or BYOK anytime afterward for video
+                        and other models.
+                      </>
+                    ) : (
+                      <>
+                        <strong>No credit needed to connect ($0.00 balance).</strong>{' '}
+                        {workspaceFreeOffer?.note
+                          ? workspaceFreeOffer.note
+                          : showBilling
+                            ? 'Free starter generations are included for verified Google & GitHub accounts, or add credit / BYOK anytime afterward.'
+                            : 'Connect BYOK keys or request operator credit anytime afterward.'}
+                      </>
+                    )}
                   </p>
                 </div>
               )}
@@ -457,10 +539,29 @@ export function McpConsent({
                 >
                   <p>
                     <strong>Authorized {appName}.</strong> Returning to your agent…{' '}
-                    {showBilling
-                      ? 'Need credit to start generating? Add $10 credit or try a free model in Playground.'
-                      : 'Ready to test? Open Playground or configure BYOK provider keys.'}
+                    {showStarterPrompt
+                      ? `Try your ${remainingFreeUnits} free starter ${remainingFreeUnits === 1 ? 'image' : 'images'} in ${appName} right away, or add credit anytime for video and other models.`
+                      : hasFreeStarter && !canGenerateInClient
+                        ? `This connection has read-only access — reauthorize with Generate permission from ${appName} to run your ${remainingFreeUnits} free starter ${remainingFreeUnits === 1 ? 'image' : 'images'} in chat, or try them in Playground.`
+                        : showBilling
+                          ? 'Need credit to start generating? Add $10 credit or try a free model in Playground.'
+                          : 'Ready to test? Open Playground or configure BYOK provider keys.'}
                   </p>
+                  {showStarterPrompt && (
+                    <div className={styles.starterPromptBox} data-testid="oauth-starter-prompt">
+                      <span className={styles.eyebrow}>First prompt to try in {appName}</span>
+                      <div className={styles.endpointRow}>
+                        <code>{starterPrompt}</code>
+                        <CopyButton
+                          text={starterPrompt}
+                          label="Copy prompt"
+                          ariaLabel="Copy starter prompt"
+                          manualCopyLabel="Starter prompt"
+                          className={styles.endpointCopy}
+                        />
+                      </div>
+                    </div>
+                  )}
                   <div className={styles.fundingLinks}>
                     <a href={approvedRedirect} className="button button-dark">
                       Return to {appName}
@@ -511,8 +612,17 @@ export function McpConsent({
                         />
                         <span>
                           <strong>{permissionCopy[scope].title}</strong>
-                          <small>{permissionCopy[scope].description}</small>
+                          <small>
+                            {scope === 'generate' && hasFreeStarter
+                              ? 'Run your free starter images ($0) and pay-as-you-go generations using this workspace’s credit.'
+                              : permissionCopy[scope].description}
+                          </small>
                         </span>
+                        {scope === 'generate' && hasFreeStarter && (
+                          <span className={styles.freeBadge} data-testid="oauth-free-starter-badge">
+                            {remainingFreeUnits} free included
+                          </span>
+                        )}
                       </label>
                     ))}
                   </fieldset>
