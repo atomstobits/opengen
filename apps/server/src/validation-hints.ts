@@ -494,14 +494,22 @@ export function buildGenerationValidationHint(
       ? (rawInput as Record<string, unknown>)
       : undefined;
   let candidate = record;
+  let scopedIssues = issues;
   if (operationId === 'pricing.estimateBatch' && Array.isArray(record?.requests)) {
     const indexMatch = firstIssueField ? /^requests\[(\d+)\]/.exec(firstIssueField) : null;
     const itemIndex = indexMatch ? Number(indexMatch[1]) : 0;
-    const item = record.requests[itemIndex] ?? record.requests[0];
+    const effectiveIndex = record.requests[itemIndex] !== undefined ? itemIndex : 0;
+    const item = record.requests[effectiveIndex];
     candidate =
       item && typeof item === 'object' && !Array.isArray(item)
         ? (item as Record<string, unknown>)
         : undefined;
+    if (issues) {
+      const prefix = `requests[${effectiveIndex}]`;
+      scopedIssues = issues.filter(
+        (issue) => issue.field === prefix || issue.field.startsWith(`${prefix}.`),
+      );
+    }
   }
   const normalizedRaw = candidate ? normalizeGenerationInputRaw(candidate) : undefined;
   const effectiveCandidate =
@@ -545,7 +553,7 @@ export function buildGenerationValidationHint(
         capabilities.references?.types?.[0],
       );
       const suggestedFix = buildIssueSuggestedFix(
-        issues,
+        scopedIssues,
         capabilities,
         acceptedInputFields,
         canonicalId,
@@ -555,7 +563,7 @@ export function buildGenerationValidationHint(
         effectiveCandidate,
         canonicalId,
         matchedProfile.operation,
-        issues,
+        scopedIssues,
         capabilities,
         acceptedInputFields,
       );

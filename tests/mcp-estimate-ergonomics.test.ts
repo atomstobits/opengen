@@ -1312,6 +1312,25 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       expect(badWide.structuredContent.error.suggestedFix).toContain('"16:9"');
       expect(badWide.structuredContent.error.suggestedRequest.input.aspectRatio).toBe('16:9');
 
+      // 2b. Batch validation scopes suggestedRequest repairs strictly to the selected batch item's issues.
+      const badBatch = await callReadonly({
+        requests: [
+          {
+            modelId: 'openai/gpt-image-2',
+            operation: 'text-to-image',
+            input: { prompt: 'Portrait', aspectRatio: '4:5' },
+          },
+          {
+            modelId: 'openai/gpt-image-2',
+            operation: 'text-to-image',
+            input: { prompt: 'Banner', aspectRatio: '2:1' },
+          },
+        ],
+      });
+      expect(badBatch.isError).toBe(true);
+      expect(badBatch.structuredContent.error.suggestedFix).toContain('"3:4"');
+      expect(badBatch.structuredContent.error.suggestedRequest.input.aspectRatio).toBe('3:4');
+
       // 3. bytedance/seed-audio-1.5 dry-run accepts input.text -> prompt, and strips unsupported duration in suggestedRequest.
       const audioByText = await callReadonly({
         modelId: 'bytedance/seed-audio-1.5',
