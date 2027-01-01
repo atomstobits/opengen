@@ -14,7 +14,10 @@ import {
 } from '@media-router/engine';
 import { projectCustomerJob } from '../packages/engine/src/delivery-projection.js';
 import { classifyProviderErrorBody } from '../packages/engine/src/failure-classification.js';
-import { buildJobErrorSummary } from '../apps/web/app/job-error-summary.js';
+import {
+  buildAlternativeRouteDraft,
+  buildJobErrorSummary,
+} from '../apps/web/app/job-error-summary.js';
 import { privateStorageFixture } from './helpers/private-storage.js';
 import { keepOpen } from './helpers/keep-open';
 
@@ -258,6 +261,21 @@ describe('standardized OpenGen error taxonomy', () => {
     const emptyFailure = classifyProviderErrorBody({}, { defaultField: 'input.sourceMesh' });
     expect(emptyFailure.failureCategory).toBe('unknown');
 
+    // Generic model-selection errors on non-3D requests must NOT map to mesh_invalid / input.sourceMesh.
+    const genericInvalidModel = classifyProviderErrorBody(
+      { error: { message: 'Invalid model', type: 'invalid_request_error' } },
+      { httpStatus: 400 },
+    );
+    expect(genericInvalidModel).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'invalid_request',
+      structuredError: {
+        code: 'provider_invalid_input',
+        reason: 'invalid_input',
+      },
+    });
+    expect(genericInvalidModel.field).toBeUndefined();
+
     // fal 3d-rig poll rejection with opaque 422 body still resolves to mesh_invalid + input.sourceMesh.
     const rigRoute = catalog.routes.find((r) => r.id === 'fal-undisclosed/meshy-meshy-rigging')!;
     const rigDeployment = catalog.deployments.find((d) => d.id === rigRoute.deploymentId)!;
@@ -465,6 +483,30 @@ describe('standardized OpenGen error taxonomy', () => {
         alternativeRouteId: 'runway-undisclosed/openai-gpt-image-2',
       });
       expect(summary?.message).not.toMatch(/idempotencyKey/i);
+
+      // Switching from an unpinned fallback-enabled job disables fallback and clears conflicting filters.
+      const switchedDraft = buildAlternativeRouteDraft(
+        {
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
+          routing: {
+            fallback: true,
+            providerIds: ['replicate'],
+            endpointRegions: ['us-east-1'],
+            deploymentIds: ['replicate-undisclosed'],
+            preference: 'cost',
+          },
+          input: { prompt: 'Glass teapot.', resolution: '2K', quality: 'medium' },
+        },
+        'runway-undisclosed/openai-gpt-image-2',
+        catalog,
+      );
+      expect(switchedDraft.routeId).toBe('runway-undisclosed/openai-gpt-image-2');
+      expect(switchedDraft.routing?.fallback).toBe(false);
+      expect(switchedDraft.routing?.providerIds).toBeUndefined();
+      expect(switchedDraft.routing?.endpointRegions).toBeUndefined();
+      expect(switchedDraft.routing?.deploymentIds).toBeUndefined();
+      expect(switchedDraft.routing?.preference).toBe('cost');
     } finally {
       await engine.close();
       await pg.close();

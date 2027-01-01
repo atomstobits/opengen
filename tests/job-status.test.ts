@@ -99,7 +99,12 @@ describe('compact private job status', () => {
       jobId,
     ]);
     const sql = f.query.mock.calls[0]![0];
-    expect(sql).not.toMatch(/SELECT\s+\*|\binput\b|\boutputs\b|\bupstream_id\b|\bconnection_id\b/i);
+    // Only the scalar billing mode projection (`input->>'billing'`) may reference `input`;
+    // never load the whole `input` JSONB document or any output/upstream/connection fields.
+    const sqlWithoutBillingMode = sql.replace(/input->>'billing'/gi, '');
+    expect(sqlWithoutBillingMode).not.toMatch(
+      /SELECT\s+\*|\binput\b|\boutputs\b|\bupstream_id\b|\bconnection_id\b/i,
+    );
     expect(sql).toMatch(/^SELECT/);
   });
 
@@ -196,6 +201,38 @@ describe('compact private job status', () => {
     expect(() => projectJobStatus(row({ settled_micros: '-1' }))).toThrow(
       'Job status is temporarily unavailable.',
     );
+  });
+
+  it('projects legacy BYOK auth/quota and general errors consistently with full job reads', () => {
+    const byokAuth = projectJobStatus(
+      row({
+        status: 'failed',
+        reserved_micros: '0',
+        settled_micros: '0',
+        billing_mode: 'byok',
+        execution_error: { code: 'provider_failed', providerCode: 'authentication_error' },
+      }),
+    );
+    expect(byokAuth.structuredError).toMatchObject({
+      code: 'provider_failed',
+      reason: 'byok_credentials_invalid',
+      billingStatus: 'byok_provider_billed',
+    });
+
+    const byokGeneral = projectJobStatus(
+      row({
+        status: 'failed',
+        reserved_micros: '0',
+        settled_micros: null,
+        billing_mode: 'byok',
+        execution_error: { code: 'provider_failed', providerCode: 'internal_error' },
+      }),
+    );
+    expect(byokGeneral.structuredError).toMatchObject({
+      code: 'provider_failed',
+      reason: 'execution_failed',
+      billingStatus: 'byok_provider_billed',
+    });
   });
 });
 

@@ -1,11 +1,13 @@
 import {
   resolveCatalogRoute,
   type Catalog,
+  type GenerateInput,
   type Job,
   type JobError,
   type JobErrorBillingStatus,
   type JobErrorReason,
 } from '@media-router/contracts';
+import { validatePlaygroundRequest } from './playground-request';
 import { formatDeploymentLabel } from './route-identity';
 
 const usdFormatter = new Intl.NumberFormat('en-US', {
@@ -225,4 +227,32 @@ export function buildJobErrorSummary(
     alternativeRoutePrice,
     canEditRequest: structured?.recovery === 'edit_request',
   };
+}
+
+/**
+ * Builds a schema-valid pinned recovery draft for a suggested alternative route.
+ * Disables provider fallback and drops conflicting supplier/region/deployment pins so
+ * switching from an unpinned fallback-enabled job always produces an estimable, submittable draft.
+ */
+export function buildAlternativeRouteDraft(
+  sourceInput: GenerateInput,
+  targetRouteId: string,
+  catalog: Catalog,
+): GenerateInput {
+  const validated = validatePlaygroundRequest(sourceInput, catalog, sourceInput.modelId);
+  const {
+    providerIds: _providers,
+    endpointRegions: _regions,
+    deploymentIds: _deployments,
+    fallback: _fallback,
+    ...otherRouting
+  } = validated.routing ?? {};
+  const candidate: GenerateInput = {
+    ...validated,
+    routeId: targetRouteId,
+    ...(Object.keys(otherRouting).length > 0
+      ? { routing: { ...otherRouting, fallback: false } }
+      : { routing: undefined }),
+  };
+  return validatePlaygroundRequest(candidate, catalog, sourceInput.modelId);
 }

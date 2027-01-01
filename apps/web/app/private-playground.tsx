@@ -175,6 +175,7 @@ const WorldSessionPlayer = dynamic(
 import studio from './playground-studio.module.css';
 import type { UploadedReference } from './reference-upload';
 import { formatDisclosedRegion, formatRouteLabel, isDisclosedRegion } from './route-identity';
+import { buildAlternativeRouteDraft } from './job-error-summary';
 import type { AssetPreviewMap } from './structured-inputs';
 import { pageError, signInExpiredMessage, useSignInExpired } from './sign-in-expired';
 import { CopyButton, Icon, useRouteMetrics } from './ui';
@@ -4596,23 +4597,11 @@ export function Playground({
                             ? (targetRouteId) => {
                                 setResultError('');
                                 try {
-                                  const validated = validatePlaygroundRequest(
+                                  const nextDraft = buildAlternativeRouteDraft(
                                     job.input,
+                                    targetRouteId,
                                     catalog,
-                                    job.input.modelId,
                                   );
-                                  const {
-                                    providerIds: _providers,
-                                    endpointRegions: _regions,
-                                    ...otherRouting
-                                  } = validated.routing ?? {};
-                                  const nextDraft: GenerateInput = {
-                                    ...validated,
-                                    routeId: targetRouteId,
-                                    ...(Object.keys(otherRouting).length > 0
-                                      ? { routing: otherRouting }
-                                      : { routing: undefined }),
-                                  };
                                   const target = recoveryContext(
                                     session,
                                     nextDraft.modelId,

@@ -483,7 +483,7 @@ const MEDIA_FORMAT_RE =
   /(?:unsupported[_\s-]?(?:media|file|image|video|audio|output)?[_\s-]?(?:type|format|codec)|invalid[_\s-]?(?:file|image|video|audio|format|mime)|corrupt(?:ed)?\s+(?:image|video|audio|file)|decode\s+(?:image|video|audio)\s+failed)/i;
 
 const MESH_INVALID_RE =
-  /(?:(?:invalid|unsupported|corrupt(?:ed)?|malformed|empty|non-?humanoid|unriggable)\s+(?:3d\s+)?(?:mesh|model|glb|gltf|geometry|skeleton)|(?:failed|unable|cannot|could\s+not)\s+to\s+(?:rig|load\s+(?:the\s+)?(?:3d\s+)?(?:mesh|model|glb|gltf))|rig(?:ging)?\s+(?:failed|error|not\s+supported|requires|only\s+supports)|(?:requires|must\s+be|expected)\s+(?:a\s+)?(?:humanoid|biped)\s+(?:mesh|model|character|3d)|non-?manifold|polycount|face[_\s-]?count|topology\s+(?:error|invalid|unsupported)|\bglb\b|\bgltf\b)/i;
+  /(?:(?:invalid|unsupported|corrupt(?:ed)?|malformed|empty|non-?humanoid|unriggable)\s+(?:3d\s+(?:mesh|model|geometry|skeleton)|mesh|glb|gltf|skeleton)|(?:failed|unable|cannot|could\s+not)\s+to\s+(?:rig|load\s+(?:the\s+)?(?:3d\s+(?:mesh|model)|mesh|glb|gltf))|rig(?:ging)?\s+(?:failed|error|not\s+supported|requires|only\s+supports)|(?:requires|must\s+be|expected)\s+(?:a\s+)?(?:humanoid|biped)\s+(?:mesh|3d\s+model|character|3d)|non-?manifold|polycount|face[_\s-]?count|topology\s+(?:error|invalid|unsupported)|\bglb\b|\bgltf\b)/i;
 
 const PROMPT_TOO_LONG_RE =
   /(?:prompt[_\s-]?(?:too[_\s-]?long|exceeds|length|limit)|text[_\s-]?(?:too[_\s-]?long|exceeds|length|limit)|max(?:imum)?\s+(?:prompt|text|character|token)\s*(?:length|limit))/i;
