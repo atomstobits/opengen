@@ -1144,7 +1144,7 @@ test.describe('Reverse Video', () => {
     const alert = page.locator('#composer [role="alert"]');
     await expect(alert).toContainText('2 free social video link previews');
     if (process.env.OPENGEN_EDITION === 'ee') {
-      await expect(alert.getByTestId('skills-error-quick-topup-cta')).toHaveText('Pay $10');
+      await expect(alert.getByTestId('skills-error-quick-topup-cta')).toHaveText('Pay $5');
       const chooseOther = alert.getByTestId('skills-error-choose-amount-cta');
       await expect(chooseOther).toHaveText('Choose other amount');
       await expect(chooseOther).toHaveAttribute(
