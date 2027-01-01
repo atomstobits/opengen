@@ -185,10 +185,19 @@ export function McpConsent({
     : canGenerate;
   const showStarterPrompt = hasFreeStarter && canGenerateInClient;
   const needsFunding = selectedBalanceMicros === 0 && canGenerate;
-  const billingHref = workspace
-    ? `/billing?workspace=${encodeURIComponent(workspace)}&source=mcp&topup=1&amount=10`
-    : '/billing?source=mcp&topup=1&amount=10';
   const showBilling = webEditionClient.features.billing;
+  const rawMinTopUpCents = webEditionClient.quickTopUp?.minAmountCents;
+  const minTopUpCents =
+    typeof rawMinTopUpCents === 'number' &&
+    Number.isFinite(rawMinTopUpCents) &&
+    rawMinTopUpCents > 0
+      ? Math.round(rawMinTopUpCents)
+      : 500;
+  const minTopUpAmount =
+    minTopUpCents % 100 === 0 ? String(minTopUpCents / 100) : (minTopUpCents / 100).toFixed(2);
+  const billingHref = workspace
+    ? `/billing?workspace=${encodeURIComponent(workspace)}&source=mcp&topup=1&amount=${minTopUpAmount}`
+    : `/billing?source=mcp&topup=1&amount=${minTopUpAmount}`;
   const generateSummaryPhrase = hasFreeStarter
     ? `run your ${remainingFreeUnits} free starter ${remainingFreeUnits === 1 ? 'image' : 'images'} ($0) and pay-as-you-go generations using this workspace’s credit`
     : 'submit paid generations using this workspace’s credit';
@@ -404,7 +413,7 @@ export function McpConsent({
                             Try a free image
                           </a>
                           <a href={billingHref} className="button button-outline">
-                            Add $10 credit
+                            Add ${minTopUpAmount} credit
                           </a>
                           <a href="/app/keys" className={styles.secondaryLink}>
                             Connected apps
@@ -413,7 +422,7 @@ export function McpConsent({
                       ) : (
                         <>
                           <a href={billingHref} className="button button-dark">
-                            Add $10 credit
+                            Add ${minTopUpAmount} credit
                           </a>
                           <a href="/app/keys" className="button button-outline">
                             Connected apps
@@ -544,7 +553,7 @@ export function McpConsent({
                       : hasFreeStarter && !canGenerateInClient
                         ? `This connection has read-only access — reauthorize with Generate permission from ${appName} to run your ${remainingFreeUnits} free starter ${remainingFreeUnits === 1 ? 'image' : 'images'} in chat, or try them in Playground.`
                         : showBilling
-                          ? 'Need credit to start generating? Add $10 credit or try a free model in Playground.'
+                          ? `Need credit to start generating? Add $${minTopUpAmount} credit or try a free model in Playground.`
                           : 'Ready to test? Open Playground or configure BYOK provider keys.'}
                   </p>
                   {showStarterPrompt && (
@@ -573,7 +582,7 @@ export function McpConsent({
                         rel="noopener noreferrer"
                         className="button button-outline"
                       >
-                        Add $10 credit
+                        Add ${minTopUpAmount} credit
                       </a>
                     )}
                     <a

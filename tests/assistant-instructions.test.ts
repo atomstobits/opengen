@@ -224,7 +224,7 @@ describe('what OpenGen tells assistants', () => {
     );
     for (const rule of [trustsAnyZeroCap, makesAnyImageFromWords, forbidsTheSameKey])
       expect(problems(pages, rule), rule.name).toEqual([]);
-    // Each gateway sets its own smallest top-up. opengen.dev changed it from $5 to $10.
+    // Each gateway sets its own smallest top-up; docs should not hardcode a numeric minTopUpUsd field value.
     expect(problems(pages, (text) => text.match(/minTopUpUsd`? \(`?\d+/g) ?? [])).toEqual([]);
   });
 
@@ -290,7 +290,7 @@ describe('what OpenGen tells assistants', () => {
     expect(first).toMatch(/Once the job has succeeded, say which model and route made the image/);
     expect(first).toMatch(/If it is still running or has failed, say that instead/);
     expect(before).toMatch(/readiness check only when/);
-    expect(agentEntry(ORIGIN)).not.toMatch(/\$5(?!\d)/);
+    expect(agentEntry(ORIGIN)).not.toMatch(/\$10(?!\d)/);
   });
 
   it('writes a paragraph that llms.txt and the skill share only once', async () => {
