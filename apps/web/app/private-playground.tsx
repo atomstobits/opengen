@@ -72,6 +72,7 @@ import {
   formatFreeOfferActionLabel,
   formatFreeOfferSwitchNotice,
   parsePlaygroundFreeOffer,
+  writeFreeOfferHandoff,
   type ResolvedPlaygroundFreeOffer,
 } from './playground-free-offer';
 import { buildFreeGenerationUpgradeBridge } from './playground-free-upgrade';
@@ -3310,6 +3311,30 @@ export function Playground({
       )}
     </div>
   );
+  const signedInFreeOffer = useMemo(
+    () =>
+      activeOfferTarget?.modelId &&
+      activeOfferTarget.routeId &&
+      typeof remainingFreeUnits === 'number' &&
+      remainingFreeUnits > 0
+        ? parsePlaygroundFreeOffer(
+            {
+              modelId: activeOfferTarget.modelId,
+              operation: activeOfferTarget.operation ?? 'text-to-image',
+              routeId: activeOfferTarget.routeId,
+              remainingFreeUnits,
+            },
+            catalog,
+          )
+        : null,
+    [
+      activeOfferTarget?.modelId,
+      activeOfferTarget?.operation,
+      activeOfferTarget?.routeId,
+      remainingFreeUnits,
+      catalog,
+    ],
+  );
   const showSignedInContextBar = Boolean(
     !authorityPending &&
     session.authenticated &&
@@ -3329,7 +3354,7 @@ export function Playground({
           ? 'Ready to generate at $0 — no card needed'
           : `Switch to ${offerName} for $0 or run ${model.name} with credit`,
         actionKind:
-          !selectionMatchesFreeOffer && activeOfferTarget?.href
+          !selectionMatchesFreeOffer && (signedInFreeOffer || activeOfferTarget?.href)
             ? ('try-free' as const)
             : verifiedAvailableMicros === 0 && billingHref
               ? ('billing' as const)
@@ -3362,6 +3387,7 @@ export function Playground({
   }, [
     showSignedInContextBar,
     remainingFreeUnits,
+    signedInFreeOffer,
     activeOfferTarget?.modelName,
     activeOfferTarget?.href,
     selectionMatchesFreeOffer,
@@ -3546,8 +3572,41 @@ export function Playground({
               <span>{signedInBarStatus.detail}</span>
             </div>
             <div className={studio.signedInActions}>
-              {signedInBarStatus.actionKind === 'try-free' && activeOfferTarget?.href ? (
-                <a className={studio.signedInSecondary} href={activeOfferTarget.href}>
+              {signedInBarStatus.actionKind === 'try-free' &&
+              signedInFreeOffer &&
+              (onModelDraft || signedInFreeOffer.model.id === model.id) ? (
+                <button
+                  type="button"
+                  className={studio.signedInSecondary}
+                  onClick={() => applyFreeOffer(signedInFreeOffer)}
+                >
+                  <span>Try free</span>
+                  <Icon name="arrow" size={12} />
+                </button>
+              ) : signedInBarStatus.actionKind === 'try-free' &&
+                (signedInFreeOffer?.href ?? activeOfferTarget?.href) ? (
+                <a
+                  className={studio.signedInSecondary}
+                  href={signedInFreeOffer?.href ?? activeOfferTarget!.href}
+                  onClick={() => {
+                    if (!signedInFreeOffer) return;
+                    const targetContext = recoveryContext(
+                      session,
+                      signedInFreeOffer.model.id,
+                      signedInFreeOffer.operation,
+                    );
+                    if (!targetContext) return;
+                    const { draft: nextDraft, preservedPrompt } = buildFreeOfferDraft(
+                      signedInFreeOffer,
+                      draftRef.current,
+                      catalog,
+                    );
+                    writeFreeOfferHandoff(targetContext, {
+                      draft: nextDraft,
+                      notice: formatFreeOfferSwitchNotice(signedInFreeOffer, preservedPrompt),
+                    });
+                  }}
+                >
                   <span>Try free</span>
                   <Icon name="arrow" size={12} />
                 </a>

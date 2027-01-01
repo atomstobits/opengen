@@ -776,6 +776,8 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(playgroundTsx).toContain(
       "data-mobile-tabs={narrow.tabs && !isWorldSession ? 'true' : undefined}",
     );
+    expect(playgroundTsx).toContain('onClick={() => applyFreeOffer(signedInFreeOffer)}');
+    expect(playgroundTsx).toContain('writeFreeOfferHandoff(targetContext,');
     expect(playgroundTsx).toMatch(/const PlaygroundInlineAuthModal = dynamic\(/);
     expect(bannerCss).toMatch(/\.banner\s*\{[^}]*min-height:\s*58px;/s);
     expect(bannerCss).toMatch(

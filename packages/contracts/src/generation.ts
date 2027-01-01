@@ -2056,11 +2056,20 @@ export function normalizeGenerationInputRaw(value: unknown): unknown {
     }
   }
   if ('image_size' in inputRecord && inputRecord.image_size !== undefined) {
-    const targetKey =
-      acceptedFields.has('size') && inputRecord.size === undefined
+    const rawImageSize = inputRecord.image_size;
+    const isDimensionValue =
+      (typeof rawImageSize === 'object' && rawImageSize !== null && !Array.isArray(rawImageSize)) ||
+      (typeof rawImageSize === 'string' && canonicalizeSizeValue(rawImageSize) !== rawImageSize);
+    const targetKey = isDimensionValue
+      ? acceptedFields.has('size') && inputRecord.size === undefined
         ? 'size'
         : acceptedFields.has('resolution') && inputRecord.resolution === undefined
           ? 'resolution'
+          : undefined
+      : acceptedFields.has('resolution') && inputRecord.resolution === undefined
+        ? 'resolution'
+        : acceptedFields.has('size') && inputRecord.size === undefined
+          ? 'size'
           : undefined;
     if (targetKey) {
       const target = ensureMutableInput();

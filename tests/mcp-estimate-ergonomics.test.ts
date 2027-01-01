@@ -910,6 +910,36 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       expect(snakeCaseImage.isError).not.toBe(true);
       expect(snakeCaseImage.structuredContent.recommendedMaxCostMicros).toBeGreaterThan(0);
 
+      // Resolution tier values in `image_size` map to `resolution` (not `size`) even when the model accepts both.
+      const snakeCaseImageTier = await callReadonly('estimate_cost', {
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'text-to-image',
+        input: {
+          prompt: 'Minimal ceramic lamp',
+          image_size: '2K',
+        },
+      });
+      expect(snakeCaseImageTier.isError).not.toBe(true);
+      expect(snakeCaseImageTier.structuredContent.recommendedMaxCostMicros).toBeGreaterThan(0);
+
+      // REST validation hints normalize aliases and string booleans before deriving allowedValues/suggestedFix.
+      const restStringDraft = await app.inject({
+        method: 'POST',
+        url: '/v1/pricing/estimate',
+        payload: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          input: {
+            prompt: 'Slow pan across forest',
+            draft: 'true',
+            resolution: '720p',
+          },
+        },
+      });
+      expect(restStringDraft.statusCode).toBe(400);
+      expect(restStringDraft.json().error.allowedValues).toMatchObject({ resolution: ['480p'] });
+      expect(restStringDraft.json().error.suggestedFix).toContain('Set input.resolution to "480p"');
+
       // Single-operation model auto-infers operation when omitted.
       const singleOpInferred = await callReadonly('estimate_cost', {
         modelId: 'google/genie-4',

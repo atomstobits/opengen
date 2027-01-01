@@ -1,5 +1,8 @@
 import { canonicalModelId, type GenerationIssue } from '@media-router/contracts';
-import { capabilitiesForRequest } from '@media-router/contracts/generation';
+import {
+  capabilitiesForRequest,
+  normalizeGenerationInputRaw,
+} from '@media-router/contracts/generation';
 import {
   closestModelIds,
   findRetiredModel,
@@ -243,8 +246,15 @@ export function buildGenerationValidationHint(
         ? (item as Record<string, unknown>)
         : undefined;
   }
-  const rawModelId = typeof candidate?.modelId === 'string' ? candidate.modelId.trim() : '';
-  const rawOperation = typeof candidate?.operation === 'string' ? candidate.operation.trim() : '';
+  const normalizedRaw = candidate ? normalizeGenerationInputRaw(candidate) : undefined;
+  const effectiveCandidate =
+    normalizedRaw && typeof normalizedRaw === 'object' && !Array.isArray(normalizedRaw)
+      ? (normalizedRaw as Record<string, unknown>)
+      : candidate;
+  const rawModelId =
+    typeof effectiveCandidate?.modelId === 'string' ? effectiveCandidate.modelId.trim() : '';
+  const rawOperation =
+    typeof effectiveCandidate?.operation === 'string' ? effectiveCandidate.operation.trim() : '';
   const matchedModel = rawModelId ? getModel(rawModelId) : undefined;
   const canonicalId = matchedModel?.id ?? (rawModelId ? canonicalModelId(rawModelId) : '');
   const exampleOf = (modelId: string) => {
@@ -267,7 +277,7 @@ export function buildGenerationValidationHint(
         ...matchedProfile.modelSpecificArguments,
       ];
       const { capabilities } = capabilitiesForRequest(
-        { modelId: canonicalId, operation: rawOperation, input: candidate?.input },
+        { modelId: canonicalId, operation: rawOperation, input: effectiveCandidate?.input },
         matchedProfile.capabilities,
       );
       const allowedValues = buildAllowedValues(capabilities, acceptedInputFields);
