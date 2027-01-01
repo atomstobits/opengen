@@ -122,6 +122,7 @@ const BYPASS_PREFIXES = [
   '/oauth',
   '/device',
   '/auth',
+  '/billing/pay',
   '/media',
   '/.well-known',
   '/webhooks',

@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { createEngine, revalidateGovernanceAuthority } from '@media-router/engine';
 import { buildApp } from '../apps/server/src/app';
 import type { ServerExtension } from '../apps/server/src/extensions';
+import { isBypassedPath } from '../apps/web/app/agentic-markdown';
+import { HEAD as billingPayHead } from '../apps/web/app/billing/pay/[token]/route';
 import { createForwarder } from '../apps/web/app/proxy';
 import { registeredBackendPath } from '../apps/web/app/registered-http';
 
@@ -753,6 +755,105 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
     );
     expect(crawlerRes.status).toBe(403);
     expect(seen).toHaveLength(2);
+  });
+
+  it('registers and forwards GET /billing/pay/:token without cookies/auth, strips query params, blocks crawlers, and forwards 303 redirects with no-referrer', async () => {
+    expect(registeredBackendPath('/billing/pay/og_bp_test_token_123456', 'GET')).toBe(true);
+    expect(registeredBackendPath('/billing/pay/og_bp_test_token_123456', 'HEAD')).toBe(false);
+    expect(registeredBackendPath('/billing/pay/og_bp_test_token_123456', 'POST')).toBe(false);
+    expect(registeredBackendPath('/billing/pay/og_bp_test_token_123456', 'DELETE')).toBe(false);
+    expect(registeredBackendPath('/billing/pay/a/b', 'GET')).toBe(false);
+    expect(registeredBackendPath('/billing/pay/..', 'GET')).toBe(false);
+    expect(isBypassedPath('/billing/pay/og_bp_test_token_123456')).toBe(true);
+
+    const seen: Array<{
+      url: string;
+      method: string;
+      ua: string | null;
+      cookie: string | null;
+      authorization: string | null;
+      secPurpose: string | null;
+      clientIpProof: string | null;
+    }> = [];
+    const forwarder = createForwarder({
+      env: {
+        MEDIA_ROUTER_API_URL: 'https://api.opengen.example',
+        OPENGEN_PROXY_CLIENT_SECRET: 's'.repeat(48),
+      },
+      clientIp: '203.0.113.42',
+      request: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        seen.push({
+          url: String(input),
+          method: init?.method ?? 'GET',
+          ua: headers.get('user-agent'),
+          cookie: headers.get('cookie'),
+          authorization: headers.get('authorization'),
+          secPurpose: headers.get('sec-purpose'),
+          clientIpProof: headers.get('x-opengen-client-ip-proof'),
+        });
+        return new Response(null, {
+          status: 303,
+          headers: {
+            location: 'https://checkout.stripe.com/c/pay/cs_live_test_123',
+            'cache-control': 'no-store',
+            'referrer-policy': 'no-referrer',
+            'x-robots-tag': 'noindex, nofollow',
+            'set-cookie': 'should_not_forward=1; Path=/',
+          },
+        });
+      }) as unknown as typeof fetch,
+    });
+
+    const claudeUa = 'Mozilla/5.0 AppleWebKit/537.36 Claude/0.9.1 Electron/34.0.0';
+    const res = await forwarder(
+      new Request(
+        'https://opengen.example/billing/pay/og_bp_test_token_123456?utm_source=chatgpt.com',
+        {
+          method: 'GET',
+          headers: {
+            'user-agent': claudeUa,
+            cookie: 'og_session=secret',
+            authorization: 'Bearer secret',
+            'sec-purpose': 'none',
+          },
+        },
+      ),
+      '/billing/pay/og_bp_test_token_123456?utm_source=chatgpt.com',
+    );
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('https://checkout.stripe.com/c/pay/cs_live_test_123');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('content-type')).toBeNull();
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      url: 'https://api.opengen.example/billing/pay/og_bp_test_token_123456',
+      method: 'GET',
+      ua: claudeUa,
+      cookie: null,
+      authorization: null,
+      secPurpose: 'none',
+    });
+    expect(seen[0]!.clientIpProof).toMatch(/^v1\.\d+\./);
+
+    const crawlerRes = await forwarder(
+      new Request('https://opengen.example/billing/pay/og_bp_test_token_123456', {
+        method: 'GET',
+        headers: { 'user-agent': 'Googlebot/2.1 (+http://www.google.com/bot.html)' },
+      }),
+      '/billing/pay/og_bp_test_token_123456',
+    );
+    expect(crawlerRes.status).toBe(403);
+    expect(seen).toHaveLength(1);
+
+    const headRes = billingPayHead();
+    expect(headRes.status).toBe(405);
+    expect(headRes.headers.get('allow')).toBe('GET');
+    expect(headRes.headers.get('cache-control')).toBe('no-store');
+    expect(headRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
   });
 });
 

@@ -148,6 +148,13 @@ export function registeredBackendPath(path: string, method: string): boolean {
     (segments.length === 2 || (segments.length === 3 && segments[2] === 'download'))
   )
     return true;
+  if (
+    method === 'GET' &&
+    segments?.[0] === 'billing' &&
+    segments[1] === 'pay' &&
+    segments.length === 3
+  )
+    return true;
   return (
     (['GET', 'HEAD', 'OPTIONS'].includes(method) &&
       [
