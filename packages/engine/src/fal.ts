@@ -2185,7 +2185,10 @@ export function createFalAdapter(
           context.attemptStartedAt,
           false,
         );
-        const classified = classifyProviderErrorBody(status);
+        const defaultField = context.input.operation === '3d-rig' ? 'input.sourceMesh' : undefined;
+        const classified = classifyProviderErrorBody(status, {
+          ...(defaultField ? { defaultField } : {}),
+        });
         const failureCategory = isFalPolicySignal(status) ? 'policy' : classified.failureCategory;
         const structuredError =
           failureCategory === classified.failureCategory
@@ -2277,9 +2280,14 @@ export function createFalAdapter(
             context.attemptStartedAt,
             false,
           );
+          const defaultField =
+            context.input.operation === '3d-rig' ? 'input.sourceMesh' : undefined;
           const classified = terminalMissingResult
             ? null
-            : classifyProviderErrorBody(errorBody, { httpStatus: resultResponse.status });
+            : classifyProviderErrorBody(errorBody, {
+                httpStatus: resultResponse.status,
+                ...(defaultField ? { defaultField } : {}),
+              });
           const failureCategory = terminalMissingResult
             ? 'technical'
             : isFalPolicySignal(errorBody)
@@ -2354,7 +2362,10 @@ export function createFalAdapter(
           context.attemptStartedAt,
           false,
         );
-        const classified = classifyProviderErrorBody(output);
+        const defaultField = context.input.operation === '3d-rig' ? 'input.sourceMesh' : undefined;
+        const classified = classifyProviderErrorBody(output, {
+          ...(defaultField ? { defaultField } : {}),
+        });
         const failureCategory = isFalPolicySignal(output) ? 'policy' : classified.failureCategory;
         const structuredError =
           failureCategory === classified.failureCategory

@@ -6,9 +6,9 @@ import type {
   JobStatusView as CoreJobStatusView,
 } from '@media-router/contracts';
 import {
-  normalizeJobError,
   normalizeJobProgress,
   normalizeJobTimings,
+  projectJobError,
   type JobError,
   type JobProgress,
   type JobTimings,
@@ -89,6 +89,8 @@ function cancellationState(value: string | null | undefined): CancellationState 
 
 /** Projection changes, including settlement after completion, invalidate the revision. */
 export function projectJobStatus(row: JobStatusRow): ExecutionStatusView {
+  const reservedMicros = money(row.reserved_micros);
+  const settledMicros = row.settled_micros === null ? null : money(row.settled_micros);
   const body = {
     id: row.id,
     status: row.status,
@@ -104,10 +106,14 @@ export function projectJobStatus(row: JobStatusRow): ExecutionStatusView {
     deploymentId: row.deployment_id,
     createdAt: timestamp(row.created_at),
     updatedAt: timestamp(row.updated_at),
-    reservedMicros: money(row.reserved_micros),
-    settledMicros: row.settled_micros === null ? null : money(row.settled_micros),
+    reservedMicros,
+    settledMicros,
     progress: normalizeJobProgress(row.execution_progress),
-    structuredError: normalizeJobError(row.execution_error),
+    structuredError: projectJobError(row.execution_error, {
+      reservedMicros,
+      settledMicros,
+      status: row.status,
+    }),
     timings: normalizeJobTimings(row.execution_timings),
   };
   return {

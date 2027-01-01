@@ -286,7 +286,9 @@ describe('published raw HTTP schemas', () => {
     const error = {
       code: 'provider_invalid_input',
       category: 'invalid_input',
-      message: 'The provider reported an invalid input.',
+      reason: 'unsupported_duration',
+      billingStatus: 'not_charged',
+      message: 'The requested duration is not supported on this route.',
       retryable: false,
       recovery: 'edit_request',
       field: 'input.duration',
@@ -296,6 +298,8 @@ describe('published raw HTTP schemas', () => {
     expect(validate({ ...error, recovery: 'regenerate' })).toBe(false);
     expect(validate({ ...error, retryable: 'yes' })).toBe(false);
     expect(validate({ ...error, category: 'invented' })).toBe(false);
+    expect(validate({ ...error, reason: 'invented_reason' })).toBe(false);
+    expect(validate({ ...error, billingStatus: 'refunded' })).toBe(false);
   });
 
   it('documents the status backpressure response using the common safe error envelope', () => {

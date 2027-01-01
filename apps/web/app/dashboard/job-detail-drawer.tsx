@@ -3,6 +3,7 @@
 import { useRef } from 'react';
 import { codeVideoFiles, type Job } from '@media-router/contracts';
 import { buildMediaDownloadUrl } from '../audio-waveform-player';
+import { JobErrorBanner } from '../job-error-banner';
 import { LazyModel3dViewer } from '../model-3d-viewer-lazy';
 import { hasPlaceholderRegion } from '../route-identity';
 import { CopyButton, Icon } from '../ui';
@@ -143,17 +144,22 @@ export function JobDetailDrawer({ jobId, job, loading, error, onClose }: JobDeta
                 </div>
               )}
 
-              {job.error && <p className="error-notice">{job.error}</p>}
+              {(job.structuredError || job.error) && <JobErrorBanner job={job} />}
 
-              {(job.deliveryStatus === 'failed' || job.deliveryStatus === 'partial') && (
+              {job.deliveryStatus === 'partial' && (
                 <p className="error-notice">
-                  The provider’s generation finished, but{' '}
-                  {job.deliveryStatus === 'partial'
-                    ? 'some outputs could not be delivered'
-                    : 'output delivery failed'}
-                  . Keep this job ID for recovery. A new generation can charge again.
+                  Generation finished, but some outputs could not be delivered. Contact support with
+                  this job ID rather than submitting a duplicate request.
                 </p>
               )}
+              {job.deliveryStatus === 'failed' &&
+                job.status === 'succeeded' &&
+                !job.structuredError && (
+                  <p className="error-notice">
+                    Generation finished, but output delivery failed. Contact support with this job
+                    ID rather than submitting a duplicate request.
+                  </p>
+                )}
 
               {job.outputs.length > 0 && (
                 <div className={`${styles.drawerOutputs} workspace-outputs`}>

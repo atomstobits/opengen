@@ -23,9 +23,57 @@ export interface JobAlternativeRoute {
   estimatedCostMicros: number | null;
   recommendedMaxCostMicros: number | null;
 }
+export const jobErrorReasons = [
+  'content_policy',
+  'output_moderated',
+  'human_face_restricted',
+  'invalid_input',
+  'unsupported_aspect_ratio',
+  'unsupported_resolution',
+  'unsupported_duration',
+  'unsupported_voice',
+  'unsupported_media_format',
+  'media_dimensions_out_of_range',
+  'media_duration_out_of_range',
+  'media_file_too_large',
+  'media_download_failed',
+  'mesh_invalid',
+  'prompt_too_long',
+  'task_type_mismatch',
+  'asset_ingestion_failed',
+  'draft_expired',
+  'route_unavailable',
+  'rate_limited',
+  'service_overloaded',
+  'execution_timeout',
+  'execution_failed',
+  'byok_credentials_invalid',
+  'byok_quota_exceeded',
+  'delivery_failed',
+  'delivery_expired',
+  'delivery_unavailable',
+  'status_unavailable',
+  'capacity_full',
+  'input_preparation_unavailable',
+  'start_deadline_exceeded',
+  'cancelled',
+  'interrupted',
+  'outcome_pending',
+  'byok_outcome_unknown',
+] as const;
+export type JobErrorReason = (typeof jobErrorReasons)[number];
+export const jobErrorBillingStatuses = [
+  'not_charged',
+  'hold_pending',
+  'charged',
+  'byok_provider_billed',
+] as const;
+export type JobErrorBillingStatus = (typeof jobErrorBillingStatuses)[number];
 export interface JobError {
   code: string;
   category: 'invalid_input' | 'policy' | 'technical' | 'unknown';
+  reason?: JobErrorReason;
+  billingStatus?: JobErrorBillingStatus;
   message: string;
   retryable: boolean;
   recovery: 'same_job' | 'edit_request' | 'operator' | 'none';

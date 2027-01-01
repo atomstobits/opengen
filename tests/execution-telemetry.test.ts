@@ -25,7 +25,8 @@ describe('safe execution errors', () => {
     expect(safe).toEqual({
       code: 'status_unavailable',
       category: 'technical',
-      message: 'Provider status is temporarily unavailable. Resume reading the same job.',
+      reason: 'status_unavailable',
+      message: 'Generation status is temporarily unavailable. Keep checking this same job.',
       retryable: true,
       recovery: 'same_job',
     });

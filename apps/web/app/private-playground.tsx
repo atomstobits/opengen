@@ -4589,6 +4589,61 @@ export function Playground({
                               }
                             : undefined
                         }
+                        onSwitchRoute={
+                          job &&
+                          job.input.modelId === model.id &&
+                          context.scopes.includes('generate')
+                            ? (targetRouteId) => {
+                                setResultError('');
+                                try {
+                                  const validated = validatePlaygroundRequest(
+                                    job.input,
+                                    catalog,
+                                    job.input.modelId,
+                                  );
+                                  const {
+                                    providerIds: _providers,
+                                    endpointRegions: _regions,
+                                    ...otherRouting
+                                  } = validated.routing ?? {};
+                                  const nextDraft: GenerateInput = {
+                                    ...validated,
+                                    routeId: targetRouteId,
+                                    ...(Object.keys(otherRouting).length > 0
+                                      ? { routing: otherRouting }
+                                      : { routing: undefined }),
+                                  };
+                                  const target = recoveryContext(
+                                    session,
+                                    nextDraft.modelId,
+                                    nextDraft.operation,
+                                  );
+                                  const matchingLineage = target
+                                    ? (readRecovery(sessionStorage, target, 'lineage', isLineage) ??
+                                      [])
+                                    : lineage;
+                                  const resolved = resolveCatalogRoute(
+                                    catalog,
+                                    targetRouteId,
+                                  )?.route;
+                                  const routeName = resolved
+                                    ? formatRouteLabel(
+                                        routeIdentity(catalog, resolved, nextDraft.operation),
+                                      )
+                                    : targetRouteId;
+                                  setWorkspaceTab('playground');
+                                  setMobilePane('input');
+                                  applyResultDraft(
+                                    nextDraft,
+                                    matchingLineage,
+                                    `Switched route to ${routeName}. Review the updated price and submit when ready.`,
+                                  );
+                                } catch (cause) {
+                                  setResultError((cause as Error).message);
+                                }
+                              }
+                            : undefined
+                        }
                         onNewAttempt={
                           job &&
                           isTerminal(job) &&

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import {
+  jobErrorBillingStatuses,
+  jobErrorReasons,
   worldSessionCreateRequestSchema,
   worldSessionEndReasons,
   worldSessionProtocols,
@@ -196,6 +198,16 @@ const structuredJobError: Schema = {
   properties: {
     code: string,
     category: { enum: ['invalid_input', 'policy', 'technical', 'unknown'] },
+    reason: {
+      enum: [...jobErrorReasons],
+      description:
+        'Canonical provider-agnostic OpenGen error reason (distinguishes managed route_unavailable from BYOK credential/quota errors and deduplicates upstream error codes).',
+    },
+    billingStatus: {
+      enum: [...jobErrorBillingStatuses],
+      description:
+        'Verified billing impact derived strictly from persisted job settlement state (not_charged, hold_pending, charged, or byok_provider_billed).',
+    },
     message: string,
     retryable: { type: 'boolean' },
     recovery: { enum: ['same_job', 'edit_request', 'operator', 'none'] },
@@ -211,7 +223,7 @@ const structuredJobError: Schema = {
       required: ['routeId', 'estimatedCostMicros', 'recommendedMaxCostMicros'],
       additionalProperties: false,
       description:
-        'Cheapest healthy executable alternative route suggested when a pre-acceptance rate-limit, quota, availability, or credential rejection could not fail over automatically.',
+        'Cheapest healthy executable alternative route suggested when a verified zero-bill rate-limit, quota, availability, credential, timeout, or internal execution failure could not fail over automatically.',
     },
   },
   required: ['code', 'category', 'message', 'retryable', 'recovery'],
