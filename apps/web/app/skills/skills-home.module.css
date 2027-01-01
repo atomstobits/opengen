@@ -678,22 +678,51 @@
   .dock {
     display: grid;
     align-items: center;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 7px;
     position: fixed;
     bottom: calc(9px + env(safe-area-inset-bottom));
     inset-inline: 9px;
+    height: 60px;
+    box-sizing: border-box;
     padding: 6px;
     z-index: 15;
     border-radius: 15px;
     background: var(--surface);
     border: 1px solid var(--line);
     box-shadow: 0 7px 23px #0007;
+    contain: layout style size;
+    overflow: clip;
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      transform 0.16s ease,
+      opacity 0.16s ease,
+      visibility 0s linear 0s;
+  }
+  .dock[data-open='false'],
+  :global(body:has(dialog[open], input:focus, textarea:focus, select:focus)) .dock {
+    transform: translate3d(0, calc(100% + 24px), 0);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      transform 0.16s ease,
+      opacity 0.16s ease,
+      visibility 0s linear 0.16s;
   }
   .dock .copy,
   .dock .join {
     display: flex;
-    min-height: 45px;
+    height: 46px;
+    min-height: 46px;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 0 8px;
+    overflow: hidden;
+    white-space: nowrap;
     font-size: 14px;
     gap: 3px;
     margin: 0;
@@ -704,11 +733,23 @@
     border: 1px solid var(--control-line);
     gap: 7px;
   }
+  .dock .join > span,
+  .dock .join small {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.15;
+  }
   .dock .join small {
     font-size: 10px;
   }
+}
+@media (max-width: 540px) and (prefers-reduced-motion: reduce) {
+  .dock,
+  .dock[data-open='false'],
   :global(body:has(dialog[open], input:focus, textarea:focus, select:focus)) .dock {
-    display: none;
+    transition: none;
   }
 }
 .tools tr td span {

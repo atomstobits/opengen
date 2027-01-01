@@ -319,6 +319,8 @@ export function CopyButton({
 }) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
+  const resetTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(resetTimerRef.current), []);
   const isCopied = copied || copiedExternal;
   // An input drops line breaks, which would turn two commands into one.
   const ManualField = text.includes('\n') ? 'textarea' : 'input';
@@ -326,11 +328,13 @@ export function CopyButton({
     onCopyStart?.();
     try {
       await navigator.clipboard.writeText(text);
+      window.clearTimeout(resetTimerRef.current);
       setCopied(true);
       setFailed(false);
       onCopied?.();
-      setTimeout(() => setCopied(false), 1800);
+      resetTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
     } catch {
+      window.clearTimeout(resetTimerRef.current);
       setCopied(false);
       setFailed(true);
     }
@@ -349,7 +353,9 @@ export function CopyButton({
       >
         {prefix}
         <Icon name={isCopied ? 'check' : 'copy'} size={15} />
-        <span aria-live="polite">{isCopied ? copiedLabel : failed ? 'Select text' : label}</span>
+        <span className="copy-button-label" data-idle-label={label} data-copied-label={copiedLabel}>
+          <span aria-live="polite">{isCopied ? copiedLabel : failed ? 'Select text' : label}</span>
+        </span>
       </button>
       {failed && manualCopyLabel && (
         <ManualField
