@@ -281,28 +281,69 @@ function buildIssueSuggestedFix(
   return undefined;
 }
 
-function buildSuggestedEstimateRequest(
-  operationId: string,
-  candidate: Record<string, unknown> | undefined,
+const ENVELOPE_KEYS = Object.keys(generationSchema.shape).filter(
+  (key) => key !== 'modelId' && key !== 'operation' && key !== 'input',
+);
+
+function buildEnvelopeWithInput(
+  candidate: Record<string, unknown>,
   canonicalId: string,
   operation: string,
-  issues: readonly GenerationIssue[] | undefined,
-  capabilities: ReturnType<typeof generationProfiles>[number]['capabilities'],
-  acceptedInputFields: readonly string[],
+  input: Record<string, unknown>,
+): Record<string, unknown> {
+  const repaired: Record<string, unknown> = {
+    modelId: canonicalId,
+    operation,
+  };
+  for (const key of ENVELOPE_KEYS) {
+    const val = candidate[key];
+    if (val === undefined) continue;
+    if (key === 'routeId' && typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed) repaired.routeId = trimmed;
+      continue;
+    }
+    repaired[key] = val;
+  }
+  repaired.input = input;
+  return repaired;
+}
+
+function repairSingleEstimateCandidate(
+  rawCandidate: unknown,
+  issues: readonly GenerationIssue[],
 ): Record<string, unknown> | undefined {
-  if (
-    (operationId !== 'pricing.estimate' && operationId !== 'pricing.estimateBatch') ||
-    !candidate ||
-    !issues?.length
-  ) {
+  if (!rawCandidate || typeof rawCandidate !== 'object' || Array.isArray(rawCandidate)) {
     return undefined;
   }
+  const normalized = normalizeGenerationInputRaw(rawCandidate);
+  const candidate =
+    normalized && typeof normalized === 'object' && !Array.isArray(normalized)
+      ? (normalized as Record<string, unknown>)
+      : (rawCandidate as Record<string, unknown>);
+  const rawModelId = typeof candidate.modelId === 'string' ? candidate.modelId.trim() : '';
+  const rawOperation = typeof candidate.operation === 'string' ? candidate.operation.trim() : '';
+  const matchedModel = rawModelId ? getModel(rawModelId) : undefined;
+  const canonicalId = matchedModel?.id ?? (rawModelId ? canonicalModelId(rawModelId) : '');
+  const matchedProfile = canonicalId
+    ? generationProfiles(canonicalId).find((profile) => profile.operation === rawOperation)
+    : undefined;
+  if (!matchedProfile) return undefined;
+
+  const acceptedInputFields = [
+    ...matchedProfile.commonArguments,
+    ...matchedProfile.modelSpecificArguments,
+  ];
+  const { capabilities } = capabilitiesForRequest(
+    { modelId: canonicalId, operation: rawOperation, input: candidate.input },
+    matchedProfile.capabilities,
+  );
   const rawInput =
     candidate.input && typeof candidate.input === 'object' && !Array.isArray(candidate.input)
       ? (candidate.input as Record<string, unknown>)
       : {};
   const patchedInput: Record<string, unknown> = { ...rawInput };
-  const acceptedSet = new Set(acceptedInputFields);
+  const acceptedSet = new Set<string>(acceptedInputFields);
   let changed = false;
 
   for (const issue of issues) {
@@ -409,29 +450,56 @@ function buildSuggestedEstimateRequest(
   }
 
   if (!changed) return undefined;
-  const repaired: Record<string, unknown> = {
-    modelId: canonicalId,
-    operation,
-    ...(candidate.billing === 'managed' || candidate.billing === 'byok'
-      ? { billing: candidate.billing }
-      : {}),
-    ...(typeof candidate.routeId === 'string' && candidate.routeId.trim()
-      ? { routeId: candidate.routeId.trim() }
-      : {}),
-    ...(candidate.routing !== undefined ? { routing: candidate.routing } : {}),
-    ...(candidate.maxCostMicros !== undefined ? { maxCostMicros: candidate.maxCostMicros } : {}),
-    ...(candidate.reverseVideo !== undefined ? { reverseVideo: candidate.reverseVideo } : {}),
-    ...(candidate.metadata !== undefined ? { metadata: candidate.metadata } : {}),
-    ...(candidate.previousJobId !== undefined ? { previousJobId: candidate.previousJobId } : {}),
-    ...(candidate.feeAcceptance !== undefined ? { feeAcceptance: candidate.feeAcceptance } : {}),
-    input: patchedInput,
-  };
+  const repaired = buildEnvelopeWithInput(
+    candidate,
+    canonicalId,
+    matchedProfile.operation,
+    patchedInput,
+  );
   const checked = generationSchema.safeParse(normalizeGenerationInputRaw(repaired));
-  if (!checked.success) return undefined;
-  if (Buffer.byteLength(JSON.stringify(repaired), 'utf8') > MAX_SUGGESTED_REQUEST_BYTES) {
-    return undefined;
+  return checked.success ? repaired : undefined;
+}
+
+function buildSuggestedEstimateRequest(
+  operationId: string,
+  record: Record<string, unknown> | undefined,
+  issues: readonly GenerationIssue[] | undefined,
+): Record<string, unknown> | undefined {
+  if (!record || !issues?.length) return undefined;
+  if (operationId === 'pricing.estimate') {
+    const repaired = repairSingleEstimateCandidate(record, issues);
+    if (!repaired) return undefined;
+    return Buffer.byteLength(JSON.stringify(repaired), 'utf8') <= MAX_SUGGESTED_REQUEST_BYTES
+      ? repaired
+      : undefined;
   }
-  return repaired;
+  if (operationId === 'pricing.estimateBatch' && Array.isArray(record.requests)) {
+    const repairedRequests: Record<string, unknown>[] = [];
+    let repairedAny = false;
+    for (const [index, item] of record.requests.entries()) {
+      const prefix = `requests[${index}]`;
+      const itemIssues = issues.filter(
+        (issue) => issue.field === prefix || issue.field.startsWith(`${prefix}.`),
+      );
+      if (itemIssues.length === 0) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return undefined;
+        const checked = generationSchema.safeParse(normalizeGenerationInputRaw(item));
+        if (!checked.success) return undefined;
+        repairedRequests.push(item as Record<string, unknown>);
+        continue;
+      }
+      const repairedItem = repairSingleEstimateCandidate(item, itemIssues);
+      if (!repairedItem) return undefined;
+      repairedRequests.push(repairedItem);
+      repairedAny = true;
+    }
+    if (!repairedAny) return undefined;
+    const batchRepaired = { requests: repairedRequests };
+    return Buffer.byteLength(JSON.stringify(batchRepaired), 'utf8') <= MAX_SUGGESTED_REQUEST_BYTES
+      ? batchRepaired
+      : undefined;
+  }
+  return undefined;
 }
 
 function formatDurationRange(duration: {
@@ -558,15 +626,7 @@ export function buildGenerationValidationHint(
         acceptedInputFields,
         canonicalId,
       );
-      const suggestedRequest = buildSuggestedEstimateRequest(
-        operationId,
-        effectiveCandidate,
-        canonicalId,
-        matchedProfile.operation,
-        scopedIssues,
-        capabilities,
-        acceptedInputFields,
-      );
+      const suggestedRequest = buildSuggestedEstimateRequest(operationId, record, issues);
       return {
         hint:
           (suggestedFix ? `${suggestedFix} ` : '') +

@@ -1271,7 +1271,8 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
     };
 
     try {
-      // 1. openai/gpt-image-2 invalid input.size returns allowedValues.size, suggestedFix, and validated suggestedRequest preserving routing & maxCostMicros.
+      // 1. openai/gpt-image-2 invalid input.size returns allowedValues.size, suggestedFix, and validated suggestedRequest preserving all envelope constraints (routing, maxCostMicros, webhook, queue deadline).
+      const deadlineIso = '2027-01-02T00:00:00.000Z';
       const badSize = await callReadonly({
         modelId: 'openai/gpt-image-2',
         operation: 'text-to-image',
@@ -1293,6 +1294,31 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       const retriedSize = await callReadonly(badSize.structuredContent.error.suggestedRequest);
       expect(retriedSize.isError).not.toBe(true);
 
+      // REST single estimate preserves queueStartDeadlineAt, webhookUrl, and webhookEvents too.
+      const restEnvelopeRes = await app.inject({
+        method: 'POST',
+        url: '/v1/pricing/estimate',
+        payload: {
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
+          maxCostMicros: 120_000,
+          routing: { fallback: false },
+          queueStartDeadlineAt: deadlineIso,
+          webhookUrl: 'https://hooks.example.com/opengen',
+          webhookEvents: ['generation.completed', 'generation.failed'],
+          input: { prompt: 'Studio ceramic mug', size: { width: 512, height: 512 } },
+        },
+      });
+      expect(restEnvelopeRes.statusCode).toBe(400);
+      expect(restEnvelopeRes.json().error.suggestedRequest).toMatchObject({
+        maxCostMicros: 120_000,
+        routing: { fallback: false },
+        queueStartDeadlineAt: deadlineIso,
+        webhookUrl: 'https://hooks.example.com/opengen',
+        webhookEvents: ['generation.completed', 'generation.failed'],
+        input: { prompt: 'Studio ceramic mug', size: { width: 1024, height: 1024 } },
+      });
+
       // 2. unsupported_aspect_ratio picks numerically closest allowed ratio (4:5 -> 3:4, 2:1 -> 16:9).
       const badPortrait = await callReadonly({
         modelId: 'openai/gpt-image-2',
@@ -1312,24 +1338,44 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       expect(badWide.structuredContent.error.suggestedFix).toContain('"16:9"');
       expect(badWide.structuredContent.error.suggestedRequest.input.aspectRatio).toBe('16:9');
 
-      // 2b. Batch validation scopes suggestedRequest repairs strictly to the selected batch item's issues.
+      // 2b. Batch validation preserves the { requests: [...] } envelope and scopes repairs strictly per batch item.
       const badBatch = await callReadonly({
         requests: [
           {
-            modelId: 'openai/gpt-image-2',
-            operation: 'text-to-image',
-            input: { prompt: 'Portrait', aspectRatio: '4:5' },
+            modelId: 'bytedance/seedance-2.5',
+            operation: 'text-to-video',
+            input: { prompt: 'Ocean waves', duration: 10, bogusField: true },
           },
           {
-            modelId: 'openai/gpt-image-2',
-            operation: 'text-to-image',
-            input: { prompt: 'Banner', aspectRatio: '2:1' },
+            modelId: 'bytedance/seed-audio-1.5',
+            operation: 'text-to-audio',
+            input: { prompt: 'Warm rain', duration: 10 },
           },
         ],
       });
       expect(badBatch.isError).toBe(true);
-      expect(badBatch.structuredContent.error.suggestedFix).toContain('"3:4"');
-      expect(badBatch.structuredContent.error.suggestedRequest.input.aspectRatio).toBe('3:4');
+      expect(badBatch.structuredContent.error.suggestedRequest).toEqual({
+        requests: [
+          {
+            modelId: 'bytedance/seedance-2.5',
+            operation: 'text-to-video',
+            input: { prompt: 'Ocean waves', duration: 10 },
+          },
+          {
+            modelId: 'bytedance/seed-audio-1.5',
+            operation: 'text-to-audio',
+            input: { prompt: 'Warm rain' },
+          },
+        ],
+      });
+      const retriedBatch = await callReadonly(badBatch.structuredContent.error.suggestedRequest);
+      expect(retriedBatch.isError).not.toBe(true);
+      const restRetriedBatch = await app.inject({
+        method: 'POST',
+        url: '/v1/pricing/estimate/batch',
+        payload: badBatch.structuredContent.error.suggestedRequest,
+      });
+      expect(restRetriedBatch.statusCode).toBe(200);
 
       // 3. bytedance/seed-audio-1.5 dry-run accepts input.text -> prompt, and strips unsupported duration in suggestedRequest.
       const audioByText = await callReadonly({

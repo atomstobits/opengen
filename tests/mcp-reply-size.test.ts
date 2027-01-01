@@ -831,11 +831,33 @@ describe('the size of an enriched free-generation success reply', () => {
   const note = 'Terms. '.repeat(71);
 
   it.each([
-    { variant: 'topUpTool', expectField: 'topUpTool' as const, expectedText: 'create_topup_link' },
-    { variant: 'billingUrl', expectField: 'billingUrl' as const, expectedText: '/billing' },
+    {
+      variant: 'topUpTool',
+      exhausted: false,
+      expectField: 'topUpTool' as const,
+      expectedText: 'create_topup_link',
+    },
+    {
+      variant: 'billingUrl',
+      exhausted: false,
+      expectField: 'billingUrl' as const,
+      expectedText: '/billing',
+    },
+    {
+      variant: 'topUpTool-exhausted',
+      exhausted: true,
+      expectField: 'topUpTool' as const,
+      expectedText: 'create_topup_link',
+    },
+    {
+      variant: 'billingUrl-exhausted',
+      exhausted: true,
+      expectField: 'billingUrl' as const,
+      expectedText: '/billing',
+    },
   ])(
     'keeps generate, job_get, and job_preview replies bounded and plain-text for the $variant bridge',
-    async ({ variant, expectField, expectedText }) => {
+    async ({ variant, exhausted, expectField, expectedText }) => {
       const signer = createMediaCapabilitySigner({
         publicOrigin: 'https://opengen.example',
         secret: mediaSecret,
@@ -897,25 +919,28 @@ describe('the size of an enriched free-generation success reply', () => {
         extensions: [
           {
             id: 'free-offer-size-test',
-            getWorkspaceFreeOffer: () => ({
-              note,
-              routeId,
-              freeOffer: {
-                modelId,
-                operation: 'text-to-image',
-                routeId,
-                remainingFreeUnits: 1,
-                arguments: {
-                  modelId,
-                  operation: 'text-to-image',
-                  billing: 'managed',
-                  maxCostMicros: 0,
-                  waitMs: 40_000,
-                },
-              },
-            }),
+            getWorkspaceFreeOffer: () =>
+              exhausted
+                ? { note, routeId }
+                : {
+                    note,
+                    routeId,
+                    freeOffer: {
+                      modelId,
+                      operation: 'text-to-image',
+                      routeId,
+                      remainingFreeUnits: 1,
+                      arguments: {
+                        modelId,
+                        operation: 'text-to-image',
+                        billing: 'managed',
+                        maxCostMicros: 0,
+                        waitMs: 40_000,
+                      },
+                    },
+                  },
             getInsufficientBalanceExtras: () =>
-              variant === 'topUpTool'
+              variant.startsWith('topUpTool')
                 ? { topUpTool: 'create_topup_link', minTopUpUsd: 10 }
                 : {
                     billingUrl: 'https://opengen.example/billing?workspace=owner&source=mcp',
@@ -959,6 +984,10 @@ describe('the size of an enriched free-generation success reply', () => {
           expect(parsed.isError, `${variant} ${tool}`).not.toBe(true);
           expect(parsed.structuredContent[expectField], `${variant} ${tool}`).toBeTruthy();
           expect(parsed.structuredContent.minTopUpUsd, `${variant} ${tool}`).toBe(10);
+          if (exhausted) {
+            expect(parsed.structuredContent.freeOfferExhausted, `${variant} ${tool}`).toBe(true);
+            expect(parsed.structuredContent.upgradeBridge, `${variant} ${tool}`).toBeTruthy();
+          }
           expect(parsed.structuredContent.nextAction, `${variant} ${tool}`).toContain(note.trim());
           expect(parsed.structuredContent.nextAction, `${variant} ${tool}`).toContain(expectedText);
           // Plain-text summary carries outcome, verified output link, free-offer note, and next step without repeating JSON.
