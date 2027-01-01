@@ -4,6 +4,7 @@ import { webEdition } from '@opengen/web-edition';
 import {
   PUBLIC_CDN_CACHE_CONTROL,
   isPublicCdnCacheablePath,
+  pathSegments,
   publicCorsAllowMethods,
   publicCorsHeaders,
   registeredBackendPath,
@@ -464,6 +465,13 @@ export function createForwarder(
     const pathname = path.split('?')[0]!;
     const loginNotice = pathname === '/auth/login';
     const billingHandoff = pathname === '/auth/billing-handoff';
+    const pathnameSegments = pathSegments(pathname);
+    const billingPay = Boolean(
+      pathnameSegments &&
+      pathnameSegments.length === 3 &&
+      pathnameSegments[0] === 'billing' &&
+      pathnameSegments[1] === 'pay',
+    );
     const loginStart =
       pathname === '/auth/start/oidc' ||
       pathname === '/auth/start/google' ||
@@ -471,7 +479,7 @@ export function createForwarder(
     const loginCallback = pathname === '/auth/callback';
     if (
       (request.method === 'GET' || request.method === 'HEAD') &&
-      (loginNotice || loginStart || billingHandoff) &&
+      (loginNotice || loginStart || billingHandoff || billingPay) &&
       isKnownAuthCrawlerUserAgent(request.headers.get('user-agent'))
     ) {
       const headers = {
@@ -482,7 +490,11 @@ export function createForwarder(
         return new Response(null, { status: 403, headers });
       }
       return Response.json(
-        { error: 'Automated crawlers cannot access sign-in endpoints.' },
+        {
+          error: billingPay
+            ? 'Automated crawlers cannot access payment links.'
+            : 'Automated crawlers cannot access sign-in endpoints.',
+        },
         { status: 403, headers },
       );
     }
@@ -536,34 +548,48 @@ export function createForwarder(
       for (const name of hookRequestHeaders ??
         (mediaCapability
           ? ['accept', 'range']
-          : [
-              'authorization',
-              'idempotency-key',
-              'prefer',
-              'last-event-id',
-              'x-opengen-workspace',
-              'x-opengen-recovery-scope',
-              'x-opengen-client',
-              'cookie',
-              'origin',
-              'accept',
-              'mcp-protocol-version',
-              'mcp-session-id',
-              'mcp-method',
-              'mcp-name',
-              ...(loginNotice || loginStart || billingHandoff ? ['sec-purpose', 'purpose'] : []),
-              ...(loginNotice || loginStart || billingHandoff
-                ? [
-                    'user-agent',
-                    'accept-language',
-                    'sec-fetch-mode',
-                    'sec-fetch-dest',
-                    'sec-fetch-user',
-                  ]
-                : []),
-              ...(loginNotice || loginStart || loginCallback || billingHandoff ? ['sec-gpc'] : []),
-              ...(loginStart ? ['sec-fetch-site', 'referer'] : []),
-            ])) {
+          : billingPay
+            ? [
+                'accept',
+                'accept-language',
+                'user-agent',
+                'sec-purpose',
+                'purpose',
+                'sec-fetch-mode',
+                'sec-fetch-dest',
+                'sec-fetch-user',
+                'sec-gpc',
+              ]
+            : [
+                'authorization',
+                'idempotency-key',
+                'prefer',
+                'last-event-id',
+                'x-opengen-workspace',
+                'x-opengen-recovery-scope',
+                'x-opengen-client',
+                'cookie',
+                'origin',
+                'accept',
+                'mcp-protocol-version',
+                'mcp-session-id',
+                'mcp-method',
+                'mcp-name',
+                ...(loginNotice || loginStart || billingHandoff ? ['sec-purpose', 'purpose'] : []),
+                ...(loginNotice || loginStart || billingHandoff
+                  ? [
+                      'user-agent',
+                      'accept-language',
+                      'sec-fetch-mode',
+                      'sec-fetch-dest',
+                      'sec-fetch-user',
+                    ]
+                  : []),
+                ...(loginNotice || loginStart || loginCallback || billingHandoff
+                  ? ['sec-gpc']
+                  : []),
+                ...(loginStart ? ['sec-fetch-site', 'referer'] : []),
+              ])) {
         const value = request.headers.get(name);
         if (value) headers.set(name, value);
       }
@@ -579,6 +605,7 @@ export function createForwarder(
           loginStart ||
           loginCallback ||
           billingHandoff ||
+          billingPay ||
           OAUTH_ADDRESS_LIMITED_PATHS.has(pathname))
       ) {
         const trustedClientIp = extractPlatformTrustedClientIp(request, env, options.clientIp);
@@ -610,7 +637,7 @@ export function createForwarder(
       const identity = await transport(backend.origin);
       if (hooks?.requiresTransportIdentity?.(pathname) && !identity) return unavailable();
       if (identity) headers.set('X-Serverless-Authorization', `Bearer ${identity}`);
-      const backendPath = mediaCapability ? pathname : path;
+      const backendPath = mediaCapability || billingPay ? pathname : path;
       const timeoutSignal = mcpTimeout ?? startTimeout();
       const upstreamSignal = request.signal
         ? AbortSignal.any([request.signal, timeoutSignal])
@@ -634,7 +661,7 @@ export function createForwarder(
       });
       if (responseContentType) outputHeaders.set('content-type', responseContentType);
       else if (!(
-        (mediaCapability || loginStart || billingHandoff) &&
+        (mediaCapability || loginStart || billingHandoff || billingPay) &&
         response.status >= 300 &&
         response.status < 400
       ))
@@ -643,7 +670,7 @@ export function createForwarder(
       const hookResponsePolicy = hooks?.responsePolicy?.({ path, pathname });
       const forwardSetCookie = hookResponsePolicy
         ? hookResponsePolicy.forwardSetCookie
-        : !mediaCapability;
+        : !mediaCapability && !billingPay;
       if (forwardSetCookie)
         for (const cookie of response.headers.getSetCookie())
           outputHeaders.append('set-cookie', cookie);
@@ -663,10 +690,10 @@ export function createForwarder(
         'sunset',
         'link',
         'allow',
-        ...(loginNotice || loginStart || billingHandoff
+        ...(loginNotice || loginStart || billingHandoff || billingPay
           ? ['content-security-policy', 'x-content-type-options', 'x-robots-tag']
           : []),
-        ...(loginNotice || loginStart || loginCallback || billingHandoff
+        ...(loginNotice || loginStart || loginCallback || billingHandoff || billingPay
           ? ['referrer-policy']
           : []),
         ...(mediaCapability
@@ -709,6 +736,7 @@ export function createForwarder(
         (loginNotice ||
           loginStart ||
           billingHandoff ||
+          billingPay ||
           mediaCapability ||
           statusEvents ||
           isEventStream) &&
