@@ -813,15 +813,18 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(globalsCss).toContain(".account-nav-groups[data-scroll-end='true']");
     expect(sidebarTsx).toContain('data-scroll-start={navScrollEdges.start');
     expect(sidebarTsx).toContain('[aria-current="page"]');
+    expect(sidebarTsx).toContain('if (isMobileStrip && !wasMobileStrip)');
     expect(bannerCss).toMatch(
-      /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.banner\s*\{[^}]*(?:^|[\s;{])height:\s*54px;[^}]*contain:\s*layout style;/s,
+      /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.banner\s*\{[^}]*min-height:\s*54px;[^}]*contain:\s*layout style;/s,
+    );
+    expect(bannerCss).not.toMatch(/(?:^|[\s;{])height:\s*54px;/);
+    expect(studioCss).toMatch(
+      /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.signedInBar\s*\{[^}]*min-height:\s*54px;[^}]*contain:\s*layout style;/s,
     );
     expect(studioCss).toMatch(
-      /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.signedInBar\s*\{[^}]*(?:^|[\s;{])height:\s*54px;[^}]*contain:\s*layout style;/s,
+      /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.mobilePaneTabs\s*\{[^}]*min-height:\s*54px;[^}]*contain:\s*layout style;/s,
     );
-    expect(studioCss).toMatch(
-      /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.mobilePaneTabs\s*\{[^}]*(?:^|[\s;{])height:\s*54px;[^}]*contain:\s*layout style;/s,
-    );
+    expect(studioCss).not.toMatch(/(?:^|[\s;{])height:\s*54px;/);
     expect(exampleRowCss).toMatch(/min-height:\s*143px;[^}]*contain:\s*layout style;/s);
     expect(playgroundTsx).toMatch(
       /const showSignedInContextBar = Boolean\([\s\S]*?webEditionClient\.edition === 'ee' \|\|/,

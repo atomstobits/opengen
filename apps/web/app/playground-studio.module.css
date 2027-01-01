@@ -1040,13 +1040,11 @@ a.signedInSecondary:hover {
 @media (max-width: 960px) {
   .signedInBar {
     min-height: 54px;
-    height: 54px;
     margin: 0 0 10px;
     padding: 8px 11px;
     border-radius: 10px;
     border-left-width: 3px;
     gap: 10px;
-    overflow: clip;
     contain: layout style;
   }
   .signedInBar[data-mobile-tabs='true'] {
@@ -1071,14 +1069,12 @@ a.signedInSecondary:hover {
     display: flex;
     gap: 6px;
     min-height: 54px;
-    height: 54px;
     padding: 4px;
     margin: 0 0 10px;
     border-radius: 10px;
     background: var(--surface);
     border: 1px solid var(--line);
     box-sizing: border-box;
-    overflow: clip;
     contain: layout style;
     position: sticky;
     top: 4px;

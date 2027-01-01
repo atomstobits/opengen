@@ -180,25 +180,38 @@ export function WorkspaceSidebar({
         prev.start === start && prev.end === end ? prev : { start, end },
       );
     };
-    const isMobileStrip = window.matchMedia?.('(max-width: 900px)').matches;
-    if (isMobileStrip && nav.scrollWidth > nav.clientWidth) {
+    const centerActiveTab = () => {
+      if (nav.scrollWidth <= nav.clientWidth) return;
       const activeEl = nav.querySelector<HTMLElement>('[aria-current="page"]');
-      if (activeEl) {
-        const navRect = nav.getBoundingClientRect();
-        const activeRect = activeEl.getBoundingClientRect();
-        const targetLeft =
-          nav.scrollLeft +
-          (activeRect.left - navRect.left) -
-          (nav.clientWidth - activeRect.width) / 2;
-        nav.scrollLeft = Math.max(0, targetLeft);
-      }
+      if (!activeEl) return;
+      const navRect = nav.getBoundingClientRect();
+      const activeRect = activeEl.getBoundingClientRect();
+      const maxScroll = Math.max(0, nav.scrollWidth - nav.clientWidth);
+      const targetLeft =
+        nav.scrollLeft +
+        (activeRect.left - navRect.left) -
+        (nav.clientWidth - activeRect.width) / 2;
+      nav.scrollLeft = Math.min(maxScroll, Math.max(0, targetLeft));
+    };
+    const mediaQuery = window.matchMedia?.('(max-width: 900px)');
+    let wasMobileStrip = Boolean(mediaQuery?.matches);
+    if (wasMobileStrip) {
+      centerActiveTab();
     }
     syncEdges();
+    const handleViewportResize = () => {
+      const isMobileStrip = Boolean(mediaQuery?.matches);
+      if (isMobileStrip && !wasMobileStrip) {
+        centerActiveTab();
+      }
+      wasMobileStrip = isMobileStrip;
+      syncEdges();
+    };
     nav.addEventListener('scroll', syncEdges, { passive: true });
-    window.addEventListener('resize', syncEdges, { passive: true });
+    window.addEventListener('resize', handleViewportResize, { passive: true });
     return () => {
       nav.removeEventListener('scroll', syncEdges);
-      window.removeEventListener('resize', syncEdges);
+      window.removeEventListener('resize', handleViewportResize);
     };
   }, [activeSection, isTeamWorkspace, session.isOperator]);
 
