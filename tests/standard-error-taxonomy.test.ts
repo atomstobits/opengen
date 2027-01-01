@@ -348,8 +348,12 @@ describe('standardized OpenGen error taxonomy', () => {
     const pool = createSerializedPglitePool(pg);
     const storage = privateStorageFixture();
 
-    let replicateMode: 'unknown_submit' | 'poll_internal_zero' | 'poll_cancel_unbilled' =
-      'unknown_submit';
+    let replicateMode:
+      | 'unknown_submit'
+      | 'poll_internal_zero'
+      | 'poll_cancel_unbilled'
+      | 'poll_user_cancel_structured_zero' = 'unknown_submit';
+    let userCancelPollStep = 0;
     const replicateAdapter: ProviderAdapter = {
       id: 'replicate',
       isConfigured: (route) => route.adapter === 'replicate',
@@ -359,6 +363,7 @@ describe('standardized OpenGen error taxonomy', () => {
         }
         return { upstreamId: `rep-${replicateMode}` };
       },
+      cancel: async () => ({ status: 'confirmed_cancelled', nonBillableConfirmed: true }),
       poll: async () => {
         if (replicateMode === 'poll_internal_zero') {
           const err = providerFailureError('technical', 'internal_error');
@@ -368,6 +373,19 @@ describe('standardized OpenGen error taxonomy', () => {
             structuredError: err,
             error: err.message,
             billedCostMicros: 0,
+            verifiedZeroBill: true,
+          };
+        }
+        if (replicateMode === 'poll_user_cancel_structured_zero') {
+          userCancelPollStep += 1;
+          if (userCancelPollStep === 1) return { status: 'running' };
+          const cancelErr = providerFailureError('technical', 'cancelled');
+          return {
+            status: 'cancelled',
+            structuredError: cancelErr,
+            error: cancelErr.message,
+            billedCostMicros: 0,
+            supplierCostMicros: 0,
             verifiedZeroBill: true,
           };
         }
@@ -571,6 +589,41 @@ describe('standardized OpenGen error taxonomy', () => {
       expect(switchedDraft.routing?.endpointRegions).toBeUndefined();
       expect(switchedDraft.routing?.deploymentIds).toBeUndefined();
       expect(switchedDraft.routing?.preference).toBe('cost');
+
+      // 4. User-requested cancellation whose adapter explicitly returns structuredError(provider_failed/cancelled)
+      //    with confirmed $0 billing normalizes to job_cancelled (recovery: 'none'), not provider_failed.
+      replicateMode = 'poll_user_cancel_structured_zero';
+      userCancelPollStep = 0;
+      const job4 = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'std-err-user-cancel-structured-4',
+        input: {
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
+          routeId: 'replicate-undisclosed/openai-gpt-image-2',
+          input: { prompt: 'Porcelain cup.', resolution: '2K', quality: 'medium' },
+        },
+      });
+      await engine.workOnce(); // submit -> running
+      await engine.workOnce(); // poll 1 -> running
+      await engine.cancel(ws, job4.id);
+      await pool.query(
+        "UPDATE mr_jobs SET next_poll_at = now() - interval '1 second' WHERE id=$1",
+        [job4.id],
+      );
+      await engine.workOnce(); // cancel() + poll 2 -> structuredError(provider_failed/cancelled) + $0 => job_cancelled
+      const cancelledStructured = await engine.getJob(ws, job4.id);
+      expect(cancelledStructured).toMatchObject({
+        status: 'cancelled',
+        settledMicros: 0,
+        cancellationState: 'confirmed',
+        structuredError: {
+          code: 'job_cancelled',
+          reason: 'cancelled',
+          recovery: 'none',
+          billingStatus: 'not_charged',
+        },
+      });
     } finally {
       await engine.close();
       await pg.close();

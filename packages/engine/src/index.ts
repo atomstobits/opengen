@@ -7656,34 +7656,40 @@ export class Engine {
           ).rowCount,
         );
       const billing = row.input.billing === 'byok' ? 'byok' : 'managed';
+      const isConfirmedUserCancellation =
+        status === 'cancelled' &&
+        row.cancellation_state === 'requested' &&
+        result.billedCostMicros !== undefined &&
+        result.billedCostMicros !== null &&
+        Boolean(result.structuredError || result.error);
       const observationError =
         status === 'submission-unknown'
           ? jobError('submission_unknown', { billing })
-          : (normalizeJobError(result.structuredError, { billing }) ??
-            (status === 'failed'
-              ? providerFailureError(result.failureCategory, undefined, undefined, undefined, {
-                  billing,
-                })
-              : status === 'succeeded' && delivery?.deliveryStatus !== 'available'
-                ? jobError(
-                    deliveryHasPending
-                      ? 'delivery_unavailable'
-                      : delivery?.deliveryStatus === 'expired'
-                        ? 'delivery_expired'
-                        : 'delivery_failed',
-                    { billing },
-                  )
-                : status === 'cancelled' && result.error
-                  ? result.billedCostMicros !== undefined && result.billedCostMicros !== null
-                    ? row.cancellation_state === 'requested'
-                      ? jobError('job_cancelled', { billing })
-                      : providerFailureError('technical', 'cancelled', undefined, undefined, {
+          : isConfirmedUserCancellation
+            ? jobError('job_cancelled', { billing })
+            : (normalizeJobError(result.structuredError, { billing }) ??
+              (status === 'failed'
+                ? providerFailureError(result.failureCategory, undefined, undefined, undefined, {
+                    billing,
+                  })
+                : status === 'succeeded' && delivery?.deliveryStatus !== 'available'
+                  ? jobError(
+                      deliveryHasPending
+                        ? 'delivery_unavailable'
+                        : delivery?.deliveryStatus === 'expired'
+                          ? 'delivery_expired'
+                          : 'delivery_failed',
+                      { billing },
+                    )
+                  : status === 'cancelled' && result.error
+                    ? result.billedCostMicros !== undefined && result.billedCostMicros !== null
+                      ? providerFailureError('technical', 'cancelled', undefined, undefined, {
                           billing,
                         })
-                    : jobError('provider_outcome_unknown', { billing })
-                  : result.error
-                    ? jobError('status_unavailable', { billing })
-                    : null));
+                      : jobError('provider_outcome_unknown', { billing })
+                    : result.error
+                      ? jobError('status_unavailable', { billing })
+                      : null));
       const observationProgress =
         normalizeJobProgress(result.progress) ??
         normalizeJobProgress({
