@@ -292,9 +292,10 @@ export function proxy(request: NextRequest): NextResponse {
     appendVaryToken(response.headers, 'Accept');
     response.headers.set(
       'Link',
-      '<' +
-        canonicalUrl(pathname.replace(/\/$/, '') + '.md') +
-        '>; rel="alternate"; type="text/markdown"',
+      [
+        `<${canonicalUrl(pathname.replace(/\/$/, '') + '.md')}>; rel="alternate"; type="text/markdown"`,
+        '<https://media.opengen.dev>; rel="preconnect"',
+      ].join(', '),
     );
     return finalize(response);
   }
@@ -333,6 +334,11 @@ export function proxy(request: NextRequest): NextResponse {
     const alternateMdLink = `<${canonicalUrl(markdownTwinPath)}>; rel="alternate"; type="text/markdown"`;
     if (pathname === '/') {
       response.headers.set('Link', `<${canonicalUrl('/')}>; rel="canonical", ${alternateMdLink}`);
+    } else if (webEdition.edition === 'ee' && galleryPaths.test(pathname)) {
+      response.headers.set(
+        'Link',
+        `${alternateMdLink}, <https://media.opengen.dev>; rel="preconnect"`,
+      );
     } else {
       response.headers.set('Link', alternateMdLink);
     }

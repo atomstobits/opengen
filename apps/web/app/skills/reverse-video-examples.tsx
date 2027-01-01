@@ -320,8 +320,8 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
 
   const allowMotion = ready && autoplay && inViewport && !suspended;
   // Prioritize only Row 0's first pair (the desktop LCP candidate) so preload bandwidth
-  // does not contend across four images + fonts; still SSR-render Row 0 tile 1 and Row 1 tile 0
-  // eagerly at low priority so above-the-fold posters paint without waiting for JS hydration.
+  // does not contend across six images + fonts; SSR-render only Row 0's first two above-the-fold
+  // tiles (with tile 1 lazy/low-priority) and let Row 1 mount via IntersectionObserver.
   const renderRow = (items: ReelItem[], rowIndex: number) =>
     (ready && autoplay ? items : items.slice(0, items.length / 2)).map((item, i) => (
       <ComparisonMasonryTile
@@ -329,7 +329,7 @@ export const ReverseVideoExamples = memo(function ReverseVideoExamples({
         item={item}
         onUseBrief={onUseBrief}
         onOpenDetail={openDetail}
-        immediate={i === 0 || (rowIndex === 0 && i === 1)}
+        immediate={rowIndex === 0 && i <= 1}
         priority={rowIndex === 0 && i === 0}
         allowMotion={allowMotion}
       />

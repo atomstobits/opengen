@@ -93,8 +93,11 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   onPrepareCheckoutReturn,
   autoInspect,
   onAutoInspectHandled,
+  focusUpload,
+  onFocusUploadHandled,
   loginHref,
   onSignInToInspect,
+  onGuestUploadClick,
   onInspected,
   onTryExample,
   onTryFreePreview,
@@ -106,8 +109,11 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   onPrepareCheckoutReturn?: () => string;
   autoInspect: boolean;
   onAutoInspectHandled: () => void;
+  focusUpload?: boolean;
+  onFocusUploadHandled?: () => void;
   loginHref: string;
   onSignInToInspect: (event: React.MouseEvent<HTMLAnchorElement>) => void;
+  onGuestUploadClick?: () => void;
   onInspected: (summary: InspectedClipSummary | null) => void;
   onTryExample?: () => void;
   onTryFreePreview?: (placement: 'inspector_ready' | 'inspector_error') => void;
@@ -149,6 +155,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   const [showAllShots, setShowAllShots] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadBtnRef = useRef<HTMLButtonElement>(null);
   const signInCtaRef = useRef<HTMLAnchorElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const quickTopUpBusyRef = useRef(false);
@@ -738,7 +745,11 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
 
   // Automatically trigger live clip inspection once right after returning from "Sign in free to inspect".
   useEffect(() => {
-    if (!autoInspect || autoTriggeredRef.current) return;
+    if (!autoInspect) {
+      autoTriggeredRef.current = false;
+      return;
+    }
+    if (autoTriggeredRef.current) return;
     if (checkingAuthority) return;
     if (signedIn && hasAuthority) {
       autoTriggeredRef.current = true;
@@ -760,6 +771,18 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
     session,
     signedIn,
   ]);
+
+  // Return focus to the upload control once sign-in finishes from the guest upload button,
+  // without auto-importing any unrelated URL already in the input.
+  useEffect(() => {
+    if (!focusUpload || checkingAuthority) return;
+    if (signedIn && hasAuthority) {
+      onFocusUploadHandled?.();
+      uploadBtnRef.current?.focus({ preventScroll: true });
+    } else if (session && !session.authenticated) {
+      onFocusUploadHandled?.();
+    }
+  }, [checkingAuthority, focusUpload, hasAuthority, onFocusUploadHandled, session, signedIn]);
 
   const defaultBillingReturnTo = billingReturnTo || '/skills/reverse-video#composer';
   const chooseOtherHref = `/billing?topup=1&returnTo=${encodeURIComponent(defaultBillingReturnTo)}`;
@@ -870,6 +893,10 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
       fileInputRef.current?.click();
       return;
     }
+    if (onGuestUploadClick) {
+      onGuestUploadClick();
+      return;
+    }
     setGuestPromptHighlighted(true);
     signInCtaRef.current?.focus({ preventScroll: true });
   };
@@ -907,6 +934,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
             }}
           />
           <button
+            ref={uploadBtnRef}
             type="button"
             className={styles.uploadBtn}
             disabled={busy}

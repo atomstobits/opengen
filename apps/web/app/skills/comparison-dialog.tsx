@@ -159,7 +159,14 @@ export function ComparisonDetailDialog({
         {signupAction && (
           <div className={design.workflowCta}>
             <span>Inspect up to 2 social links &amp; 10 clips free · No card needed</span>
-            <a href={signupAction.href} rel="nofollow" onClick={signupAction.onClick}>
+            <a
+              href={signupAction.href}
+              rel="nofollow"
+              onClick={(event) => {
+                signupAction.onClick(event);
+                if (event.defaultPrevented) onClose();
+              }}
+            >
               Sign up free to remix <Icon name="arrow" size={14} />
             </a>
           </div>
