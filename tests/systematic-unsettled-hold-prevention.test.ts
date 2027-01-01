@@ -282,8 +282,9 @@ describe('systematic unsettled credit hold prevention', () => {
     expect(abortedWithCompute.verifiedZeroBill).toBeUndefined();
 
     // 6. Both started_at and metrics.predict_time omitted -> MUST stay fail-closed (null)
-    //    across canceled, aborted, and failed (only explicit started_at: null or predict_time === 0 proves $0).
-    for (const status of ['canceled', 'aborted', 'failed'] as const) {
+    //    for canceled and aborted (Replicate may bill canceled runs that started; only explicit
+    //    started_at: null or predict_time === 0 proves pre-start $0).
+    for (const status of ['canceled', 'aborted'] as const) {
       const missingTiming = await createReplicateAdapter({
         env: { REPLICATE_API_TOKEN: 'r8_fixture' },
         storeOutput: dummyStoreOutput,
@@ -291,12 +292,71 @@ describe('systematic unsettled credit hold prevention', () => {
           jsonResponse({
             id: 'rep-pred-1',
             status,
-            ...(status === 'failed' ? { error: 'NSFW content detected' } : {}),
             output: null,
           }),
       }).poll(baseCtx);
       expect(missingTiming.billedCostMicros, `status=${status}`).toBeNull();
       expect(missingTiming.verifiedZeroBill, `status=${status}`).toBeUndefined();
+    }
+
+    // 7. Public official model terminal failure after predict_time > 0 (live E004 provider_overloaded
+    //    on google/nano-banana-3) -> confirmed $0 with verifiedZeroBill: true, no stranded hold!
+    const failedOverloaded = await createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'r8_fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          id: 'k0phx2hganrmy0d2t61r2by284',
+          model: 'google/nano-banana-3',
+          status: 'failed',
+          started_at: '2027-01-01T13:49:25.475637Z',
+          completed_at: '2027-01-01T13:59:43.446657Z',
+          output: null,
+          data_removed: false,
+          error:
+            'Prediction failed: Async prediction failed: ModelError: Service is temporarily unavailable. Please try again later. (E004) (1cah9wlWR9)',
+          metrics: { predict_time: 617.971019823, total_time: 617.985657665 },
+        }),
+    }).poll(baseCtx);
+    expect(failedOverloaded).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: 0,
+      supplierCostMicros: 0,
+      verifiedZeroBill: true,
+      structuredError: {
+        code: 'provider_failed',
+        providerCode: 'provider_overloaded',
+      },
+    });
+
+    // 8. Scrubbed data_removed: true on failed or pre-start canceled -> MUST stay fail-closed (null)
+    for (const body of [
+      {
+        id: 'rep-pred-scrubbed-fail',
+        model: 'google/nano-banana-3',
+        status: 'failed',
+        output: null,
+        data_removed: true,
+        error: 'Service is temporarily unavailable. Please try again later. (E004)',
+        metrics: { predict_time: 617.97 },
+      },
+      {
+        id: 'rep-pred-scrubbed-cancel',
+        model: 'google/nano-banana-3',
+        status: 'canceled',
+        started_at: null,
+        output: null,
+        data_removed: true,
+      },
+    ]) {
+      const scrubbed = await createReplicateAdapter({
+        env: { REPLICATE_API_TOKEN: 'r8_fixture' },
+        storeOutput: dummyStoreOutput,
+        fetch: async () => jsonResponse(body),
+      }).poll(baseCtx);
+      expect(scrubbed.billedCostMicros, body.id).toBeNull();
+      expect(scrubbed.verifiedZeroBill, body.id).toBeUndefined();
     }
   });
 
