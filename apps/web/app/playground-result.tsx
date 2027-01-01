@@ -12,6 +12,7 @@ import {
 } from '@media-router/contracts';
 import { AudioWaveformPlayer, buildMediaDownloadUrl } from './audio-waveform-player';
 import { BeforeAfterSlider, supportsBeforeAfterComparison } from './before-after-slider';
+import { JobErrorBanner } from './job-error-banner';
 import { LazyModel3dViewer } from './model-3d-viewer-lazy';
 import { PlaygroundHistory } from './playground-history';
 import { PlaygroundVideo } from './playground-video';
@@ -684,6 +685,7 @@ export function PlaygroundResult({
   onRefresh,
   refreshing = false,
   onCopySettings,
+  onSwitchRoute,
   onNewAttempt,
   onCancel,
   error = '',
@@ -718,6 +720,7 @@ export function PlaygroundResult({
   onRefresh?: () => void;
   refreshing?: boolean;
   onCopySettings?: () => void;
+  onSwitchRoute?: (routeId: string) => void;
   onNewAttempt?: () => void;
   onCancel?: () => void;
   error?: string;
@@ -1146,10 +1149,23 @@ export function PlaygroundResult({
     (quickChains.length > 0 && activeSlot !== undefined),
   );
 
+  const receiptStatusClass =
+    job.status === 'succeeded' &&
+    (job.deliveryStatus === 'failed' || job.deliveryStatus === 'expired')
+      ? 'failed'
+      : job.status;
+
   return (
     <div className={`${studioStyles.studioShell} ${baseStyles.resultStack}`}>
       {tabBar}
-      {job.error && <p className="error-notice">{job.structuredError?.message ?? job.error}</p>}
+      {(job.structuredError || job.error) && (
+        <JobErrorBanner
+          job={job}
+          catalog={catalog}
+          onSwitchRoute={onSwitchRoute}
+          onEditSettings={onCopySettings}
+        />
+      )}
 
       {view === 'json' ? (
         <div className={baseStyles.resultJsonWrap}>
@@ -1410,7 +1426,7 @@ export function PlaygroundResult({
 
       <div className={baseStyles.receiptCard}>
         <div className={baseStyles.receiptHead}>
-          <div className={`job-status ${job.status}`} role="status">
+          <div className={`job-status ${receiptStatusClass}`} role="status">
             <span className="status-dot" />
             {job.status.replaceAll('-', ' ')} · Delivery {job.deliveryStatus ?? 'unverified'}
           </div>

@@ -842,7 +842,11 @@ describe('systematic unsettled credit hold prevention', () => {
       expect(settled).toMatchObject({
         status: 'cancelled',
         settledMicros: 0,
-        structuredError: { code: 'provider_failed', providerCode: 'cancelled' },
+        structuredError: {
+          code: 'job_cancelled',
+          reason: 'cancelled',
+          billingStatus: 'not_charged',
+        },
         billing: {
           costStatus: 'no-upstream-charge',
           providerCostMicros: 0,

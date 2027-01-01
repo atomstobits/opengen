@@ -870,6 +870,12 @@ function projectWorldSessionDetail(data: Record<string, unknown>): Record<string
       ? {
           code: (data.structuredError as Record<string, unknown>).code,
           category: (data.structuredError as Record<string, unknown>).category,
+          ...(typeof (data.structuredError as Record<string, unknown>).reason === 'string'
+            ? { reason: (data.structuredError as Record<string, unknown>).reason }
+            : {}),
+          ...(typeof (data.structuredError as Record<string, unknown>).billingStatus === 'string'
+            ? { billingStatus: (data.structuredError as Record<string, unknown>).billingStatus }
+            : {}),
           message:
             typeof (data.structuredError as Record<string, unknown>).message === 'string'
               ? truncateUtf8Bytes(

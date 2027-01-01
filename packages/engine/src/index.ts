@@ -59,6 +59,7 @@ import {
 } from './dispatch-capacity.js';
 import {
   jobError,
+  projectJobError,
   providerFailureError,
   normalizeJobError,
   normalizeJobProgress,
@@ -926,7 +927,13 @@ const AUTOMATIC_FAILOVER_PROVIDER_CODES = new Set([
   ...AUTH_COOLDOWN_PROVIDER_CODES,
 ]);
 
-const ALTERNATIVE_ROUTE_HINT_PROVIDER_CODES = new Set([...AUTOMATIC_FAILOVER_PROVIDER_CODES]);
+const ALTERNATIVE_ROUTE_HINT_PROVIDER_CODES = new Set([
+  ...AUTOMATIC_FAILOVER_PROVIDER_CODES,
+  'internal_error',
+  'INTERNAL_ERROR',
+  'timeout',
+  'TIMEOUT',
+]);
 
 function isKling45DraftExpired(
   row: Pick<JobRow, 'completed_at' | 'updated_at' | 'created_at'>,
@@ -1105,13 +1112,22 @@ function job(row: JobRow): Job {
     !row.input.input.draftJobId &&
     ((row.input.modelId === 'bytedance/seedance-2.5' && row.input.input.draft === true) ||
       isKling45Draft);
+  const billing = row.input.billing === 'byok' ? 'byok' : 'managed';
+  const reservedMicros = Number(row.reserved_micros);
+  const settledMicros = row.settled_micros === null ? null : Number(row.settled_micros);
+  const structuredError = projectJobError(row.execution_error, {
+    billing,
+    reservedMicros,
+    settledMicros,
+    status: row.status,
+  });
   return {
     id: row.id,
     attribution: row.attribution ?? null,
     metadata: row.metadata ?? {},
     ...(row.output_evidence ? { outputEvidence: row.output_evidence } : {}),
     progress: normalizeJobProgress(row.execution_progress),
-    structuredError: normalizeJobError(row.execution_error),
+    structuredError,
     deliveryStatus: row.delivery_status ?? undefined,
     deliveryErrors: row.delivery_errors,
     ...(row.outputs_purged_at ? { outputsPurgedAt: row.outputs_purged_at.toISOString() } : {}),
@@ -1132,11 +1148,11 @@ function job(row: JobRow): Job {
     deploymentId: row.deployment_snapshot.id,
     upstreamId: row.upstream_id,
     outputs: row.outputs,
-    error: row.error,
+    error: structuredError?.message ?? row.error,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
-    reservedMicros: Number(row.reserved_micros),
-    settledMicros: row.settled_micros === null ? null : Number(row.settled_micros),
+    reservedMicros,
+    settledMicros,
     attemptCount: row.attempt_count,
     ...(row.fee_admission
       ? {
@@ -5684,17 +5700,20 @@ export class Engine {
           'invalid_transition',
           'Resolve target status must be failed or cancelled.',
         );
+      const billing = existing.input.billing === 'byok' ? 'byok' : 'managed';
+      const resolvedError = jobError(
+        terminalStatus === 'cancelled' ? 'job_cancelled' : 'job_interrupted',
+        { billing },
+      );
       result = {
         status: terminalStatus,
-        ...(terminalStatus === 'failed' ? { failureCategory: 'unknown' as const } : {}),
+        ...(terminalStatus === 'failed' ? { failureCategory: 'technical' as const } : {}),
         billedCostMicros: input.billedCostMicros,
         ...(input.supplierCostMicros !== undefined
           ? { supplierCostMicros: input.supplierCostMicros }
           : {}),
-        error:
-          terminalStatus === 'cancelled'
-            ? 'The installation operator resolved this job as cancelled with verified provider billing.'
-            : 'The installation operator resolved this stuck job as failed with verified provider billing.',
+        structuredError: resolvedError,
+        error: resolvedError.message,
       };
     } else {
       if (!terminal.has(existing.status) || input.billedCostMicros === undefined)
@@ -5703,8 +5722,27 @@ export class Engine {
           'Reconciliation requires a completed job and evidenced provider cost.',
         );
       micros(input.billedCostMicros);
+      const billing = existing.input.billing === 'byok' ? 'byok' : 'managed';
+      const existingError = normalizeJobError(existing.structuredError, { billing });
+      const settledError =
+        existing.status === 'cancelled' &&
+        (!existingError || existingError.code === 'provider_outcome_unknown')
+          ? jobError('job_cancelled', { billing })
+          : existing.status === 'failed' &&
+              existingError?.code === 'provider_outcome_unknown' &&
+              input.billedCostMicros === 0
+            ? jobError('job_interrupted', { billing })
+            : existingError;
+      const preservedCategory =
+        existing.status === 'failed' && settledError
+          ? settledError.category === 'invalid_input'
+            ? ('invalid' as const)
+            : settledError.category
+          : undefined;
       result = {
         status: existing.status as 'succeeded' | 'failed' | 'cancelled',
+        ...(preservedCategory ? { failureCategory: preservedCategory } : {}),
+        ...(settledError ? { structuredError: settledError, error: settledError.message } : {}),
         billedCostMicros: input.billedCostMicros,
         ...(input.supplierCostMicros !== undefined
           ? { supplierCostMicros: input.supplierCostMicros }
@@ -7325,12 +7363,24 @@ export class Engine {
           );
           row.provider_draft_id = normalizedDraftId;
         }
+        const persistReconciledError = async () => {
+          if (reconciliation?.action !== 'settle' || !result.structuredError) return;
+          const reconciledError = normalizeJobError(result.structuredError, {
+            billing: row.input.billing === 'byok' ? 'byok' : 'managed',
+          });
+          if (!reconciledError) return;
+          await client.query(
+            'UPDATE mr_jobs SET execution_error=$2,error=$3,updated_at=now() WHERE id=$1',
+            [id, JSON.stringify(reconciledError), reconciledError.message],
+          );
+        };
         // Providers may report usage after the generation result. Reconcile that hold exactly once.
         if (row.fee_admission && row.settled_micros === null) {
           if (
             result.status === row.status &&
             (await this.settleFeeObservation(client, row, result, reconciliation, authority))
           ) {
+            await persistReconciledError();
             const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
             return job(refreshed.rows[0]!);
           }
@@ -7448,6 +7498,7 @@ export class Engine {
             undefined,
             row.status as 'succeeded' | 'failed' | 'cancelled',
           );
+          await persistReconciledError();
           const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
           return job(refreshed.rows[0]!);
         }
@@ -7604,27 +7655,41 @@ export class Engine {
             )
           ).rowCount,
         );
+      const billing = row.input.billing === 'byok' ? 'byok' : 'managed';
+      const isConfirmedUserCancellation =
+        status === 'cancelled' &&
+        row.cancellation_state === 'requested' &&
+        result.billedCostMicros !== undefined &&
+        result.billedCostMicros !== null &&
+        Boolean(result.structuredError || result.error);
       const observationError =
         status === 'submission-unknown'
-          ? jobError('submission_unknown')
-          : (normalizeJobError(result.structuredError) ??
-            (status === 'failed'
-              ? providerFailureError(result.failureCategory)
-              : status === 'succeeded' && delivery?.deliveryStatus !== 'available'
-                ? jobError(
-                    deliveryHasPending
-                      ? 'delivery_unavailable'
-                      : delivery?.deliveryStatus === 'expired'
-                        ? 'delivery_expired'
-                        : 'delivery_failed',
-                  )
-                : status === 'cancelled' && result.error
-                  ? result.billedCostMicros !== undefined && result.billedCostMicros !== null
-                    ? providerFailureError('technical', 'cancelled')
-                    : jobError('provider_outcome_unknown')
-                  : result.error
-                    ? jobError('status_unavailable')
-                    : null));
+          ? jobError('submission_unknown', { billing })
+          : isConfirmedUserCancellation
+            ? jobError('job_cancelled', { billing })
+            : (normalizeJobError(result.structuredError, { billing }) ??
+              (status === 'failed'
+                ? providerFailureError(result.failureCategory, undefined, undefined, undefined, {
+                    billing,
+                  })
+                : status === 'succeeded' && delivery?.deliveryStatus !== 'available'
+                  ? jobError(
+                      deliveryHasPending
+                        ? 'delivery_unavailable'
+                        : delivery?.deliveryStatus === 'expired'
+                          ? 'delivery_expired'
+                          : 'delivery_failed',
+                      { billing },
+                    )
+                  : status === 'cancelled' && result.error
+                    ? result.billedCostMicros !== undefined && result.billedCostMicros !== null
+                      ? providerFailureError('technical', 'cancelled', undefined, undefined, {
+                          billing,
+                        })
+                      : jobError('provider_outcome_unknown', { billing })
+                    : result.error
+                      ? jobError('status_unavailable', { billing })
+                      : null));
       const observationProgress =
         normalizeJobProgress(result.progress) ??
         normalizeJobProgress({
@@ -9240,6 +9305,8 @@ export class Engine {
     }
     const adapter = adapters.find((value) => value.id === row.route_snapshot.adapter);
     if (!adapter) {
+      const billing = row.input.billing === 'byok' ? 'byok' : 'managed';
+      const credError = jobError('credentials_unavailable', { billing });
       if (isSubmit)
         await this.applyProviderResult(
           row.workspace_id,
@@ -9247,9 +9314,8 @@ export class Engine {
           {
             status: 'failed',
             failureCategory: 'invalid',
-            structuredError: jobError('credentials_unavailable'),
-            error:
-              'Credentials or adapter unavailable before submission; no provider request was sent.',
+            structuredError: credError,
+            error: credError.message,
             billedCostMicros: 0,
             verifiedZeroBill: true,
           },
@@ -9277,11 +9343,12 @@ export class Engine {
         (await this.trySettleExpiredDeferredBilling(row.workspace_id, row.id))
       ))
         await this.pool.query(
-          "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error='The original provider connection needs operator attention to resume this job.',execution_error=$3,updated_at=now() WHERE id=$1",
+          "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error=$4,execution_error=$3,updated_at=now() WHERE id=$1",
           [
             row.id,
             this.resolvePollDelayMs(row.created_at.getTime()),
-            JSON.stringify(jobError('credentials_unavailable')),
+            JSON.stringify(credError),
+            credError.message,
           ],
         );
       return true;
@@ -9659,6 +9726,7 @@ export class Engine {
             );
           }
         }
+        const billing = row.input.billing === 'byok' ? 'byok' : 'managed';
         const alternativeRoute =
           error instanceof SubmissionRejected &&
           error.failureCategory === 'technical' &&
@@ -9676,11 +9744,13 @@ export class Engine {
                   error.providerCode,
                   error.field,
                   alternativeRoute,
+                  { billing },
                 )
               : jobError('submission_rejected', {
                   field: error.field,
                   providerCode: error.providerCode,
                   alternativeRoute,
+                  billing,
                 })
             : null;
         const isZeroHoldByokUnknown =
@@ -9819,6 +9889,27 @@ export class Engine {
           result.verifiedZeroBill = true;
         }
         providerReadSucceeded = true;
+        if (result.status === 'failed' && result.billedCostMicros === 0) {
+          const billing = row.input.billing === 'byok' ? 'byok' : 'managed';
+          const normalizedPollError = normalizeJobError(result.structuredError, { billing });
+          if (
+            normalizedPollError &&
+            !normalizedPollError.alternativeRoute &&
+            normalizedPollError.providerCode &&
+            ALTERNATIVE_ROUTE_HINT_PROVIDER_CODES.has(normalizedPollError.providerCode)
+          ) {
+            const alternativeRoute = await this.findAlternativeRouteHint(row);
+            if (alternativeRoute) {
+              const enriched = jobError(normalizedPollError.code, {
+                ...normalizedPollError,
+                billing,
+                alternativeRoute,
+              });
+              result.structuredError = enriched;
+              result.error = enriched.message;
+            }
+          }
+        }
         await this.applyProviderResult(row.workspace_id, row.id, result, undefined, {
           ...this.resultAttempt(row),
           leaseUntil: row.lease_until,
@@ -9907,16 +9998,18 @@ export class Engine {
             ],
           );
         } else {
+          const statusErr = jobError('status_unavailable');
           await this.pool.query(
-            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error='Provider status is temporarily unavailable. Resume reading the same job.',execution_error=$3,updated_at=now() WHERE id=$1 AND workspace_id=$4 AND attempt_count=$5 AND upstream_id IS NOT DISTINCT FROM $6 AND date_trunc('milliseconds',lease_until)=$7::timestamptz AND status='running'",
+            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error=$8,execution_error=$3,updated_at=now() WHERE id=$1 AND workspace_id=$4 AND attempt_count=$5 AND upstream_id IS NOT DISTINCT FROM $6 AND date_trunc('milliseconds',lease_until)=$7::timestamptz AND status='running'",
             [
               row.id,
               nextDelayMs,
-              JSON.stringify(jobError('status_unavailable')),
+              JSON.stringify(statusErr),
               row.workspace_id,
               row.attempt_count,
               row.upstream_id,
               row.lease_until,
+              statusErr.message,
             ],
           );
         }

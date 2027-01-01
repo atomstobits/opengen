@@ -1,7 +1,11 @@
-import type {
-  JobAlternativeRoute,
-  JobError as CoreJobError,
-  JobProgress as CoreJobProgress,
+import {
+  jobErrorBillingStatuses,
+  jobErrorReasons,
+  type JobAlternativeRoute,
+  type JobError as CoreJobError,
+  type JobErrorBillingStatus,
+  type JobErrorReason,
+  type JobProgress as CoreJobProgress,
 } from '@media-router/contracts';
 
 /**
@@ -11,36 +15,42 @@ import type {
  */
 export type JobErrorCategory = CoreJobError['category'];
 export type JobRecovery = CoreJobError['recovery'];
+export type JobErrorBillingMode = 'managed' | 'byok';
+
+export const JOB_ERROR_REASONS = jobErrorReasons;
+export const JOB_ERROR_BILLING_STATUSES = jobErrorBillingStatuses;
 
 const errorDefinitions = {
   input_preparation_unavailable: {
     category: 'technical',
     message:
-      'The accepted input package is not ready for dispatch. Keep this queued job and retry preparation or ask the operator to restore its inputs.',
+      'Input media is not yet ready for dispatch. Keep checking this queued job while OpenGen retries preparation.',
     retryable: true,
     recovery: 'same_job',
   },
   invalid_input: {
     category: 'invalid_input',
-    message: 'The request contains an unsupported or invalid input.',
+    message: 'One or more request parameters are unsupported or invalid.',
     retryable: false,
     recovery: 'edit_request',
   },
   policy_rejected: {
     category: 'policy',
-    message: 'The request was rejected by the applicable policy.',
+    message:
+      'This request was blocked by content or governance policy. Adjust your prompt or input media.',
     retryable: false,
     recovery: 'edit_request',
   },
   submission_rejected: {
     category: 'unknown',
-    message: 'The provider explicitly rejected submission.',
+    message: 'This generation request could not be accepted. Check your parameters and try again.',
     retryable: false,
     recovery: 'edit_request',
   },
   submission_unknown: {
     category: 'unknown',
-    message: 'Provider acceptance is unknown. Keep this job for reconciliation.',
+    message:
+      'OpenGen is confirming whether this request was accepted before updating your credit hold. Keep this job ID and wait for confirmation before submitting again.',
     retryable: false,
     recovery: 'operator',
   },
@@ -53,75 +63,92 @@ const errorDefinitions = {
   },
   status_unavailable: {
     category: 'technical',
-    message: 'Provider status is temporarily unavailable. Resume reading the same job.',
+    message: 'Generation status is temporarily unavailable. Keep checking this same job.',
     retryable: true,
     recovery: 'same_job',
   },
   provider_failed: {
     category: 'technical',
-    message: 'Provider execution failed. The charge may require reconciliation.',
+    message: 'Generation failed due to a temporary model execution error.',
     retryable: false,
     recovery: 'operator',
   },
   provider_policy_rejected: {
     category: 'policy',
-    message: 'The provider rejected the request under its content policy.',
+    message:
+      'This request was blocked under content safety policy. Adjust your prompt or input media.',
     retryable: false,
     recovery: 'edit_request',
   },
   provider_invalid_input: {
     category: 'invalid_input',
-    message: 'The provider reported an invalid input.',
+    message:
+      'One or more input parameters or media assets were not accepted by this model. Check the model schema and adjust your request.',
     retryable: false,
     recovery: 'edit_request',
   },
   provider_outcome_unknown: {
     category: 'unknown',
-    message: 'The provider outcome is unresolved. Keep this job for reconciliation.',
+    message:
+      'OpenGen is still confirming the outcome of this generation before finalizing your credit hold. Keep this job ID and wait for confirmation.',
     retryable: false,
     recovery: 'operator',
   },
   delivery_failed: {
     category: 'technical',
     message:
-      'Output delivery could not be completed. Inspect this existing job with operator support; do not submit another generation.',
+      'Generation finished, but OpenGen could not verify or deliver the output file. Contact support with this job ID rather than submitting a duplicate request.',
     retryable: false,
     recovery: 'operator',
   },
   delivery_expired: {
     category: 'technical',
     message:
-      'The original output source expired. Inspect this existing job with operator support; do not submit another generation.',
+      'The generated output expired before OpenGen could deliver it. Contact support with this job ID rather than submitting a duplicate request.',
     retryable: false,
     recovery: 'operator',
   },
   delivery_unavailable: {
     category: 'technical',
-    message: 'Output delivery is unavailable. Resume recovery of the same job.',
+    message: 'Output delivery is temporarily unavailable. Keep checking this same job.',
     retryable: true,
     recovery: 'same_job',
   },
   credentials_unavailable: {
     category: 'technical',
-    message: 'The original provider connection needs operator attention to resume this job.',
+    message:
+      'The provider connection for this job is temporarily unavailable and needs attention before resuming.',
     retryable: false,
     recovery: 'operator',
   },
   capacity_full: {
     category: 'technical',
-    message: 'Dispatch capacity is full. The existing queued job can wait for capacity.',
+    message:
+      'Generation capacity is currently full. This queued job will dispatch once capacity opens.',
     retryable: true,
     recovery: 'same_job',
   },
   start_deadline_exceeded: {
     category: 'technical',
-    message: 'The local queue-start deadline expired before provider submission.',
+    message: 'The queue-start deadline expired before this generation was dispatched.',
     retryable: false,
     recovery: 'none',
   },
   draft_expired: {
     category: 'invalid_input',
-    message: 'The source draft expired before provider submission and can no longer be finalized.',
+    message: 'The source draft expired before dispatch and can no longer be finalized.',
+    retryable: false,
+    recovery: 'none',
+  },
+  job_interrupted: {
+    category: 'technical',
+    message: 'This generation was interrupted before completion and produced no output.',
+    retryable: false,
+    recovery: 'none',
+  },
+  job_cancelled: {
+    category: 'technical',
+    message: 'This generation was cancelled before completion.',
     retryable: false,
     recovery: 'none',
   },
@@ -134,6 +161,8 @@ export type JobErrorCode = keyof typeof errorDefinitions;
 export interface JobError extends CoreJobError {
   code: JobErrorCode;
   category: JobErrorCategory;
+  reason: JobErrorReason;
+  billingStatus?: JobErrorBillingStatus;
   message: string;
   /** Retry a read/recovery of this same job only; never a paid-submit instruction. */
   retryable: boolean;
@@ -165,6 +194,7 @@ const providerCodes = new Set([
   'media_dimensions_out_of_range',
   'media_download_failed',
   'media_duration_out_of_range',
+  'mesh_invalid',
   'task_type_mismatch',
   'media_file_too_large',
   'unsupported_media_format',
@@ -203,6 +233,7 @@ const fields = new Set([
   'input.lastFrame',
   'input.references',
   'input.sourceVideo',
+  'input.sourceMesh',
   'input.voice',
   'input.sourceAudio',
   'input.mask',
@@ -214,69 +245,234 @@ const fields = new Set([
   'input.background',
   'input.quality',
   'input.systemPrompt',
+  'input.faceCount',
+  'input.topology',
+  'input.geometryQuality',
+  'input.textureResolution',
+  'input.pose',
 ]);
+
+const AUTH_PROVIDER_CODES = new Set([
+  'authentication_error',
+  'AUTHENTICATION_ERROR',
+  'invalid_api_key',
+]);
+
+const QUOTA_PROVIDER_CODES = new Set(['insufficient_quota', 'INSUFFICIENT_QUOTA']);
 
 // Closed-set actionable messages keyed only by allowlisted providerCode values.
 // Never echo raw provider text, never claim a refund, and never authorize blind paid retries.
 const invalidProviderCodeMessages: Record<string, string> = {
   unsupported_aspect_ratio:
-    'The provider rejected the requested aspect ratio as unsupported for this route. Choose a supported aspectRatio or use auto.',
+    'The requested aspect ratio is not supported on this route. Choose a supported aspectRatio or use auto.',
   unsupported_resolution:
-    'The provider rejected the requested resolution as unsupported for this route. Choose a supported resolution tier.',
+    'The requested resolution is not supported on this route. Choose a supported resolution tier.',
   unsupported_duration:
-    'The provider rejected the requested duration as unsupported for this route. Adjust input.duration to a supported length.',
+    'The requested duration is not supported on this route. Adjust input.duration to a supported length.',
   unsupported_voice:
-    'The provider rejected the requested voice ID as unsupported for this route. Choose a supported voice preset.',
+    'The requested voice ID is not supported on this route. Choose a supported voice preset.',
   media_dimensions_out_of_range:
-    'The provider rejected an input media asset because its pixel dimensions or aspect ratio are out of range. Crop, pad, or resize the input media (not input.aspectRatio) before editing the request.',
+    'An input media asset was not accepted because its pixel dimensions or aspect ratio are out of range. Crop, pad, or resize the input media (not input.aspectRatio) before editing the request.',
   media_download_failed:
-    'The provider could not download one or more input media URLs. Verify that the asset is uploaded or publicly reachable over HTTPS.',
+    'One or more input media URLs could not be downloaded. Verify that the asset is uploaded or publicly reachable over HTTPS.',
   media_duration_out_of_range:
-    'The provider rejected an input audio or video asset because its duration is out of range for this model.',
+    'An input audio or video asset was not accepted because its duration is out of range for this model.',
+  mesh_invalid:
+    'The input 3D mesh was not accepted by this model. Check that input.sourceMesh is a valid, supported .glb mesh before editing the request.',
   task_type_mismatch:
-    'The provider read the prompt as a different task than this operation. Use video-edit or video-extend to change or continue a video, or reword the prompt.',
-  media_file_too_large:
-    'The provider rejected an input media asset because it exceeds the provider file-size limit.',
-  unsupported_media_format:
-    'The provider rejected an input or output media format as unsupported for this route.',
-  prompt_too_long:
-    'The provider rejected the prompt because it exceeds the model length limit. Shorten input.prompt.',
+    'The prompt did not match this operation. Use video-edit or video-extend to change or continue a video, or reword the prompt.',
+  media_file_too_large: 'An input media asset exceeds the file-size limit for this model.',
+  unsupported_media_format: 'An input or output media format is not supported on this route.',
+  prompt_too_long: 'The prompt exceeds this model’s length limit. Shorten input.prompt.',
   asset_ingestion_failed:
-    'The provider failed to ingest one or more input media assets before generation started. Verify the input media format and dimensions.',
+    'One or more input media assets could not be processed before generation started. Verify the input media format and dimensions.',
 };
 
 const policyProviderCodeMessages: Record<string, string> = {
   real_human_face_restricted:
-    'The provider restricted this request because realistic human faces are not permitted on this route. Adjust the prompt or reference images.',
+    'Realistic human faces are not permitted on this route. Adjust your prompt or reference images.',
   output_moderated:
-    'The provider withheld the generated output under its content safety filter. Adjust the prompt or input media.',
+    'The generated output was withheld under content safety filtering. Adjust your prompt or input media.',
   content_policy_violation:
-    'The provider rejected the request under its content policy. Adjust the prompt or input media.',
+    'This request was blocked under content safety policy. Adjust your prompt or input media.',
   CONTENT_POLICY_VIOLATION:
-    'The provider rejected the request under its content policy. Adjust the prompt or input media.',
+    'This request was blocked under content safety policy. Adjust your prompt or input media.',
 };
 
 const technicalProviderCodeMessages: Record<string, string> = {
-  provider_rate_limited: 'The provider rate-limited this request.',
-  rate_limit_exceeded: 'The provider rate-limited this request.',
-  RATE_LIMIT_EXCEEDED: 'The provider rate-limited this request.',
-  provider_overloaded: 'The provider service was temporarily overloaded or unavailable.',
-  service_unavailable: 'The provider service was temporarily overloaded or unavailable.',
-  SERVICE_UNAVAILABLE: 'The provider service was temporarily overloaded or unavailable.',
-  timeout: 'The provider execution timed out before returning a completed output.',
-  TIMEOUT: 'The provider execution timed out before returning a completed output.',
-  insufficient_quota: 'The provider rejected the request due to upstream account quota limits.',
-  INSUFFICIENT_QUOTA: 'The provider rejected the request due to upstream account quota limits.',
-  authentication_error: 'The provider rejected authentication for this route connection.',
-  AUTHENTICATION_ERROR: 'The provider rejected authentication for this route connection.',
-  invalid_api_key: 'The provider rejected authentication for this route connection.',
-  internal_error: 'The provider reported an internal execution error.',
-  INTERNAL_ERROR: 'The provider reported an internal execution error.',
-  cancelled: 'The provider cancelled this execution before returning a completed output.',
-  CANCELLED: 'The provider cancelled this execution before returning a completed output.',
+  provider_rate_limited: 'This route is temporarily rate-limited.',
+  rate_limit_exceeded: 'This route is temporarily rate-limited.',
+  RATE_LIMIT_EXCEEDED: 'This route is temporarily rate-limited.',
+  provider_overloaded: 'This route is temporarily overloaded or unavailable.',
+  service_unavailable: 'This route is temporarily overloaded or unavailable.',
+  SERVICE_UNAVAILABLE: 'This route is temporarily overloaded or unavailable.',
+  timeout: 'Generation timed out before returning a completed output.',
+  TIMEOUT: 'Generation timed out before returning a completed output.',
+  insufficient_quota: 'This route is temporarily unavailable on OpenGen.',
+  INSUFFICIENT_QUOTA: 'This route is temporarily unavailable on OpenGen.',
+  authentication_error: 'This route is temporarily unavailable on OpenGen.',
+  AUTHENTICATION_ERROR: 'This route is temporarily unavailable on OpenGen.',
+  invalid_api_key: 'This route is temporarily unavailable on OpenGen.',
+  internal_error: 'Generation failed due to a temporary model execution error.',
+  INTERNAL_ERROR: 'Generation failed due to a temporary model execution error.',
+  cancelled: 'This generation was cancelled before returning a completed output.',
+  CANCELLED: 'This generation was cancelled before returning a completed output.',
   asset_ingestion_failed:
-    'The provider failed to ingest temporary input media assets before generation started.',
+    'Temporary input media assets could not be processed before generation started.',
 };
+
+const byokReasonMessages: Partial<Record<JobErrorReason, string>> = {
+  byok_credentials_invalid:
+    'Your connected provider API key was rejected for this route. Check your credentials in Connections.',
+  byok_quota_exceeded:
+    'Your connected provider account has insufficient quota or balance for this route.',
+};
+
+function resolveErrorReason(
+  code: JobErrorCode,
+  safeProviderCode: string | undefined,
+  billing?: JobErrorBillingMode,
+  storedReason?: unknown,
+): JobErrorReason {
+  const providerReason = (providerCode: string): JobErrorReason | undefined => {
+    switch (providerCode) {
+      case 'content_policy_violation':
+      case 'CONTENT_POLICY_VIOLATION':
+        return 'content_policy';
+      case 'output_moderated':
+        return 'output_moderated';
+      case 'real_human_face_restricted':
+        return 'human_face_restricted';
+      case 'unsupported_aspect_ratio':
+        return 'unsupported_aspect_ratio';
+      case 'unsupported_resolution':
+        return 'unsupported_resolution';
+      case 'unsupported_duration':
+        return 'unsupported_duration';
+      case 'unsupported_voice':
+        return 'unsupported_voice';
+      case 'unsupported_media_format':
+        return 'unsupported_media_format';
+      case 'media_dimensions_out_of_range':
+        return 'media_dimensions_out_of_range';
+      case 'media_duration_out_of_range':
+        return 'media_duration_out_of_range';
+      case 'media_file_too_large':
+        return 'media_file_too_large';
+      case 'media_download_failed':
+        return 'media_download_failed';
+      case 'mesh_invalid':
+        return 'mesh_invalid';
+      case 'prompt_too_long':
+        return 'prompt_too_long';
+      case 'task_type_mismatch':
+        return 'task_type_mismatch';
+      case 'asset_ingestion_failed':
+        return 'asset_ingestion_failed';
+      case 'invalid_request':
+      case 'invalid_request_error':
+      case 'INVALID_REQUEST':
+        return 'invalid_input';
+      case 'provider_rate_limited':
+      case 'rate_limit_exceeded':
+      case 'RATE_LIMIT_EXCEEDED':
+        return 'rate_limited';
+      case 'provider_overloaded':
+      case 'service_unavailable':
+      case 'SERVICE_UNAVAILABLE':
+        return 'service_overloaded';
+      case 'timeout':
+      case 'TIMEOUT':
+        return 'execution_timeout';
+      case 'internal_error':
+      case 'INTERNAL_ERROR':
+      case 'task_not_found':
+      case 'TASK_NOT_FOUND':
+        return 'execution_failed';
+      case 'cancelled':
+      case 'CANCELLED':
+        return 'cancelled';
+      case 'authentication_error':
+      case 'AUTHENTICATION_ERROR':
+      case 'invalid_api_key':
+        if (
+          billing === 'byok' ||
+          (billing === undefined && storedReason === 'byok_credentials_invalid')
+        ) {
+          return 'byok_credentials_invalid';
+        }
+        return 'route_unavailable';
+      case 'insufficient_quota':
+      case 'INSUFFICIENT_QUOTA':
+        if (
+          billing === 'byok' ||
+          (billing === undefined && storedReason === 'byok_quota_exceeded')
+        ) {
+          return 'byok_quota_exceeded';
+        }
+        return 'route_unavailable';
+      default:
+        return undefined;
+    }
+  };
+
+  if (
+    safeProviderCode &&
+    (code === 'provider_invalid_input' ||
+      code === 'provider_policy_rejected' ||
+      code === 'provider_failed' ||
+      code === 'submission_rejected')
+  ) {
+    const mapped = providerReason(safeProviderCode);
+    if (mapped) return mapped;
+  }
+
+  switch (code) {
+    case 'invalid_input':
+    case 'provider_invalid_input':
+      return 'invalid_input';
+    case 'policy_rejected':
+    case 'provider_policy_rejected':
+      return 'content_policy';
+    case 'submission_rejected':
+      return 'invalid_input';
+    case 'submission_unknown':
+    case 'provider_outcome_unknown':
+      return 'outcome_pending';
+    case 'byok_submission_unknown':
+      return 'byok_outcome_unknown';
+    case 'status_unavailable':
+      return 'status_unavailable';
+    case 'provider_failed':
+      return 'execution_failed';
+    case 'delivery_failed':
+      return 'delivery_failed';
+    case 'delivery_expired':
+      return 'delivery_expired';
+    case 'delivery_unavailable':
+      return 'delivery_unavailable';
+    case 'credentials_unavailable':
+      if (
+        billing === 'byok' ||
+        (billing === undefined && storedReason === 'byok_credentials_invalid')
+      ) {
+        return 'byok_credentials_invalid';
+      }
+      return 'route_unavailable';
+    case 'capacity_full':
+      return 'capacity_full';
+    case 'input_preparation_unavailable':
+      return 'input_preparation_unavailable';
+    case 'start_deadline_exceeded':
+      return 'start_deadline_exceeded';
+    case 'draft_expired':
+      return 'draft_expired';
+    case 'job_interrupted':
+      return 'interrupted';
+    case 'job_cancelled':
+      return 'cancelled';
+  }
+}
 
 const telemetryUsdFormatter = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
@@ -325,22 +521,28 @@ function appendAlternativeRouteHint(
 }
 
 const outputSizeOutOfRangeMessage =
-  'The provider rejected the requested output dimensions as out of range. Adjust input.size to supported pixel dimensions before editing the request.';
+  'The requested output dimensions are out of range for this model. Adjust input.size to supported pixel dimensions before editing the request.';
 
 function resolvedErrorMessage(
   code: JobErrorCode,
+  reason: JobErrorReason,
   safeProviderCode: string | undefined,
   safeField: string | undefined,
   safeAlternativeRoute?: JobAlternativeRoute,
 ): string {
   let base: string = errorDefinitions[code].message;
-  if (code === 'provider_invalid_input') {
+  if (
+    (reason === 'byok_credentials_invalid' || reason === 'byok_quota_exceeded') &&
+    byokReasonMessages[reason]
+  ) {
+    base = byokReasonMessages[reason]!;
+  } else if (code === 'provider_invalid_input') {
     if (safeProviderCode === 'media_dimensions_out_of_range' && safeField === 'input.size') {
       base = outputSizeOutOfRangeMessage;
     } else if (safeProviderCode && Object.hasOwn(invalidProviderCodeMessages, safeProviderCode)) {
       base = invalidProviderCodeMessages[safeProviderCode]!;
     } else if (safeField) {
-      base = `The provider reported an invalid or unsupported value for ${safeField}.`;
+      base = `The value provided for ${safeField} was not accepted by this model. Check the model schema and adjust your request.`;
     }
   } else if (code === 'provider_policy_rejected') {
     if (safeProviderCode && Object.hasOwn(policyProviderCodeMessages, safeProviderCode)) {
@@ -381,6 +583,8 @@ export function jobError(
     providerCode?: unknown;
     alternativeRoute?: unknown;
     message?: unknown;
+    billing?: JobErrorBillingMode;
+    reason?: unknown;
   } = {},
 ): JobError {
   const safeField =
@@ -390,13 +594,15 @@ export function jobError(
       ? details.providerCode
       : undefined;
   const safeAlternativeRoute = normalizeAlternativeRoute(details.alternativeRoute);
+  const reason = resolveErrorReason(code, safeProviderCode, details.billing, details.reason);
   return {
     code,
     ...errorDefinitions[code],
+    reason,
     message:
       code === 'invalid_input' && typeof details.message === 'string' && details.message
         ? details.message.slice(0, 1_000)
-        : resolvedErrorMessage(code, safeProviderCode, safeField, safeAlternativeRoute),
+        : resolvedErrorMessage(code, reason, safeProviderCode, safeField, safeAlternativeRoute),
     ...(safeField ? { field: safeField } : {}),
     ...(safeProviderCode ? { providerCode: safeProviderCode } : {}),
     ...(safeAlternativeRoute ? { alternativeRoute: safeAlternativeRoute } : {}),
@@ -404,11 +610,104 @@ export function jobError(
 }
 
 /** Unknown/legacy error text stays absent; no diagnosis is invented from text. */
-export function normalizeJobError(value: unknown): JobError | null {
+export function normalizeJobError(
+  value: unknown,
+  options: { billing?: JobErrorBillingMode } = {},
+): JobError | null {
   const row = object(value);
   return row && typeof row.code === 'string' && Object.hasOwn(errorDefinitions, row.code)
-    ? jobError(row.code as JobErrorCode, row)
+    ? jobError(row.code as JobErrorCode, {
+        ...row,
+        ...(options.billing !== undefined ? { billing: options.billing } : {}),
+      })
     : null;
+}
+
+export function resolveJobErrorBillingStatus(context: {
+  billing?: JobErrorBillingMode;
+  reservedMicros?: number;
+  settledMicros?: number | null;
+  status?: string;
+  error?: Pick<JobError, 'code' | 'reason'>;
+}): JobErrorBillingStatus | undefined {
+  // For BYOK requests, `byok_provider_billed` indicates provider-account billing responsibility
+  // (OpenGen charges $0), never a confirmed upstream provider charge verdict.
+  if (
+    context.billing === 'byok' ||
+    context.error?.code === 'byok_submission_unknown' ||
+    context.error?.reason === 'byok_credentials_invalid' ||
+    context.error?.reason === 'byok_quota_exceeded'
+  ) {
+    return 'byok_provider_billed';
+  }
+  const settled = context.settledMicros;
+  const reserved = context.reservedMicros;
+  if (typeof settled === 'number' && Number.isSafeInteger(settled)) {
+    if (settled > 0) return 'charged';
+    if (settled === 0) {
+      // When billing mode is omitted (compact JobStatusRow), only claim not_charged when a positive
+      // managed credit hold was reserved (BYOK jobs never reserve workspace credit).
+      if (context.billing === 'managed' || (typeof reserved === 'number' && reserved > 0)) {
+        return 'not_charged';
+      }
+      return undefined;
+    }
+  }
+  if (settled === null || settled === undefined) {
+    if (typeof reserved === 'number' && Number.isSafeInteger(reserved) && reserved > 0) {
+      return 'hold_pending';
+    }
+    if (
+      context.billing === 'managed' &&
+      reserved === 0 &&
+      (context.status === 'failed' || context.status === 'cancelled')
+    ) {
+      return 'not_charged';
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Projects a stored execution error with verified billing and lifecycle context so managed vs.
+ * BYOK wording, reconciled outcomes, and billingStatus stay strictly truthful and consistent
+ * across REST, status polling, MCP, and Web views.
+ */
+export function projectJobError(
+  value: unknown,
+  context: {
+    billing?: JobErrorBillingMode;
+    reservedMicros?: number;
+    settledMicros?: number | null;
+    status?: string;
+  } = {},
+): JobError | null {
+  let normalized = normalizeJobError(value, {
+    ...(context.billing !== undefined ? { billing: context.billing } : {}),
+  });
+  if (!normalized) return null;
+  // Once a managed previously unresolved outcome has been settled at $0, stop telling the user to
+  // keep it for reconciliation — surface the clean terminal outcome instead. Never apply this read
+  // upgrade to BYOK jobs (where OpenGen settled_micros === 0 does not prove upstream outcome).
+  const isManagedZeroSettled =
+    context.billing !== 'byok' &&
+    context.settledMicros === 0 &&
+    (context.billing === 'managed' ||
+      (typeof context.reservedMicros === 'number' && context.reservedMicros > 0));
+  if (
+    normalized.code === 'provider_outcome_unknown' &&
+    isManagedZeroSettled &&
+    (context.status === 'cancelled' || context.status === 'failed')
+  ) {
+    normalized = jobError(context.status === 'cancelled' ? 'job_cancelled' : 'job_interrupted', {
+      ...(context.billing !== undefined ? { billing: context.billing } : {}),
+    });
+  }
+  const billingStatus = resolveJobErrorBillingStatus({
+    ...context,
+    error: normalized,
+  });
+  return billingStatus ? { ...normalized, billingStatus } : normalized;
 }
 
 /** Maps only a qualified adapter's explicit category; never inspect raw messages. */
@@ -417,6 +716,7 @@ export function providerFailureError(
   providerCode?: string,
   field?: string,
   alternativeRoute?: JobAlternativeRoute,
+  options: { billing?: JobErrorBillingMode } = {},
 ): JobError {
   const code =
     category === 'technical'
@@ -426,7 +726,19 @@ export function providerFailureError(
         : category === 'invalid'
           ? 'provider_invalid_input'
           : 'provider_outcome_unknown';
-  return jobError(code, { providerCode, field, alternativeRoute });
+  return jobError(code, {
+    providerCode,
+    field,
+    alternativeRoute,
+    ...(options.billing !== undefined ? { billing: options.billing } : {}),
+  });
+}
+
+export function isAuthOrQuotaProviderCode(providerCode: string | undefined): boolean {
+  return Boolean(
+    providerCode &&
+    (AUTH_PROVIDER_CODES.has(providerCode) || QUOTA_PROVIDER_CODES.has(providerCode)),
+  );
 }
 
 export type ProgressPhase = CoreJobProgress['phase'];

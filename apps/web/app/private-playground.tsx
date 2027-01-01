@@ -175,6 +175,7 @@ const WorldSessionPlayer = dynamic(
 import studio from './playground-studio.module.css';
 import type { UploadedReference } from './reference-upload';
 import { formatDisclosedRegion, formatRouteLabel, isDisclosedRegion } from './route-identity';
+import { buildAlternativeRouteDraft } from './job-error-summary';
 import type { AssetPreviewMap } from './structured-inputs';
 import { pageError, signInExpiredMessage, useSignInExpired } from './sign-in-expired';
 import { CopyButton, Icon, useRouteMetrics } from './ui';
@@ -4586,6 +4587,61 @@ export function Playground({
                                 setWorkspaceTab('playground');
                                 setMobilePane('input');
                                 copyResultSettings(job, false);
+                              }
+                            : undefined
+                        }
+                        onSwitchRoute={
+                          job &&
+                          job.input.modelId === model.id &&
+                          context.scopes.includes('generate')
+                            ? (targetRouteId) => {
+                                if (jsonDirty) {
+                                  setResultError(
+                                    'Apply or discard your JSON edits before switching routes.',
+                                  );
+                                  return;
+                                }
+                                if (!controlsValid) {
+                                  setResultError(
+                                    'Apply or discard the structured field edits before switching routes.',
+                                  );
+                                  return;
+                                }
+                                setResultError('');
+                                try {
+                                  const nextDraft = buildAlternativeRouteDraft(
+                                    job.input,
+                                    targetRouteId,
+                                    catalog,
+                                  );
+                                  const target = recoveryContext(
+                                    session,
+                                    nextDraft.modelId,
+                                    nextDraft.operation,
+                                  );
+                                  const matchingLineage = target
+                                    ? (readRecovery(sessionStorage, target, 'lineage', isLineage) ??
+                                      [])
+                                    : lineage;
+                                  const resolved = resolveCatalogRoute(
+                                    catalog,
+                                    targetRouteId,
+                                  )?.route;
+                                  const routeName = resolved
+                                    ? formatRouteLabel(
+                                        routeIdentity(catalog, resolved, nextDraft.operation),
+                                      )
+                                    : targetRouteId;
+                                  setWorkspaceTab('playground');
+                                  setMobilePane('input');
+                                  applyResultDraft(
+                                    nextDraft,
+                                    matchingLineage,
+                                    `Switched route to ${routeName}. Review the updated price and submit when ready.`,
+                                  );
+                                } catch (cause) {
+                                  setResultError((cause as Error).message);
+                                }
                               }
                             : undefined
                         }

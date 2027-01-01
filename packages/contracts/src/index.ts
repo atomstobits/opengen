@@ -5,6 +5,8 @@ export type {
   CancellationState,
   JobAlternativeRoute,
   JobError,
+  JobErrorReason,
+  JobErrorBillingStatus,
   JobProgress,
   JobStatusView,
   JobHistoryQuery,
@@ -19,7 +21,12 @@ export type {
   ActiveJobPollGuidance,
   CancellationUnconfirmedDetails,
 } from './core-types';
-export { inferModalityFromOperation, typicalDurationForOperation } from './core-types';
+export {
+  inferModalityFromOperation,
+  typicalDurationForOperation,
+  jobErrorReasons,
+  jobErrorBillingStatuses,
+} from './core-types';
 import type { GenerationRequest } from './generation-types';
 export { canonicalModelId } from './model-identity';
 export const keyScopes = [

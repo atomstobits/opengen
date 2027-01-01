@@ -1,4 +1,4 @@
-import { normalizeJobError, normalizeJobProgress } from './execution-telemetry.js';
+import { normalizeJobProgress, projectJobError } from './execution-telemetry.js';
 import { outputExtensionPattern, outputMediaTypes } from './output-types.js';
 import type {
   AssetRef,
@@ -331,6 +331,12 @@ export async function projectCustomerJob(
         : declared === 'expired'
           ? 'expired'
           : 'failed';
+  const structuredError = projectJobError(value.structuredError, {
+    billing: value.input.billing === 'byok' ? 'byok' : 'managed',
+    reservedMicros: value.reservedMicros,
+    settledMicros: value.settledMicros,
+    status: value.status,
+  });
   return {
     id: value.id,
     workspaceId: value.workspaceId,
@@ -339,7 +345,7 @@ export async function projectCustomerJob(
       : null,
     metadata: value.metadata ? pick(value.metadata, ['project', 'tags']) : {},
     progress: normalizeJobProgress(value.progress),
-    structuredError: normalizeJobError(value.structuredError),
+    structuredError,
     status: value.status,
     deliveryStatus,
     ...(purgedAt ? { outputsPurgedAt: purgedAt } : {}),
@@ -377,13 +383,15 @@ export async function projectCustomerJob(
     deploymentId: value.deploymentId,
     upstreamId: null,
     outputs,
-    error: value.error
-      ? value.status === 'succeeded'
-        ? 'Output delivery is not available.'
-        : value.status === 'submission-unknown'
-          ? 'Provider acceptance is unknown.'
-          : 'Generation did not complete.'
-      : null,
+    error: structuredError
+      ? structuredError.message
+      : value.error
+        ? value.status === 'succeeded'
+          ? 'Output delivery is not available.'
+          : value.status === 'submission-unknown'
+            ? 'Provider acceptance is unknown.'
+            : 'Generation did not complete.'
+        : null,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
     reservedMicros: value.reservedMicros,

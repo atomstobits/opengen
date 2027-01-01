@@ -207,6 +207,7 @@ export async function waitForGenerationReady(options: {
       updated_at: value.updatedAt ?? value.createdAt ?? new Date(0).toISOString(),
       reserved_micros: value.reservedMicros ?? 0,
       settled_micros: value.settledMicros ?? null,
+      billing_mode: value.input?.billing === 'byok' ? 'byok' : 'managed',
       execution_progress: value.progress ?? null,
       execution_error: value.structuredError ?? null,
       execution_timings: null,

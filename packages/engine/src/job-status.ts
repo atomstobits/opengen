@@ -6,9 +6,9 @@ import type {
   JobStatusView as CoreJobStatusView,
 } from '@media-router/contracts';
 import {
-  normalizeJobError,
   normalizeJobProgress,
   normalizeJobTimings,
+  projectJobError,
   type JobError,
   type JobProgress,
   type JobTimings,
@@ -38,6 +38,7 @@ export interface JobStatusRow {
   updated_at: Date | string;
   reserved_micros: string | number;
   settled_micros: string | number | null;
+  billing_mode?: string | null;
   execution_progress?: unknown;
   execution_error?: unknown;
   execution_timings?: unknown;
@@ -89,6 +90,14 @@ function cancellationState(value: string | null | undefined): CancellationState 
 
 /** Projection changes, including settlement after completion, invalidate the revision. */
 export function projectJobStatus(row: JobStatusRow): ExecutionStatusView {
+  const reservedMicros = money(row.reserved_micros);
+  const settledMicros = row.settled_micros === null ? null : money(row.settled_micros);
+  const billing =
+    row.billing_mode === 'byok'
+      ? ('byok' as const)
+      : row.billing_mode === 'managed'
+        ? ('managed' as const)
+        : undefined;
   const body = {
     id: row.id,
     status: row.status,
@@ -104,10 +113,15 @@ export function projectJobStatus(row: JobStatusRow): ExecutionStatusView {
     deploymentId: row.deployment_id,
     createdAt: timestamp(row.created_at),
     updatedAt: timestamp(row.updated_at),
-    reservedMicros: money(row.reserved_micros),
-    settledMicros: row.settled_micros === null ? null : money(row.settled_micros),
+    reservedMicros,
+    settledMicros,
     progress: normalizeJobProgress(row.execution_progress),
-    structuredError: normalizeJobError(row.execution_error),
+    structuredError: projectJobError(row.execution_error, {
+      ...(billing !== undefined ? { billing } : {}),
+      reservedMicros,
+      settledMicros,
+      status: row.status,
+    }),
     timings: normalizeJobTimings(row.execution_timings),
   };
   return {
@@ -290,7 +304,9 @@ export class JobStatusStore {
           `SELECT id,status,delivery_status,cancellation_state,cancellation_requested_at,
        route_snapshot->>'id' AS route_id,
        deployment_snapshot->>'id' AS deployment_id,created_at,updated_at,
-       reserved_micros,settled_micros,execution_progress,execution_error,execution_timings
+       reserved_micros,settled_micros,
+       CASE WHEN input->>'billing' = 'byok' THEN 'byok' ELSE 'managed' END AS billing_mode,
+       execution_progress,execution_error,execution_timings
        FROM mr_jobs WHERE workspace_id=$1 AND id=$2`,
           [identity.workspaceId, id],
         );

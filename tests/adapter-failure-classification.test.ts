@@ -244,7 +244,10 @@ describe('HTTP 4xx submission rejection classification and verifiedZeroBill', ()
   it.each([
     ['InvalidParameter.TaskTypeMismatch', /Use video-edit or video-extend.*or reword the prompt/],
     ['InvalidParameter.TaskTypeConstraint', /Use video-edit or video-extend.*or reword the prompt/],
-    ['InvalidParameter.Ratio', /^The provider explicitly rejected submission\.$/],
+    [
+      'InvalidParameter.Ratio',
+      /^This generation request could not be accepted\. Check your parameters and try again\.$/,
+    ],
   ])('says what to do about the BytePlus code %s', async (code, message) => {
     const adapter = createBytePlusVideoAdapter({
       env: { BYTEPLUS_API_KEY: 'fixture' },

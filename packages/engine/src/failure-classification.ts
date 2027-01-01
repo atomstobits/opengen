@@ -351,6 +351,40 @@ function mapParamToField(rawParam: string): string | undefined {
   ) {
     return 'input.sourceVideo';
   }
+  if (
+    normalized === 'source_mesh' ||
+    normalized === 'sourcemesh' ||
+    normalized === 'model_url' ||
+    normalized === 'mesh_url' ||
+    normalized === 'mesh' ||
+    normalized === 'glb' ||
+    normalized === 'gltf'
+  ) {
+    return 'input.sourceMesh';
+  }
+  if (
+    normalized === 'face_count' ||
+    normalized === 'facecount' ||
+    normalized === 'face_limit' ||
+    normalized === 'target_polycount' ||
+    normalized === 'decimation_target'
+  ) {
+    return 'input.faceCount';
+  }
+  if (normalized === 'topology') return 'input.topology';
+  if (normalized === 'geometry_quality' || normalized === 'geometry_resolution') {
+    return 'input.geometryQuality';
+  }
+  if (
+    normalized === 'texture_resolution' ||
+    normalized === 'texture_quality' ||
+    normalized === 'texture_size'
+  ) {
+    return 'input.textureResolution';
+  }
+  if (normalized === 'pose' || normalized === 'pose_mode' || normalized === 'tapose') {
+    return 'input.pose';
+  }
   if (normalized === 'voice' || normalized === 'voice_id' || normalized === 'speaker') {
     return 'input.voice';
   }
@@ -448,6 +482,9 @@ const MEDIA_FILE_TOO_LARGE_RE =
 const MEDIA_FORMAT_RE =
   /(?:unsupported[_\s-]?(?:media|file|image|video|audio|output)?[_\s-]?(?:type|format|codec)|invalid[_\s-]?(?:file|image|video|audio|format|mime)|corrupt(?:ed)?\s+(?:image|video|audio|file)|decode\s+(?:image|video|audio)\s+failed)/i;
 
+const MESH_INVALID_RE =
+  /(?:(?:invalid|unsupported|corrupt(?:ed)?|malformed|empty|non-?humanoid|unriggable)\s+(?:3d\s+(?:mesh|model|geometry|skeleton)|mesh|glb|gltf|skeleton)|(?:glb|gltf)\s+(?:file\s+)?(?:is\s+)?(?:invalid|unsupported|corrupt(?:ed)?|malformed|empty|parse\s+error|decode\s+error)|(?:failed|unable|cannot|could\s+not)\s+to\s+(?:rig|load\s+(?:the\s+)?(?:3d\s+(?:mesh|model)|mesh|glb|gltf))|rig(?:ging)?\s+(?:failed|error|not\s+supported|requires|only\s+supports)|(?:requires|must\s+be|expected)\s+(?:a\s+)?(?:humanoid|biped)\s+(?:mesh|3d\s+model|character|3d)|non-?manifold|polycount|face[_\s-]?count|topology\s+(?:error|invalid|unsupported))/i;
+
 const PROMPT_TOO_LONG_RE =
   /(?:prompt[_\s-]?(?:too[_\s-]?long|exceeds|length|limit)|text[_\s-]?(?:too[_\s-]?long|exceeds|length|limit)|max(?:imum)?\s+(?:prompt|text|character|token)\s*(?:length|limit))/i;
 
@@ -509,6 +546,9 @@ function classifyInvalidDetails(
       ...(field ? { field } : {}),
     };
   }
+  if (field === 'input.sourceMesh' || MESH_INVALID_RE.test(combined)) {
+    return { providerCode: 'mesh_invalid', field: field ?? 'input.sourceMesh' };
+  }
   if (PROMPT_TOO_LONG_RE.test(combined)) {
     return { providerCode: 'prompt_too_long', field: field ?? 'input.prompt' };
   }
@@ -557,13 +597,16 @@ export function classifyProviderErrorBody(
   options: {
     httpStatus?: number;
     provider?: ProviderClassifierKind;
+    defaultField?: string;
   } = {},
 ): ClassifiedProviderFailure {
   const { codes, params, messages, numericCodes } = collectSignalStrings(body);
   const codeText = codes.join(' ');
   const messageText = messages.join(' ');
   const combined = `${codeText} ${messageText}`.trim();
-  const field = params.map(mapParamToField).find((value): value is string => Boolean(value));
+  const parsedField = params.map(mapParamToField).find((value): value is string => Boolean(value));
+  const field = parsedField;
+  const invalidDefaultField = parsedField ?? options.defaultField;
   const hasMediaParam = params.some(isAmbiguousContentMediaParam);
 
   // Provider-specific numeric codes checked before generic regexes.
@@ -621,7 +664,7 @@ export function classifyProviderErrorBody(
         return buildClassified('invalid', 'prompt_too_long', 'input.prompt');
       }
       if (num === 2013 || num === 2014) {
-        const details = classifyInvalidDetails(combined, field, options.httpStatus);
+        const details = classifyInvalidDetails(combined, invalidDefaultField, options.httpStatus);
         return buildClassified('invalid', details.providerCode, details.field);
       }
     }
@@ -646,7 +689,7 @@ export function classifyProviderErrorBody(
         return buildClassified('technical', 'authentication_error');
       }
       if (num === 1200 || num === 1201 || num === 1202 || num === 1203) {
-        const details = classifyInvalidDetails(combined, field, options.httpStatus);
+        const details = classifyInvalidDetails(combined, invalidDefaultField, options.httpStatus);
         return buildClassified('invalid', details.providerCode, details.field);
       }
       if (num >= 5000 && num < 6000) {
@@ -754,7 +797,12 @@ export function classifyProviderErrorBody(
       upperCodes.has('OUT_OF_RANGE') ||
       upperCodes.has('NOT_FOUND')
     ) {
-      const details = classifyInvalidDetails(combined, field, options.httpStatus, hasMediaParam);
+      const details = classifyInvalidDetails(
+        combined,
+        invalidDefaultField,
+        options.httpStatus,
+        hasMediaParam,
+      );
       return buildClassified('invalid', details.providerCode, details.field);
     }
     if (upperCodes.has('CANCELLED')) {
@@ -770,19 +818,25 @@ export function classifyProviderErrorBody(
     MEDIA_DURATION_RE.test(combined) ||
     MEDIA_FILE_TOO_LARGE_RE.test(combined) ||
     MEDIA_FORMAT_RE.test(combined) ||
+    MESH_INVALID_RE.test(combined) ||
     PROMPT_TOO_LONG_RE.test(combined) ||
     VOICE_RE.test(combined) ||
     ASPECT_RATIO_RE.test(combined) ||
     DURATION_RE.test(combined) ||
     RESOLUTION_RE.test(combined) ||
-    field !== undefined ||
+    parsedField !== undefined ||
     hasMediaParam ||
     (options.httpStatus !== undefined &&
       options.httpStatus >= 400 &&
       options.httpStatus < 500 &&
       options.httpStatus !== 408)
   ) {
-    const details = classifyInvalidDetails(combined, field, options.httpStatus, hasMediaParam);
+    const details = classifyInvalidDetails(
+      combined,
+      invalidDefaultField,
+      options.httpStatus,
+      hasMediaParam,
+    );
     return buildClassified('invalid', details.providerCode, details.field);
   }
 
@@ -947,6 +1001,9 @@ export function preflightRejected(issue: string): SubmissionRejected {
   ) {
     providerCode = 'unsupported_media_format';
     field = 'input.outputFormat';
+  } else if (/\bsourcemesh\b|\bsource mesh\b|\b\.glb\b|\brigging\b/.test(lower)) {
+    providerCode = 'mesh_invalid';
+    field = 'input.sourceMesh';
   } else if (/\bmask\b/.test(lower)) {
     field = 'input.mask';
   } else if (/\bdraft\b/.test(lower)) {
