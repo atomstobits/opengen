@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import {
+  Component,
   startTransition,
   useCallback,
   useEffect,
@@ -10,6 +11,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { trackClientEvent } from './edition-analytics';
@@ -47,11 +49,8 @@ import {
 } from './playground-signin-state';
 import { PlaygroundSignInBanner } from './playground-signin-banner';
 import {
-  bootstrapPlaygroundInlineAuth,
-  PlaygroundInlineAuthModal,
-} from './playground-inline-auth-modal';
-import {
   buildLoginHref,
+  formatRemainingUsd,
   notifyHeaderBalanceChanged,
   notifyPlaygroundLocationChanged,
   useHeaderSession,
@@ -75,6 +74,7 @@ import {
   formatFreeOfferActionLabel,
   formatFreeOfferSwitchNotice,
   parsePlaygroundFreeOffer,
+  writeFreeOfferHandoff,
   type ResolvedPlaygroundFreeOffer,
 } from './playground-free-offer';
 import { buildFreeGenerationUpgradeBridge } from './playground-free-upgrade';
@@ -104,6 +104,30 @@ import {
 } from './world-session-helpers';
 import { McpIcon } from './brand-icons';
 
+const PlaygroundInlineAuthModal = dynamic(
+  () => import('./playground-inline-auth-modal').then((mod) => mod.PlaygroundInlineAuthModal),
+  { ssr: false },
+);
+
+class PlaygroundInlineAuthErrorBoundary extends Component<
+  { loginHref: string; onError: () => void; children: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch() {
+    this.props.onError();
+    if (typeof window !== 'undefined') {
+      window.location.assign(this.props.loginHref);
+    }
+  }
+  override render() {
+    if (this.state.failed) return null;
+    return this.props.children;
+  }
+}
 const PlaygroundCodeTabs = dynamic(
   () => import('./playground-code-tabs').then((mod) => mod.PlaygroundCodeTabs),
   {
@@ -2467,6 +2491,7 @@ export function Playground({
     keepDraftForSignIn();
     trackSignInClick(source);
     try {
+      const { bootstrapPlaygroundInlineAuth } = await import('./playground-inline-auth-modal');
       const result = await bootstrapPlaygroundInlineAuth(loginHref);
       if (result.kind === 'ready' && result.data.googleHref) {
         window.location.assign(result.data.googleHref);
@@ -2476,6 +2501,8 @@ export function Playground({
         window.location.assign(result.redirectTo);
         return;
       }
+      window.location.assign(loginHref);
+    } catch {
       window.location.assign(loginHref);
     } finally {
       googleAuthBusyRef.current = false;
@@ -3308,6 +3335,91 @@ export function Playground({
       )}
     </div>
   );
+  const signedInFreeOffer = useMemo(
+    () =>
+      activeOfferTarget?.modelId &&
+      activeOfferTarget.routeId &&
+      typeof remainingFreeUnits === 'number' &&
+      remainingFreeUnits > 0
+        ? parsePlaygroundFreeOffer(
+            {
+              modelId: activeOfferTarget.modelId,
+              operation: activeOfferTarget.operation ?? 'text-to-image',
+              routeId: activeOfferTarget.routeId,
+              remainingFreeUnits,
+            },
+            catalog,
+          )
+        : null,
+    [
+      activeOfferTarget?.modelId,
+      activeOfferTarget?.operation,
+      activeOfferTarget?.routeId,
+      remainingFreeUnits,
+      catalog,
+    ],
+  );
+  const showSignedInContextBar = Boolean(
+    !authorityPending &&
+    session.authenticated &&
+    workspaceTab === 'playground' &&
+    ((publicSignup?.offer?.freeQuotaLimit ?? 0) > 0 ||
+      (effectivePromotionBanner?.freeQuotaLimit ?? 0) > 0),
+  );
+  const hasTopContextBar = Boolean((signedOutBanner && signInNotice) || showSignedInContextBar);
+  const signedInBarStatus = useMemo(() => {
+    if (!showSignedInContextBar) return null;
+    if (typeof remainingFreeUnits === 'number' && remainingFreeUnits > 0) {
+      const offerName = activeOfferTarget?.modelName ?? 'Kling Image 4.0';
+      const runNoun = remainingFreeUnits === 1 ? 'run' : 'runs';
+      return {
+        headline: `${remainingFreeUnits} free ${offerName} ${runNoun} left`,
+        detail: selectionMatchesFreeOffer
+          ? 'Ready to generate at $0 — no card needed'
+          : `Switch to ${offerName} for $0 or run ${model.name} with credit`,
+        actionKind:
+          !selectionMatchesFreeOffer && (signedInFreeOffer || activeOfferTarget?.href)
+            ? ('try-free' as const)
+            : verifiedAvailableMicros === 0 && billingHref
+              ? ('billing' as const)
+              : ('history' as const),
+      };
+    }
+    if (verifiedAvailableMicros === 0) {
+      return {
+        headline: `$0.00 credit · Pay as you go for ${model.name}`,
+        detail: '0% model markup · No subscription · 24h unused refund',
+        actionKind: quickTopUpAction
+          ? ('quick-topup' as const)
+          : billingHref
+            ? ('billing' as const)
+            : ('history' as const),
+      };
+    }
+    if (typeof verifiedAvailableMicros === 'number' && verifiedAvailableMicros > 0) {
+      return {
+        headline: `Balance ${formatRemainingUsd(verifiedAvailableMicros)} · ${model.name} ready`,
+        detail: '0% model markup · Pay only for completed generations',
+        actionKind: 'history' as const,
+      };
+    }
+    return {
+      headline: `Workspace ready · ${model.name}`,
+      detail: '0% model markup · Pay as you go',
+      actionKind: billingHref ? ('billing' as const) : ('history' as const),
+    };
+  }, [
+    showSignedInContextBar,
+    remainingFreeUnits,
+    signedInFreeOffer,
+    activeOfferTarget?.modelName,
+    activeOfferTarget?.href,
+    selectionMatchesFreeOffer,
+    model.name,
+    verifiedAvailableMicros,
+    quickTopUpAction,
+    billingHref,
+  ]);
   return (
     <div
       className={styles.workspaceShell}
@@ -3323,36 +3435,43 @@ export function Playground({
       )}
       <div
         className={styles.workspace}
-        data-has-signin-banner={signedOutBanner ? 'true' : undefined}
+        data-has-signin-banner={hasTopContextBar ? 'true' : undefined}
         style={authorityPending ? { visibility: 'hidden' } : undefined}
         onKeyDown={handleWorkspaceKeyDown}
       >
         {signInNotice && inlineAuthOpen && (
-          <PlaygroundInlineAuthModal
-            open={inlineAuthOpen}
-            onClose={() => setInlineAuthOpen(false)}
-            onAuthenticated={() => {
-              keepDraftForSignIn();
-              setInlineAuthOpen(false);
-            }}
-            onPrepareRedirect={(source) => {
-              keepDraftForSignIn();
-              trackSignInClick(source);
-            }}
+          <PlaygroundInlineAuthErrorBoundary
             loginHref={signInNotice.loginHref}
-            modelName={model.name}
-            operationLabel={operationLabels[draft.operation] ?? draft.operation}
-            hasDraft={hasSignedOutDraft}
-            modelHasFreeOffer={selectionMatchesFreeOffer}
-            authProviders={effectiveAuthProviders}
-            signupOffer={
-              effectivePromotionBanner?.requiresSignUp &&
-              (effectivePromotionBanner.freeQuotaLimit ?? 0) > 0
-                ? effectivePromotionBanner
-                : null
-            }
-            offerModelName={signedOutBanner?.offerModelName ?? activeOfferTarget?.modelName ?? null}
-          />
+            onError={() => setInlineAuthOpen(false)}
+          >
+            <PlaygroundInlineAuthModal
+              open={inlineAuthOpen}
+              onClose={() => setInlineAuthOpen(false)}
+              onAuthenticated={() => {
+                keepDraftForSignIn();
+                setInlineAuthOpen(false);
+              }}
+              onPrepareRedirect={(source) => {
+                keepDraftForSignIn();
+                trackSignInClick(source);
+              }}
+              loginHref={signInNotice.loginHref}
+              modelName={model.name}
+              operationLabel={operationLabels[draft.operation] ?? draft.operation}
+              hasDraft={hasSignedOutDraft}
+              modelHasFreeOffer={selectionMatchesFreeOffer}
+              authProviders={effectiveAuthProviders}
+              signupOffer={
+                effectivePromotionBanner?.requiresSignUp &&
+                (effectivePromotionBanner.freeQuotaLimit ?? 0) > 0
+                  ? effectivePromotionBanner
+                  : null
+              }
+              offerModelName={
+                signedOutBanner?.offerModelName ?? activeOfferTarget?.modelName ?? null
+              }
+            />
+          </PlaygroundInlineAuthErrorBoundary>
         )}
         {ideasOpen && (
           <PromptDialog items={ideas} close={() => setIdeasOpen(false)} preview={openPreview} />
@@ -3471,6 +3590,95 @@ export function Playground({
               trackSignInClick('playground_banner_cta');
             }}
           />
+        )}
+        {signedInBarStatus && (
+          <aside
+            className={studio.signedInBar}
+            data-testid="playground-signedin-bar"
+            data-mobile-tabs={narrow.tabs && !isWorldSession ? 'true' : undefined}
+            aria-label="Workspace credit status"
+          >
+            <div className={studio.signedInCopy}>
+              <strong>{signedInBarStatus.headline}</strong>
+              <span>{signedInBarStatus.detail}</span>
+            </div>
+            <div className={studio.signedInActions}>
+              {signedInBarStatus.actionKind === 'try-free' &&
+              signedInFreeOffer &&
+              (onModelDraft || signedInFreeOffer.model.id === model.id) ? (
+                <button
+                  type="button"
+                  className={studio.signedInSecondary}
+                  onClick={() => applyFreeOffer(signedInFreeOffer)}
+                >
+                  <span>Try free</span>
+                  <Icon name="arrow" size={12} />
+                </button>
+              ) : signedInBarStatus.actionKind === 'try-free' &&
+                (signedInFreeOffer?.href ?? activeOfferTarget?.href) ? (
+                <a
+                  className={studio.signedInSecondary}
+                  href={signedInFreeOffer?.href ?? activeOfferTarget!.href}
+                  onClick={() => {
+                    if (!signedInFreeOffer) return;
+                    const targetContext = recoveryContext(
+                      session,
+                      signedInFreeOffer.model.id,
+                      signedInFreeOffer.operation,
+                    );
+                    if (!targetContext) return;
+                    const { draft: nextDraft, preservedPrompt } = buildFreeOfferDraft(
+                      signedInFreeOffer,
+                      draftRef.current,
+                      catalog,
+                    );
+                    writeFreeOfferHandoff(targetContext, {
+                      draft: nextDraft,
+                      notice: formatFreeOfferSwitchNotice(signedInFreeOffer, preservedPrompt),
+                    });
+                  }}
+                >
+                  <span>Try free</span>
+                  <Icon name="arrow" size={12} />
+                </a>
+              ) : signedInBarStatus.actionKind === 'quick-topup' && quickTopUpAction ? (
+                <button
+                  type="button"
+                  className={studio.signedInPrimary}
+                  disabled={quickTopUpAction.busy}
+                  onClick={quickTopUpAction.onPay}
+                >
+                  {quickTopUpAction.busy ? quickTopUpAction.busyLabel : quickTopUpAction.label}
+                </button>
+              ) : signedInBarStatus.actionKind === 'billing' && billingHref ? (
+                <a
+                  className={studio.signedInPrimary}
+                  href={billingHref}
+                  onClick={onChooseOtherAmount}
+                >
+                  <span>Add credit</span>
+                  <Icon name="arrow" size={12} />
+                </a>
+              ) : canReadWorkspace ? (
+                <button
+                  type="button"
+                  className={studio.signedInSecondary}
+                  onClick={() => {
+                    setWorkspaceTab('playground');
+                    setResultTab('history');
+                    setMobilePane('history');
+                    requestAnimationFrame(() =>
+                      document
+                        .getElementById('playground-result')
+                        ?.scrollIntoView({ block: 'nearest' }),
+                    );
+                  }}
+                >
+                  <span>History</span>
+                </button>
+              ) : null}
+            </div>
+          </aside>
         )}
 
         {workspaceTab === 'api' && (

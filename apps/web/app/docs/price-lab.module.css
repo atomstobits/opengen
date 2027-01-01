@@ -464,6 +464,10 @@
   padding: 16px;
   min-width: 0;
   overflow-wrap: anywhere;
+  contain: layout style;
+}
+.generationPreview pre {
+  min-height: 120px;
 }
 .generationPreview p {
   font-size: 14px;

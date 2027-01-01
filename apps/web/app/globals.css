@@ -6982,6 +6982,9 @@ select option {
     gap: 6px;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y pinch-zoom;
+    scroll-padding-inline: 10px;
     scrollbar-width: none;
   }
   .account-nav-groups::-webkit-scrollbar {

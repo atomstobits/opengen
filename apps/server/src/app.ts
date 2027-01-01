@@ -434,6 +434,7 @@ export async function buildApp(options: AppOptions = {}) {
         operationId,
         request.body,
         error.issues[0]?.field,
+        error.issues,
       );
       return reply.code(400).send({
         error: {

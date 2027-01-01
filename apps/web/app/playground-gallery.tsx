@@ -185,6 +185,8 @@ function UsePrompt({
 // Narrow screens show the example row instead of this gallery, as in playground-studio.module.css.
 const narrowScreen = '(max-width: 960px)';
 const wideScreen = '(min-width: 961px)';
+const EMPTY_IMAGE_DATA_URI =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 function watchWideScreen(changed: () => void) {
   const query = window.matchMedia(wideScreen);
@@ -214,7 +216,7 @@ function StageMedia({ example, suspended }: { example: GalleryExample; suspended
   preload(example.src, { as: 'image', fetchPriority: 'high', media: wideScreen });
   return (
     <picture>
-      {example.thumbnail && <source media={narrowScreen} srcSet={example.thumbnail} />}
+      <source media={narrowScreen} srcSet={example.thumbnail ?? EMPTY_IMAGE_DATA_URI} />
       <ExampleMedia example={example} />
     </picture>
   );

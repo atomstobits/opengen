@@ -514,8 +514,11 @@ describe('what an assistant says after a result', () => {
       expect(nextAction).toContain(oneLeft.note);
       expect(nextAction).toContain('create_topup_link');
       expect(nextAction).toContain('$10+');
-      expect(nextAction).toContain('Seedance 2.5');
+      expect(nextAction).toContain('Seedance 2.6');
+      expect(nextAction).not.toContain('Seedance 2.5');
     }
+    const oneLeftReply = await generate(server!);
+    expect(oneLeftReply.structuredContent.freeOfferExhausted).toBeUndefined();
   });
 
   it('names no model that is shutting down when it offers paid ones', async () => {
@@ -536,10 +539,16 @@ describe('what an assistant says after a result', () => {
     for (const nextAction of await nextActions({ job: result, own: usedUp })) {
       const offer = nextAction!.slice(nextAction!.indexOf(usedUp.note) + usedUp.note.length);
       expect(offer).toMatch(/^ Only if the user wants /);
+      expect(offer).toContain('video or image-editing models');
+      expect(offer).toContain('Seedance 2.6');
+      expect(offer).toContain('never charges; reuses any open $10 link');
       expect(offer).toContain('paying $10 directly or choosing another amount ($10+)');
+      expect(offer).toContain('do not link raw /billing');
       expect(offer.search(/wait for a yes/i)).toBeGreaterThan(0);
       expect(offer.search(/wait for a yes/i)).toBeLessThan(offer.indexOf('create_topup_link'));
     }
+    const exhaustedReply = await generate(server!);
+    expect(exhaustedReply.structuredContent.freeOfferExhausted).toBe(true);
   });
 
   it('names no top-up tool on the read-only connection, which does not have it', async () => {
@@ -610,6 +619,7 @@ describe('what an assistant says after a result', () => {
     server = await start({ job: result, own: usedUp, availableMicros: 5_000_000 });
     const fundedReply = await generate(server);
     expect(fundedReply.structuredContent.topUpTool).toBeUndefined();
+    expect(fundedReply.structuredContent.freeOfferExhausted).toBe(true);
     expect(fundedReply.structuredContent.nextAction).not.toContain('create_topup_link');
     expect(fundedReply.structuredContent.nextAction).toMatch(/it was free/);
   });

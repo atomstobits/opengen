@@ -1962,6 +1962,42 @@ function canonicalizeSizeValue(value: unknown): unknown {
   return { width, height };
 }
 
+const INPUT_FIELD_ALIASES: Readonly<Record<string, string>> = {
+  aspect_ratio: 'aspectRatio',
+  output_format: 'outputFormat',
+  negative_prompt: 'negativePrompt',
+  first_frame: 'firstFrame',
+  last_frame: 'lastFrame',
+  source_video: 'sourceVideo',
+  source_mesh: 'sourceMesh',
+  draft_job_id: 'draftJobId',
+  bitrate_mode: 'bitrateMode',
+  thinking_level: 'thinkingLevel',
+  prompt_expansion: 'promptExpansion',
+  camera_fixed: 'cameraFixed',
+  web_search: 'webSearch',
+  num_images: 'count',
+  generate_audio: 'audio',
+  with_audio: 'audio',
+  duration_seconds: 'duration',
+  seconds: 'duration',
+};
+
+const BOOLEAN_INPUT_FIELDS = new Set<string>([
+  'audio',
+  'draft',
+  'watermark',
+  'cameraFixed',
+  'webSearch',
+]);
+
+const SINGLE_ASSET_URL_FIELDS = new Set<string>([
+  'firstFrame',
+  'lastFrame',
+  'sourceVideo',
+  'sourceMesh',
+]);
+
 export function normalizeGenerationInputRaw(value: unknown): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   const record = value as Record<string, unknown>;
@@ -1998,13 +2034,80 @@ export function normalizeGenerationInputRaw(value: unknown): unknown {
     ...definition.commonArguments,
     ...definition.modelSpecificArguments,
   ]);
-  const inputRecord = rawInput as Record<string, unknown>;
+  let inputRecord = rawInput as Record<string, unknown>;
   let nextInput: Record<string, unknown> | undefined;
+  const ensureMutableInput = () => {
+    if (!nextInput) {
+      nextInput = { ...inputRecord };
+      inputRecord = nextInput;
+    }
+    return nextInput;
+  };
+  for (const [aliasKey, canonicalKey] of Object.entries(INPUT_FIELD_ALIASES)) {
+    if (
+      aliasKey in inputRecord &&
+      inputRecord[aliasKey] !== undefined &&
+      acceptedFields.has(canonicalKey) &&
+      inputRecord[canonicalKey] === undefined
+    ) {
+      const target = ensureMutableInput();
+      target[canonicalKey] = target[aliasKey];
+      delete target[aliasKey];
+    }
+  }
+  if ('image_size' in inputRecord && inputRecord.image_size !== undefined) {
+    const rawImageSize = inputRecord.image_size;
+    const isDimensionValue =
+      (typeof rawImageSize === 'object' && rawImageSize !== null && !Array.isArray(rawImageSize)) ||
+      (typeof rawImageSize === 'string' && canonicalizeSizeValue(rawImageSize) !== rawImageSize);
+    const targetKey = isDimensionValue
+      ? acceptedFields.has('size') && inputRecord.size === undefined
+        ? 'size'
+        : acceptedFields.has('resolution') && inputRecord.resolution === undefined
+          ? 'resolution'
+          : undefined
+      : acceptedFields.has('resolution') && inputRecord.resolution === undefined
+        ? 'resolution'
+        : acceptedFields.has('size') && inputRecord.size === undefined
+          ? 'size'
+          : undefined;
+    if (targetKey) {
+      const target = ensureMutableInput();
+      target[targetKey] = target.image_size;
+      delete target.image_size;
+    }
+  }
   const setField = (key: string, nextVal: unknown) => {
     if (nextVal !== inputRecord[key]) {
-      nextInput = { ...(nextInput ?? inputRecord), [key]: nextVal };
+      const target = ensureMutableInput();
+      target[key] = nextVal;
     }
   };
+  if (typeof inputRecord.count === 'string' && acceptedFields.has('count')) {
+    const trimmedCount = inputRecord.count.trim();
+    if (/^\d+$/.test(trimmedCount)) {
+      setField('count', Number(trimmedCount));
+    }
+  }
+  for (const boolField of BOOLEAN_INPUT_FIELDS) {
+    if (!acceptedFields.has(boolField)) continue;
+    const rawBool = inputRecord[boolField];
+    if (typeof rawBool === 'string') {
+      const lowered = rawBool.trim().toLowerCase();
+      if (lowered === 'true') setField(boolField, true);
+      else if (lowered === 'false') setField(boolField, false);
+    }
+  }
+  for (const assetField of SINGLE_ASSET_URL_FIELDS) {
+    if (!acceptedFields.has(assetField)) continue;
+    const rawAsset = inputRecord[assetField];
+    if (typeof rawAsset === 'string') {
+      const trimmedUrl = rawAsset.trim();
+      if (/^https:\/\/\S+$/i.test(trimmedUrl)) {
+        setField(assetField, { url: trimmedUrl });
+      }
+    }
+  }
   if (typeof inputRecord.resolution === 'string') {
     setField(
       'resolution',

@@ -153,7 +153,8 @@ describe('Lever 3 — Playground Free-Starter Upgrade Bridge (buildFreeGeneratio
     });
     expect(oneLeft.visible).toBe(true);
     expect(oneLeft.badge).toBe('Free starter · 1 free generation left');
-    expect(oneLeft.detail).toContain('Seedance 2.5');
+    expect(oneLeft.headline).toContain('Your free generation succeeded');
+    expect(oneLeft.detail).toContain('Seedance 2.6');
     expect(oneLeft.detail).toContain('Kling 4.0');
     expect(oneLeft.detail).toContain('Nano Banana 3');
     expect(oneLeft.detail).toContain('GPT Image 2.5 Flare');
@@ -168,6 +169,8 @@ describe('Lever 3 — Playground Free-Starter Upgrade Bridge (buildFreeGeneratio
     });
     expect(zeroLeft.visible).toBe(true);
     expect(zeroLeft.badge).toBe('Free starter complete');
+    expect(zeroLeft.headline).toContain('free starter images are complete');
+    expect(zeroLeft.headline).toContain('video & image editing');
 
     const unknownLeft = buildFreeGenerationUpgradeBridge({
       job: freeSucceededJob,
