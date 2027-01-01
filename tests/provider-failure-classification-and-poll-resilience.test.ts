@@ -1131,7 +1131,9 @@ describe('Cross-provider failure classification & poll resilience', () => {
       }).poll(xaiCtx),
     ).toMatchObject({ status: 'unknown' });
 
-    // 9. Replicate live (E005) with predict_time > 0 MUST classify policy AND stay strictly fail-closed!
+    // 9. Replicate public official model live (E005 & E004) failures with predict_time > 0 and output: null
+    //    settle $0 cleanly per Replicate billing docs ("For all models, if a run fails, we don't charge you"),
+    //    while scrubbed/ambiguous responses (data_removed: true) stay strictly fail-closed!
     const repCtx = {
       ...routeContext('replicate', 'bytedance/seedance-2.5'),
       upstreamId: 'rep-live-1',
@@ -1142,8 +1144,10 @@ describe('Cross-provider failure classification & poll resilience', () => {
       fetch: async () =>
         jsonResponse({
           id: 'rep-live-1',
+          model: 'bytedance/seedance-2.5',
           status: 'failed',
           output: null,
+          data_removed: false,
           metrics: { predict_time: 6.77 },
           error: `The input or output was flagged as sensitive (E005) InputImageSensitiveContentDetected.PrivacyInformation ${SECRET_SENTINEL}`,
         }),
@@ -1155,10 +1159,37 @@ describe('Cross-provider failure classification & poll resilience', () => {
         code: 'provider_policy_rejected',
         providerCode: 'content_policy_violation',
       },
+      billedCostMicros: 0,
+      supplierCostMicros: 0,
+      verifiedZeroBill: true,
+    });
+    assertNoLeak(repE005);
+
+    const repE004Scrubbed = await createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          id: 'rep-live-2',
+          model: 'bytedance/seedance-2.5',
+          status: 'failed',
+          output: null,
+          data_removed: true,
+          metrics: { predict_time: 617.97 },
+          error: `Prediction failed: Async prediction failed: ModelError: Service is temporarily unavailable. Please try again later. (E004) ${SECRET_SENTINEL}`,
+        }),
+    }).poll(repCtx);
+    expect(repE004Scrubbed).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      structuredError: {
+        code: 'provider_failed',
+        providerCode: 'provider_overloaded',
+      },
       billedCostMicros: null,
     });
-    expect(repE005.verifiedZeroBill).toBeUndefined();
-    assertNoLeak(repE005);
+    expect(repE004Scrubbed.verifiedZeroBill).toBeUndefined();
+    assertNoLeak(repE004Scrubbed);
   });
 
   it('scales progressive poll delay and pollErrorBackoffMs past 10m up to 15m cap', () => {

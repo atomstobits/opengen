@@ -492,7 +492,7 @@ describe('Flagship adapters: failure classification, leak-free structuredError, 
     });
   });
 
-  it('replicate classifies failures and NEVER returns billedCostMicros: 0 when predict_time > 0 or started_at is set without predict_time === 0', async () => {
+  it('replicate settles classified public-model failures at $0 (including predict_time > 0) while staying fail-closed on ambiguous envelopes', async () => {
     const ctx = {
       ...routeContext('replicate', 'bytedance/seedance-2.5'),
       upstreamId: 'rep-1',
@@ -513,6 +513,8 @@ describe('Flagship adapters: failure classification, leak-free structuredError, 
       status: 'failed',
       failureCategory: 'policy',
       billedCostMicros: 0,
+      supplierCostMicros: 0,
+      verifiedZeroBill: true,
       structuredError: {
         code: 'provider_policy_rejected',
         providerCode: 'content_policy_violation',
@@ -535,6 +537,8 @@ describe('Flagship adapters: failure classification, leak-free structuredError, 
       status: 'failed',
       failureCategory: 'invalid',
       billedCostMicros: 0,
+      supplierCostMicros: 0,
+      verifiedZeroBill: true,
       structuredError: {
         code: 'provider_invalid_input',
         providerCode: 'unsupported_aspect_ratio',
@@ -543,13 +547,16 @@ describe('Flagship adapters: failure classification, leak-free structuredError, 
     });
     assertNoLeak(neverStarted);
 
-    // predict_time > 0 -> MUST keep billedCostMicros: null!
+    // Public official model failure with predict_time > 0 and no output -> confirmed $0 per Replicate docs
     const ranCompute = await createReplicateAdapter({
       env: { REPLICATE_API_TOKEN: 'fixture' },
       storeOutput: dummyStoreOutput,
       fetch: async () =>
         jsonResponse({
           status: 'failed',
+          model: 'bytedance/seedance-2.5',
+          output: null,
+          data_removed: false,
           started_at: '2026-12-01T00:00:00Z',
           error: `CUDA out of memory ${SECRET_SENTINEL}`,
           metrics: { predict_time: 14.2 },
@@ -558,12 +565,14 @@ describe('Flagship adapters: failure classification, leak-free structuredError, 
     expect(ranCompute).toMatchObject({
       status: 'failed',
       failureCategory: 'technical',
-      billedCostMicros: null,
+      billedCostMicros: 0,
+      supplierCostMicros: 0,
+      verifiedZeroBill: true,
       structuredError: { code: 'provider_failed', providerCode: 'internal_error' },
     });
     assertNoLeak(ranCompute);
 
-    // started_at set with missing predict_time -> MUST keep billedCostMicros: null!
+    // started_at set with missing predict_time -> confirmed $0 on public official model with classified error & no output
     const startedMissingMetrics = await createReplicateAdapter({
       env: { REPLICATE_API_TOKEN: 'fixture' },
       storeOutput: dummyStoreOutput,
@@ -577,9 +586,97 @@ describe('Flagship adapters: failure classification, leak-free structuredError, 
     expect(startedMissingMetrics).toMatchObject({
       status: 'failed',
       failureCategory: 'technical',
-      billedCostMicros: null,
+      billedCostMicros: 0,
+      supplierCostMicros: 0,
+      verifiedZeroBill: true,
       structuredError: { code: 'provider_failed', providerCode: 'timeout' },
     });
+
+    // Fail-closed guards: data_removed: true, non-empty output, deployment set, model mismatch, or unknown error -> MUST stay null!
+    for (const [label, body] of [
+      [
+        'data_removed=true',
+        {
+          status: 'failed',
+          output: null,
+          data_removed: true,
+          error: 'Service is temporarily unavailable. Please try again later. (E004)',
+          metrics: { predict_time: 617.97 },
+        },
+      ],
+      [
+        'non-empty output',
+        {
+          status: 'failed',
+          output: 'https://replicate.delivery/partial.mp4',
+          data_removed: false,
+          error: 'Prediction timed out',
+          metrics: { predict_time: 20 },
+        },
+      ],
+      [
+        'dedicated deployment',
+        {
+          status: 'failed',
+          deployment: 'org/private-deploy',
+          output: null,
+          data_removed: false,
+          error: 'CUDA out of memory',
+          metrics: { predict_time: 14.2 },
+        },
+      ],
+      [
+        'model mismatch',
+        {
+          status: 'failed',
+          model: 'other/pipeline-model',
+          output: null,
+          data_removed: false,
+          error: 'CUDA out of memory',
+          metrics: { predict_time: 14.2 },
+        },
+      ],
+      [
+        'unclassified error',
+        {
+          status: 'failed',
+          output: null,
+          data_removed: false,
+          error: 'Opaque failure with no recognizable classification',
+          metrics: { predict_time: 14.2 },
+        },
+      ],
+    ] as const) {
+      const guarded = await createReplicateAdapter({
+        env: { REPLICATE_API_TOKEN: 'fixture' },
+        storeOutput: dummyStoreOutput,
+        fetch: async () => jsonResponse(body),
+      }).poll(ctx);
+      expect(guarded.status, label).toBe('failed');
+      expect(guarded.billedCostMicros, label).toBeNull();
+      expect(guarded.verifiedZeroBill, label).toBeUndefined();
+    }
+
+    // Unaudited upstream model ID -> MUST stay fail-closed (null)
+    const unaudited = await createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          model: 'custom/private-pipeline',
+          output: null,
+          data_removed: false,
+          error: 'CUDA out of memory',
+          metrics: { predict_time: 14.2 },
+        }),
+    }).poll({
+      ...ctx,
+      route: { ...ctx.route, upstreamModelId: 'custom/private-pipeline' },
+    });
+    expect(unaudited.status).toBe('failed');
+    expect(unaudited.billedCostMicros).toBeNull();
+    expect(unaudited.verifiedZeroBill).toBeUndefined();
   });
 
   it('kling classifies task failures and proves $0 only when billing/usage/outputs are absent or zero', async () => {
@@ -1992,7 +2089,7 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
     }
   }, 30_000);
 
-  it('auto-releases reserved funds on confirmed $0 poll failure and keeps credits held on ambiguous Replicate compute failure', async () => {
+  it('auto-releases reserved funds on confirmed $0 poll failure (including Replicate public E004) and keeps credits held on ambiguous scrubbed Replicate failure', async () => {
     const pg = new PGlite();
     const pool = createSerializedPglitePool(pg);
     const storage = privateStorageFixture();
@@ -2019,11 +2116,32 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
           });
         }
         if (parsed.hostname === 'api.replicate.com' && init?.method === 'POST') {
-          return jsonResponse({ id: 'rep-ambig-1' });
+          const body = JSON.parse(String(init.body ?? '{}')) as { input?: { prompt?: string } };
+          return jsonResponse({
+            id: body.input?.prompt === 'Ambiguous scrubbed.' ? 'rep-ambig-1' : 'rep-overloaded-1',
+          });
+        }
+        if (
+          parsed.hostname === 'api.replicate.com' &&
+          parsed.pathname.endsWith('/rep-overloaded-1')
+        ) {
+          return jsonResponse({
+            id: 'rep-overloaded-1',
+            model: 'google/nano-banana-3',
+            status: 'failed',
+            output: null,
+            data_removed: false,
+            started_at: '2027-01-01T13:49:25.475637Z',
+            completed_at: '2027-01-01T13:59:43.446657Z',
+            error: `Prediction failed: Async prediction failed: ModelError: Service is temporarily unavailable. Please try again later. (E004) ${SECRET_SENTINEL}`,
+            metrics: { predict_time: 617.971019823 },
+          });
         }
         if (parsed.hostname === 'api.replicate.com' && parsed.pathname.endsWith('/rep-ambig-1')) {
           return jsonResponse({
             status: 'failed',
+            output: null,
+            data_removed: true,
             started_at: '2026-12-01T00:00:00Z',
             error: `CUDA out of memory ${SECRET_SENTINEL}`,
             metrics: { predict_time: 18.5 },
@@ -2065,7 +2183,37 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
       assertNoLeak(bpFinal);
       expect((await engine.getBalance(ws)).reservedMicros).toBe(0);
 
-      // 2. Ambiguous Replicate failure (predict_time > 0) classifies as technical but KEEPS credits held!
+      // 2. Public Replicate E004 provider_overloaded failure (predict_time > 0, data_removed: false, output: null)
+      //    settles $0 immediately and releases the hold cleanly!
+      const repZeroJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'poll-rep-overloaded-zero',
+        input: {
+          modelId: 'google/nano-banana-3',
+          routeId: 'replicate-undisclosed/google-nano-banana-3',
+          operation: 'text-to-image',
+          routing: { fallback: false },
+          input: { prompt: 'Product photo.', resolution: '2K', aspectRatio: '1:1' },
+        },
+      });
+      await engine.workOnce(); // submit
+      await engine.workOnce(); // poll failed
+      const repZeroFinal = await engine.getJob(ws, repZeroJob.id);
+      expect(repZeroFinal).toMatchObject({
+        status: 'failed',
+        settledMicros: 0,
+        structuredError: {
+          code: 'provider_failed',
+          category: 'technical',
+          providerCode: 'provider_overloaded',
+          billingStatus: 'not_charged',
+        },
+      });
+      assertNoLeak(repZeroFinal);
+      expect((await engine.getBalance(ws)).reservedMicros).toBe(0);
+
+      // 3. Ambiguous Replicate failure (data_removed: true -> scrubbed output) classifies as technical
+      //    AND keeps credits held for operator reconciliation!
       const repJob = await engine.submit({
         workspaceId: ws,
         idempotencyKey: 'poll-rep-ambig',
@@ -2074,7 +2222,12 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
           routeId: 'replicate-undisclosed/bytedance-seedance-2.5',
           operation: 'text-to-video',
           routing: { fallback: false },
-          input: { prompt: 'Scene.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+          input: {
+            prompt: 'Ambiguous scrubbed.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+          },
         },
       });
       await engine.workOnce(); // submit

@@ -286,6 +286,10 @@ export function createReplicateAdapter(
       throw configurationRejected('Configure private output storage for Replicate.');
     return { Authorization: `Bearer ${env.REPLICATE_API_TOKEN}` };
   }
+  const isAuditedPublicModel = (upstream: string): boolean =>
+    [videoModel, imageModel, nanoBanana3Model, qwenTtsModel].includes(upstream) ||
+    minimaxTtsModels.has(upstream) ||
+    isReplicateExtendedModel(upstream);
   return {
     id: 'replicate',
     supportedOperations: [
@@ -308,12 +312,7 @@ export function createReplicateAdapter(
     isConfigured: (route, deployment) =>
       route.adapter === 'replicate' &&
       deployment.id === 'replicate-undisclosed' &&
-      routeUpstreamModelIds(route).some(
-        (upstream) =>
-          [videoModel, imageModel, nanoBanana3Model, qwenTtsModel].includes(upstream) ||
-          minimaxTtsModels.has(upstream) ||
-          isReplicateExtendedModel(upstream),
-      ) &&
+      routeUpstreamModelIds(route).some(isAuditedPublicModel) &&
       Boolean(env.REPLICATE_API_TOKEN && (options.captureOutputs || options.storeOutput)),
     // Replicate's official catalog models report supports_cancelation: false, warn that canceled
     // runs may still be billed, and expose no per-prediction billing API — so cancelling a running
@@ -455,25 +454,40 @@ export function createReplicateAdapter(
             providerPhase: body.status === 'starting' ? 'queued' : 'processing',
           }),
         };
+      const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
       const metrics = providerObject(body.metrics);
       const timings = providerExecutionTimings(metrics.predict_time);
+      const metricsMalformed =
+        body.metrics !== undefined &&
+        body.metrics !== null &&
+        (typeof body.metrics !== 'object' || Array.isArray(body.metrics));
+      const hasOutput =
+        body.output !== undefined &&
+        body.output !== null &&
+        (!Array.isArray(body.output) || body.output.length > 0);
+      const dataRemovedOrMalformed =
+        body.data_removed !== undefined &&
+        body.data_removed !== null &&
+        body.data_removed !== false;
+      const hasDeployment = body.deployment !== undefined && body.deployment !== null;
+      const modelMismatch =
+        body.model !== undefined &&
+        body.model !== null &&
+        (typeof body.model !== 'string' || body.model !== upstream);
       const isPreComputeZeroBill = (): boolean => {
-        const metricsMalformed =
-          body.metrics !== undefined &&
-          body.metrics !== null &&
-          (typeof body.metrics !== 'object' || Array.isArray(body.metrics));
         const predictTime = metrics.predict_time;
         const predictTimeAbsent = predictTime === undefined || predictTime === null;
         // Require explicit `started_at: null` (not omitted) when `predict_time` is absent,
         // so responses missing both timing fields stay fail-closed (`billedCostMicros: null`).
         const neverStarted = body.started_at === null;
-        const hasOutput =
-          body.output !== undefined &&
-          body.output !== null &&
-          (!Array.isArray(body.output) || body.output.length > 0);
         return (
+          context.deployment.id === 'replicate-undisclosed' &&
+          isAuditedPublicModel(upstream) &&
           !metricsMalformed &&
           !hasOutput &&
+          !dataRemovedOrMalformed &&
+          !hasDeployment &&
+          !modelMismatch &&
           (predictTime === 0 || (predictTimeAbsent && neverStarted))
         );
       };
@@ -509,21 +523,33 @@ export function createReplicateAdapter(
           ...(body.error !== undefined ? { error: body.error } : {}),
           ...(body.detail !== undefined ? { detail: body.detail } : {}),
         });
-        // Replicate bills GPU compute whenever predict_time > 0 (or when started with unknown predict_time).
-        // Only mark $0 when execution provably never ran (predict_time === 0 or never started with no output).
+        // Per Replicate billing docs (https://replicate.com/docs/billing#failed-and-canceled-runs,
+        // audited 2027-01-01): "For all models, if a run fails, we don't charge you."
+        // Private models, dedicated deployments, and composite models that call downstream models
+        // are the documented exceptions; this adapter submits exclusively to audited public
+        // official single-model endpoints (`POST /v1/models/<owner>/<model>/predictions`).
+        // Stay fail-closed (`billedCostMicros: null`) when the error is unclassified, any output
+        // is present, output was scrubbed (`data_removed` is not false/null/omitted), `metrics`
+        // is malformed, `deployment` is present, or echoed `model` does not match `upstream`.
         const confirmedZeroBill =
-          classified.failureCategory !== 'unknown' && isPreComputeZeroBill();
+          context.deployment.id === 'replicate-undisclosed' &&
+          isAuditedPublicModel(upstream) &&
+          classified.failureCategory !== 'unknown' &&
+          !metricsMalformed &&
+          !hasOutput &&
+          !dataRemovedOrMalformed &&
+          !hasDeployment &&
+          !modelMismatch;
         return {
           status: 'failed',
           failureCategory: classified.failureCategory,
           structuredError: classified.structuredError,
           error: classified.error,
           billedCostMicros: confirmedZeroBill ? 0 : null,
-          ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
+          ...(confirmedZeroBill ? { supplierCostMicros: 0, verifiedZeroBill: true } : {}),
           ...(timings ? { timings } : {}),
         };
       }
-      const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
       const extSpec = replicateExtendedOutputSpec(upstream, context.input.input);
       const video = upstream === videoModel;
       const isNanoBanana3 = upstream === nanoBanana3Model;
