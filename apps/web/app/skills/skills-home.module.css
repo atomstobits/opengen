@@ -126,6 +126,28 @@
   font-size: 11px;
   font-weight: 500;
 }
+.joinSub {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  line-height: 1;
+}
+.joinAgentPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(8, 35, 27, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  line-height: 1;
+}
+.joinAgentPill > span {
+  font: 700 11px/1 var(--sans);
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.92);
+}
 .join:hover {
   background: var(--accent-hover);
   border-color: var(--accent);
@@ -868,11 +890,47 @@
   font: 640 14px var(--sans);
 }
 .clientMarks {
-  gap: 10px;
+  gap: 6px;
   margin-top: 6px;
+  flex-wrap: wrap;
 }
 .clientMarks a {
-  min-height: 25px;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  transition:
+    background 0.14s,
+    border-color 0.14s;
+}
+.clientMarks a:hover,
+.clientMarks a:focus-visible {
+  background: var(--raised);
+  border-color: var(--control-line);
+}
+.desktopPreviewBridge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-subtle);
+  font-size: 13px;
+  color: var(--subtle);
+}
+.desktopPreviewBridge button {
+  padding: 0;
+  color: var(--panel-stat);
+  font-size: 13px;
+  font-weight: 620;
+  cursor: pointer;
+}
+.desktopPreviewBridge button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .guestPanel .join {
   flex: 0 0 195px;
@@ -1330,6 +1388,9 @@
   display: none;
 }
 @media (max-width: 850px) {
+  .desktopPreviewBridge {
+    display: none;
+  }
   .mobileBridge {
     display: grid;
     gap: 12px;

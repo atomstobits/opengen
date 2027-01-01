@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Component,
   lazy,
   memo,
   startTransition,
@@ -10,6 +11,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { AgentIcon, McpIcon } from '../brand-icons';
@@ -17,6 +19,7 @@ import { connectActions, mcpAddress } from '../docs/clients/connect-actions';
 import { useEarlyTyping } from '../early-typing';
 import { trackClientEvent } from '../edition-analytics';
 import { formatUsdPrice } from '../format-usd';
+import { notifyBrowserSessionChanged } from '../gateway-access';
 import { buildLoginHref, useHeaderSession } from '../header-session';
 import { hasWorkspaceAuthority } from '../dashboard/activity-view';
 import { writePlaygroundPrefill } from '../playground-prefill';
@@ -50,6 +53,32 @@ const preloadSkillTools = () => {
   void loadSkillTools().catch(() => {});
 };
 const Tools = lazy(loadSkillTools);
+const loadInlineAuthModal = () =>
+  import('../playground-inline-auth-modal').then((m) => ({
+    default: m.PlaygroundInlineAuthModal,
+  }));
+const InlineAuthModal = lazy(loadInlineAuthModal);
+
+class SkillsInlineAuthErrorBoundary extends Component<
+  { loginHref: string; onError: () => void; children: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override componentDidCatch(): void {
+    this.props.onError();
+    window.location.assign(this.props.loginHref);
+  }
+
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 const options = [
   ['url', 'Social or video link'],
   ['attachment', 'Chat attachment'],
@@ -67,7 +96,71 @@ const FREE_PREVIEW_ROUTE_ID = 'kling-ap-southeast-1/kling-kling-image-4.0';
 const FREE_PREVIEW_HREF = `/playground?model=${encodeURIComponent(FREE_PREVIEW_MODEL_ID)}&operation=text-to-image&route=${encodeURIComponent(FREE_PREVIEW_ROUTE_ID)}`;
 const DEFAULT_FREE_PREVIEW_FRAME_PROMPT =
   'Cinematic hero keyframe of an artisan iced coffee pour under midnight neo-Tokyo neon reflections, 35mm film lighting, crisp editorial product photography';
-type Placement = 'hero' | 'handoff' | 'dock' | 'header' | 'inspect' | 'modal';
+type Placement =
+  | 'hero'
+  | 'handoff'
+  | 'dock'
+  | 'header'
+  | 'inspect'
+  | 'modal'
+  | 'client_mark'
+  | 'post_copy';
+
+interface InlineAuthDialogState {
+  readonly loginHref: string;
+  readonly heading: string;
+  readonly contextText: string;
+  readonly footerText: string;
+  readonly autoInspect?: boolean;
+  readonly example?: Example;
+  readonly clientSlug?: string;
+  readonly resumeToken?: string;
+}
+
+function buildInlineAuthCopy(
+  placement: Placement,
+  options?: { example?: Example; clientTitle?: string },
+): Pick<InlineAuthDialogState, 'heading' | 'contextText' | 'footerText'> {
+  if (placement === 'inspect') {
+    return {
+      heading: 'Sign in free to inspect your clip',
+      contextText:
+        'Preview exact shot cuts, timing & OpenGen cost · 10 uploaded clips free · No card',
+      footerText:
+        'Stays on Reverse Video — clip inspection opens right here as soon as you sign in.',
+    };
+  }
+  if (placement === 'client_mark' && options?.clientTitle) {
+    return {
+      heading: `Sign in to connect ${options.clientTitle}`,
+      contextText: 'Free account · 1-click MCP setup & 2 free clip links · No card needed',
+      footerText: `Stays on Reverse Video — your draft stays intact and ${options.clientTitle} setup opens right here.`,
+    };
+  }
+  if (placement === 'post_copy') {
+    return {
+      heading: 'Prompt copied — connect OpenGen free',
+      contextText:
+        'Your agent needs OpenGen MCP connected before pasting this prompt · Free · No card',
+      footerText:
+        'Stays on Reverse Video — connect your MCP agent right here after sign-in.',
+    };
+  }
+  if (placement === 'modal' && options?.example) {
+    return {
+      heading: 'Sign in free to remix this example',
+      contextText: `${options.example.title} · Inspect cuts & approve cost before generation · No card`,
+      footerText:
+        'Stays on Reverse Video — this example loads straight into your composer after sign-in.',
+    };
+  }
+  return {
+    heading: 'Sign in to connect your AI agent',
+    contextText:
+      'Connect any MCP agent · 2 free links & 10 clip inspections · No card',
+    footerText: 'Stays on Reverse Video — your brief and reference clip stay right here.',
+  };
+}
 export interface OtherSkillLink {
   readonly slug: string;
   readonly title: string;
@@ -155,6 +248,15 @@ export function SkillsHome({
   const access = status(client);
   const visitor = access === 'guest';
   const signup = visitor && canSignUp && webEditionClient.edition === 'ee';
+  const [inlineAuthUnavailable, setInlineAuthUnavailable] = useState(false);
+  const [inlineAuthState, setInlineAuthState] = useState<InlineAuthDialogState | null>(null);
+  const hasInlineAuthProviders = Boolean(
+    session?.authProviders &&
+      (session.authProviders.oidc ||
+        session.authProviders.github ||
+        session.authProviders.emailOtp),
+  );
+  const canUseInlineAuth = signup && hasInlineAuthProviders && !inlineAuthUnavailable;
   const [exampleId, setExampleId] = useState('');
   const [viewing, setViewing] = useState(false);
   const [draft, setDraft] = useState<Draft>(cleanDraft);
@@ -168,6 +270,7 @@ export function SkillsHome({
   const [loadedEstimatePending, setLoadedEstimatePending] = useState(false);
   const [inDraft, setInDraft] = useState(false);
   const [autoInspect, setAutoInspect] = useState(false);
+  const [pendingPostAuthInspect, setPendingPostAuthInspect] = useState(false);
   const [inspectedClip, setInspectedClip] = useState<InspectedClipSummary | null>(null);
   const activeInspectedClip =
     inspectedClip && activeAuthorityKey && inspectedClip.authorityKey === activeAuthorityKey
@@ -179,6 +282,14 @@ export function SkillsHome({
       prev && activeAuthorityKey && prev.authorityKey === activeAuthorityKey ? prev : null,
     );
   }, [activeAuthorityKey]);
+
+  useEffect(() => {
+    if (!pendingPostAuthInspect) return;
+    if (session?.authenticated && !checkingAuthority) {
+      setPendingPostAuthInspect(false);
+      setAutoInspect(true);
+    }
+  }, [pendingPostAuthInspect, session?.authenticated, checkingAuthority]);
   const [connectCopied, setConnectCopied] = useState(false);
   const [mobileShareState, setMobileShareState] = useState<'idle' | 'copied'>('idle');
   const connectTimer = useRef<number | undefined>(undefined);
@@ -256,11 +367,13 @@ export function SkillsHome({
   const payload = useRef<HTMLTextAreaElement>(null);
   const handoffCopyButton = useRef<HTMLButtonElement>(null);
   const turn = useRef(0);
-  const setupUrl = '/docs/clients/' + client;
   const activeConnect = useMemo(
     () => connectActions(origin).find((item) => item.id === client) ?? null,
     [client, origin],
   );
+  const setupUrl = activeConnect?.guide
+    ? '/docs/clients/' + activeConnect.guide
+    : '/docs/clients/' + client;
 
   const copyText = useMemo(
     () =>
@@ -491,20 +604,15 @@ export function SkillsHome({
   const loginHref = buildLoginHref({ returnTo: returnPath });
   const inspectLoginHref = buildLoginHref({ returnTo: composerPath(exampleId, pagePath) });
 
-  function beginLogin(
-    event: React.MouseEvent<HTMLAnchorElement>,
+  function prepareAuthNavigation(
     placement: Placement,
-    options?: { autoInspect?: boolean; example?: Example },
-  ) {
-    if (
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.altKey ||
-      event.shiftKey ||
-      event.defaultPrevented
-    )
-      return;
+    options?: {
+      autoInspect?: boolean;
+      example?: Example;
+      clientSlug?: string;
+      clientTitle?: string;
+    },
+  ): { ok: false } | { ok: true; loginHref: string; hasEdits: boolean; resumeToken?: string } {
     const modalExample = options?.example;
     const targetDraft: Draft = modalExample
       ? {
@@ -534,18 +642,15 @@ export function SkillsHome({
       targetDraft.reuseVisuals ||
       targetDraft.reuseAudio,
     );
+    let resumeToken: string | undefined;
     if (hasEdits || options?.autoInspect) {
       try {
-        dest.searchParams.set(
-          'resume',
-          saveRemix(sessionStorage, pagePath, targetDraft, { autoInspect: options?.autoInspect }),
-        );
+        resumeToken = saveRemix(sessionStorage, pagePath, targetDraft, {
+          autoInspect: options?.autoInspect,
+        });
+        dest.searchParams.set('resume', resumeToken);
       } catch {
-        // Keep the original editor alive if the browser blocks tab storage.
-        event.currentTarget.target = '_blank';
-        event.currentTarget.rel = 'noopener nofollow';
-        setNotice('Return to this tab after signing in to keep your edits.');
-        return;
+        return { ok: false };
       }
     }
     if (webEditionClient.canTrackEvents?.() && typeof crypto.randomUUID === 'function') {
@@ -556,14 +661,91 @@ export function SkillsHome({
         skill_flow: flow,
         skill_cta: placement,
         has_draft: hasEdits,
+        inline_modal: canUseInlineAuth,
+        ...(options?.clientSlug ? { client: options.clientSlug } : {}),
       });
     }
+    return {
+      ok: true,
+      loginHref: buildLoginHref({ returnTo: dest.pathname + dest.search + dest.hash }),
+      hasEdits,
+      ...(resumeToken ? { resumeToken } : {}),
+    };
+  }
+
+  function clearSavedResume(token: string | undefined) {
+    if (!token) return;
+    try {
+      takeRemix(sessionStorage, pagePath, token);
+    } catch {
+      /* Storage unavailable */
+    }
+  }
+
+  function beginLogin(
+    event: React.MouseEvent<HTMLAnchorElement>,
+    placement: Placement,
+    options?: {
+      autoInspect?: boolean;
+      example?: Example;
+      clientSlug?: string;
+      clientTitle?: string;
+    },
+  ) {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.defaultPrevented
+    )
+      return;
+    const prepared = prepareAuthNavigation(placement, options);
+    if (!prepared.ok) {
+      // Keep the original editor alive if the browser blocks tab storage.
+      event.currentTarget.target = '_blank';
+      event.currentTarget.rel = 'noopener nofollow';
+      setNotice('Return to this tab after signing in to keep your edits.');
+      return;
+    }
     event.preventDefault();
-    location.assign(buildLoginHref({ returnTo: dest.pathname + dest.search + dest.hash }));
+    if (canUseInlineAuth) {
+      if (options?.clientSlug) setChoice(options.clientSlug);
+      setInlineAuthState({
+        loginHref: prepared.loginHref,
+        ...buildInlineAuthCopy(placement, options),
+        autoInspect: options?.autoInspect,
+        example: options?.example,
+        clientSlug: options?.clientSlug,
+        resumeToken: prepared.resumeToken,
+      });
+      return;
+    }
+    location.assign(prepared.loginHref);
+  }
+
+  function openGuestUploadInlineAuth() {
+    if (!canUseInlineAuth) return;
+    const prepared = prepareAuthNavigation('inspect', { autoInspect: true });
+    if (!prepared.ok) {
+      setNotice('Return to this tab after signing in to keep your edits.');
+      window.open(inspectLoginHref, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    setInlineAuthState({
+      loginHref: prepared.loginHref,
+      ...buildInlineAuthCopy('inspect'),
+      autoInspect: true,
+      resumeToken: prepared.resumeToken,
+    });
   }
 
   const nextAction = (
-    placement: Exclude<Placement, 'header' | 'inspect' | 'modal'>,
+    placement: Exclude<
+      Placement,
+      'header' | 'inspect' | 'modal' | 'client_mark' | 'post_copy'
+    >,
     options?: { tabIndex?: number },
   ) =>
     signup ? (
@@ -578,7 +760,20 @@ export function SkillsHome({
           {placement === 'handoff' ? 'Sign up to connect' : 'Sign up to remix'}{' '}
           <Icon name="arrow" size={16} />
         </span>
-        <small>Free · Claude · No card</small>
+        {placement === 'hero' ? (
+          <small className={s.joinSub}>
+            <span>Free</span>
+            <span className={s.joinAgentPill} aria-hidden="true">
+              <AgentIcon slug="claude" size={11} />
+              <AgentIcon slug="chatgpt" size={11} />
+              <AgentIcon slug="grok" size={11} />
+              <span>…</span>
+            </span>
+            <span>No card</span>
+          </small>
+        ) : (
+          <small>Free · No card</small>
+        )}
       </a>
     ) : (
       <a href="#handoff" className={s.join} tabIndex={options?.tabIndex}>
@@ -603,7 +798,12 @@ export function SkillsHome({
   }
 
   function handleMobilePlayground(
-    placement: 'mobile_bridge' | 'inspector_ready' | 'inspector_error' = 'mobile_bridge',
+    placement:
+      | 'mobile_bridge'
+      | 'inspector_ready'
+      | 'inspector_error'
+      | 'post_copy_banner'
+      | 'desktop_handoff' = 'mobile_bridge',
   ) {
     const promptText = draft.brief.trim() || DEFAULT_FREE_PREVIEW_FRAME_PROMPT;
     writePlaygroundPrefill({
@@ -700,6 +900,12 @@ export function SkillsHome({
     return dest.pathname + dest.search + dest.hash;
   }, [pagePath]);
 
+  const openGuestUploadInlineAuthRef = useRef(openGuestUploadInlineAuth);
+  openGuestUploadInlineAuthRef.current = openGuestUploadInlineAuth;
+  const handleGuestUploadClick = useMemo(
+    () => (canUseInlineAuth ? () => openGuestUploadInlineAuthRef.current() : undefined),
+    [canUseInlineAuth],
+  );
   const handleInspectLogin = useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) =>
       beginLoginRef.current(e, 'inspect', { autoInspect: true }),
@@ -936,6 +1142,7 @@ export function SkillsHome({
                 onAutoInspectHandled={handleAutoInspectHandled}
                 loginHref={inspectLoginHref}
                 onSignInToInspect={handleInspectLogin}
+                onGuestUploadClick={handleGuestUploadClick}
                 onInspected={setInspectedClip}
                 onTryExample={handleInspectorTryExample}
                 onTryFreePreview={handleInspectorTryFreePreview}
@@ -1032,23 +1239,41 @@ export function SkillsHome({
                     <div>
                       <strong>{signup ? 'Works with' : 'Run with OpenGen MCP'}</strong>
                       <div className={s.clientMarks}>
-                        {agents.map(([id, title]) => (
-                          <a
-                            key={id}
-                            href={'/docs/clients/' + id}
-                            aria-label={title + ' setup'}
-                            title={title}
-                            onClick={() =>
-                              trackClientEvent('skills_client_guide_clicked', {
-                                client: id,
-                                access: 'guest',
-                                placement: 'client_mark',
-                              })
-                            }
-                          >
-                            <AgentIcon slug={id} size={18} />
-                          </a>
-                        ))}
+                        {agents.map(([id, title]) => {
+                          const guideSlug = id === 'grok' ? 'grok-bot' : id;
+                          return (
+                            <a
+                              key={id}
+                              href={'/docs/clients/' + guideSlug}
+                              aria-label={
+                                canUseInlineAuth
+                                  ? `Connect ${title} free`
+                                  : `${title} setup`
+                              }
+                              title={
+                                canUseInlineAuth
+                                  ? `Sign in free to connect ${title}`
+                                  : title
+                              }
+                              onClick={(e) => {
+                                if (canUseInlineAuth) {
+                                  beginLogin(e, 'client_mark', {
+                                    clientSlug: id,
+                                    clientTitle: title,
+                                  });
+                                  return;
+                                }
+                                trackClientEvent('skills_client_guide_clicked', {
+                                  client: id,
+                                  access: 'guest',
+                                  placement: 'client_mark',
+                                });
+                              }}
+                            >
+                              <AgentIcon slug={id} size={18} />
+                            </a>
+                          );
+                        })}
                       </div>
                     </div>
                     {signup ? (
@@ -1239,7 +1464,11 @@ export function SkillsHome({
                 onClick={copy}
               >
                 <Icon name={feedback === 'success' ? 'check' : 'copy'} size={17} />
-                {feedback === 'success' ? 'Copied · Paste into your agent' : label}
+                {feedback === 'success'
+                  ? signup
+                    ? 'Prompt copied · Sign in free next'
+                    : 'Copied · Paste into your agent'
+                  : label}
               </button>
               {error && (
                 <div
@@ -1277,14 +1506,31 @@ export function SkillsHome({
               )}
               <PostCopySignupBanner
                 surface="skills_prompt"
-                compact
                 visible={copiedPromptOnce}
                 onDismiss={() => setCopiedPromptOnce(false)}
                 signupHref={loginHref}
-                onPrimaryClick={(e) => beginLogin(e, 'handoff')}
+                onPrimaryClick={(e) => beginLogin(e, 'post_copy')}
+                onSecondaryClick={(e) => {
+                  if (
+                    e.button !== 0 ||
+                    e.metaKey ||
+                    e.ctrlKey ||
+                    e.altKey ||
+                    e.shiftKey ||
+                    e.defaultPrevented
+                  ) {
+                    return;
+                  }
+                  e.preventDefault();
+                  handleMobilePlayground('post_copy_banner');
+                }}
               />
               <span className="sr-only" role="status">
-                {feedback === 'success' ? 'Prompt copied. Paste it into your agent.' : ''}
+                {feedback === 'success'
+                  ? signup
+                    ? 'Prompt copied. Connect your free OpenGen account before pasting into your agent.'
+                    : 'Prompt copied. Paste it into your agent.'
+                  : ''}
               </span>
               {feedback === 'manual' && (
                 <p className={s.error} role="status">
@@ -1296,6 +1542,18 @@ export function SkillsHome({
                 clips (≤ 2 min) free. Trims, renders and generations need credit. Copying a prompt
                 never starts a job.
               </p>
+              {visitor && (
+                <div className={s.desktopPreviewBridge}>
+                  <span>Want an instant browser test first?</span>
+                  <button
+                    type="button"
+                    disabled={!hydrated}
+                    onClick={() => handleMobilePlayground('desktop_handoff')}
+                  >
+                    Try 2 free preview frames ($0) →
+                  </button>
+                </div>
+              )}
             </div>
           </div>
           <aside className={s.mobileBridge} aria-label="Mobile quick actions">
@@ -1407,6 +1665,56 @@ export function SkillsHome({
         </section>
         <SkillsStaticLowerSections otherSkills={otherSkills} />
       </main>
+      {canUseInlineAuth && inlineAuthState && (
+        <SkillsInlineAuthErrorBoundary
+          loginHref={inlineAuthState.loginHref}
+          onError={() => {
+            setInlineAuthState(null);
+            setInlineAuthUnavailable(true);
+          }}
+        >
+          <Suspense fallback={null}>
+            <InlineAuthModal
+              open={Boolean(inlineAuthState)}
+              onClose={() => {
+                clearSavedResume(inlineAuthState.resumeToken);
+                setInlineAuthState(null);
+              }}
+              onAuthenticated={() => {
+                const completed = inlineAuthState;
+                clearSavedResume(completed?.resumeToken);
+                setInlineAuthState(null);
+                if (completed?.example) {
+                  useExample(completed.example, false);
+                }
+                if (completed?.clientSlug) {
+                  setChoice(completed.clientSlug);
+                }
+                if (completed?.autoInspect) {
+                  setPendingPostAuthInspect(true);
+                }
+                notifyBrowserSessionChanged();
+                recheck();
+                requestAnimationFrame(() => {
+                  document
+                    .getElementById(completed?.autoInspect ? 'composer' : 'handoff')
+                    ?.scrollIntoView({
+                      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+                        ? 'instant'
+                        : 'smooth',
+                    });
+                });
+              }}
+              loginHref={inlineAuthState.loginHref}
+              authProviders={session?.authProviders}
+              heading={inlineAuthState.heading}
+              contextText={inlineAuthState.contextText}
+              footerText={inlineAuthState.footerText}
+              testId="skills-inline-auth-modal"
+            />
+          </Suspense>
+        </SkillsInlineAuthErrorBoundary>
+      )}
       <MemoFooter />
     </>
   );

@@ -95,6 +95,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   onAutoInspectHandled,
   loginHref,
   onSignInToInspect,
+  onGuestUploadClick,
   onInspected,
   onTryExample,
   onTryFreePreview,
@@ -108,6 +109,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   onAutoInspectHandled: () => void;
   loginHref: string;
   onSignInToInspect: (event: React.MouseEvent<HTMLAnchorElement>) => void;
+  onGuestUploadClick?: () => void;
   onInspected: (summary: InspectedClipSummary | null) => void;
   onTryExample?: () => void;
   onTryFreePreview?: (placement: 'inspector_ready' | 'inspector_error') => void;
@@ -738,7 +740,11 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
 
   // Automatically trigger live clip inspection once right after returning from "Sign in free to inspect".
   useEffect(() => {
-    if (!autoInspect || autoTriggeredRef.current) return;
+    if (!autoInspect) {
+      autoTriggeredRef.current = false;
+      return;
+    }
+    if (autoTriggeredRef.current) return;
     if (checkingAuthority) return;
     if (signedIn && hasAuthority) {
       autoTriggeredRef.current = true;
@@ -868,6 +874,10 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   const handleUploadTriggerClick = () => {
     if (signedIn && hasAuthority) {
       fileInputRef.current?.click();
+      return;
+    }
+    if (onGuestUploadClick) {
+      onGuestUploadClick();
       return;
     }
     setGuestPromptHighlighted(true);
