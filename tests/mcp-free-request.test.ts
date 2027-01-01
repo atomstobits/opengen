@@ -535,23 +535,36 @@ describe('what an assistant says after a result', () => {
     }
   });
 
-  it('offers paid models only to someone who wants them, then gives $10 or another amount options', async () => {
+  it('allows direct non-charging create_topup_link + upgradeBridge when free starter quota is exhausted, while keeping wait-for-yes when quota remains or is held', async () => {
     for (const nextAction of await nextActions({ job: result, own: usedUp })) {
       const offer = nextAction!.slice(nextAction!.indexOf(usedUp.note) + usedUp.note.length);
-      expect(offer).toMatch(/^ Only if the user wants /);
+      expect(offer).toMatch(/^ If the user wants to keep going /);
       expect(offer).toContain('video or image-editing models');
       expect(offer).toContain('Seedance 2.6');
       expect(offer).toContain('never charges; reuses any open $10 link');
       expect(offer).toContain('paying $10 directly or choosing another amount ($10+)');
       expect(offer).toContain('do not link raw /billing');
-      expect(offer.search(/wait for a yes/i)).toBeGreaterThan(0);
-      expect(offer.search(/wait for a yes/i)).toBeLessThan(offer.indexOf('create_topup_link'));
+      expect(offer).not.toMatch(/wait for a yes/i);
+      expect(offer).toContain(
+        'confirm the estimated price before calling generate on a paid model',
+      );
     }
     const exhaustedReply = await generate(server!);
     expect(exhaustedReply.structuredContent.freeOfferExhausted).toBe(true);
+    expect(exhaustedReply.structuredContent.upgradeBridge).toEqual({
+      reason: 'free_starter_exhausted',
+      recommendedModels: [
+        { id: 'bytedance/seedance-2.6', name: 'Seedance 2.6', category: 'video' },
+        { id: 'kling/kling-4.0', name: 'Kling 4.0', category: 'video' },
+        { id: 'google/nano-banana-3', name: 'Nano Banana 3', category: 'image-edit' },
+        { id: 'openai/gpt-image-2.5-flare', name: 'GPT Image 2.5 Flare', category: 'image-edit' },
+      ],
+      topUpTool: 'create_topup_link',
+      defaultAmountUsd: 10,
+    });
     await server!.app.close();
 
-    // Quota held for in-flight jobs must not be flagged as permanently exhausted.
+    // Quota held for in-flight jobs must not be flagged as permanently exhausted and still waits for a yes.
     const heldQuota: ServerWorkspaceFreeOffer = {
       note: 'This account’s 2 free Kling Image 4.0 generations are used, or held for jobs that are still running.',
       routeId,
@@ -560,8 +573,10 @@ describe('what an assistant says after a result', () => {
     server = await start({ job: result, own: heldQuota });
     const heldReply = await generate(server);
     expect(heldReply.structuredContent.freeOfferExhausted).toBeUndefined();
+    expect(heldReply.structuredContent.upgradeBridge).toBeUndefined();
     expect(heldReply.structuredContent.topUpTool).toBe('create_topup_link');
     expect(heldReply.structuredContent.nextAction).toContain(heldQuota.note);
+    expect(heldReply.structuredContent.nextAction).toMatch(/wait for a yes/i);
     expect(heldReply.structuredContent.nextAction).not.toContain(
       'video or image-editing models that need credit',
     );

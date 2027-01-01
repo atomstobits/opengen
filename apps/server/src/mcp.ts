@@ -2813,19 +2813,53 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           if (availableMicros === 0 && (topUpTool || billingUrl)) {
             const minLabel = minTopUpUsd !== undefined ? `$${minTopUpUsd}` : 'the minimum amount';
             const minPlusLabel = minTopUpUsd !== undefined ? `$${minTopUpUsd}+` : 'another amount';
-            topUpBridge = [
-              freeOfferExhausted
-                ? 'Only if the user wants to keep going or try video or image-editing models that need credit, such as Seedance 2.6, Kling 4.0, Nano Banana 3 or GPT Image 2.5 Flare (0% direct markup, no subscription),'
-                : 'Only if the user wants models that need credit, such as Seedance 2.6, Kling 4.0, Nano Banana 3 or GPT Image 2.5 Flare (0% direct markup, no subscription),',
-              'wait for a yes.',
-              topUpTool
-                ? `Then call ${topUpTool} (default ${minLabel}, never charges; reuses any open ${minLabel} link) and give the user both options it returns: paying ${minLabel} directly or choosing another amount (${minPlusLabel}) (do not link raw /billing).`
-                : `The user can then add ${minPlusLabel} at ${billingUrl}.`,
-            ].join(' ');
+            topUpBridge = freeOfferExhausted
+              ? [
+                  'If the user wants to keep going or try video or image-editing models that need credit, such as Seedance 2.6, Kling 4.0, Nano Banana 3 or GPT Image 2.5 Flare (0% direct markup, no subscription),',
+                  topUpTool
+                    ? `you may call ${topUpTool} (default ${minLabel}, never charges; reuses any open ${minLabel} link) directly and give the user both options it returns: paying ${minLabel} directly or choosing another amount (${minPlusLabel}) (do not link raw /billing). Always confirm the estimated price before calling generate on a paid model.`
+                    : `they can add ${minPlusLabel} at ${billingUrl}.`,
+                ].join(' ')
+              : [
+                  'Only if the user wants models that need credit, such as Seedance 2.6, Kling 4.0, Nano Banana 3 or GPT Image 2.5 Flare (0% direct markup, no subscription),',
+                  'wait for a yes.',
+                  topUpTool
+                    ? `Then call ${topUpTool} (default ${minLabel}, never charges; reuses any open ${minLabel} link) and give the user both options it returns: paying ${minLabel} directly or choosing another amount (${minPlusLabel}) (do not link raw /billing).`
+                    : `The user can then add ${minPlusLabel} at ${billingUrl}.`,
+                ].join(' ');
             topUpExtras = {
               ...(topUpTool ? { topUpTool } : {}),
               ...(minTopUpUsd !== undefined ? { minTopUpUsd } : {}),
               ...(!topUpTool && billingUrl ? { billingUrl } : {}),
+              ...(freeOfferExhausted
+                ? {
+                    upgradeBridge: {
+                      reason: 'free_starter_exhausted',
+                      recommendedModels: [
+                        { id: 'bytedance/seedance-2.6', name: 'Seedance 2.6', category: 'video' },
+                        { id: 'kling/kling-4.0', name: 'Kling 4.0', category: 'video' },
+                        {
+                          id: 'google/nano-banana-3',
+                          name: 'Nano Banana 3',
+                          category: 'image-edit',
+                        },
+                        {
+                          id: 'openai/gpt-image-2.5-flare',
+                          name: 'GPT Image 2.5 Flare',
+                          category: 'image-edit',
+                        },
+                      ],
+                      ...(topUpTool
+                        ? {
+                            topUpTool,
+                            ...(minTopUpUsd !== undefined ? { defaultAmountUsd: minTopUpUsd } : {}),
+                          }
+                        : billingUrl
+                          ? { billingUrl }
+                          : {}),
+                    },
+                  }
+                : {}),
             };
           }
         }
@@ -3996,25 +4030,103 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               const matchedProfile = generationProfiles(modelId).find(
                 (profile) => profile.operation === operation,
               );
+              const acceptedFields = matchedProfile
+                ? new Set<string>([
+                    ...matchedProfile.commonArguments,
+                    ...matchedProfile.modelSpecificArguments,
+                  ])
+                : undefined;
               const rawInput = normalized.input;
               if (rawInput === undefined) {
                 normalized.input =
                   matchedProfile?.promptRequired && DRY_RUN_PLACEHOLDER_PROMPT_OPS.has(operation)
                     ? { prompt: 'Dry-run cost estimate' }
                     : {};
-              } else if (
-                rawInput &&
-                typeof rawInput === 'object' &&
-                !Array.isArray(rawInput) &&
-                (rawInput as Record<string, unknown>).prompt === undefined &&
-                !(rawInput as Record<string, unknown>).draftJobId &&
-                matchedProfile?.promptRequired &&
-                DRY_RUN_PLACEHOLDER_PROMPT_OPS.has(operation)
-              ) {
-                normalized.input = {
-                  ...(rawInput as Record<string, unknown>),
-                  prompt: 'Dry-run cost estimate',
+              } else if (rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)) {
+                let nextInput = rawInput as Record<string, unknown>;
+                const ensureMutable = () => {
+                  if (nextInput === rawInput) nextInput = { ...nextInput };
+                  return nextInput;
                 };
+                if (
+                  acceptedFields &&
+                  typeof nextInput.text === 'string' &&
+                  nextInput.text.trim() &&
+                  acceptedFields.has('prompt') &&
+                  !acceptedFields.has('text') &&
+                  nextInput.prompt === undefined
+                ) {
+                  const mutable = ensureMutable();
+                  mutable.prompt = nextInput.text;
+                  delete mutable.text;
+                }
+                if (
+                  matchedProfile &&
+                  acceptedFields &&
+                  !acceptedFields.has('size') &&
+                  nextInput.size !== undefined &&
+                  nextInput.resolution === undefined &&
+                  nextInput.aspectRatio === undefined
+                ) {
+                  const rawSize = nextInput.size;
+                  let width: number | undefined;
+                  let height: number | undefined;
+                  if (typeof rawSize === 'string') {
+                    const match = /^\s*(\d{2,5})\s*[x×]\s*(\d{2,5})\s*$/i.exec(rawSize);
+                    if (match) {
+                      width = Number(match[1]);
+                      height = Number(match[2]);
+                    }
+                  } else if (rawSize && typeof rawSize === 'object' && !Array.isArray(rawSize)) {
+                    const dims = rawSize as { width?: unknown; height?: unknown };
+                    if (typeof dims.width === 'number' && typeof dims.height === 'number') {
+                      width = dims.width;
+                      height = dims.height;
+                    }
+                  }
+                  if (width && height && width > 0 && height > 0) {
+                    const DRY_RUN_SIZE_PRESETS: Readonly<
+                      Record<string, { readonly aspectRatio: string; readonly resolution?: string }>
+                    > = {
+                      '1024x1024': { aspectRatio: '1:1', resolution: '1K' },
+                      '2048x2048': { aspectRatio: '1:1', resolution: '2K' },
+                      '1280x720': { aspectRatio: '16:9', resolution: '720p' },
+                      '720x1280': { aspectRatio: '9:16', resolution: '720p' },
+                      '1920x1080': { aspectRatio: '16:9', resolution: '1080p' },
+                      '1080x1920': { aspectRatio: '9:16', resolution: '1080p' },
+                      '3840x2160': { aspectRatio: '16:9', resolution: '4K' },
+                      '2160x3840': { aspectRatio: '9:16', resolution: '4K' },
+                    };
+                    const preset = DRY_RUN_SIZE_PRESETS[`${width}x${height}`];
+                    if (preset) {
+                      const canApplyRatio =
+                        acceptedFields.has('aspectRatio') &&
+                        matchedProfile.capabilities.aspectRatios.includes(preset.aspectRatio);
+                      const canApplyRes =
+                        preset.resolution !== undefined &&
+                        acceptedFields.has('resolution') &&
+                        matchedProfile.capabilities.resolutions.includes(preset.resolution);
+                      if (canApplyRatio || canApplyRes) {
+                        const mutable = ensureMutable();
+                        delete mutable.size;
+                        if (canApplyRatio) mutable.aspectRatio = preset.aspectRatio;
+                        if (canApplyRes) mutable.resolution = preset.resolution;
+                      }
+                    }
+                  }
+                }
+                if (
+                  nextInput.prompt === undefined &&
+                  !nextInput.draftJobId &&
+                  matchedProfile?.promptRequired &&
+                  DRY_RUN_PLACEHOLDER_PROMPT_OPS.has(operation)
+                ) {
+                  const mutable = ensureMutable();
+                  mutable.prompt = 'Dry-run cost estimate';
+                }
+                if (nextInput !== rawInput) {
+                  normalized.input = nextInput;
+                }
               }
             }
             return normalized;

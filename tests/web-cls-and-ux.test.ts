@@ -804,9 +804,25 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(priceLabCss).toMatch(/\.generationPreview\s*\{[^}]*contain:\s*layout style;/s);
     expect(priceLabCss).toMatch(/\.generationPreview pre\s*\{[^}]*min-height:\s*120px;/s);
 
-    // Mobile account nav strip keeps vertical swipes and pinch-zoom unlocked and contains horizontal overscroll.
+    // Mobile account nav strip keeps vertical swipes and pinch-zoom unlocked, contains horizontal overscroll, auto-centers active link, and shows scroll-edge fade cues.
+    const sidebarTsx = readFileSync(join(webAppDir, 'dashboard', 'sidebar.tsx'), 'utf8');
+    const exampleRowCss = readFileSync(join(webAppDir, 'example-row.module.css'), 'utf8');
     expect(globalsCss).toMatch(
       /\.account-nav-groups\s*\{[^}]*overscroll-behavior-x:\s*contain;[^}]*touch-action:\s*pan-x pan-y pinch-zoom;/s,
     );
+    expect(globalsCss).toContain(".account-nav-groups[data-scroll-end='true']");
+    expect(sidebarTsx).toContain('data-scroll-start={navScrollEdges.start');
+    expect(sidebarTsx).toContain('[aria-current="page"]');
+    expect(bannerCss).toMatch(
+      /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.banner\s*\{[^}]*height:\s*54px;[^}]*contain:\s*layout style;/s,
+    );
+    expect(studioCss).toMatch(
+      /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.signedInBar\s*\{[^}]*height:\s*54px;[^}]*contain:\s*layout style;/s,
+    );
+    expect(studioCss).toMatch(
+      /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.mobilePaneTabs\s*\{[^}]*height:\s*54px;[^}]*contain:\s*layout style;/s,
+    );
+    expect(exampleRowCss).toMatch(/min-height:\s*143px;[^}]*contain:\s*layout style;/s);
+    expect(playgroundTsx).toContain("webEditionClient.edition === 'ee' ||");
   });
 });

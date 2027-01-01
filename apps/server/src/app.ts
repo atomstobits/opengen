@@ -254,12 +254,72 @@ function readMcpJsonRpcMethod(body: unknown): string | null {
   return method.length > 0 ? method : null;
 }
 
+const KNOWN_UNSUPPORTED_DIAGNOSTIC_KEYS = new Set([
+  'text',
+  'script',
+  'lyrics',
+  'style',
+  'voice_id',
+  'voiceid',
+  'speaker',
+  'speaker_id',
+  'language',
+  'lang',
+  'width',
+  'height',
+  'dimensions',
+  'image',
+  'image_url',
+  'imageurl',
+  'input_image',
+  'images',
+  'reference_image',
+  'reference_images',
+  'reference_audio',
+  'audio_url',
+  'voice_sample',
+  'video',
+  'video_url',
+  'videourl',
+  'input_video',
+  'mesh',
+  'mesh_url',
+  'model_url',
+  'n',
+  'num_outputs',
+  'batch_size',
+  'length',
+  'time',
+  'duration_sec',
+  'duration_s',
+  'audio_duration',
+  'max_duration',
+  'ratio',
+  'format',
+  'end_frame',
+  'start_frame',
+  'fps',
+  'steps',
+  'cfg',
+  'guidance_scale',
+]);
+
 function safeGenerationIssueField(
   field: string | undefined,
   code: string | undefined,
 ): string | undefined {
-  if (!field || code === 'unsupported_argument') return undefined;
-  const [root, second] = field.split('.');
+  if (!field) return undefined;
+  const normalized = field.replace(/^requests\[\d+\]\./, '');
+  const [root, second] = normalized.split('.');
+  if (code === 'unsupported_argument') {
+    if (root === 'input' && second) {
+      if (KNOWN_INPUT_FIELDS.has(second)) return `input.${second}`;
+      const lowered = second.toLowerCase();
+      if (KNOWN_UNSUPPORTED_DIAGNOSTIC_KEYS.has(lowered)) return `input.${lowered}`;
+      return 'input.other';
+    }
+    return undefined;
+  }
   if (!root || !KNOWN_ENVELOPE_FIELDS.has(root)) return 'other';
   if (root === 'input') {
     return second && KNOWN_INPUT_FIELDS.has(second) ? `input.${second}` : 'input';

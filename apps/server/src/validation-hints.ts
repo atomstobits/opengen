@@ -1,6 +1,7 @@
 import { canonicalModelId, type GenerationIssue } from '@media-router/contracts';
 import {
   capabilitiesForRequest,
+  generationSchema,
   normalizeGenerationInputRaw,
 } from '@media-router/contracts/generation';
 import {
@@ -14,6 +15,7 @@ import {
 export interface GenerationAllowedValues {
   resolution?: string[];
   aspectRatio?: string[];
+  size?: string;
   duration?: string;
   quality?: string[];
 }
@@ -21,6 +23,7 @@ export interface GenerationAllowedValues {
 export interface GenerationValidationHint {
   hint: string;
   suggestedFix?: string;
+  suggestedRequest?: Record<string, unknown>;
   supportedOperations?: string[];
   acceptedInputFields?: string[];
   allowedValues?: GenerationAllowedValues;
@@ -39,9 +42,20 @@ const DRY_RUN_MEDIA_FIELD_HINTS: Readonly<Record<string, string>> = {
 };
 
 const UNKNOWN_FIELD_SUGGESTIONS: Readonly<Record<string, readonly string[]>> = {
+  size: ['resolution', 'aspectRatio'],
   width: ['size', 'resolution', 'aspectRatio'],
   height: ['size', 'resolution', 'aspectRatio'],
   dimensions: ['size', 'resolution', 'aspectRatio'],
+  text: ['prompt'],
+  script: ['prompt'],
+  lyrics: ['prompt'],
+  style: ['prompt', 'systemPrompt'],
+  voice_id: ['voice'],
+  voiceid: ['voice'],
+  speaker: ['voice'],
+  speaker_id: ['voice'],
+  language: ['targetLanguage'],
+  lang: ['targetLanguage'],
   image: ['firstFrame', 'references'],
   image_url: ['firstFrame', 'references'],
   imageurl: ['firstFrame', 'references'],
@@ -49,6 +63,9 @@ const UNKNOWN_FIELD_SUGGESTIONS: Readonly<Record<string, readonly string[]>> = {
   images: ['references', 'firstFrame'],
   reference_image: ['references', 'firstFrame'],
   reference_images: ['references'],
+  reference_audio: ['references', 'targetAudio'],
+  audio_url: ['references', 'targetAudio'],
+  voice_sample: ['references'],
   video: ['sourceVideo'],
   video_url: ['sourceVideo'],
   videourl: ['sourceVideo'],
@@ -61,6 +78,10 @@ const UNKNOWN_FIELD_SUGGESTIONS: Readonly<Record<string, readonly string[]>> = {
   batch_size: ['count'],
   length: ['duration'],
   time: ['duration'],
+  duration_sec: ['duration'],
+  duration_s: ['duration'],
+  audio_duration: ['duration'],
+  max_duration: ['duration', 'maxDurationSeconds'],
   ratio: ['aspectRatio'],
   format: ['outputFormat'],
   end_frame: ['lastFrame'],
@@ -126,10 +147,60 @@ function closestResolution(
   return best;
 }
 
+function aspectRatioNumber(value: string): number | null {
+  const lowered = value.trim().toLowerCase();
+  if (lowered === 'square') return 1;
+  if (lowered === 'landscape' || lowered === 'widescreen' || lowered === 'horizontal') {
+    return 16 / 9;
+  }
+  if (lowered === 'portrait' || lowered === 'vertical') return 9 / 16;
+  const match = /^(\d+(?:\.\d+)?)\s*[:x×/]\s*(\d+(?:\.\d+)?)$/i.exec(lowered);
+  if (!match) return null;
+  const w = Number(match[1]);
+  const h = Number(match[2]);
+  return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? w / h : null;
+}
+
+function closestAspectRatio(
+  received: string | undefined,
+  allowed: readonly string[],
+): string | undefined {
+  if (!allowed.length) return undefined;
+  if (!received) return allowed[0];
+  const target = aspectRatioNumber(received);
+  if (target === null) return allowed[0];
+  let best = allowed[0]!;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const candidate of allowed) {
+    const ratio = aspectRatioNumber(candidate);
+    if (ratio === null) continue;
+    const dist = Math.abs(Math.log(ratio / target));
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+function sizeRuleForModel(canonicalId: string): string {
+  if (canonicalId.startsWith('openai/gpt-image-')) {
+    return '{ "width": 1024, "height": 1024 } (multiples of 16, edge <=3840, area 655360–8294400, aspect 1:3–3:1; mutually exclusive with resolution/aspectRatio)';
+  }
+  if (canonicalId.startsWith('minimax/h3-image')) {
+    return '{ "width": 1024, "height": 1024 } (area 655360–20000000, aspect 1:3–3:1; mutually exclusive with resolution/aspectRatio)';
+  }
+  if (canonicalId === 'bfl/flux-3-klein') {
+    return '{ "width": 1024, "height": 1024 } (width and height 256–4096; mutually exclusive with resolution/aspectRatio)';
+  }
+  return '{ "width": 1024, "height": 1024 } (mutually exclusive with resolution and aspectRatio)';
+}
+
 function buildIssueSuggestedFix(
   issues: readonly GenerationIssue[] | undefined,
   capabilities: ReturnType<typeof generationProfiles>[number]['capabilities'],
   acceptedInputFields: readonly string[],
+  canonicalId: string,
 ): string | undefined {
   const first = issues?.[0];
   if (!first) return undefined;
@@ -155,7 +226,25 @@ function buildIssueSuggestedFix(
     }
   }
   if (first.code === 'unsupported_aspect_ratio' && capabilities.aspectRatios.length > 0) {
-    return `Set input.aspectRatio to "${capabilities.aspectRatios[0]}" (allowed: ${capabilities.aspectRatios.join(', ')}).`;
+    const pick = closestAspectRatio(
+      first.received !== undefined ? String(first.received) : undefined,
+      capabilities.aspectRatios,
+    );
+    if (pick) {
+      return `Set input.aspectRatio to "${pick}" (allowed: ${capabilities.aspectRatios.join(', ')}).`;
+    }
+  }
+  if (bareField === 'input.size') {
+    if (first.code === 'incompatible_combination') {
+      return 'input.size cannot be combined with input.resolution or input.aspectRatio; either omit input.size and keep resolution/aspectRatio, or remove resolution/aspectRatio and pass input.size as { "width": 1024, "height": 1024 }.';
+    }
+    if (first.code === 'invalid_value' && acceptedInputFields.includes('size')) {
+      const alt =
+        capabilities.resolutions.length > 0 && acceptedInputFields.includes('resolution')
+          ? ` Or omit input.size and pass input.resolution ("${capabilities.resolutions[0]}")${capabilities.aspectRatios.length > 0 ? ` with input.aspectRatio ("${capabilities.aspectRatios[0]}")` : ''}.`
+          : '';
+      return `Pass input.size as ${sizeRuleForModel(canonicalId)}.${alt}`;
+    }
   }
   if (
     first.code === 'invalid_value' &&
@@ -182,6 +271,149 @@ function buildIssueSuggestedFix(
   return undefined;
 }
 
+function buildSuggestedEstimateRequest(
+  operationId: string,
+  candidate: Record<string, unknown> | undefined,
+  canonicalId: string,
+  operation: string,
+  issues: readonly GenerationIssue[] | undefined,
+  capabilities: ReturnType<typeof generationProfiles>[number]['capabilities'],
+  acceptedInputFields: readonly string[],
+): Record<string, unknown> | undefined {
+  if (
+    (operationId !== 'pricing.estimate' && operationId !== 'pricing.estimateBatch') ||
+    !candidate ||
+    !issues?.length
+  ) {
+    return undefined;
+  }
+  const rawInput =
+    candidate.input && typeof candidate.input === 'object' && !Array.isArray(candidate.input)
+      ? (candidate.input as Record<string, unknown>)
+      : {};
+  const patchedInput: Record<string, unknown> = { ...rawInput };
+  const acceptedSet = new Set(acceptedInputFields);
+  let changed = false;
+
+  for (const issue of issues) {
+    const bareField = issue.field.replace(/^requests\[\d+\]\./, '');
+    if (!bareField.startsWith('input.')) continue;
+    const inputKey = bareField.slice('input.'.length);
+
+    if (issue.code === 'unsupported_argument') {
+      const loweredKey = inputKey.toLowerCase();
+      const rawVal = patchedInput[inputKey];
+      if (
+        (loweredKey === 'text' || loweredKey === 'script' || loweredKey === 'lyrics') &&
+        typeof rawVal === 'string' &&
+        rawVal.trim() &&
+        acceptedSet.has('prompt') &&
+        patchedInput.prompt === undefined
+      ) {
+        patchedInput.prompt = rawVal;
+      }
+      if (inputKey in patchedInput) {
+        delete patchedInput[inputKey];
+        changed = true;
+      }
+      continue;
+    }
+    if (issue.code === 'unsupported_duration' && capabilities.duration) {
+      const rawNum = issue.received !== undefined ? Number(issue.received) : Number.NaN;
+      const { minimum, maximum, integer } = capabilities.duration;
+      let suggested = Number.isFinite(rawNum)
+        ? Math.min(maximum, Math.max(minimum, rawNum))
+        : minimum;
+      if (integer) suggested = Math.round(suggested);
+      patchedInput.duration = suggested;
+      changed = true;
+      continue;
+    }
+    if (issue.code === 'unsupported_resolution' && capabilities.resolutions.length > 0) {
+      const pick = closestResolution(
+        issue.received !== undefined ? String(issue.received) : undefined,
+        capabilities.resolutions,
+      );
+      if (pick) {
+        patchedInput.resolution = pick;
+        changed = true;
+      }
+      continue;
+    }
+    if (issue.code === 'unsupported_aspect_ratio' && capabilities.aspectRatios.length > 0) {
+      const pick = closestAspectRatio(
+        issue.received !== undefined ? String(issue.received) : undefined,
+        capabilities.aspectRatios,
+      );
+      if (pick) {
+        patchedInput.aspectRatio = pick;
+        changed = true;
+      }
+      continue;
+    }
+    if (bareField === 'input.quality' && capabilities.quality?.length) {
+      patchedInput.quality = capabilities.quality[0];
+      changed = true;
+      continue;
+    }
+    if (bareField === 'input.size') {
+      if (issue.code === 'incompatible_combination') {
+        delete patchedInput.size;
+        changed = true;
+      } else if (acceptedSet.has('size')) {
+        patchedInput.size = { width: 1024, height: 1024 };
+        delete patchedInput.resolution;
+        delete patchedInput.aspectRatio;
+        changed = true;
+      }
+      continue;
+    }
+    if (bareField === 'input.firstFrame' && acceptedSet.has('firstFrame')) {
+      patchedInput.firstFrame = { url: 'https://example.com/frame.png' };
+      changed = true;
+      continue;
+    }
+    if (bareField === 'input.sourceVideo' && acceptedSet.has('sourceVideo')) {
+      patchedInput.sourceVideo = { url: 'https://example.com/clip.mp4' };
+      changed = true;
+      continue;
+    }
+    if (bareField === 'input.sourceMesh' && acceptedSet.has('sourceMesh')) {
+      patchedInput.sourceMesh = { url: 'https://example.com/mesh.glb' };
+      changed = true;
+      continue;
+    }
+    if (bareField === 'input.references' && acceptedSet.has('references')) {
+      const sample = sampleReferenceMedia(capabilities.references?.types?.[0]);
+      patchedInput.references = [{ type: sample.type, asset: { url: sample.url } }];
+      changed = true;
+    }
+  }
+
+  // Strip any remaining unknown keys so multi-issue payloads still yield a valid dry-run request.
+  for (const key of Object.keys(patchedInput)) {
+    if (!acceptedSet.has(key)) {
+      delete patchedInput[key];
+      changed = true;
+    }
+  }
+
+  if (!changed) return undefined;
+  const repaired: Record<string, unknown> = {
+    modelId: canonicalId,
+    operation,
+    ...(candidate.billing === 'managed' || candidate.billing === 'byok'
+      ? { billing: candidate.billing }
+      : {}),
+    ...(typeof candidate.routeId === 'string' && candidate.routeId.trim()
+      ? { routeId: candidate.routeId.trim() }
+      : {}),
+    input: patchedInput,
+  };
+  const checked = generationSchema.safeParse(normalizeGenerationInputRaw(repaired));
+  return checked.success ? repaired : undefined;
+}
+
 function formatDurationRange(duration: {
   minimum: number;
   maximum: number;
@@ -200,6 +432,7 @@ function formatDurationRange(duration: {
 function buildAllowedValues(
   capabilities: ReturnType<typeof generationProfiles>[number]['capabilities'],
   acceptedInputFields: readonly string[],
+  canonicalId: string,
 ): GenerationAllowedValues | undefined {
   const allowed: GenerationAllowedValues = {};
   if (capabilities.resolutions.length > 0 && acceptedInputFields.includes('resolution')) {
@@ -207,6 +440,9 @@ function buildAllowedValues(
   }
   if (capabilities.aspectRatios.length > 0 && acceptedInputFields.includes('aspectRatio')) {
     allowed.aspectRatio = [...capabilities.aspectRatios];
+  }
+  if (acceptedInputFields.includes('size')) {
+    allowed.size = sizeRuleForModel(canonicalId);
   }
   if (capabilities.duration && acceptedInputFields.includes('duration')) {
     allowed.duration = formatDurationRange(capabilities.duration);
@@ -221,6 +457,7 @@ function formatAllowedValuesSummary(allowed: GenerationAllowedValues): string {
   const parts: string[] = [];
   if (allowed.resolution?.length) parts.push(`resolution: ${allowed.resolution.join(', ')}`);
   if (allowed.aspectRatio?.length) parts.push(`aspectRatio: ${allowed.aspectRatio.join(', ')}`);
+  if (allowed.size) parts.push(`size: ${allowed.size}`);
   if (allowed.duration) parts.push(`duration: ${allowed.duration}`);
   if (allowed.quality?.length) parts.push(`quality: ${allowed.quality.join(', ')}`);
   return parts.join('; ');
@@ -280,14 +517,28 @@ export function buildGenerationValidationHint(
         { modelId: canonicalId, operation: rawOperation, input: effectiveCandidate?.input },
         matchedProfile.capabilities,
       );
-      const allowedValues = buildAllowedValues(capabilities, acceptedInputFields);
+      const allowedValues = buildAllowedValues(capabilities, acceptedInputFields, canonicalId);
       const allowedSummary = allowedValues ? formatAllowedValuesSummary(allowedValues) : '';
       const mediaTip = dryRunMediaHintForField(
         operationId,
         firstIssueField,
         capabilities.references?.types?.[0],
       );
-      const suggestedFix = buildIssueSuggestedFix(issues, capabilities, acceptedInputFields);
+      const suggestedFix = buildIssueSuggestedFix(
+        issues,
+        capabilities,
+        acceptedInputFields,
+        canonicalId,
+      );
+      const suggestedRequest = buildSuggestedEstimateRequest(
+        operationId,
+        effectiveCandidate,
+        canonicalId,
+        matchedProfile.operation,
+        issues,
+        capabilities,
+        acceptedInputFields,
+      );
       return {
         hint:
           (suggestedFix ? `${suggestedFix} ` : '') +
@@ -295,6 +546,7 @@ export function buildGenerationValidationHint(
           (allowedSummary ? ` Allowed values — ${allowedSummary}.` : '') +
           mediaTip,
         ...(suggestedFix ? { suggestedFix } : {}),
+        ...(suggestedRequest ? { suggestedRequest } : {}),
         acceptedInputFields,
         ...(allowedValues ? { allowedValues } : {}),
         ...(matchedProfile.examples.request ? { example: matchedProfile.examples.request } : {}),

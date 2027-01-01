@@ -1922,6 +1922,12 @@ function canonicalizeResolutionValue(
   return value;
 }
 
+const ASPECT_RATIO_SYNONYMS: Readonly<Record<string, string>> = {
+  square: '1:1',
+  landscape: '16:9',
+  portrait: '9:16',
+};
+
 function canonicalizeAspectRatioValue(
   value: string,
   allowed: readonly string[] | undefined,
@@ -1930,6 +1936,12 @@ function canonicalizeAspectRatioValue(
   const direct = canonicalizeAllowedValue(value, allowed);
   if (direct !== value || allowed.includes(value)) return direct;
   const trimmed = value.trim();
+  const lowered = trimmed.toLowerCase();
+  if (Object.hasOwn(ASPECT_RATIO_SYNONYMS, lowered)) {
+    const mapped = ASPECT_RATIO_SYNONYMS[lowered]!;
+    const matched = allowed.find((candidate) => candidate.toLowerCase() === mapped.toLowerCase());
+    if (matched) return matched;
+  }
   const sepMatch = /^(\d+(?:\.\d+)?)\s*[x×/]\s*(\d+(?:\.\d+)?)$/i.exec(trimmed);
   if (sepMatch) {
     const colon = `${sepMatch[1]}:${sepMatch[2]}`;
@@ -1965,6 +1977,7 @@ function canonicalizeSizeValue(value: unknown): unknown {
 const INPUT_FIELD_ALIASES: Readonly<Record<string, string>> = {
   aspect_ratio: 'aspectRatio',
   output_format: 'outputFormat',
+  format: 'outputFormat',
   negative_prompt: 'negativePrompt',
   first_frame: 'firstFrame',
   last_frame: 'lastFrame',
@@ -1977,10 +1990,15 @@ const INPUT_FIELD_ALIASES: Readonly<Record<string, string>> = {
   camera_fixed: 'cameraFixed',
   web_search: 'webSearch',
   num_images: 'count',
+  num_outputs: 'count',
+  n: 'count',
   generate_audio: 'audio',
   with_audio: 'audio',
   duration_seconds: 'duration',
+  duration_sec: 'duration',
   seconds: 'duration',
+  length: 'duration',
+  voice_id: 'voice',
 };
 
 const BOOLEAN_INPUT_FIELDS = new Set<string>([
@@ -2053,6 +2071,29 @@ export function normalizeGenerationInputRaw(value: unknown): unknown {
       const target = ensureMutableInput();
       target[canonicalKey] = target[aliasKey];
       delete target[aliasKey];
+    }
+  }
+  if (
+    acceptedFields.has('size') &&
+    inputRecord.size === undefined &&
+    inputRecord.width !== undefined &&
+    inputRecord.height !== undefined
+  ) {
+    const parseDimension = (raw: unknown): number | null => {
+      if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0) return raw;
+      if (typeof raw === 'string' && /^\s*\d{2,5}\s*$/.test(raw)) {
+        const parsed = Number(raw.trim());
+        return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+      }
+      return null;
+    };
+    const width = parseDimension(inputRecord.width);
+    const height = parseDimension(inputRecord.height);
+    if (width !== null && height !== null) {
+      const target = ensureMutableInput();
+      target.size = { width, height };
+      delete target.width;
+      delete target.height;
     }
   }
   if ('image_size' in inputRecord && inputRecord.image_size !== undefined) {

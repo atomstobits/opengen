@@ -7,6 +7,8 @@
     --picture-height: 80px;
     display: flex;
     gap: 18px;
+    min-height: 143px;
+    contain: layout style;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     /* Room for the focus ring, which the scroll area would cut off. */
@@ -125,5 +127,6 @@
   .row {
     --card-width: 164px;
     --picture-height: 92px;
+    min-height: 155px;
   }
 }
