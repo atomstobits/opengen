@@ -2778,7 +2778,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           ? own?.freeOffer?.remainingFreeUnits
           : undefined;
         const leftIsKnown = matchesOfferRoute && remainingFreeUnits !== null;
-        const freeOfferExhausted = leftIsKnown && (!own?.freeOffer || remainingFreeUnits === 0);
+        const freeOfferExhausted =
+          leftIsKnown && !own?.freeUnitsHeld && (!own?.freeOffer || remainingFreeUnits === 0);
         const left = leftIsKnown ? own?.note : undefined;
         let topUpBridge: string | undefined;
         const freeOfferExtras: Record<string, unknown> = freeOfferExhausted

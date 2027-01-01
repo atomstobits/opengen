@@ -276,6 +276,8 @@ export interface ServerWorkspaceFreeOffer {
   readonly routeId: string;
   /** Present while some are left, or while the number is unknown. */
   readonly freeOffer?: ServerFreeOffer;
+  /** True while starter units are still held by in-flight jobs (not permanently exhausted). */
+  readonly freeUnitsHeld?: boolean;
 }
 
 /**
