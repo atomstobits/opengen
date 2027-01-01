@@ -7,6 +7,7 @@ import { readApiJson } from '../dashboard/api-response';
 export const agents = [
   ['claude', 'Claude'],
   ['chatgpt', 'ChatGPT'],
+  ['grok', 'Grok'],
   ['codex', 'Codex'],
   ['cursor', 'Cursor'],
   ['muse', 'Muse Code'],
@@ -26,6 +27,7 @@ function matches(name: string, slug: string) {
   const id = name.trim().toLowerCase().replace(/[ _]+/g, '-');
   return (
     id === slug ||
+    (slug === 'grok' && ['grok', 'grok-bot', 'grok-build', 'xai-grok'].includes(id)) ||
     (slug === 'muse' && id === 'muse-code') ||
     (slug === 'codex' && ['openai-codex', 'codex-cli', 'openai-codex-cli'].includes(id))
   );

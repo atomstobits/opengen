@@ -279,7 +279,12 @@ describe('Desktop CWV bundle & preload hygiene', () => {
       path.join(appDir, 'skills', 'reverse-video-examples.tsx'),
       'utf8',
     );
+    const tile = readFileSync(path.join(appDir, 'skills', 'comparison-tile.tsx'), 'utf8');
     const preview = readFileSync(path.join(appDir, 'skills', 'comparison-preview.tsx'), 'utf8');
+    const proxySource = readFileSync(
+      path.resolve(import.meta.dirname, '../apps/web/proxy.ts'),
+      'utf8',
+    );
 
     expect(skillsPage).toContain('export const revalidate = 3600;');
     expect(skillsPage).toContain('ReverseVideoLanding');
@@ -294,7 +299,10 @@ describe('Desktop CWV bundle & preload hygiene', () => {
     expect(inspector).not.toContain("from '../reference-upload'");
     expect(examples).toContain("from './skills-showcase.module.css'");
     expect(examples).toContain('priority={rowIndex === 0 && i === 0}');
+    expect(examples).toContain('immediate={rowIndex === 0 && i <= 1}');
     expect(examples).toContain('new ResizeObserver(measureRows)');
+    expect(tile).toContain("loading={priority ? 'eager' : 'lazy'}");
+    expect(proxySource).toContain('<https://media.opengen.dev>; rel="preconnect"');
     expect(preview).toContain('startTransition');
 
     const { GET: llmsFullGet } = await import('../apps/web/app/llms-full.txt/route');

@@ -13,6 +13,7 @@ const AGENT_ICON_FILES: Record<string, string> = {
   hermes: '/agent-icons/hermes.svg',
   opencode: '/agent-icons/opencode.svg',
   pi: '/agent-icons/pi.svg',
+  grok: '/agent-icons/grok-bot.svg',
   'grok-bot': '/agent-icons/grok-bot.svg',
   cli: '/agent-icons/cli.svg',
 };

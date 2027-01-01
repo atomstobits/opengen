@@ -15,6 +15,7 @@ export function PostCopySignupBanner({
   returnTo,
   signupHref,
   onPrimaryClick,
+  onSecondaryClick,
   compact = false,
   className,
 }: {
@@ -24,6 +25,7 @@ export function PostCopySignupBanner({
   returnTo?: string;
   signupHref?: string;
   onPrimaryClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
+  onSecondaryClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
   compact?: boolean;
   className?: string;
 }) {
@@ -108,13 +110,14 @@ export function PostCopySignupBanner({
             className={styles.secondary}
             href={state.secondaryHref}
             rel={state.secondaryNofollow ? 'nofollow' : undefined}
-            onClick={() =>
+            onClick={(event) => {
               trackClientEvent('post_copy_signup_clicked', {
                 surface,
                 cta: 'secondary',
                 has_offer: Boolean(state.offer),
-              })
-            }
+              });
+              onSecondaryClick?.(event);
+            }}
           >
             {state.secondaryLabel}
           </a>

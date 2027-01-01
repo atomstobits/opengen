@@ -85,8 +85,8 @@ export function buildPostCopySignupState(input: PostCopySignupInput): PostCopySi
   const isApiSnippet = input.surface === 'series_connect';
   const detail = isSkill
     ? offer
-      ? 'Create your free account (Google 1-click, no card) to inspect clips free, unlock starter generations, or connect Claude (Mobile & Desktop) & ChatGPT web.'
-      : 'Create your free account (Google 1-click, no card) to inspect clips free and connect Claude (Mobile & Desktop) & ChatGPT web in 20s.'
+      ? 'Your agent needs OpenGen MCP connected before pasting this prompt. Sign in free (Google, GitHub, or Email — no card) to inspect clips free, connect your MCP agent, and unlock free starter runs.'
+      : 'Your agent needs OpenGen MCP connected before pasting this prompt. Sign in free (Google, GitHub, or Email — no card) to inspect clips free and connect your MCP agent in 20s.'
     : isApiSnippet
       ? offer
         ? 'Create your free account (Google 1-click, no card) to get your API key, connect MCP, and run free starter generations in 20s.'
@@ -97,7 +97,7 @@ export function buildPostCopySignupState(input: PostCopySignupInput): PostCopySi
 
   return {
     visible: true,
-    headline: isSkill ? 'Prompt copied — run it free on OpenGen' : 'Copied — finish setup in 20s',
+    headline: isSkill ? 'Prompt copied — connect OpenGen first' : 'Copied — finish setup in 20s',
     detail,
     ctaLabel: offer ? input.labels.generationSignup : input.labels.signup,
     href,

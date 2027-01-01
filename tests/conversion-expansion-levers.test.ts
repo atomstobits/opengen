@@ -77,6 +77,9 @@ describe('Lever 1 — Post-Copy Signup Intercept (buildPostCopySignupState)', ()
     });
     expect(state.visible).toBe(true);
     expect(state.headline).toContain('Prompt copied');
+    expect(state.headline).toContain('connect OpenGen first');
+    expect(state.detail).toContain('OpenGen MCP connected before pasting');
+    expect(state.detail).toContain('connect your MCP agent');
     expect(state.ctaLabel).toBe('Sign up for free generations');
     expect(state.href).toBe('/auth/login?returnTo=%2Fskills%2Freverse-video%23handoff');
     expect(state.secondaryLabel).toBe('Try in Playground');
