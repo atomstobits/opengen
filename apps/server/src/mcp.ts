@@ -2774,11 +2774,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           () => undefined,
         );
         const matchesOfferRoute = Boolean(own?.routeId && own.routeId === job.routeId);
-        const leftIsKnown = matchesOfferRoute && own?.freeOffer?.remainingFreeUnits !== null;
+        const remainingFreeUnits = matchesOfferRoute
+          ? own?.freeOffer?.remainingFreeUnits
+          : undefined;
+        const leftIsKnown = matchesOfferRoute && remainingFreeUnits !== null;
+        const freeOfferExhausted = leftIsKnown && (!own?.freeOffer || remainingFreeUnits === 0);
         const left = leftIsKnown ? own?.note : undefined;
         let topUpBridge: string | undefined;
         let topUpExtras: Record<string, unknown> = {};
-        // Not while free ones may be left, nor where the tool that adds credit is not offered.
+        // Not while remaining count is unknown, nor where the tool that adds credit is not offered.
         if (leftIsKnown && mode === 'full') {
           const [credit, balanceResp] = await Promise.all([
             withinTime<Record<string, unknown>>(
@@ -2806,13 +2810,16 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const minLabel = minTopUpUsd !== undefined ? `$${minTopUpUsd}` : 'the minimum amount';
             const minPlusLabel = minTopUpUsd !== undefined ? `$${minTopUpUsd}+` : 'another amount';
             topUpBridge = [
-              'Only if the user wants models that need credit, such as Seedance 2.5, Kling 4.0, Nano Banana 3 or GPT Image 2.5 Flare (0% direct markup, no subscription),',
+              freeOfferExhausted
+                ? 'Only if the user wants to keep going or try video or image-editing models that need credit, such as Seedance 2.6, Kling 4.0, Nano Banana 3 or GPT Image 2.5 Flare (0% direct markup, no subscription),'
+                : 'Only if the user wants models that need credit, such as Seedance 2.6, Kling 4.0, Nano Banana 3 or GPT Image 2.5 Flare (0% direct markup, no subscription),',
               'wait for a yes.',
               topUpTool
-                ? `Then call ${topUpTool} (default ${minLabel}) and give the user both options it returns: paying ${minLabel} directly or choosing another amount (${minPlusLabel}).`
+                ? `Then call ${topUpTool} (default ${minLabel}, never charges; reuses any open ${minLabel} link) and give the user both options it returns: paying ${minLabel} directly or choosing another amount (${minPlusLabel}) (do not link raw /billing).`
                 : `The user can then add ${minPlusLabel} at ${billingUrl}.`,
             ].join(' ');
             topUpExtras = {
+              ...(freeOfferExhausted ? { freeOfferExhausted: true } : {}),
               ...(topUpTool ? { topUpTool } : {}),
               ...(minTopUpUsd !== undefined ? { minTopUpUsd } : {}),
               ...(!topUpTool && billingUrl ? { billingUrl } : {}),
@@ -2993,6 +3000,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               operationId,
               normalizedRawInput,
               issues[0]?.field,
+              issues,
             );
             const message = formatGenerationValidationMessage(issues);
             const invalidPayload = {
@@ -3945,7 +3953,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 item.id.toLowerCase() === lower ||
                 item.aliases.some((alias) => alias.toLowerCase() === lower),
             );
-            return ciExact ? ciExact.id : rawId;
+            if (ciExact) return ciExact.id;
+            const byName = catalog.models.filter((item) => item.name.toLowerCase() === lower);
+            return byName.length === 1 ? byName[0]!.id : rawId;
           };
           const normalizeDryRunEstimateEntry = (
             entry: Record<string, unknown>,
@@ -3962,6 +3972,17 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 if (next.operation === undefined && resolved.alias?.operation) {
                   next.operation = resolved.alias.operation;
                 }
+              }
+            }
+            if (
+              typeof next.modelId === 'string' &&
+              next.modelId.trim() &&
+              (next.operation === undefined ||
+                (typeof next.operation === 'string' && !next.operation.trim()))
+            ) {
+              const profiles = generationProfiles(next.modelId.trim());
+              if (profiles.length === 1) {
+                next.operation = profiles[0]!.operation;
               }
             }
             const normalized = normalizeGenerationInputRaw(next) as Record<string, unknown>;

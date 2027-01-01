@@ -64,9 +64,12 @@ export function buildFreeGenerationUpgradeBridge(
   return {
     visible: true,
     badge,
-    headline: 'Your free generation succeeded — unlock flagship video & image models',
+    headline:
+      remaining === 0
+        ? 'Your free starter images are complete — unlock flagship video & image editing'
+        : 'Your free generation succeeded — unlock flagship video & image models',
     detail:
-      'Run Seedance 2.5, Kling 4.0, Nano Banana 3, and GPT Image 2.5 Flare with prepaid credit — 0% direct markup, no monthly subscription.',
+      'Run Seedance 2.6, Kling 4.0, Nano Banana 3, and GPT Image 2.5 Flare with prepaid credit — 0% direct markup, no monthly subscription.',
     primaryLabel: 'Add prepaid credit',
     primaryHref: input.billingHref,
     secondaryLabel: 'Compare models',

@@ -761,4 +761,42 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(gatewayTsx).toContain('testId="app-inline-auth-modal"');
     expect(gatewayTsx).toContain('InlineAuthErrorBoundary');
   });
+
+  it('prevents signed-in Mobile /playground reload CLS, trims closed modal JS & hidden mobile gallery loads, stabilizes /docs preview, and guards mobile account-nav swipes', () => {
+    const playgroundTsx = readFileSync(join(webAppDir, 'private-playground.tsx'), 'utf8');
+    const bannerCss = readFileSync(join(webAppDir, 'playground-signin-banner.module.css'), 'utf8');
+    const studioCss = readFileSync(join(webAppDir, 'playground-studio.module.css'), 'utf8');
+    const galleryTsx = readFileSync(join(webAppDir, 'playground-gallery.tsx'), 'utf8');
+    const priceLabCss = readFileSync(join(webAppDir, 'docs', 'price-lab.module.css'), 'utf8');
+    const globalsCss = readFileSync(join(webAppDir, 'globals.css'), 'utf8');
+
+    // Matched-height signed-in workspace bar swaps in-place with PlaygroundSignInBanner and mobilePaneTabs (54px mobile / 58px desktop).
+    expect(playgroundTsx).toContain('data-testid="playground-signedin-bar"');
+    expect(playgroundTsx).toMatch(/const PlaygroundInlineAuthModal = dynamic\(/);
+    expect(bannerCss).toMatch(/\.banner\s*\{[^}]*min-height:\s*58px;/s);
+    expect(bannerCss).toMatch(
+      /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.banner\s*\{[^}]*min-height:\s*54px;/s,
+    );
+    expect(studioCss).toMatch(/\.signedInBar\s*\{[^}]*min-height:\s*58px;/s);
+    expect(studioCss).toMatch(
+      /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.signedInBar\s*\{[^}]*min-height:\s*54px;/s,
+    );
+    expect(studioCss).toContain(".signedInBar[data-mobile-tabs='true']");
+    expect(studioCss).toMatch(/\.mobilePaneTabs\s*\{[^}]*min-height:\s*54px;/s);
+
+    // Hidden desktop gallery hero image falls back to EMPTY_IMAGE_DATA_URI on narrow screens when no shared thumbnail exists.
+    expect(galleryTsx).toContain('EMPTY_IMAGE_DATA_URI');
+    expect(galleryTsx).toContain(
+      '<source media={narrowScreen} srcSet={example.thumbnail ?? EMPTY_IMAGE_DATA_URI} />',
+    );
+
+    // Docs generationPreview isolates layout and reserves minimum code height.
+    expect(priceLabCss).toMatch(/\.generationPreview\s*\{[^}]*contain:\s*layout style;/s);
+    expect(priceLabCss).toMatch(/\.generationPreview pre\s*\{[^}]*min-height:\s*120px;/s);
+
+    // Mobile account nav strip keeps vertical swipes unlocked and contains horizontal overscroll.
+    expect(globalsCss).toMatch(
+      /\.account-nav-groups\s*\{[^}]*overscroll-behavior-x:\s*contain;[^}]*touch-action:\s*pan-x pan-y;/s,
+    );
+  });
 });

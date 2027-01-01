@@ -878,6 +878,74 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       });
       expect(missingFrame.isError).toBe(true);
       expect(missingFrame.structuredContent.error.hint).toContain('placeholder HTTPS URL');
+
+      // 8. Snake_case LLM aliases, bare https:// single-asset URLs, stringified count/booleans,
+      // unambiguous display model names, and single-operation auto-inference succeed cleanly.
+      const snakeCaseVideo = await callReadonly('estimate_cost', {
+        modelId: 'Seedance 2.6',
+        operation: 'image_to_video',
+        input: {
+          prompt: 'Slow drone push over ocean cliffs',
+          first_frame: 'https://example.com/cliff.png',
+          duration_seconds: '5s',
+          aspect_ratio: '16x9',
+          generate_audio: 'true',
+          resolution: '720P',
+        },
+      });
+      expect(snakeCaseVideo.isError).not.toBe(true);
+      expect(snakeCaseVideo.structuredContent.modelId).toBe('bytedance/seedance-2.6');
+      expect(snakeCaseVideo.structuredContent.operation).toBe('image-to-video');
+
+      const snakeCaseImage = await callReadonly('estimate_cost', {
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'text-to-image',
+        input: {
+          prompt: 'Minimal ceramic lamp',
+          image_size: '1024x1024',
+          output_format: 'JPG',
+          num_images: '2',
+        },
+      });
+      expect(snakeCaseImage.isError).not.toBe(true);
+      expect(snakeCaseImage.structuredContent.recommendedMaxCostMicros).toBeGreaterThan(0);
+
+      // Single-operation model auto-infers operation when omitted.
+      const singleOpInferred = await callReadonly('estimate_cost', {
+        modelId: 'google/genie-4',
+      });
+      expect(singleOpInferred.isError).not.toBe(true);
+      expect(singleOpInferred.structuredContent.operation).toBe('world-session');
+
+      // 9. Actionable suggestedFix on unsupported_duration, unsupported_resolution, and unsupported_argument.
+      const badDuration = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.6',
+        operation: 'text-to-video',
+        input: { prompt: 'Ocean tide', duration: 2, resolution: '720p' },
+      });
+      expect(badDuration.isError).toBe(true);
+      expect(badDuration.structuredContent.error.suggestedFix).toContain('Set input.duration to');
+      expect(badDuration.structuredContent.error.hint).toContain('Set input.duration to');
+
+      const badResHint = await callReadonly('estimate_cost', {
+        modelId: 'minimax/h3',
+        operation: 'text-to-video',
+        input: { prompt: 'Ocean tide', duration: 5, resolution: '1080p' },
+      });
+      expect(badResHint.isError).toBe(true);
+      expect(badResHint.structuredContent.error.suggestedFix).toContain('Set input.resolution to');
+
+      const badArgHint = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.6',
+        operation: 'image-to-video',
+        input: {
+          prompt: 'Ocean tide',
+          image_url: 'https://example.com/frame.png',
+        },
+      });
+      expect(badArgHint.isError).toBe(true);
+      expect(badArgHint.structuredContent.error.suggestedFix).toContain('Remove input.image_url');
+      expect(badArgHint.structuredContent.error.suggestedFix).toContain('input.firstFrame');
     } finally {
       await app.close();
     }
