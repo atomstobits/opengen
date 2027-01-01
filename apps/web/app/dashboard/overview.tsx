@@ -64,6 +64,10 @@ export function WorkspaceOverview({
 }: WorkspaceOverviewProps) {
   const origin = usePublicOrigin();
   const showBilling = webEditionClient.features.billing;
+  const minTopUpUsd = Math.max(
+    1,
+    Math.round((webEditionClient.quickTopUp?.minAmountCents ?? 500) / 100),
+  );
   const cliCommand =
     origin === 'https://opengen.dev'
       ? 'npx @opengen-dev/cli login'
@@ -101,7 +105,7 @@ export function WorkspaceOverview({
                     ? `${formatRemainingUsd(reservedMicros)} reserved for running jobs · 0% model markup`
                     : isZeroCredit
                       ? showBilling
-                        ? 'Add prepaid credit (from $10) or connect a BYOK provider key.'
+                        ? `Add prepaid credit (from $${minTopUpUsd}) or connect a BYOK provider key.`
                         : 'Connect a BYOK provider key or configure workspace credit on your gateway.'
                       : 'Pay as you go · 0% model route markup'}
             </p>

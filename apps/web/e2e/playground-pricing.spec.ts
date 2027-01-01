@@ -504,7 +504,7 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
       creditCallout.getByRole('link', { name: 'Configure provider keys (BYOK) →', exact: true }),
     ).toHaveAttribute('href', '/app/providers');
   } else {
-    await expect(creditCallout.getByRole('button', { name: 'Pay $10', exact: true })).toBeVisible();
+    await expect(creditCallout.getByRole('button', { name: 'Pay $5', exact: true })).toBeVisible();
     await expect(
       creditCallout.getByRole('link', { name: 'Choose other amount', exact: true }),
     ).toHaveAttribute('href', expectedBillingHref);
@@ -553,11 +553,11 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
       creditCallout.getByRole('link', { name: 'Configure provider keys (BYOK) →', exact: true }),
     ).toHaveAttribute('href', '/app/providers');
   } else {
-    await expect(creditCallout.getByRole('button', { name: 'Pay $10', exact: true })).toBeVisible();
+    await expect(creditCallout.getByRole('button', { name: 'Pay $5', exact: true })).toBeVisible();
     await expect(
       creditCallout.getByRole('link', { name: 'Choose other amount', exact: true }),
     ).toHaveAttribute('href', expectedBillingHref);
-    await expect(page.getByTestId('playground-error-quick-topup-cta')).toHaveText('Pay $10');
+    await expect(page.getByTestId('playground-error-quick-topup-cta')).toHaveText('Pay $5');
     await expect(page.getByTestId('playground-error-choose-amount-cta')).toHaveAttribute(
       'href',
       expectedBillingHref,
@@ -664,7 +664,7 @@ test('narrow mobile viewport wraps $0 credit actions and 402 error actions clean
   if (!isOss) {
     const mobileErrorPay = page.getByTestId('playground-mobile-error-quick-topup-cta');
     const mobileErrorChoose = page.getByTestId('playground-mobile-error-choose-amount-cta');
-    await expect(mobileErrorPay).toHaveText('Pay $10');
+    await expect(mobileErrorPay).toHaveText('Pay $5');
     await expect(mobileErrorChoose).toHaveAttribute('href', expectedBillingHref);
     for (const locator of [mobileErrorFree, mobileErrorPay, mobileErrorChoose]) {
       const box = await locator.boundingBox();
