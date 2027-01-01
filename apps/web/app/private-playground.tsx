@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import {
+  Component,
   startTransition,
   useCallback,
   useEffect,
@@ -10,6 +11,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { trackClientEvent } from './edition-analytics';
@@ -106,6 +108,26 @@ const PlaygroundInlineAuthModal = dynamic(
   () => import('./playground-inline-auth-modal').then((mod) => mod.PlaygroundInlineAuthModal),
   { ssr: false },
 );
+
+class PlaygroundInlineAuthErrorBoundary extends Component<
+  { loginHref: string; onError: () => void; children: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch() {
+    this.props.onError();
+    if (typeof window !== 'undefined') {
+      window.location.assign(this.props.loginHref);
+    }
+  }
+  override render() {
+    if (this.state.failed) return null;
+    return this.props.children;
+  }
+}
 const PlaygroundCodeTabs = dynamic(
   () => import('./playground-code-tabs').then((mod) => mod.PlaygroundCodeTabs),
   {
@@ -2480,6 +2502,8 @@ export function Playground({
         return;
       }
       window.location.assign(loginHref);
+    } catch {
+      window.location.assign(loginHref);
     } finally {
       googleAuthBusyRef.current = false;
       setGoogleAuthBusy(false);
@@ -3416,31 +3440,38 @@ export function Playground({
         onKeyDown={handleWorkspaceKeyDown}
       >
         {signInNotice && inlineAuthOpen && (
-          <PlaygroundInlineAuthModal
-            open={inlineAuthOpen}
-            onClose={() => setInlineAuthOpen(false)}
-            onAuthenticated={() => {
-              keepDraftForSignIn();
-              setInlineAuthOpen(false);
-            }}
-            onPrepareRedirect={(source) => {
-              keepDraftForSignIn();
-              trackSignInClick(source);
-            }}
+          <PlaygroundInlineAuthErrorBoundary
             loginHref={signInNotice.loginHref}
-            modelName={model.name}
-            operationLabel={operationLabels[draft.operation] ?? draft.operation}
-            hasDraft={hasSignedOutDraft}
-            modelHasFreeOffer={selectionMatchesFreeOffer}
-            authProviders={effectiveAuthProviders}
-            signupOffer={
-              effectivePromotionBanner?.requiresSignUp &&
-              (effectivePromotionBanner.freeQuotaLimit ?? 0) > 0
-                ? effectivePromotionBanner
-                : null
-            }
-            offerModelName={signedOutBanner?.offerModelName ?? activeOfferTarget?.modelName ?? null}
-          />
+            onError={() => setInlineAuthOpen(false)}
+          >
+            <PlaygroundInlineAuthModal
+              open={inlineAuthOpen}
+              onClose={() => setInlineAuthOpen(false)}
+              onAuthenticated={() => {
+                keepDraftForSignIn();
+                setInlineAuthOpen(false);
+              }}
+              onPrepareRedirect={(source) => {
+                keepDraftForSignIn();
+                trackSignInClick(source);
+              }}
+              loginHref={signInNotice.loginHref}
+              modelName={model.name}
+              operationLabel={operationLabels[draft.operation] ?? draft.operation}
+              hasDraft={hasSignedOutDraft}
+              modelHasFreeOffer={selectionMatchesFreeOffer}
+              authProviders={effectiveAuthProviders}
+              signupOffer={
+                effectivePromotionBanner?.requiresSignUp &&
+                (effectivePromotionBanner.freeQuotaLimit ?? 0) > 0
+                  ? effectivePromotionBanner
+                  : null
+              }
+              offerModelName={
+                signedOutBanner?.offerModelName ?? activeOfferTarget?.modelName ?? null
+              }
+            />
+          </PlaygroundInlineAuthErrorBoundary>
         )}
         {ideasOpen && (
           <PromptDialog items={ideas} close={() => setIdeasOpen(false)} preview={openPreview} />

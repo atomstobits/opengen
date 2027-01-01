@@ -779,7 +779,11 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(playgroundTsx).toContain('onClick={() => applyFreeOffer(signedInFreeOffer)}');
     expect(playgroundTsx).toContain('writeFreeOfferHandoff(targetContext,');
     expect(playgroundTsx).toMatch(/const PlaygroundInlineAuthModal = dynamic\(/);
+    expect(playgroundTsx).toContain('PlaygroundInlineAuthErrorBoundary');
     expect(bannerCss).toMatch(/\.banner\s*\{[^}]*min-height:\s*58px;/s);
+    expect(bannerCss).toMatch(
+      /@media\s*\(max-width:\s*1120px\)\s*\{[\s\S]*?\.banner\s*\{[^}]*flex-wrap:\s*nowrap;/s,
+    );
     expect(bannerCss).toMatch(
       /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.banner\s*\{[^}]*min-height:\s*54px;/s,
     );
