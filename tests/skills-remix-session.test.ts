@@ -37,6 +37,26 @@ describe('tab-scoped remix handoff', () => {
       autoInspect: true,
     });
     expect(restoredInspect).not.toHaveProperty('budgetCap');
+    expect(restoredInspect).not.toHaveProperty('client');
+
+    const agentId = saveRemix(current, '/skills/reverse-video', input, {
+      client: 'grok',
+      focusUpload: true,
+    });
+    const restoredAgent = takeRemix(current, '/skills/reverse-video', agentId);
+    expect(restoredAgent).toMatchObject({
+      sourceMode: 'url',
+      sourceUrl: input.sourceUrl,
+      client: 'grok',
+      focusUpload: true,
+    });
+
+    // Reject unknown agent slugs from untrusted browser storage.
+    const invalidAgentId = saveRemix(current, '/skills/reverse-video', input, {
+      client: 'unknown-agent',
+    });
+    const restoredInvalidAgent = takeRemix(current, '/skills/reverse-video', invalidAgentId);
+    expect(restoredInvalidAgent).not.toHaveProperty('client');
   });
   it('clears expired and corrupt data without applying it', () => {
     for (const raw of [

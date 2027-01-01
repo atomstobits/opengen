@@ -250,6 +250,87 @@ test.describe('Reverse Video', () => {
     await expect(page.getByText(/Return to this tab after signing in/)).toBeVisible();
     await login.close();
   });
+
+  test('preserves the selected agent across OAuth redirect from the inline auth modal', async ({
+    page,
+  }) => {
+    test.skip(process.env.OPENGEN_EDITION !== 'ee', 'Hosted inline auth');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    let signed = false;
+    let oauthReturnTo = '';
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({
+        json: signed
+          ? {
+              authenticated: true,
+              oidcEnabled: true,
+              workspaceId: 'ws-fixture',
+              recoveryScope: 'tab',
+              scopes: ['read', 'generate'],
+              role: 'member',
+            }
+          : {
+              authenticated: false,
+              oidcEnabled: true,
+              authProviders: {
+                oidc: true,
+                oidcLabel: 'Google',
+                github: true,
+                emailOtp: true,
+              },
+            },
+      }),
+    );
+    await page.route('**/api/oauth/grants', (r) => r.fulfill({ json: { data: [] } }));
+    await page.route('**/api/balance', (r) =>
+      r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+    );
+    await page.route('**/auth/login?*', async (r) => {
+      const dest = new URL(r.request().url()).searchParams.get('returnTo')!;
+      oauthReturnTo = dest;
+      expect(dest).toContain('resume=');
+      expect(dest).toMatch(/#handoff$/);
+      await r.fulfill({
+        json: {
+          inline: true,
+          actionToken: 'fixture-action-token',
+          providers: {
+            oidc: true,
+            oidcLabel: 'Google',
+            github: true,
+            emailOtp: true,
+          },
+          googleHref: '/auth/start/google',
+          githubHref: '/auth/start/github',
+          embeddedWebview: null,
+        },
+      });
+    });
+    await page.route('**/auth/start/google', async (r) => {
+      signed = true;
+      await r.fulfill({ status: 302, headers: { location: oauthReturnTo } });
+    });
+
+    await page.goto('/skills/reverse-video');
+    await page
+      .locator('#handoff')
+      .getByRole('link', { name: /Connect Grok free/ })
+      .click();
+    const modal = page.getByTestId('skills-inline-auth-modal');
+    await expect(modal).toBeVisible();
+    await expect(modal.getByRole('heading', { name: 'Sign in to connect Grok' })).toBeVisible();
+    await modal.getByRole('button', { name: /Continue with Google/ }).click();
+
+    await expect(page.locator('#handoff')).toHaveAttribute('data-state', 'setup');
+    await expect(page.locator('#handoff').getByRole('button', { name: 'Grok' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(
+      page.locator('#handoff').getByRole('link', { name: /Open Grok connectors/ }),
+    ).toBeVisible();
+  });
   test('offers the remix action immediately in the mobile comparison', async ({ page }) => {
     test.skip(process.env.OPENGEN_EDITION !== 'ee', 'Hosted examples');
     await page.setViewportSize({ width: 360, height: 692 });

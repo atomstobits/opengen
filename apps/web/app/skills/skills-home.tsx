@@ -97,14 +97,7 @@ const FREE_PREVIEW_HREF = `/playground?model=${encodeURIComponent(FREE_PREVIEW_M
 const DEFAULT_FREE_PREVIEW_FRAME_PROMPT =
   'Cinematic hero keyframe of an artisan iced coffee pour under midnight neo-Tokyo neon reflections, 35mm film lighting, crisp editorial product photography';
 type Placement =
-  | 'hero'
-  | 'handoff'
-  | 'dock'
-  | 'header'
-  | 'inspect'
-  | 'modal'
-  | 'client_mark'
-  | 'post_copy';
+  'hero' | 'handoff' | 'dock' | 'header' | 'inspect' | 'modal' | 'client_mark' | 'post_copy';
 
 interface InlineAuthDialogState {
   readonly loginHref: string;
@@ -112,6 +105,7 @@ interface InlineAuthDialogState {
   readonly contextText: string;
   readonly footerText: string;
   readonly autoInspect?: boolean;
+  readonly focusUpload?: boolean;
   readonly example?: Example;
   readonly clientSlug?: string;
   readonly resumeToken?: string;
@@ -119,9 +113,18 @@ interface InlineAuthDialogState {
 
 function buildInlineAuthCopy(
   placement: Placement,
-  options?: { example?: Example; clientTitle?: string },
+  options?: { example?: Example; clientTitle?: string; uploadIntent?: boolean },
 ): Pick<InlineAuthDialogState, 'heading' | 'contextText' | 'footerText'> {
   if (placement === 'inspect') {
+    if (options?.uploadIntent) {
+      return {
+        heading: 'Sign in free to upload & inspect',
+        contextText:
+          'Upload a clip to preview exact shot cuts, timing & OpenGen cost · 10 clips free · No card',
+        footerText:
+          'Stays on Reverse Video — choose your video clip right here as soon as you sign in.',
+      };
+    }
     return {
       heading: 'Sign in free to inspect your clip',
       contextText:
@@ -142,8 +145,7 @@ function buildInlineAuthCopy(
       heading: 'Prompt copied — connect OpenGen free',
       contextText:
         'Your agent needs OpenGen MCP connected before pasting this prompt · Free · No card',
-      footerText:
-        'Stays on Reverse Video — connect your MCP agent right here after sign-in.',
+      footerText: 'Stays on Reverse Video — connect your MCP agent right here after sign-in.',
     };
   }
   if (placement === 'modal' && options?.example) {
@@ -156,8 +158,7 @@ function buildInlineAuthCopy(
   }
   return {
     heading: 'Sign in to connect your AI agent',
-    contextText:
-      'Connect any MCP agent · 2 free links & 10 clip inspections · No card',
+    contextText: 'Connect any MCP agent · 2 free links & 10 clip inspections · No card',
     footerText: 'Stays on Reverse Video — your brief and reference clip stay right here.',
   };
 }
@@ -252,9 +253,7 @@ export function SkillsHome({
   const [inlineAuthState, setInlineAuthState] = useState<InlineAuthDialogState | null>(null);
   const hasInlineAuthProviders = Boolean(
     session?.authProviders &&
-      (session.authProviders.oidc ||
-        session.authProviders.github ||
-        session.authProviders.emailOtp),
+    (session.authProviders.oidc || session.authProviders.github || session.authProviders.emailOtp),
   );
   const canUseInlineAuth = signup && hasInlineAuthProviders && !inlineAuthUnavailable;
   const [exampleId, setExampleId] = useState('');
@@ -271,6 +270,8 @@ export function SkillsHome({
   const [inDraft, setInDraft] = useState(false);
   const [autoInspect, setAutoInspect] = useState(false);
   const [pendingPostAuthInspect, setPendingPostAuthInspect] = useState(false);
+  const [focusUpload, setFocusUpload] = useState(false);
+  const [pendingFocusUpload, setPendingFocusUpload] = useState(false);
   const [inspectedClip, setInspectedClip] = useState<InspectedClipSummary | null>(null);
   const activeInspectedClip =
     inspectedClip && activeAuthorityKey && inspectedClip.authorityKey === activeAuthorityKey
@@ -290,6 +291,14 @@ export function SkillsHome({
       setAutoInspect(true);
     }
   }, [pendingPostAuthInspect, session?.authenticated, checkingAuthority]);
+
+  useEffect(() => {
+    if (!pendingFocusUpload) return;
+    if (session?.authenticated && !checkingAuthority) {
+      setPendingFocusUpload(false);
+      setFocusUpload(true);
+    }
+  }, [pendingFocusUpload, session?.authenticated, checkingAuthority]);
   const [connectCopied, setConnectCopied] = useState(false);
   const [mobileShareState, setMobileShareState] = useState<'idle' | 'copied'>('idle');
   const connectTimer = useRef<number | undefined>(undefined);
@@ -373,7 +382,7 @@ export function SkillsHome({
   );
   const setupUrl = activeConnect?.guide
     ? '/docs/clients/' + activeConnect.guide
-    : '/docs/clients/' + client;
+    : '/docs/clients/' + (client === 'grok' ? 'grok-bot' : client);
 
   const copyText = useMemo(
     () =>
@@ -410,10 +419,17 @@ export function SkillsHome({
       // Preserve unrelated query parameters and Next's route state.
       history.replaceState(history.state, '', url);
     }
+    if (saved?.client) setChoice(saved.client);
+    if (saved?.focusUpload) setFocusUpload(true);
     // An edit made before hydration takes priority over stored or public examples.
     if (!source.current?.value && !direction.current?.value && !quickSource.current?.value) {
       if (saved) {
-        const { autoInspect: wantsInspect, ...restoredEdits } = saved;
+        const {
+          autoInspect: wantsInspect,
+          focusUpload: _wantsUpload,
+          client: _restoredClient,
+          ...restoredEdits
+        } = saved;
         setDraft({ ...cleanDraft, ...restoredEdits });
         setExampleId(example?.id ?? '');
         if (wantsInspect) setAutoInspect(true);
@@ -608,6 +624,7 @@ export function SkillsHome({
     placement: Placement,
     options?: {
       autoInspect?: boolean;
+      focusUpload?: boolean;
       example?: Example;
       clientSlug?: string;
       clientTitle?: string;
@@ -627,9 +644,11 @@ export function SkillsHome({
       : draft;
     const baseReturn = modalExample
       ? composerPath(modalExample.id, pagePath).replace('#composer', '#handoff')
-      : placement === 'inspect'
-        ? composerPath(exampleId, pagePath)
-        : returnPath;
+      : options?.clientSlug
+        ? composerPath(exampleId, pagePath).replace('#composer', '#handoff')
+        : placement === 'inspect'
+          ? composerPath(exampleId, pagePath)
+          : returnPath;
     const dest = new URL(baseReturn, location.origin);
     const hasEdits = Boolean(
       modalExample ||
@@ -643,10 +662,12 @@ export function SkillsHome({
       targetDraft.reuseAudio,
     );
     let resumeToken: string | undefined;
-    if (hasEdits || options?.autoInspect) {
+    if (hasEdits || options?.autoInspect || options?.focusUpload || options?.clientSlug) {
       try {
         resumeToken = saveRemix(sessionStorage, pagePath, targetDraft, {
           autoInspect: options?.autoInspect,
+          focusUpload: options?.focusUpload,
+          client: options?.clientSlug,
         });
         dest.searchParams.set('resume', resumeToken);
       } catch {
@@ -704,9 +725,20 @@ export function SkillsHome({
     const prepared = prepareAuthNavigation(placement, options);
     if (!prepared.ok) {
       // Keep the original editor alive if the browser blocks tab storage.
+      setNotice('Return to this tab after signing in to keep your edits.');
+      if (placement === 'client_mark') {
+        event.preventDefault();
+        window.open(
+          buildLoginHref({
+            returnTo: composerPath(exampleId, pagePath).replace('#composer', '#handoff'),
+          }),
+          '_blank',
+          'noopener,noreferrer',
+        );
+        return;
+      }
       event.currentTarget.target = '_blank';
       event.currentTarget.rel = 'noopener nofollow';
-      setNotice('Return to this tab after signing in to keep your edits.');
       return;
     }
     event.preventDefault();
@@ -727,7 +759,7 @@ export function SkillsHome({
 
   function openGuestUploadInlineAuth() {
     if (!canUseInlineAuth) return;
-    const prepared = prepareAuthNavigation('inspect', { autoInspect: true });
+    const prepared = prepareAuthNavigation('inspect', { focusUpload: true });
     if (!prepared.ok) {
       setNotice('Return to this tab after signing in to keep your edits.');
       window.open(inspectLoginHref, '_blank', 'noopener,noreferrer');
@@ -735,17 +767,14 @@ export function SkillsHome({
     }
     setInlineAuthState({
       loginHref: prepared.loginHref,
-      ...buildInlineAuthCopy('inspect'),
-      autoInspect: true,
+      ...buildInlineAuthCopy('inspect', { uploadIntent: true }),
+      focusUpload: true,
       resumeToken: prepared.resumeToken,
     });
   }
 
   const nextAction = (
-    placement: Exclude<
-      Placement,
-      'header' | 'inspect' | 'modal' | 'client_mark' | 'post_copy'
-    >,
+    placement: Exclude<Placement, 'header' | 'inspect' | 'modal' | 'client_mark' | 'post_copy'>,
     options?: { tabIndex?: number },
   ) =>
     signup ? (
@@ -855,6 +884,7 @@ export function SkillsHome({
   }
 
   const handleAutoInspectHandled = useCallback(() => setAutoInspect(false), []);
+  const handleFocusUploadHandled = useCallback(() => setFocusUpload(false), []);
 
   // Keep refs to the latest handlers so memoized children (ReverseVideoExamples,
   // ReverseVideoInspector, SiteHeader) do not re-render on every composer keystroke.
@@ -1140,6 +1170,8 @@ export function SkillsHome({
                 onPrepareCheckoutReturn={handlePrepareCheckoutReturn}
                 autoInspect={autoInspect}
                 onAutoInspectHandled={handleAutoInspectHandled}
+                focusUpload={focusUpload}
+                onFocusUploadHandled={handleFocusUploadHandled}
                 loginHref={inspectLoginHref}
                 onSignInToInspect={handleInspectLogin}
                 onGuestUploadClick={handleGuestUploadClick}
@@ -1246,15 +1278,9 @@ export function SkillsHome({
                               key={id}
                               href={'/docs/clients/' + guideSlug}
                               aria-label={
-                                canUseInlineAuth
-                                  ? `Connect ${title} free`
-                                  : `${title} setup`
+                                canUseInlineAuth ? `Connect ${title} free` : `${title} setup`
                               }
-                              title={
-                                canUseInlineAuth
-                                  ? `Sign in free to connect ${title}`
-                                  : title
-                              }
+                              title={canUseInlineAuth ? `Sign in free to connect ${title}` : title}
                               onClick={(e) => {
                                 if (canUseInlineAuth) {
                                   beginLogin(e, 'client_mark', {
@@ -1693,11 +1719,16 @@ export function SkillsHome({
                 if (completed?.autoInspect) {
                   setPendingPostAuthInspect(true);
                 }
+                if (completed?.focusUpload) {
+                  setPendingFocusUpload(true);
+                }
                 notifyBrowserSessionChanged();
                 recheck();
                 requestAnimationFrame(() => {
                   document
-                    .getElementById(completed?.autoInspect ? 'composer' : 'handoff')
+                    .getElementById(
+                      completed?.autoInspect || completed?.focusUpload ? 'composer' : 'handoff',
+                    )
                     ?.scrollIntoView({
                       behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
                         ? 'instant'

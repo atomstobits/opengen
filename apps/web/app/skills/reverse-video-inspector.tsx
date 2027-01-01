@@ -93,6 +93,8 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   onPrepareCheckoutReturn,
   autoInspect,
   onAutoInspectHandled,
+  focusUpload,
+  onFocusUploadHandled,
   loginHref,
   onSignInToInspect,
   onGuestUploadClick,
@@ -107,6 +109,8 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   onPrepareCheckoutReturn?: () => string;
   autoInspect: boolean;
   onAutoInspectHandled: () => void;
+  focusUpload?: boolean;
+  onFocusUploadHandled?: () => void;
   loginHref: string;
   onSignInToInspect: (event: React.MouseEvent<HTMLAnchorElement>) => void;
   onGuestUploadClick?: () => void;
@@ -151,6 +155,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
   const [showAllShots, setShowAllShots] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadBtnRef = useRef<HTMLButtonElement>(null);
   const signInCtaRef = useRef<HTMLAnchorElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const quickTopUpBusyRef = useRef(false);
@@ -767,6 +772,18 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
     signedIn,
   ]);
 
+  // Return focus to the upload control once sign-in finishes from the guest upload button,
+  // without auto-importing any unrelated URL already in the input.
+  useEffect(() => {
+    if (!focusUpload || checkingAuthority) return;
+    if (signedIn && hasAuthority) {
+      onFocusUploadHandled?.();
+      uploadBtnRef.current?.focus({ preventScroll: true });
+    } else if (session && !session.authenticated) {
+      onFocusUploadHandled?.();
+    }
+  }, [checkingAuthority, focusUpload, hasAuthority, onFocusUploadHandled, session, signedIn]);
+
   const defaultBillingReturnTo = billingReturnTo || '/skills/reverse-video#composer';
   const chooseOtherHref = `/billing?topup=1&returnTo=${encodeURIComponent(defaultBillingReturnTo)}`;
   const quickTopUpLabel = quickTopUpClient
@@ -917,6 +934,7 @@ export const ReverseVideoInspector = memo(function ReverseVideoInspector({
             }}
           />
           <button
+            ref={uploadBtnRef}
             type="button"
             className={styles.uploadBtn}
             disabled={busy}

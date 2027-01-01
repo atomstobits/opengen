@@ -17,15 +17,33 @@ type Edits = Pick<
   | 'reuseVisuals'
 >;
 
+export const SKILL_AGENT_SLUGS = [
+  'claude',
+  'chatgpt',
+  'grok',
+  'codex',
+  'cursor',
+  'muse',
+  'claude-code',
+] as const;
+export type SkillAgentSlug = (typeof SKILL_AGENT_SLUGS)[number];
+const KNOWN_AGENT_SLUGS: ReadonlySet<string> = new Set(SKILL_AGENT_SLUGS);
+
+function isSkillAgentSlug(value: unknown): value is SkillAgentSlug {
+  return typeof value === 'string' && KNOWN_AGENT_SLUGS.has(value);
+}
+
 export type RestoredRemix = Edits & {
   autoInspect?: boolean;
+  focusUpload?: boolean;
+  client?: SkillAgentSlug;
 };
 
 export function saveRemix(
   storage: Storage,
   page: SkillsPath,
   draft: Draft,
-  options?: { autoInspect?: boolean },
+  options?: { autoInspect?: boolean; focusUpload?: boolean; client?: string },
 ) {
   const id = crypto.randomUUID();
   const edits: Edits = {
@@ -45,6 +63,8 @@ export function saveRemix(
       page,
       edits,
       ...(options?.autoInspect === true ? { autoInspect: true } : {}),
+      ...(options?.focusUpload === true ? { focusUpload: true } : {}),
+      ...(isSkillAgentSlug(options?.client) ? { client: options.client } : {}),
       created: Date.now(),
     }),
   );
@@ -93,5 +113,7 @@ export function takeRemix(
     reuseAudio: edits.reuseAudio === true,
     reuseVisuals: edits.reuseVisuals === true,
     ...(value.autoInspect === true ? { autoInspect: true } : {}),
+    ...(value.focusUpload === true ? { focusUpload: true } : {}),
+    ...(isSkillAgentSlug(value.client) ? { client: value.client } : {}),
   };
 }

@@ -97,9 +97,7 @@ export function buildPostCopySignupState(input: PostCopySignupInput): PostCopySi
 
   return {
     visible: true,
-    headline: isSkill
-      ? 'Prompt copied — connect OpenGen first'
-      : 'Copied — finish setup in 20s',
+    headline: isSkill ? 'Prompt copied — connect OpenGen first' : 'Copied — finish setup in 20s',
     detail,
     ctaLabel: offer ? input.labels.generationSignup : input.labels.signup,
     href,
