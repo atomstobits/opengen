@@ -30,6 +30,8 @@ export interface GenerationValidationHint {
   example?: unknown;
 }
 
+const MAX_SUGGESTED_REQUEST_BYTES = 4_096;
+
 const DRY_RUN_MEDIA_FIELD_HINTS: Readonly<Record<string, string>> = {
   'input.firstFrame':
     'For a dry-run price check before uploading media, pass a placeholder HTTPS URL like { "url": "https://example.com/frame.png" } in input.firstFrame.',
@@ -238,7 +240,15 @@ function buildIssueSuggestedFix(
     if (first.code === 'incompatible_combination') {
       return 'input.size cannot be combined with input.resolution or input.aspectRatio; either omit input.size and keep resolution/aspectRatio, or remove resolution/aspectRatio and pass input.size as { "width": 1024, "height": 1024 }.';
     }
-    if (first.code === 'invalid_value' && acceptedInputFields.includes('size')) {
+    if (!acceptedInputFields.includes('size')) {
+      const matched = ['resolution', 'aspectRatio'].filter((field) =>
+        acceptedInputFields.includes(field),
+      );
+      return matched.length > 0
+        ? `Remove input.size and use ${matched.map((field) => `input.${field}`).join(' or ')} instead.`
+        : 'Remove unsupported field input.size.';
+    }
+    if (first.code === 'invalid_value') {
       const alt =
         capabilities.resolutions.length > 0 && acceptedInputFields.includes('resolution')
           ? ` Or omit input.size and pass input.resolution ("${capabilities.resolutions[0]}")${capabilities.aspectRatios.length > 0 ? ` with input.aspectRatio ("${capabilities.aspectRatios[0]}")` : ''}.`
@@ -408,10 +418,20 @@ function buildSuggestedEstimateRequest(
     ...(typeof candidate.routeId === 'string' && candidate.routeId.trim()
       ? { routeId: candidate.routeId.trim() }
       : {}),
+    ...(candidate.routing !== undefined ? { routing: candidate.routing } : {}),
+    ...(candidate.maxCostMicros !== undefined ? { maxCostMicros: candidate.maxCostMicros } : {}),
+    ...(candidate.reverseVideo !== undefined ? { reverseVideo: candidate.reverseVideo } : {}),
+    ...(candidate.metadata !== undefined ? { metadata: candidate.metadata } : {}),
+    ...(candidate.previousJobId !== undefined ? { previousJobId: candidate.previousJobId } : {}),
+    ...(candidate.feeAcceptance !== undefined ? { feeAcceptance: candidate.feeAcceptance } : {}),
     input: patchedInput,
   };
   const checked = generationSchema.safeParse(normalizeGenerationInputRaw(repaired));
-  return checked.success ? repaired : undefined;
+  if (!checked.success) return undefined;
+  if (Buffer.byteLength(JSON.stringify(repaired), 'utf8') > MAX_SUGGESTED_REQUEST_BYTES) {
+    return undefined;
+  }
+  return repaired;
 }
 
 function formatDurationRange(duration: {

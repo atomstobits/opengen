@@ -4106,11 +4106,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                         preset.resolution !== undefined &&
                         acceptedFields.has('resolution') &&
                         matchedProfile.capabilities.resolutions.includes(preset.resolution);
-                      if (canApplyRatio || canApplyRes) {
+                      if (canApplyRatio && canApplyRes) {
                         const mutable = ensureMutable();
                         delete mutable.size;
-                        if (canApplyRatio) mutable.aspectRatio = preset.aspectRatio;
-                        if (canApplyRes) mutable.resolution = preset.resolution;
+                        mutable.aspectRatio = preset.aspectRatio;
+                        mutable.resolution = preset.resolution;
                       }
                     }
                   }

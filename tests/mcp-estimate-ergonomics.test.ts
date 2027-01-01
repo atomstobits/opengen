@@ -1271,10 +1271,12 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
     };
 
     try {
-      // 1. openai/gpt-image-2 invalid input.size returns allowedValues.size, suggestedFix, and validated suggestedRequest.
+      // 1. openai/gpt-image-2 invalid input.size returns allowedValues.size, suggestedFix, and validated suggestedRequest preserving routing & maxCostMicros.
       const badSize = await callReadonly({
         modelId: 'openai/gpt-image-2',
         operation: 'text-to-image',
+        maxCostMicros: 120_000,
+        routing: { fallback: false },
         input: { prompt: 'Studio ceramic mug', size: { width: 512, height: 512 } },
       });
       expect(badSize.isError).toBe(true);
@@ -1284,6 +1286,8 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       expect(badSize.structuredContent.error.suggestedRequest).toMatchObject({
         modelId: 'openai/gpt-image-2',
         operation: 'text-to-image',
+        maxCostMicros: 120_000,
+        routing: { fallback: false },
         input: { prompt: 'Studio ceramic mug', size: { width: 1024, height: 1024 } },
       });
       const retriedSize = await callReadonly(badSize.structuredContent.error.suggestedRequest);
@@ -1348,13 +1352,23 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       });
       expect(widthHeightImage.isError).not.toBe(true);
 
-      // 5. Dry-run-only size "1024x1024" translates to resolution+aspectRatio on models that do not accept size.
+      // 5. Dry-run-only size "1024x1024" translates to resolution+aspectRatio only when BOTH components are supported.
       const dryRunSizePreset = await callReadonly({
         modelId: 'google/nano-banana-3',
         operation: 'text-to-image',
         input: { prompt: 'Ceramic mug', size: '1024x1024' },
       });
       expect(dryRunSizePreset.isError).not.toBe(true);
+
+      // Unsupported 4K size preset on a 1080p-max video model must NOT silently drop 4K and estimate 720p.
+      const unsupportedVideo4kSize = await callReadonly({
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        input: { prompt: 'Ocean waves', size: '3840x2160' },
+      });
+      expect(unsupportedVideo4kSize.isError).toBe(true);
+      expect(unsupportedVideo4kSize.structuredContent.error.code).toBe('invalid_generation');
+      expect(unsupportedVideo4kSize.structuredContent.error.suggestedFix).toContain('input.size');
 
       // Verify generate stays strict on dry-run-only input.text and non-size models.
       expect(() =>
