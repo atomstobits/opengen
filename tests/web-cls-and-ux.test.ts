@@ -770,8 +770,12 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     const priceLabCss = readFileSync(join(webAppDir, 'docs', 'price-lab.module.css'), 'utf8');
     const globalsCss = readFileSync(join(webAppDir, 'globals.css'), 'utf8');
 
-    // Matched-height signed-in workspace bar swaps in-place with PlaygroundSignInBanner and mobilePaneTabs (54px mobile / 58px desktop).
+    // Matched-height signed-in workspace bar swaps in-place with PlaygroundSignInBanner and mobilePaneTabs (54px mobile / 58px desktop),
+    // while keeping the replacement bar mounted on world-session pages where tabs already render during SSR.
     expect(playgroundTsx).toContain('data-testid="playground-signedin-bar"');
+    expect(playgroundTsx).toContain(
+      "data-mobile-tabs={narrow.tabs && !isWorldSession ? 'true' : undefined}",
+    );
     expect(playgroundTsx).toMatch(/const PlaygroundInlineAuthModal = dynamic\(/);
     expect(bannerCss).toMatch(/\.banner\s*\{[^}]*min-height:\s*58px;/s);
     expect(bannerCss).toMatch(
@@ -794,9 +798,9 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(priceLabCss).toMatch(/\.generationPreview\s*\{[^}]*contain:\s*layout style;/s);
     expect(priceLabCss).toMatch(/\.generationPreview pre\s*\{[^}]*min-height:\s*120px;/s);
 
-    // Mobile account nav strip keeps vertical swipes unlocked and contains horizontal overscroll.
+    // Mobile account nav strip keeps vertical swipes and pinch-zoom unlocked and contains horizontal overscroll.
     expect(globalsCss).toMatch(
-      /\.account-nav-groups\s*\{[^}]*overscroll-behavior-x:\s*contain;[^}]*touch-action:\s*pan-x pan-y;/s,
+      /\.account-nav-groups\s*\{[^}]*overscroll-behavior-x:\s*contain;[^}]*touch-action:\s*pan-x pan-y pinch-zoom;/s,
     );
   });
 });

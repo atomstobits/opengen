@@ -619,6 +619,7 @@ describe('what an assistant says after a result', () => {
     server = await start({ job: result, own: usedUp, availableMicros: 5_000_000 });
     const fundedReply = await generate(server);
     expect(fundedReply.structuredContent.topUpTool).toBeUndefined();
+    expect(fundedReply.structuredContent.freeOfferExhausted).toBe(true);
     expect(fundedReply.structuredContent.nextAction).not.toContain('create_topup_link');
     expect(fundedReply.structuredContent.nextAction).toMatch(/it was free/);
   });

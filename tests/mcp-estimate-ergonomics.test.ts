@@ -946,6 +946,34 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       expect(badArgHint.isError).toBe(true);
       expect(badArgHint.structuredContent.error.suggestedFix).toContain('Remove input.image_url');
       expect(badArgHint.structuredContent.error.suggestedFix).toContain('input.firstFrame');
+
+      // Inherited Object.prototype property names like `constructor` do not throw when building hints.
+      const protoArgHint = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.6',
+        operation: 'text-to-video',
+        input: {
+          prompt: 'Ocean tide',
+          constructor: 'not-a-field',
+        },
+      });
+      expect(protoArgHint.isError).toBe(true);
+      expect(protoArgHint.structuredContent.error.code).toBe('invalid_generation');
+      expect(protoArgHint.structuredContent.error.suggestedFix).toBe(
+        'Remove unsupported field input.constructor.',
+      );
+
+      // Audio-only reference operations suggest an audio reference example, not an image reference.
+      const audioRefHint = await callReadonly('estimate_cost', {
+        modelId: 'alibaba/cosyvoice-v3-flash',
+        operation: 'voice-cloning',
+        input: {
+          prompt: 'Hello world',
+          references: 'not-an-array',
+        },
+      });
+      expect(audioRefHint.isError).toBe(true);
+      expect(audioRefHint.structuredContent.error.suggestedFix).toContain('"type": "audio"');
+      expect(audioRefHint.structuredContent.error.suggestedFix).toContain('.mp3');
     } finally {
       await app.close();
     }

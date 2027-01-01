@@ -2781,6 +2781,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         const freeOfferExhausted = leftIsKnown && (!own?.freeOffer || remainingFreeUnits === 0);
         const left = leftIsKnown ? own?.note : undefined;
         let topUpBridge: string | undefined;
+        const freeOfferExtras: Record<string, unknown> = freeOfferExhausted
+          ? { freeOfferExhausted: true }
+          : {};
         let topUpExtras: Record<string, unknown> = {};
         // Not while remaining count is unknown, nor where the tool that adds credit is not offered.
         if (leftIsKnown && mode === 'full') {
@@ -2819,7 +2822,6 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 : `The user can then add ${minPlusLabel} at ${billingUrl}.`,
             ].join(' ');
             topUpExtras = {
-              ...(freeOfferExhausted ? { freeOfferExhausted: true } : {}),
               ...(topUpTool ? { topUpTool } : {}),
               ...(minTopUpUsd !== undefined ? { minTopUpUsd } : {}),
               ...(!topUpTool && billingUrl ? { billingUrl } : {}),
@@ -2863,6 +2865,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         return compactResult(
           {
             ...job,
+            ...freeOfferExtras,
             ...topUpExtras,
             nextAction,
           },

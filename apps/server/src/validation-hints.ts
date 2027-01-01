@@ -64,7 +64,20 @@ const UNKNOWN_FIELD_SUGGESTIONS: Readonly<Record<string, readonly string[]>> = {
   start_frame: ['firstFrame'],
 };
 
-function dryRunMediaHintForField(operationId: string, firstIssueField?: string): string {
+function sampleReferenceMedia(refType: string | undefined): {
+  readonly type: string;
+  readonly url: string;
+} {
+  if (refType === 'audio') return { type: 'audio', url: 'https://example.com/voice.mp3' };
+  if (refType === 'video') return { type: 'video', url: 'https://example.com/clip.mp4' };
+  return { type: 'image', url: 'https://example.com/input.png' };
+}
+
+function dryRunMediaHintForField(
+  operationId: string,
+  firstIssueField?: string,
+  preferredRefType?: string,
+): string {
   if (
     (operationId !== 'pricing.estimate' && operationId !== 'pricing.estimateBatch') ||
     !firstIssueField
@@ -72,6 +85,10 @@ function dryRunMediaHintForField(operationId: string, firstIssueField?: string):
     return '';
   }
   const normalizedField = firstIssueField.replace(/^requests\[\d+\]\./, '');
+  if (normalizedField === 'input.references') {
+    const sample = sampleReferenceMedia(preferredRefType);
+    return ` For a dry-run price check before uploading media, pass a placeholder HTTPS asset like [{ "type": "${sample.type}", "asset": { "url": "${sample.url}" } }] in input.references.`;
+  }
   const tip = DRY_RUN_MEDIA_FIELD_HINTS[normalizedField];
   return tip ? ` ${tip}` : '';
 }
@@ -145,7 +162,10 @@ function buildIssueSuggestedFix(
     return `Set input.quality to "${capabilities.quality[0]}" (allowed: ${capabilities.quality.join(', ')}).`;
   }
   if (first.code === 'unsupported_argument' && bareField.startsWith('input.')) {
-    const candidates = UNKNOWN_FIELD_SUGGESTIONS[inputKey.toLowerCase()];
+    const loweredKey = inputKey.toLowerCase();
+    const candidates = Object.hasOwn(UNKNOWN_FIELD_SUGGESTIONS, loweredKey)
+      ? UNKNOWN_FIELD_SUGGESTIONS[loweredKey]
+      : undefined;
     const matched = candidates?.filter((field) => acceptedInputFields.includes(field)) ?? [];
     if (matched.length > 0) {
       return `Remove input.${inputKey} and use ${matched.map((field) => `input.${field}`).join(' or ')} instead.`;
@@ -153,7 +173,8 @@ function buildIssueSuggestedFix(
     return `Remove unsupported field input.${inputKey}.`;
   }
   if (first.code === 'invalid_value' && bareField === 'input.references') {
-    return 'Pass input.references as an array of { "type": "image", "asset": { "url": "https://example.com/input.png" } } (or assetKey) entries.';
+    const sample = sampleReferenceMedia(capabilities.references?.types?.[0]);
+    return `Pass input.references as an array of { "type": "${sample.type}", "asset": { "url": "${sample.url}" } } (or assetKey) entries.`;
   }
   return undefined;
 }
@@ -251,7 +272,11 @@ export function buildGenerationValidationHint(
       );
       const allowedValues = buildAllowedValues(capabilities, acceptedInputFields);
       const allowedSummary = allowedValues ? formatAllowedValuesSummary(allowedValues) : '';
-      const mediaTip = dryRunMediaHintForField(operationId, firstIssueField);
+      const mediaTip = dryRunMediaHintForField(
+        operationId,
+        firstIssueField,
+        capabilities.references?.types?.[0],
+      );
       const suggestedFix = buildIssueSuggestedFix(issues, capabilities, acceptedInputFields);
       return {
         hint:

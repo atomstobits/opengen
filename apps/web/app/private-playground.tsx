@@ -3538,7 +3538,7 @@ export function Playground({
           <aside
             className={studio.signedInBar}
             data-testid="playground-signedin-bar"
-            data-mobile-tabs={narrow.tabs ? 'true' : undefined}
+            data-mobile-tabs={narrow.tabs && !isWorldSession ? 'true' : undefined}
             aria-label="Workspace credit status"
           >
             <div className={studio.signedInCopy}>
