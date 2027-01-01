@@ -549,6 +549,22 @@ describe('what an assistant says after a result', () => {
     }
     const exhaustedReply = await generate(server!);
     expect(exhaustedReply.structuredContent.freeOfferExhausted).toBe(true);
+    await server!.app.close();
+
+    // Quota held for in-flight jobs must not be flagged as permanently exhausted.
+    const heldQuota: ServerWorkspaceFreeOffer = {
+      note: 'This account’s 2 free Kling Image 4.0 generations are used, or held for jobs that are still running.',
+      routeId,
+      freeUnitsHeld: true,
+    };
+    server = await start({ job: result, own: heldQuota });
+    const heldReply = await generate(server);
+    expect(heldReply.structuredContent.freeOfferExhausted).toBeUndefined();
+    expect(heldReply.structuredContent.topUpTool).toBe('create_topup_link');
+    expect(heldReply.structuredContent.nextAction).toContain(heldQuota.note);
+    expect(heldReply.structuredContent.nextAction).not.toContain(
+      'video or image-editing models that need credit',
+    );
   });
 
   it('names no top-up tool on the read-only connection, which does not have it', async () => {
