@@ -206,7 +206,7 @@ const structuredJobError: Schema = {
     billingStatus: {
       enum: [...jobErrorBillingStatuses],
       description:
-        'Verified billing impact derived strictly from persisted job settlement state (not_charged, hold_pending, charged, or byok_provider_billed).',
+        'Charge impact derived from persisted job settlement and credit-hold state (not_charged, hold_pending, or charged), omitted when unknown. For BYOK jobs, byok_provider_billed indicates provider-account billing responsibility (derived from BYOK billing mode or a BYOK credential/quota error, not a provider settlement verdict).',
     },
     message: string,
     retryable: { type: 'boolean' },

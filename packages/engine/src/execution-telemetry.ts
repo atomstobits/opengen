@@ -630,6 +630,8 @@ export function resolveJobErrorBillingStatus(context: {
   status?: string;
   error?: Pick<JobError, 'code' | 'reason'>;
 }): JobErrorBillingStatus | undefined {
+  // For BYOK requests, `byok_provider_billed` indicates provider-account billing responsibility
+  // (OpenGen charges $0), never a confirmed upstream provider charge verdict.
   if (
     context.billing === 'byok' ||
     context.error?.code === 'byok_submission_unknown' ||
@@ -684,11 +686,17 @@ export function projectJobError(
     ...(context.billing !== undefined ? { billing: context.billing } : {}),
   });
   if (!normalized) return null;
-  // Once a previously unresolved outcome has been settled at $0, stop telling the user to keep it
-  // for reconciliation — surface the clean terminal outcome instead.
+  // Once a managed previously unresolved outcome has been settled at $0, stop telling the user to
+  // keep it for reconciliation — surface the clean terminal outcome instead. Never apply this read
+  // upgrade to BYOK jobs (where OpenGen settled_micros === 0 does not prove upstream outcome).
+  const isManagedZeroSettled =
+    context.billing !== 'byok' &&
+    context.settledMicros === 0 &&
+    (context.billing === 'managed' ||
+      (typeof context.reservedMicros === 'number' && context.reservedMicros > 0));
   if (
     normalized.code === 'provider_outcome_unknown' &&
-    context.settledMicros === 0 &&
+    isManagedZeroSettled &&
     (context.status === 'cancelled' || context.status === 'failed')
   ) {
     normalized = jobError(context.status === 'cancelled' ? 'job_cancelled' : 'job_interrupted', {

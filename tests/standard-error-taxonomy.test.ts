@@ -197,6 +197,19 @@ describe('standardized OpenGen error taxonomy', () => {
       recovery: 'operator',
     });
 
+    // BYOK jobs with settledMicros === 0 must NOT upgrade provider_outcome_unknown on read
+    // because OpenGen $0 settlement does not prove upstream outcome on the customer's provider key.
+    const byokUnresolvedCancel = projectJobError(
+      { code: 'provider_outcome_unknown' },
+      { billing: 'byok', reservedMicros: 0, settledMicros: 0, status: 'cancelled' },
+    );
+    expect(byokUnresolvedCancel).toMatchObject({
+      code: 'provider_outcome_unknown',
+      reason: 'outcome_pending',
+      billingStatus: 'byok_provider_billed',
+      recovery: 'operator',
+    });
+
     const chargedDelivery = projectJobError(
       { code: 'delivery_failed' },
       { billing: 'managed', reservedMicros: 225_000, settledMicros: 225_000, status: 'succeeded' },
@@ -275,6 +288,20 @@ describe('standardized OpenGen error taxonomy', () => {
       },
     });
     expect(genericInvalidModel.field).toBeUndefined();
+
+    // Bare .glb / .gltf mention inside an execution failure must remain internal_error (not mesh_invalid).
+    const glbExecutionFailure = classifyProviderErrorBody({
+      error: 'Generation failed while processing model.glb',
+    });
+    expect(glbExecutionFailure).toMatchObject({
+      failureCategory: 'technical',
+      providerCode: 'internal_error',
+      structuredError: {
+        code: 'provider_failed',
+        reason: 'execution_failed',
+      },
+    });
+    expect(glbExecutionFailure.field).toBeUndefined();
 
     // fal 3d-rig poll rejection with opaque 422 body still resolves to mesh_invalid + input.sourceMesh.
     const rigRoute = catalog.routes.find((r) => r.id === 'fal-undisclosed/meshy-meshy-rigging')!;
@@ -426,20 +453,27 @@ describe('standardized OpenGen error taxonomy', () => {
       });
       const settledCancel = await engine.reconcile(ws, job2.id, {
         action: 'settle',
-        billedCostMicros: 0,
+        billedCostMicros: 12_500,
         reference: 'reconcile-cancel-2',
-        note: 'Confirmed zero charge on cancelled prediction.',
+        note: 'Confirmed partial charge on cancelled prediction.',
         evidenceUrl: 'https://replicate.example.com/p/2',
       });
       expect(settledCancel).toMatchObject({
         status: 'cancelled',
-        settledMicros: 0,
+        settledMicros: 12_500,
         structuredError: {
           code: 'job_cancelled',
           reason: 'cancelled',
-          billingStatus: 'not_charged',
+          billingStatus: 'charged',
         },
       });
+      const persistedCancelRow = (
+        await pool.query<{ execution_error: { code?: string } }>(
+          'SELECT execution_error FROM mr_jobs WHERE id=$1',
+          [job2.id],
+        )
+      ).rows[0]!;
+      expect(persistedCancelRow.execution_error?.code).toBe('job_cancelled');
 
       // 3. Poll internal_error settled at $0 attaches alternativeRoute hint for healthy backup route!
       replicateMode = 'poll_internal_zero';
@@ -484,7 +518,37 @@ describe('standardized OpenGen error taxonomy', () => {
       });
       expect(summary?.message).not.toMatch(/idempotencyKey/i);
 
-      // Switching from an unpinned fallback-enabled job disables fallback and clears conflicting filters.
+      // Preserve micro-USD precision on tiny positive charges and clearly distinguish BYOK billing responsibility.
+      const tinyChargeSummary = buildJobErrorSummary({
+        ...projected,
+        settledMicros: 20,
+        structuredError: { ...projected.structuredError!, billingStatus: 'charged' },
+      });
+      expect(tinyChargeSummary?.billingBadge).toBe('Charged $0.00002');
+      const byokSummary = buildJobErrorSummary({
+        ...projected,
+        input: { ...projected.input, billing: 'byok' },
+        settledMicros: null,
+        reservedMicros: 0,
+        structuredError: { ...projected.structuredError!, billingStatus: 'byok_provider_billed' },
+      });
+      expect(byokSummary?.billingBadge).toBe('Provider account billing · OpenGen $0.00');
+
+      // Switching from an unpinned OR pinned fallback-enabled job disables fallback and clears conflicting filters.
+      const pinnedWithFallbackDraft = buildAlternativeRouteDraft(
+        {
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
+          routeId: 'replicate-undisclosed/openai-gpt-image-2',
+          routing: { fallback: true },
+          input: { prompt: 'Glass teapot.', resolution: '2K', quality: 'medium' },
+        },
+        'runway-undisclosed/openai-gpt-image-2',
+        catalog,
+      );
+      expect(pinnedWithFallbackDraft.routeId).toBe('runway-undisclosed/openai-gpt-image-2');
+      expect(pinnedWithFallbackDraft.routing?.fallback).toBeFalsy();
+
       const switchedDraft = buildAlternativeRouteDraft(
         {
           modelId: 'openai/gpt-image-2',

@@ -12,7 +12,7 @@ import { formatDeploymentLabel } from './route-identity';
 
 const usdFormatter = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
-  maximumFractionDigits: 4,
+  maximumFractionDigits: 6,
 });
 
 function formatUsdMicros(micros: number): string {
@@ -184,7 +184,7 @@ export function buildJobErrorSummary(
         : 'Charged';
     billingTone = 'danger';
   } else if (billingStatus === 'byok_provider_billed') {
-    billingBadge = 'Billed by your provider · OpenGen $0.00';
+    billingBadge = 'Provider account billing · OpenGen $0.00';
     billingTone = 'neutral';
   }
 
@@ -239,7 +239,15 @@ export function buildAlternativeRouteDraft(
   targetRouteId: string,
   catalog: Catalog,
 ): GenerateInput {
-  const validated = validatePlaygroundRequest(sourceInput, catalog, sourceInput.modelId);
+  const { fallback: _sourceFallback, ...sourceRouting } = sourceInput.routing ?? {};
+  const validated = validatePlaygroundRequest(
+    {
+      ...sourceInput,
+      routing: Object.keys(sourceRouting).length > 0 ? sourceRouting : undefined,
+    },
+    catalog,
+    sourceInput.modelId,
+  );
   const {
     providerIds: _providers,
     endpointRegions: _regions,

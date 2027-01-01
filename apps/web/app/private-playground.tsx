@@ -4595,6 +4595,18 @@ export function Playground({
                           job.input.modelId === model.id &&
                           context.scopes.includes('generate')
                             ? (targetRouteId) => {
+                                if (jsonDirty) {
+                                  setResultError(
+                                    'Apply or discard your JSON edits before switching routes.',
+                                  );
+                                  return;
+                                }
+                                if (!controlsValid) {
+                                  setResultError(
+                                    'Apply or discard the structured field edits before switching routes.',
+                                  );
+                                  return;
+                                }
                                 setResultError('');
                                 try {
                                   const nextDraft = buildAlternativeRouteDraft(

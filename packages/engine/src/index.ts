@@ -7363,12 +7363,24 @@ export class Engine {
           );
           row.provider_draft_id = normalizedDraftId;
         }
+        const persistReconciledError = async () => {
+          if (reconciliation?.action !== 'settle' || !result.structuredError) return;
+          const reconciledError = normalizeJobError(result.structuredError, {
+            billing: row.input.billing === 'byok' ? 'byok' : 'managed',
+          });
+          if (!reconciledError) return;
+          await client.query(
+            'UPDATE mr_jobs SET execution_error=$2,error=$3,updated_at=now() WHERE id=$1',
+            [id, JSON.stringify(reconciledError), reconciledError.message],
+          );
+        };
         // Providers may report usage after the generation result. Reconcile that hold exactly once.
         if (row.fee_admission && row.settled_micros === null) {
           if (
             result.status === row.status &&
             (await this.settleFeeObservation(client, row, result, reconciliation, authority))
           ) {
+            await persistReconciledError();
             const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
             return job(refreshed.rows[0]!);
           }
@@ -7486,6 +7498,7 @@ export class Engine {
             undefined,
             row.status as 'succeeded' | 'failed' | 'cancelled',
           );
+          await persistReconciledError();
           const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
           return job(refreshed.rows[0]!);
         }
