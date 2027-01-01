@@ -562,12 +562,16 @@ export function SkillsHome({
     location.assign(buildLoginHref({ returnTo: dest.pathname + dest.search + dest.hash }));
   }
 
-  const nextAction = (placement: Exclude<Placement, 'header' | 'inspect' | 'modal'>) =>
+  const nextAction = (
+    placement: Exclude<Placement, 'header' | 'inspect' | 'modal'>,
+    options?: { tabIndex?: number },
+  ) =>
     signup ? (
       <a
         className={s.join}
         href={loginHref}
         rel="nofollow"
+        tabIndex={options?.tabIndex}
         onClick={(e) => beginLogin(e, placement)}
       >
         <span>
@@ -577,7 +581,7 @@ export function SkillsHome({
         <small>Free · Claude · No card</small>
       </a>
     ) : (
-      <a href="#handoff" className={s.join}>
+      <a href="#handoff" className={s.join} tabIndex={options?.tabIndex}>
         {primary}
         <Icon name="arrow" size={17} />
       </a>
@@ -590,6 +594,9 @@ export function SkillsHome({
       trackClientEvent('skills_hero_link_error', { reason: 'invalid_https' });
       quickSource.current?.focus();
       return;
+    }
+    if (typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches) {
+      quickSource.current?.blur();
     }
     trackClientEvent('skills_link_continued');
     go(true);
@@ -721,6 +728,8 @@ export function SkillsHome({
         : undefined,
     [signup, loginHref],
   );
+
+  const dockOpen = inDraft && !actionsVisible && !viewing;
 
   return (
     <>
@@ -1320,19 +1329,26 @@ export function SkillsHome({
             </div>
           </aside>
         </section>
-        {inDraft && !actionsVisible && !viewing && (
-          <div className={s.dock} role="group" aria-label="Brief actions">
-            <button
-              type="button"
-              className={signup ? s.copy + ' ' + s.secondaryCopy : s.copy}
-              onClick={copy}
-            >
-              <Icon name={feedback === 'success' ? 'check' : 'copy'} size={16} />
-              {feedback === 'success' ? 'Copied' : 'Copy prompt'}
-            </button>
-            {nextAction('dock')}
-          </div>
-        )}
+        <div
+          className={s.dock}
+          data-open={dockOpen ? 'true' : 'false'}
+          aria-hidden={!dockOpen || undefined}
+          role="group"
+          aria-label="Brief actions"
+        >
+          <button
+            type="button"
+            className={signup ? s.copy + ' ' + s.secondaryCopy : s.copy}
+            tabIndex={dockOpen ? undefined : -1}
+            onClick={copy}
+          >
+            <Icon name={feedback === 'success' ? 'check' : 'copy'} size={16} />
+            {feedback === 'success' ? 'Copied' : 'Copy prompt'}
+          </button>
+          {nextAction('dock', {
+            tabIndex: dockOpen ? undefined : -1,
+          })}
+        </div>
         <section className={s.read} id="workflow">
           <h2>How Reverse Video works</h2>
           <div className={s.process}>

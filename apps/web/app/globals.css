@@ -1053,6 +1053,31 @@ body:has([data-signup='true']) .header-auth-signup {
   line-height: 1.35;
   white-space: nowrap;
 }
+.copy-button-label {
+  display: inline-grid;
+  align-items: center;
+  justify-items: center;
+}
+.copy-button-label > span,
+.copy-button-label::before,
+.copy-button-label::after {
+  grid-area: 1 / 1;
+}
+.copy-button-label::before,
+.copy-button-label::after {
+  visibility: hidden;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.copy-button-label::before {
+  content: attr(data-idle-label);
+  content: attr(data-idle-label) / '';
+}
+.copy-button-label::after {
+  content: attr(data-copied-label);
+  content: attr(data-copied-label) / '';
+}
 .command-box .copy-button {
   background: var(--accent);
   color: var(--on-accent);

@@ -830,4 +830,62 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
       /const showSignedInContextBar = Boolean\([\s\S]*?webEditionClient\.edition === 'ee' \|\|/,
     );
   });
+
+  it('prevents Mobile /skills dock CLS and Desktop /docs generationPreview CLS across copy/auth transitions', () => {
+    const skillsHomeTsx = readFileSync(join(webAppDir, 'skills', 'skills-home.tsx'), 'utf8');
+    const skillsHomeCss = readFileSync(join(webAppDir, 'skills', 'skills-home.module.css'), 'utf8');
+    const uiTsx = readFileSync(join(webAppDir, 'ui.tsx'), 'utf8');
+    const globalsCss = readFileSync(join(webAppDir, 'globals.css'), 'utf8');
+    const priceLabCss = readFileSync(join(webAppDir, 'docs', 'price-lab.module.css'), 'utf8');
+    const bridgeTsx = readFileSync(join(webAppDir, 'docs', 'docs-conversion-bridge.tsx'), 'utf8');
+    const bridgeCss = readFileSync(
+      join(webAppDir, 'docs', 'docs-conversion-bridge.module.css'),
+      'utf8',
+    );
+
+    // Mobile /skills dock stays mounted with fixed 60px height, strict layout/size containment, and compositor-only visibility toggles (no conditional mount or display: none churn).
+    expect(skillsHomeTsx).toContain('const dockOpen = inDraft && !actionsVisible && !viewing;');
+    expect(skillsHomeTsx).toContain("data-open={dockOpen ? 'true' : 'false'}");
+    expect(skillsHomeTsx).toContain("matchMedia('(pointer:coarse)').matches");
+    expect(skillsHomeTsx).toContain('quickSource.current?.blur()');
+    expect(skillsHomeCss).toMatch(
+      /\.dock\s*\{[^}]*height:\s*60px;[^}]*contain:\s*layout style size;[^}]*overflow:\s*clip;/s,
+    );
+    expect(skillsHomeCss).toMatch(
+      /\.dock\[data-open='false'\][\s\S]*?transform:\s*translate3d\(0,\s*calc\(100% \+ 24px\),\s*0\);[^}]*visibility:\s*hidden;[^}]*pointer-events:\s*none;/s,
+    );
+    expect(skillsHomeCss).toMatch(
+      /\.dock \.copy,\s*\.dock \.join\s*\{[^}]*height:\s*46px;[^}]*white-space:\s*nowrap;/s,
+    );
+    expect(skillsHomeCss).not.toMatch(
+      /:global\(body:has\(dialog\[open\], input:focus, textarea:focus, select:focus\)\) \.dock\s*\{\s*display:\s*none;\s*\}/s,
+    );
+
+    // CopyButton reserves max(label, copiedLabel) width via inline-grid pseudo-elements so the 1800ms label reset never reflows .generationRow above .generationPreview.
+    expect(uiTsx).toContain('className="copy-button-label"');
+    expect(uiTsx).toContain('data-idle-label={label}');
+    expect(uiTsx).toContain('data-copied-label={copiedLabel}');
+    expect(uiTsx).toContain('window.clearTimeout(resetTimerRef.current)');
+    expect(globalsCss).toMatch(/\.copy-button-label\s*\{[^}]*display:\s*inline-grid;/s);
+    expect(globalsCss).toMatch(
+      /\.copy-button-label::before\s*\{[^}]*content:\s*attr\(data-idle-label\);/s,
+    );
+    expect(globalsCss).toMatch(
+      /\.copy-button-label::after\s*\{[^}]*content:\s*attr\(data-copied-label\);/s,
+    );
+
+    // PriceLab .generationTitle stacks title + limit vertically on desktop so limit/button updates never wrap .generationRow above .generationPreview.
+    expect(priceLabCss).toMatch(
+      /\.generationTitle\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*flex-start;/s,
+    );
+
+    // DocsConversionStrip renders PostCopySignupBanner in a fixed compositor-transformed overlay instead of pushing #workflows / #compare / .generationPreview in document flow.
+    expect(bridgeTsx).toContain(
+      'const showFloatingPostCopy = ctx ? ctx.postCopySurface !== null : localPostCopy;',
+    );
+    expect(bridgeTsx).toContain("data-above-bar={showFloatingBar ? 'true' : 'false'}");
+    expect(bridgeCss).toMatch(
+      /\.floatingPostCopy\[data-above-bar='true'\]\s*\{[^}]*transform:\s*translate3d\(0,\s*-64px,\s*0\);/s,
+    );
+  });
 });

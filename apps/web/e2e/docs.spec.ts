@@ -791,9 +791,22 @@ test('one click copies a capped generation for the selected route, previews it a
     .getByRole('button', { name: /Replicate/ })
     .click();
   const preview = generate.locator('pre');
-  await generate.getByRole('button', { name: 'Copy MCP prompt', exact: true }).click();
+  const copyMcpBtn = generate.getByRole('button', { name: 'Copy MCP prompt', exact: true });
+  const copyBtnBefore = (await copyMcpBtn.boundingBox())!;
+  await copyMcpBtn.click();
   const prompt = await page.evaluate(() => navigator.clipboard.readText());
   await expect(preview).toHaveText(prompt);
+  // CopyButton reserves idle/copied label width so toggling "Copied" <-> "Copy MCP prompt" never reflows .generationRow or shifts .generationPreview.
+  const copyBtnCopied = (await generate
+    .getByRole('button', { name: 'Copied', exact: true })
+    .boundingBox())!;
+  expect(Math.abs(copyBtnCopied.width - copyBtnBefore.width)).toBeLessThanOrEqual(1);
+  const previewBoxWhileCopied = (await preview.boundingBox())!;
+  await expect(
+    generate.getByRole('button', { name: 'Copy MCP prompt', exact: true }),
+  ).toBeVisible();
+  const previewBoxAfterReset = (await preview.boundingBox())!;
+  expect(Math.abs(previewBoxAfterReset.y - previewBoxWhileCopied.y)).toBeLessThanOrEqual(1);
   expect(prompt).toContain('Wait for my approval');
   const call = JSON.parse(prompt.split('\n\n')[1]!);
   expect(call.tool).toBe('generate');
@@ -1247,6 +1260,7 @@ test('docs above-the-fold conversion bridge copies inline with zero shift, syncs
   await expect(primaryCta).toHaveAttribute('rel', 'nofollow');
   const beforeConnectBox = (await connectBtn.boundingBox())!;
   const beforePrimaryBox = (await primaryCta.boundingBox())!;
+  const compareBeforeY = (await page.getByTestId('docs-price-lab').boundingBox())!.y;
 
   await connectBtn.click();
   await expect(connectBtn.getByText('Paste into your agent')).toBeVisible();
@@ -1254,6 +1268,8 @@ test('docs above-the-fold conversion bridge copies inline with zero shift, syncs
   await expect(connectBtn).toBeFocused();
   expect(await connectBtn.boundingBox()).toEqual(beforeConnectBox);
   expect(await primaryCta.boundingBox()).toEqual(beforePrimaryBox);
+  // PostCopySignupBanner renders as a fixed overlay so #compare / PriceLab never shifts downward on copy.
+  expect((await page.getByTestId('docs-price-lab').boundingBox())!.y).toBe(compareBeforeY);
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toContain('/mcp/readonly');

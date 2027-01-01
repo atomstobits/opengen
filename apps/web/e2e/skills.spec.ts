@@ -481,6 +481,12 @@ test.describe('Reverse Video', () => {
               ),
           );
           expect(await positions(), state).toEqual(before);
+          if (width === 439) {
+            const dockHeight = await page
+              .locator('[aria-label="Brief actions"]')
+              .evaluate((el) => Math.round(el.getBoundingClientRect().height));
+            expect(dockHeight, `mobile dock fixed height in ${state}`).toBe(60);
+          }
         };
         try {
           signedIn = true;

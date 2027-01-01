@@ -477,10 +477,16 @@
 .floatingPostCopy {
   position: fixed;
   z-index: 19;
-  bottom: calc(82px + env(safe-area-inset-bottom));
+  bottom: calc(18px + env(safe-area-inset-bottom));
   inset-inline: 0;
   width: min(560px, calc(100% - 16px));
   margin-inline: auto;
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.16s ease;
+}
+
+.floatingPostCopy[data-above-bar='true'] {
+  transform: translate3d(0, -64px, 0);
 }
 
 .floatingPostCopy > aside {
@@ -571,7 +577,8 @@
 @media (prefers-reduced-motion: reduce) {
   .connectBtn,
   .primaryBtn,
-  .utilityLink {
+  .utilityLink,
+  .floatingPostCopy {
     transition: none;
   }
 }

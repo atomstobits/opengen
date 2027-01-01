@@ -451,15 +451,20 @@ function DocsFloatingBar({
   signedIn,
   stripRef,
   hasConnectBridge,
+  localPostCopy,
+  onLocalCopied,
+  onDismissLocalPostCopy,
 }: {
   variant: string;
   primary: DocsConversionPrimaryCta;
   signedIn: boolean;
   stripRef: React.RefObject<HTMLElement | null>;
   hasConnectBridge: boolean;
+  localPostCopy: boolean;
+  onLocalCopied: () => void;
+  onDismissLocalPostCopy: () => void;
 }) {
   const ctx = useContext(DocsConversionContext);
-  const [localPostCopy, setLocalPostCopy] = useState(false);
   const [pastStrip, setPastStrip] = useState(false);
   const [bridgeVisible, setBridgeVisible] = useState(false);
 
@@ -490,44 +495,50 @@ function DocsFloatingBar({
     };
   }, [hasConnectBridge, stripRef]);
 
-  if (!pastStrip || bridgeVisible) return null;
+  const showFloatingBar = pastStrip && !bridgeVisible;
+  const showFloatingPostCopy = ctx ? ctx.postCopySurface !== null : localPostCopy;
 
-  const showFloatingPostCopy = ctx ? ctx.postCopySurface === 'floating_bar' : localPostCopy;
+  if (!showFloatingBar && !showFloatingPostCopy) return null;
 
   return (
     <>
       {showFloatingPostCopy && (
-        <div className={styles.floatingPostCopy}>
+        <div
+          className={styles.floatingPostCopy}
+          data-above-bar={showFloatingBar ? 'true' : 'false'}
+        >
           <PostCopySignupBanner
             surface="docs_strip"
             compact
             visible
-            onDismiss={ctx ? ctx.dismissPostCopy : () => setLocalPostCopy(false)}
+            onDismiss={ctx ? ctx.dismissPostCopy : onDismissLocalPostCopy}
           />
         </div>
       )}
-      <div
-        className={styles.floatingBar}
-        data-docs-floating-bar="true"
-        data-testid="docs-floating-bar"
-        role="group"
-        aria-label="Get started with OpenGen"
-      >
-        <DocsConnectAgentButton
-          variant={variant}
-          surface="floating_bar"
-          signedIn={signedIn}
-          compact
-          onLocalCopied={() => setLocalPostCopy(true)}
-        />
-        <DocsPrimaryCta
-          primary={primary}
-          variant={variant}
-          surface="floating_bar"
-          signedIn={signedIn}
-          compact
-        />
-      </div>
+      {showFloatingBar && (
+        <div
+          className={styles.floatingBar}
+          data-docs-floating-bar="true"
+          data-testid="docs-floating-bar"
+          role="group"
+          aria-label="Get started with OpenGen"
+        >
+          <DocsConnectAgentButton
+            variant={variant}
+            surface="floating_bar"
+            signedIn={signedIn}
+            compact
+            onLocalCopied={onLocalCopied}
+          />
+          <DocsPrimaryCta
+            primary={primary}
+            variant={variant}
+            surface="floating_bar"
+            signedIn={signedIn}
+            compact
+          />
+        </div>
+      )}
     </>
   );
 }
@@ -615,12 +626,6 @@ export function DocsConversionStrip({
             signedIn={signedIn}
           />
         </div>
-        <PostCopySignupBanner
-          surface="docs_strip"
-          compact
-          visible={ctx ? ctx.postCopySurface === 'top_strip' : localPostCopy}
-          onDismiss={ctx ? ctx.dismissPostCopy : () => setLocalPostCopy(false)}
-        />
         <div className={styles.utilityRow}>
           {model.secondary.map((link) => (
             <a
@@ -645,6 +650,9 @@ export function DocsConversionStrip({
           signedIn={signedIn}
           stripRef={stripRef}
           hasConnectBridge={hasConnectBridge}
+          localPostCopy={localPostCopy}
+          onLocalCopied={() => setLocalPostCopy(true)}
+          onDismissLocalPostCopy={() => setLocalPostCopy(false)}
         />
       )}
       {!ctx && fallbackSetup.dialog}
