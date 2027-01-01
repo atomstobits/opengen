@@ -1045,6 +1045,7 @@ a.signedInSecondary:hover {
     border-radius: 10px;
     border-left-width: 3px;
     gap: 10px;
+    contain: layout style;
   }
   .signedInBar[data-mobile-tabs='true'] {
     display: none;
@@ -1074,6 +1075,7 @@ a.signedInSecondary:hover {
     background: var(--surface);
     border: 1px solid var(--line);
     box-sizing: border-box;
+    contain: layout style;
     position: sticky;
     top: 4px;
     z-index: 6;

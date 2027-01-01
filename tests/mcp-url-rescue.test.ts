@@ -1279,6 +1279,31 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
     });
     expect(secretMetadataTag.statusCode).toBe(400);
 
+    // 2d. GenerationValidationError with unsupported_argument on input.* logs allowlisted schema key (never secret key)
+    const unsupportedKnownAudioArg = await app.inject({
+      method: 'POST',
+      url: '/v1/pricing/estimate',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-audio',
+        input: { prompt: 'TOP_SECRET_USER_PROMPT_999', duration: 10 },
+      }),
+    });
+    expect(unsupportedKnownAudioArg.statusCode).toBe(400);
+
+    const unsupportedSecretInputArg = await app.inject({
+      method: 'POST',
+      url: '/v1/pricing/estimate',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-audio',
+        input: { prompt: 'hello', TOP_SECRET_FIELD_KEY: 'value' },
+      }),
+    });
+    expect(unsupportedSecretInputArg.statusCode).toBe(400);
+
     // 3. ZodError on /v1/pricing/estimate/batch
     const invalidBatch = await app.inject({
       method: 'POST',
@@ -1297,9 +1322,31 @@ describe('MCP JSON-RPC wrong-endpoint rescue and structured 400 diagnostics on /
     });
     expect(malformedJson.statusCode).toBe(400);
 
-    expect(badRequestLogs).toHaveLength(7);
+    expect(badRequestLogs).toHaveLength(9);
     expect(badRequestLogs).toEqual(
       expect.arrayContaining([
+        expect.objectContaining({
+          event: 'api_bad_request',
+          statusCode: 400,
+          method: 'POST',
+          route: '/v1/pricing/estimate',
+          errorCode: 'invalid_generation',
+          firstIssueCode: 'unsupported_argument',
+          firstIssueField: 'input.duration',
+          modelId: 'bytedance/seed-audio-1.5',
+          operation: 'text-to-audio',
+        }),
+        expect.objectContaining({
+          event: 'api_bad_request',
+          statusCode: 400,
+          method: 'POST',
+          route: '/v1/pricing/estimate',
+          errorCode: 'invalid_generation',
+          firstIssueCode: 'unsupported_argument',
+          firstIssueField: 'input.other',
+          modelId: 'bytedance/seed-audio-1.5',
+          operation: 'text-to-audio',
+        }),
         expect.objectContaining({
           event: 'api_bad_request',
           statusCode: 400,

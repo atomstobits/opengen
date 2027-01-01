@@ -199,6 +199,7 @@ a.mobileActionBtn {
     border-left-width: 3px;
     gap: 10px;
     box-sizing: border-box;
+    contain: layout style;
   }
 
   .pill,

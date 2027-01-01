@@ -6987,6 +6987,30 @@ select option {
     scroll-padding-inline: 10px;
     scrollbar-width: none;
   }
+  .account-nav-groups[data-scroll-start='true']:not([data-scroll-end='true']) {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 18px, #000 100%);
+    mask-image: linear-gradient(to right, transparent, #000 18px, #000 100%);
+  }
+  .account-nav-groups[data-scroll-end='true']:not([data-scroll-start='true']) {
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent);
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent);
+  }
+  .account-nav-groups[data-scroll-start='true'][data-scroll-end='true'] {
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 18px,
+      #000 calc(100% - 18px),
+      transparent
+    );
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 18px,
+      #000 calc(100% - 18px),
+      transparent
+    );
+  }
   .account-nav-groups::-webkit-scrollbar {
     display: none;
   }

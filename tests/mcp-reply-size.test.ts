@@ -831,11 +831,33 @@ describe('the size of an enriched free-generation success reply', () => {
   const note = 'Terms. '.repeat(71);
 
   it.each([
-    { variant: 'topUpTool', expectField: 'topUpTool' as const, expectedText: 'create_topup_link' },
-    { variant: 'billingUrl', expectField: 'billingUrl' as const, expectedText: '/billing' },
+    {
+      variant: 'topUpTool',
+      exhausted: false,
+      expectField: 'topUpTool' as const,
+      expectedText: 'create_topup_link',
+    },
+    {
+      variant: 'billingUrl',
+      exhausted: false,
+      expectField: 'billingUrl' as const,
+      expectedText: '/billing',
+    },
+    {
+      variant: 'topUpTool-exhausted',
+      exhausted: true,
+      expectField: 'topUpTool' as const,
+      expectedText: 'create_topup_link',
+    },
+    {
+      variant: 'billingUrl-exhausted',
+      exhausted: true,
+      expectField: 'billingUrl' as const,
+      expectedText: '/billing',
+    },
   ])(
     'keeps generate, job_get, and job_preview replies bounded and plain-text for the $variant bridge',
-    async ({ variant, expectField, expectedText }) => {
+    async ({ variant, exhausted, expectField, expectedText }) => {
       const signer = createMediaCapabilitySigner({
         publicOrigin: 'https://opengen.example',
         secret: mediaSecret,
@@ -897,25 +919,28 @@ describe('the size of an enriched free-generation success reply', () => {
         extensions: [
           {
             id: 'free-offer-size-test',
-            getWorkspaceFreeOffer: () => ({
-              note,
-              routeId,
-              freeOffer: {
-                modelId,
-                operation: 'text-to-image',
-                routeId,
-                remainingFreeUnits: 1,
-                arguments: {
-                  modelId,
-                  operation: 'text-to-image',
-                  billing: 'managed',
-                  maxCostMicros: 0,
-                  waitMs: 40_000,
-                },
-              },
-            }),
+            getWorkspaceFreeOffer: () =>
+              exhausted
+                ? { note, routeId }
+                : {
+                    note,
+                    routeId,
+                    freeOffer: {
+                      modelId,
+                      operation: 'text-to-image',
+                      routeId,
+                      remainingFreeUnits: 1,
+                      arguments: {
+                        modelId,
+                        operation: 'text-to-image',
+                        billing: 'managed',
+                        maxCostMicros: 0,
+                        waitMs: 40_000,
+                      },
+                    },
+                  },
             getInsufficientBalanceExtras: () =>
-              variant === 'topUpTool'
+              variant.startsWith('topUpTool')
                 ? { topUpTool: 'create_topup_link', minTopUpUsd: 10 }
                 : {
                     billingUrl: 'https://opengen.example/billing?workspace=owner&source=mcp',
@@ -959,6 +984,10 @@ describe('the size of an enriched free-generation success reply', () => {
           expect(parsed.isError, `${variant} ${tool}`).not.toBe(true);
           expect(parsed.structuredContent[expectField], `${variant} ${tool}`).toBeTruthy();
           expect(parsed.structuredContent.minTopUpUsd, `${variant} ${tool}`).toBe(10);
+          if (exhausted) {
+            expect(parsed.structuredContent.freeOfferExhausted, `${variant} ${tool}`).toBe(true);
+            expect(parsed.structuredContent.upgradeBridge, `${variant} ${tool}`).toBeTruthy();
+          }
           expect(parsed.structuredContent.nextAction, `${variant} ${tool}`).toContain(note.trim());
           expect(parsed.structuredContent.nextAction, `${variant} ${tool}`).toContain(expectedText);
           // Plain-text summary carries outcome, verified output link, free-offer note, and next step without repeating JSON.
@@ -1058,6 +1087,46 @@ describe('the size of an enriched free-generation success reply', () => {
       expect(text).toContain('inputs/user-owner/11111111-2222-3333-4444-555555555555.png');
       expect(text).toContain(note.trim());
       expect(Buffer.byteLength(reply.body)).toBeLessThan(UPLOAD_FREE_EDIT_LIMIT);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('omits oversized suggestedRequest on estimate_cost invalid_generation errors with large Unicode prompts so replies stay bounded', async () => {
+    const ESTIMATE_ERROR_LIMIT = 8 * KB;
+    const app = await buildApp({
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+    });
+    try {
+      const reply = await app.inject({
+        url: '/mcp/readonly',
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'estimate_cost',
+            arguments: {
+              modelId: 'openai/gpt-image-2',
+              operation: 'text-to-image',
+              input: {
+                prompt: '界'.repeat(20_000),
+                size: { width: 512, height: 512 },
+              },
+            },
+          },
+        },
+      });
+      expect(reply.statusCode).toBe(200);
+      const parsed = reply.json().result;
+      expect(parsed.isError).toBe(true);
+      expect(parsed.structuredContent.error.code).toBe('invalid_generation');
+      expect(parsed.structuredContent.error.suggestedFix).toContain('"width": 1024');
+      expect(parsed.structuredContent.error.suggestedRequest).toBeUndefined();
+      expect(Buffer.byteLength(reply.body, 'utf8')).toBeLessThan(ESTIMATE_ERROR_LIMIT);
     } finally {
       await app.close();
     }

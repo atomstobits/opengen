@@ -1248,4 +1248,203 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       }
     }
   });
+
+  it('returns actionable size, closest-aspect-ratio, and audio hints with validated suggestedRequest and safe dry-run coercions', async () => {
+    const app = await buildApp({
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+    });
+    const callReadonly = async (args: Record<string, unknown>) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/mcp/readonly',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'estimate_cost', arguments: args },
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().result;
+    };
+
+    try {
+      // 1. openai/gpt-image-2 invalid input.size returns allowedValues.size, suggestedFix, and validated suggestedRequest preserving all envelope constraints (routing, maxCostMicros, webhook, queue deadline).
+      const deadlineIso = '2027-01-02T00:00:00.000Z';
+      const badSize = await callReadonly({
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        maxCostMicros: 120_000,
+        routing: { fallback: false },
+        input: { prompt: 'Studio ceramic mug', size: { width: 512, height: 512 } },
+      });
+      expect(badSize.isError).toBe(true);
+      expect(badSize.structuredContent.error.code).toBe('invalid_generation');
+      expect(badSize.structuredContent.error.allowedValues.size).toContain('multiples of 16');
+      expect(badSize.structuredContent.error.suggestedFix).toContain('"width": 1024');
+      expect(badSize.structuredContent.error.suggestedRequest).toMatchObject({
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        maxCostMicros: 120_000,
+        routing: { fallback: false },
+        input: { prompt: 'Studio ceramic mug', size: { width: 1024, height: 1024 } },
+      });
+      const retriedSize = await callReadonly(badSize.structuredContent.error.suggestedRequest);
+      expect(retriedSize.isError).not.toBe(true);
+
+      // REST single estimate preserves queueStartDeadlineAt, webhookUrl, and webhookEvents too.
+      const restEnvelopeRes = await app.inject({
+        method: 'POST',
+        url: '/v1/pricing/estimate',
+        payload: {
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
+          maxCostMicros: 120_000,
+          routing: { fallback: false },
+          queueStartDeadlineAt: deadlineIso,
+          webhookUrl: 'https://hooks.example.com/opengen',
+          webhookEvents: ['generation.completed', 'generation.failed'],
+          input: { prompt: 'Studio ceramic mug', size: { width: 512, height: 512 } },
+        },
+      });
+      expect(restEnvelopeRes.statusCode).toBe(400);
+      expect(restEnvelopeRes.json().error.suggestedRequest).toMatchObject({
+        maxCostMicros: 120_000,
+        routing: { fallback: false },
+        queueStartDeadlineAt: deadlineIso,
+        webhookUrl: 'https://hooks.example.com/opengen',
+        webhookEvents: ['generation.completed', 'generation.failed'],
+        input: { prompt: 'Studio ceramic mug', size: { width: 1024, height: 1024 } },
+      });
+
+      // 2. unsupported_aspect_ratio picks numerically closest allowed ratio (4:5 -> 3:4, 2:1 -> 16:9).
+      const badPortrait = await callReadonly({
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        input: { prompt: 'Portrait', aspectRatio: '4:5' },
+      });
+      expect(badPortrait.isError).toBe(true);
+      expect(badPortrait.structuredContent.error.suggestedFix).toContain('"3:4"');
+      expect(badPortrait.structuredContent.error.suggestedRequest.input.aspectRatio).toBe('3:4');
+
+      const badWide = await callReadonly({
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        input: { prompt: 'Banner', aspectRatio: '2:1' },
+      });
+      expect(badWide.isError).toBe(true);
+      expect(badWide.structuredContent.error.suggestedFix).toContain('"16:9"');
+      expect(badWide.structuredContent.error.suggestedRequest.input.aspectRatio).toBe('16:9');
+
+      // 2b. Batch validation preserves the { requests: [...] } envelope and scopes repairs strictly per batch item.
+      const badBatch = await callReadonly({
+        requests: [
+          {
+            modelId: 'bytedance/seedance-2.5',
+            operation: 'text-to-video',
+            input: { prompt: 'Ocean waves', duration: 10, bogusField: true },
+          },
+          {
+            modelId: 'bytedance/seed-audio-1.5',
+            operation: 'text-to-audio',
+            input: { prompt: 'Warm rain', duration: 10 },
+          },
+        ],
+      });
+      expect(badBatch.isError).toBe(true);
+      expect(badBatch.structuredContent.error.suggestedRequest).toEqual({
+        requests: [
+          {
+            modelId: 'bytedance/seedance-2.5',
+            operation: 'text-to-video',
+            input: { prompt: 'Ocean waves', duration: 10 },
+          },
+          {
+            modelId: 'bytedance/seed-audio-1.5',
+            operation: 'text-to-audio',
+            input: { prompt: 'Warm rain' },
+          },
+        ],
+      });
+      const retriedBatch = await callReadonly(badBatch.structuredContent.error.suggestedRequest);
+      expect(retriedBatch.isError).not.toBe(true);
+      const restRetriedBatch = await app.inject({
+        method: 'POST',
+        url: '/v1/pricing/estimate/batch',
+        payload: badBatch.structuredContent.error.suggestedRequest,
+      });
+      expect(restRetriedBatch.statusCode).toBe(200);
+
+      // 3. bytedance/seed-audio-1.5 dry-run accepts input.text -> prompt, and strips unsupported duration in suggestedRequest.
+      const audioByText = await callReadonly({
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-audio',
+        input: { text: 'Warm afternoon rain on a tin roof' },
+      });
+      expect(audioByText.isError).not.toBe(true);
+
+      const audioWithDuration = await callReadonly({
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-audio',
+        input: { prompt: 'Warm rain', duration: 10 },
+      });
+      expect(audioWithDuration.isError).toBe(true);
+      expect(audioWithDuration.structuredContent.error.suggestedFix).toContain('input.duration');
+      expect(audioWithDuration.structuredContent.error.suggestedRequest).toEqual({
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-audio',
+        input: { prompt: 'Warm rain' },
+      });
+      const retriedAudio = await callReadonly(
+        audioWithDuration.structuredContent.error.suggestedRequest,
+      );
+      expect(retriedAudio.isError).not.toBe(true);
+
+      // 4. Safe synonyms: landscape -> 16:9, width+height -> size, format -> outputFormat, n -> count.
+      const synonymImage = await callReadonly({
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        input: { prompt: 'Ceramic mug', aspectRatio: 'landscape', n: 2, format: 'png' },
+      });
+      expect(synonymImage.isError).not.toBe(true);
+
+      const widthHeightImage = await callReadonly({
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        input: { prompt: 'Ceramic mug', width: 1024, height: 1024 },
+      });
+      expect(widthHeightImage.isError).not.toBe(true);
+
+      // 5. Dry-run-only size "1024x1024" translates to resolution+aspectRatio only when BOTH components are supported.
+      const dryRunSizePreset = await callReadonly({
+        modelId: 'google/nano-banana-3',
+        operation: 'text-to-image',
+        input: { prompt: 'Ceramic mug', size: '1024x1024' },
+      });
+      expect(dryRunSizePreset.isError).not.toBe(true);
+
+      // Unsupported 4K size preset on a 1080p-max video model must NOT silently drop 4K and estimate 720p.
+      const unsupportedVideo4kSize = await callReadonly({
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        input: { prompt: 'Ocean waves', size: '3840x2160' },
+      });
+      expect(unsupportedVideo4kSize.isError).toBe(true);
+      expect(unsupportedVideo4kSize.structuredContent.error.code).toBe('invalid_generation');
+      expect(unsupportedVideo4kSize.structuredContent.error.suggestedFix).toContain('input.size');
+
+      // Verify generate stays strict on dry-run-only input.text and non-size models.
+      expect(() =>
+        parseGenerationRequest({
+          modelId: 'bytedance/seed-audio-1.5',
+          operation: 'text-to-audio',
+          input: { text: 'Warm rain' },
+        }),
+      ).toThrow();
+    } finally {
+      await app.close();
+    }
+  });
 });

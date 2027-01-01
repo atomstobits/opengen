@@ -3363,7 +3363,8 @@ export function Playground({
     !authorityPending &&
     session.authenticated &&
     workspaceTab === 'playground' &&
-    ((publicSignup?.offer?.freeQuotaLimit ?? 0) > 0 ||
+    (webEditionClient.edition === 'ee' ||
+      (publicSignup?.offer?.freeQuotaLimit ?? 0) > 0 ||
       (effectivePromotionBanner?.freeQuotaLimit ?? 0) > 0),
   );
   const hasTopContextBar = Boolean((signedOutBanner && signInNotice) || showSignedInContextBar);

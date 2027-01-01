@@ -160,9 +160,60 @@ export function WorkspaceSidebar({
   const [switchError, setSwitchError] = useState('');
   const switcherRef = useRef<HTMLDivElement | null>(null);
   const switcherTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+  const [navScrollEdges, setNavScrollEdges] = useState<{ start: boolean; end: boolean }>({
+    start: false,
+    end: false,
+  });
   const listControllerRef = useRef<AbortController | null>(null);
   const switchControllerRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof window === 'undefined') return;
+    const syncEdges = () => {
+      const maxScroll = Math.max(0, nav.scrollWidth - nav.clientWidth);
+      const start = maxScroll > 4 && nav.scrollLeft > 4;
+      const end = maxScroll > 4 && nav.scrollLeft < maxScroll - 4;
+      setNavScrollEdges((prev) =>
+        prev.start === start && prev.end === end ? prev : { start, end },
+      );
+    };
+    const centerActiveTab = () => {
+      if (nav.scrollWidth <= nav.clientWidth) return;
+      const activeEl = nav.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!activeEl) return;
+      const navRect = nav.getBoundingClientRect();
+      const activeRect = activeEl.getBoundingClientRect();
+      const maxScroll = Math.max(0, nav.scrollWidth - nav.clientWidth);
+      const targetLeft =
+        nav.scrollLeft +
+        (activeRect.left - navRect.left) -
+        (nav.clientWidth - activeRect.width) / 2;
+      nav.scrollLeft = Math.min(maxScroll, Math.max(0, targetLeft));
+    };
+    const mediaQuery = window.matchMedia?.('(max-width: 900px)');
+    let wasMobileStrip = Boolean(mediaQuery?.matches);
+    if (wasMobileStrip) {
+      centerActiveTab();
+    }
+    syncEdges();
+    const handleViewportResize = () => {
+      const isMobileStrip = Boolean(mediaQuery?.matches);
+      if (isMobileStrip && !wasMobileStrip) {
+        centerActiveTab();
+      }
+      wasMobileStrip = isMobileStrip;
+      syncEdges();
+    };
+    nav.addEventListener('scroll', syncEdges, { passive: true });
+    window.addEventListener('resize', handleViewportResize, { passive: true });
+    return () => {
+      nav.removeEventListener('scroll', syncEdges);
+      window.removeEventListener('resize', handleViewportResize);
+    };
+  }, [activeSection, isTeamWorkspace, session.isOperator]);
 
   const authorityKey = `${workspaceId ?? ''}:${session.recoveryScope ?? ''}`;
   const authorityKeyRef = useRef(authorityKey);
@@ -488,7 +539,13 @@ export function WorkspaceSidebar({
           </div>
         )}
       </div>
-      <nav className="account-nav-groups" aria-label="Account navigation">
+      <nav
+        ref={navRef}
+        className="account-nav-groups"
+        aria-label="Account navigation"
+        data-scroll-start={navScrollEdges.start ? 'true' : undefined}
+        data-scroll-end={navScrollEdges.end ? 'true' : undefined}
+      >
         {groups.map((group) => (
           <div className="account-nav-group" key={group.label}>
             <span className="account-nav-group-header">
