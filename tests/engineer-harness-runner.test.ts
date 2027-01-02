@@ -202,6 +202,61 @@ describe('GitHubClient single-job batching and cost-mitigation methods', () => {
       'Invalid workflow run ID',
     );
   });
+
+  it('retains a lower-ID pending run cancelled after a higher-ID successful run started', async () => {
+    const fetchMock = vi.fn(async (input: string) => {
+      if (
+        input.endsWith(
+          '/actions/workflows/engineer-harness.yml/runs?status=completed&per_page=100&page=1',
+        )
+      ) {
+        return jsonResponse({
+          workflow_runs: [
+            {
+              id: 101,
+              event: 'workflow_run',
+              status: 'completed',
+              conclusion: 'success',
+              created_at: '2027-01-01T00:00:01Z',
+              run_started_at: '2027-01-01T00:00:02Z',
+              updated_at: '2027-01-01T00:00:10Z',
+            },
+            {
+              id: 100,
+              event: 'pull_request_target',
+              status: 'completed',
+              conclusion: 'cancelled',
+              created_at: '2027-01-01T00:00:00Z',
+              updated_at: '2027-01-01T00:00:05Z',
+            },
+            {
+              id: 99,
+              event: 'issue_comment',
+              status: 'completed',
+              conclusion: 'cancelled',
+              created_at: '2026-12-31T23:55:00Z',
+              updated_at: '2026-12-31T23:56:00Z',
+            },
+          ],
+        });
+      }
+      if (input.endsWith('/actions/runs/101/jobs?per_page=10')) {
+        return jsonResponse({ jobs: [{ conclusion: 'success' }] });
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new GitHubClient({
+      owner: 'atomstobits',
+      repo: 'opengen',
+      token: 'test-token',
+      apiBaseUrl: 'https://github.test',
+    });
+
+    await expect(client.listSupersededHarnessRunEvents(102)).resolves.toEqual([
+      'pull_request_target',
+    ]);
+  });
 });
 
 describe('runner parsePrNumbers, base-edit handoff, and resolveSyncAllPlan', () => {
@@ -310,6 +365,19 @@ describe('runner parsePrNumbers, base-edit handoff, and resolveSyncAllPlan', () 
     await expect(
       resolveSyncAllPlan({ PR_NUMBERS: '42', GITHUB_RUN_ID: '602' }, client),
     ).resolves.toEqual({ prNumbers: [42, 7, 8, 9], reconcileMain: true });
+    expect(client.listOpenPullRequestNumbers).toHaveBeenCalledWith(null, 'all');
+
+    // Rerunning an older workflow run (GITHUB_RUN_ATTEMPT > 1) forces a full open-PR sweep and
+    // reconcileMain even when displaced pending runs have higher run IDs than GITHUB_RUN_ID.
+    client.listSupersededHarnessRunEvents.mockClear();
+    client.listOpenPullRequestNumbers.mockClear();
+    await expect(
+      resolveSyncAllPlan(
+        { PR_NUMBERS: '42', GITHUB_RUN_ID: '150', GITHUB_RUN_ATTEMPT: '2' },
+        client,
+      ),
+    ).resolves.toEqual({ prNumbers: [42, 7, 8, 9], reconcileMain: true });
+    expect(client.listSupersededHarnessRunEvents).not.toHaveBeenCalled();
     expect(client.listOpenPullRequestNumbers).toHaveBeenCalledWith(null, 'all');
   });
 });

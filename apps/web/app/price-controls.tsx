@@ -34,7 +34,6 @@ export function ModelSelect<T extends { id: string; name: string }>({
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const typed = useRef({ text: '', time: 0 });
-  const openedEarly = useRef(false);
   const [active, setActive] = useState<number | null>(null);
   const expanded = active !== null;
   const selected = options.findIndex((item) => item.id === model.id);
@@ -43,21 +42,8 @@ export function ModelSelect<T extends { id: string; name: string }>({
   const [ready, setReady] = useState(false);
 
   useLayoutEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    if (list.current!.matches(':popover-open')) {
-      // React 19 selective hydration can hydrate on click and immediately replay `onClick` in the
-      // same event turn; suppress that duplicate toggle so an early click does not self-close.
-      openedEarly.current = true;
-      setActive(selected);
-      timer = setTimeout(() => {
-        openedEarly.current = false;
-      }, 0);
-    }
+    if (list.current!.matches(':popover-open')) setActive(selected);
     setReady(true);
-    return () => {
-      if (timer !== undefined) clearTimeout(timer);
-      openedEarly.current = false;
-    };
     // Only the first render can follow an early click.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -161,14 +147,7 @@ export function ModelSelect<T extends { id: string; name: string }>({
         aria-activedescendant={expanded ? id + '-' + active : undefined}
         popoverTarget={ready ? undefined : id}
         onKeyDown={keyDown}
-        onClick={() => {
-          if (openedEarly.current) {
-            openedEarly.current = false;
-            setActive(selected);
-            return;
-          }
-          setActive(expanded ? null : selected);
-        }}
+        onClick={() => setActive(expanded ? null : selected)}
       >
         <ModelIcon modelId={model.id} />
         <span>{model.name}</span>

@@ -476,6 +476,9 @@ const harnessWorkflowRunsResponseSchema = z.object({
       event: z.string(),
       status: z.string().nullable(),
       conclusion: z.string().nullable(),
+      created_at: z.string().optional(),
+      run_started_at: z.string().nullable().optional(),
+      updated_at: z.string().optional(),
     }),
   ),
 });
@@ -845,8 +848,16 @@ export class GitHubClient {
     if (!Number.isSafeInteger(currentRunId) || currentRunId < 1) {
       throw new Error(`Invalid workflow run ID: ${String(currentRunId)}`);
     }
+    const parseTimestampMs = (value: string | null | undefined): number | null => {
+      if (value === undefined || value === null || value === '') {
+        return null;
+      }
+      const parsed = Date.parse(value);
+      return Number.isNaN(parsed) ? null : parsed;
+    };
     const unprocessedEvents = new Set<string>();
     let successJobChecks = 0;
+    let cleanBoundaryStartMs: number | null = null;
     for (let page = 1; page <= maxPages; page += 1) {
       // Do not filter by `branch=main`: pull_request_target runs record the PR's
       // head_branch while still executing from the default branch under the same lock.
@@ -863,6 +874,17 @@ export class GitHubClient {
         if (run.conclusion === 'skipped') {
           continue;
         }
+        if (cleanBoundaryStartMs !== null) {
+          // A lower-ID pending run can be cancelled AFTER a higher-ID run acquired the lock and
+          // started executing. Keep any non-success run updated at or after that clean run started.
+          if (run.conclusion !== 'success') {
+            const runUpdatedMs = parseTimestampMs(run.updated_at ?? run.created_at);
+            if (runUpdatedMs === null || runUpdatedMs >= cleanBoundaryStartMs) {
+              unprocessedEvents.add(run.event);
+            }
+          }
+          continue;
+        }
         if (run.conclusion === 'success') {
           // A job-level `if: false` skip can still report workflow-level conclusion="success".
           // Only a run with an executed successful job establishes a clean recovery boundary.
@@ -875,7 +897,12 @@ export class GitHubClient {
           if (!(await this.hasSuccessfulWorkflowJob(run.id))) {
             continue;
           }
-          return [...unprocessedEvents];
+          const startedAtMs = parseTimestampMs(run.run_started_at ?? run.created_at);
+          if (startedAtMs === null) {
+            return [...unprocessedEvents];
+          }
+          cleanBoundaryStartMs = startedAtMs;
+          continue;
         }
         // Cancelled, failed, timed-out, or other non-success completed runs do not establish a
         // recovery boundary: retain their event and keep walking back to the last clean run.
@@ -884,6 +911,16 @@ export class GitHubClient {
       if (runs.length < 100) {
         return [...unprocessedEvents];
       }
+      if (cleanBoundaryStartMs !== null) {
+        const oldestOnPage = orderedRuns[orderedRuns.length - 1];
+        const oldestCreatedMs = parseTimestampMs(oldestOnPage?.created_at);
+        if (oldestCreatedMs === null || oldestCreatedMs < cleanBoundaryStartMs - 60 * 60 * 1000) {
+          return [...unprocessedEvents];
+        }
+      }
+    }
+    if (cleanBoundaryStartMs !== null) {
+      return [...unprocessedEvents];
     }
     unprocessedEvents.add('workflow_dispatch');
     unprocessedEvents.add('push');

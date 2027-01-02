@@ -144,13 +144,13 @@ export const readBaseEditPrNumber = async (artifactPath: string): Promise<number
   return pullRequestNumber;
 };
 
-const parseOptionalRunId = (raw: string | undefined): number | null => {
+const parseOptionalPositiveInt = (raw: string | undefined): number | null => {
   const trimmed = raw?.trim() ?? '';
   if (trimmed === '' || !/^[1-9]\d*$/.test(trimmed)) {
     return null;
   }
-  const runId = Number(trimmed);
-  return Number.isSafeInteger(runId) && runId > 0 ? runId : null;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
 };
 
 const selectSweepFilter = (supersededEvents: readonly string[]): OpenPullRequestFilter | null => {
@@ -209,9 +209,14 @@ export const resolveSyncAllPlan = async (
     }
   }
 
-  const currentRunId = parseOptionalRunId(environment['GITHUB_RUN_ID']);
+  const runAttempt = parseOptionalPositiveInt(environment['GITHUB_RUN_ATTEMPT']);
+  const currentRunId = parseOptionalPositiveInt(environment['GITHUB_RUN_ID']);
   const supersededEvents =
-    currentRunId !== null ? await client.listSupersededHarnessRunEvents(currentRunId) : [];
+    runAttempt !== null && runAttempt > 1
+      ? ['workflow_dispatch', 'push']
+      : currentRunId !== null
+        ? await client.listSupersededHarnessRunEvents(currentRunId)
+        : [];
 
   if (supersededEvents.some((event) => RECONCILE_SUPERSEDED_EVENTS.has(event))) {
     reconcileMain = true;
