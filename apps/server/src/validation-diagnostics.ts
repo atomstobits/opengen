@@ -6,7 +6,11 @@ import {
   generationSchema,
 } from '@media-router/contracts/generation';
 
-export const KNOWN_ENVELOPE_FIELDS = new Set(Object.keys(generationSchema.shape));
+export const KNOWN_ENVELOPE_FIELDS = new Set([
+  ...Object.keys(generationSchema.shape),
+  'id',
+  'model',
+]);
 export const KNOWN_INPUT_FIELDS = new Set(Object.keys(generationArgumentSchema.shape));
 export const KNOWN_METADATA_FIELDS = new Set(['project', 'tags']);
 export const KNOWN_FEE_ACCEPTANCE_FIELDS = new Set(['policyId', 'policyVersion']);

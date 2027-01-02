@@ -943,13 +943,55 @@ describe('OSS vendor-neutral telemetry hooks', () => {
       });
       expect(healthyBatch.isError).not.toBe(true);
 
-      // 6. Pre-executeOperation invalid_request on get_model and estimate_cost emits mcp_bad_request log and telemetry.
+      // 6. Pre-executeOperation invalid_request on get_model, single estimate_cost, and later batch alias errors.
       const missingGetModel = await callTool('/mcp/readonly', 'get_model', {});
       expect(missingGetModel.isError).toBe(true);
       const missingOpEstimate = await callTool('/mcp', 'estimate_cost', {
         model: 'google/nano-banana-2',
       });
       expect(missingOpEstimate.isError).toBe(true);
+
+      // 6b. Conflicting alias on requests[1] must attribute requests[1] (video / model_id: null), never valid requests[0] (image).
+      const batchAliasConflict = await callTool('/mcp/readonly', 'estimate_cost', {
+        requests: [
+          {
+            model: 'google/nano-banana-3',
+            operation: 'text-to-image',
+            input: { prompt: 'Valid first request' },
+          },
+          {
+            model: 'minimax/h3',
+            id: 'bytedance/seedance-2.5',
+            operation: 'text-to-video',
+            input: { prompt: 'Conflicting second request' },
+          },
+        ],
+      });
+      expect(batchAliasConflict.isError).toBe(true);
+      expect(batchAliasConflict.structuredContent.error.issues).toEqual([
+        expect.objectContaining({ code: 'invalid_value', field: 'requests[1].modelId' }),
+      ]);
+
+      // 6c. Blank alias on requests[1] with valid modelId attributes requests[1] (minimax/h3, text-to-video), never requests[0].
+      const batchBlankAlias = await callTool('/mcp', 'estimate_cost', {
+        requests: [
+          {
+            model: 'google/nano-banana-3',
+            operation: 'text-to-image',
+            input: { prompt: 'Valid first request' },
+          },
+          {
+            modelId: 'minimax/h3',
+            id: '   ',
+            operation: 'text-to-video',
+            input: { prompt: 'Blank alias on second request' },
+          },
+        ],
+      });
+      expect(batchBlankAlias.isError).toBe(true);
+      expect(batchBlankAlias.structuredContent.error.issues).toEqual([
+        expect.objectContaining({ code: 'invalid_value', field: 'requests[1].id' }),
+      ]);
 
       expect(events).toEqual(
         expect.arrayContaining([
@@ -1014,6 +1056,32 @@ describe('OSS vendor-neutral telemetry hooks', () => {
               error_code: 'invalid_request',
             }),
           }),
+          expect.objectContaining({
+            name: 'mcp_readonly_tool_called',
+            properties: expect.objectContaining({
+              tool_name: 'estimate_cost',
+              model_id: null,
+              operation: 'text-to-video',
+              is_error: true,
+              error_code: 'invalid_request',
+              first_issue_code: 'invalid_value',
+              first_issue_field: 'modelId',
+            }),
+          }),
+          expect.objectContaining({
+            name: 'mcp_tool_called',
+            distinctId: 'user-diag-1',
+            properties: expect.objectContaining({
+              endpoint: '/mcp',
+              tool_name: 'estimate_cost',
+              model_id: 'minimax/h3',
+              operation: 'text-to-video',
+              is_error: true,
+              error_code: 'invalid_request',
+              first_issue_code: 'invalid_value',
+              first_issue_field: 'id',
+            }),
+          }),
         ]),
       );
 
@@ -1021,6 +1089,7 @@ describe('OSS vendor-neutral telemetry hooks', () => {
         (e) =>
           e.name === 'mcp_readonly_tool_called' &&
           e.properties?.tool_name === 'estimate_cost' &&
+          e.properties?.error_code === 'invalid_generation' &&
           e.properties?.model_id === null,
       );
       expect(secretOpEvent).toBeDefined();
@@ -1028,7 +1097,7 @@ describe('OSS vendor-neutral telemetry hooks', () => {
       expect(secretOpEvent?.properties?.is_error).toBe(true);
       expect(secretOpEvent?.properties?.error_code).toBe('invalid_generation');
 
-      expect(badRequestLogs).toHaveLength(6);
+      expect(badRequestLogs).toHaveLength(8);
       expect(badRequestLogs).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -1074,6 +1143,27 @@ describe('OSS vendor-neutral telemetry hooks', () => {
             toolName: 'estimate_cost',
             errorCode: 'invalid_request',
             modelId: 'google/nano-banana-2',
+          }),
+          expect.objectContaining({
+            event: 'mcp_bad_request',
+            endpoint: '/mcp/readonly',
+            toolName: 'estimate_cost',
+            errorCode: 'invalid_request',
+            issueCount: 1,
+            firstIssueCode: 'invalid_value',
+            firstIssueField: 'modelId',
+            operation: 'text-to-video',
+          }),
+          expect.objectContaining({
+            event: 'mcp_bad_request',
+            endpoint: '/mcp',
+            toolName: 'estimate_cost',
+            errorCode: 'invalid_request',
+            issueCount: 1,
+            firstIssueCode: 'invalid_value',
+            firstIssueField: 'id',
+            modelId: 'minimax/h3',
+            operation: 'text-to-video',
           }),
         ]),
       );

@@ -1676,9 +1676,18 @@ function formatStatusError(error: unknown): CallToolResult {
   };
 }
 
-function invalidArgsError(message: string): CallToolResult {
+function invalidArgsError(message: string, issues?: readonly GenerationIssue[]): CallToolResult {
   return {
-    ...compactResult({ error: { code: 'invalid_request', message } }, message),
+    ...compactResult(
+      {
+        error: {
+          code: 'invalid_request',
+          message,
+          ...(issues && issues.length > 0 ? { issues } : {}),
+        },
+      },
+      message,
+    ),
     isError: true,
   };
 }
@@ -2113,17 +2122,20 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         entry: Record<string, unknown>,
         opts: { allowId: boolean; allowRoute: boolean; inferSingleOp: boolean },
       ): { modelId: string | null; operation?: string } => {
-        const rawCandidates: unknown[] = [
-          entry.modelId,
-          entry.model,
-          ...(opts.allowId ? [entry.id] : []),
-          ...(opts.allowRoute ? [entry.routeId] : []),
-        ];
+        const candidateValues = [entry.modelId, entry.model, ...(opts.allowId ? [entry.id] : [])]
+          .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+          .map((value) => value.trim());
+        const hasConflictingIds = new Set(candidateValues).size > 1;
         let rawModel: string | null = null;
-        for (const candidate of rawCandidates) {
-          if (typeof candidate === 'string' && candidate.trim().length > 0) {
-            rawModel = candidate;
-            break;
+        if (!hasConflictingIds) {
+          if (candidateValues.length > 0) {
+            rawModel = candidateValues[0]!;
+          } else if (
+            opts.allowRoute &&
+            typeof entry.routeId === 'string' &&
+            entry.routeId.trim().length > 0
+          ) {
+            rawModel = entry.routeId.trim();
           }
         }
         const modelId = resolveTelemetryModelId(rawModel);
@@ -4334,21 +4346,30 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               let trimmedEntryId: string | undefined;
               if (hasId) {
                 if (typeof entry.id !== 'string' || !entry.id.trim()) {
-                  return invalidArgsError(`requests[${index}].id must be a non-empty string.`);
+                  const message = `requests[${index}].id must be a non-empty string.`;
+                  return invalidArgsError(message, [
+                    { code: 'invalid_value', field: `requests[${index}].id`, message },
+                  ]);
                 }
                 trimmedEntryId = entry.id.trim();
               }
               let trimmedEntryModel: string | undefined;
               if (hasModel) {
                 if (typeof entry.model !== 'string' || !entry.model.trim()) {
-                  return invalidArgsError(`requests[${index}].model must be a non-empty string.`);
+                  const message = `requests[${index}].model must be a non-empty string.`;
+                  return invalidArgsError(message, [
+                    { code: 'invalid_value', field: `requests[${index}].model`, message },
+                  ]);
                 }
                 trimmedEntryModel = entry.model.trim();
               }
               let trimmedEntryModelId: string | undefined;
               if (entry.modelId !== undefined) {
                 if (typeof entry.modelId !== 'string' || !entry.modelId.trim()) {
-                  return invalidArgsError(`requests[${index}].modelId must be a non-empty string.`);
+                  const message = `requests[${index}].modelId must be a non-empty string.`;
+                  return invalidArgsError(message, [
+                    { code: 'invalid_value', field: `requests[${index}].modelId`, message },
+                  ]);
                 }
                 trimmedEntryModelId = entry.modelId.trim();
               }
@@ -4358,9 +4379,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 trimmedEntryModel,
               ].filter((value): value is string => Boolean(value));
               if (new Set(providedEntryIds).size > 1) {
-                return invalidArgsError(
-                  `requests[${index}] must provide one of modelId, id, or model (or identical values), not conflicting identifiers.`,
-                );
+                const message = `requests[${index}] must provide one of modelId, id, or model (or identical values), not conflicting identifiers.`;
+                return invalidArgsError(message, [
+                  { code: 'invalid_value', field: `requests[${index}].modelId`, message },
+                ]);
               }
               const { id: _entryAliasId, model: _entryAliasModel, ...restEntry } = entry;
               normalizedRequests.push(
