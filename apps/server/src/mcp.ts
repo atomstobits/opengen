@@ -3933,9 +3933,27 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 },
               };
               const isSerializedJson = existingText.trimStart().startsWith('{');
-              const cleanedText = isSerializedJson
-                ? JSON.stringify(cleanedPayload)
-                : existingText.replaceAll(DRY_RUN_PLACEHOLDER_IMAGE_URL, '<upload-media-url>');
+              const errorRecord = errContainer?.error;
+              const repairNote =
+                typeof errorRecord?.hint === 'string' && errorRecord.hint.trim().length > 0
+                  ? errorRecord.hint
+                  : typeof errorRecord?.suggestedFix === 'string' &&
+                      errorRecord.suggestedFix.trim().length > 0
+                    ? errorRecord.suggestedFix
+                    : undefined;
+              const summaryParts = [
+                typeof errorRecord?.message === 'string' && errorRecord.message.trim().length > 0
+                  ? errorRecord.message
+                  : undefined,
+                repairNote,
+              ].filter((part): part is string => Boolean(part));
+              const cleanedText = (
+                isSerializedJson
+                  ? summaryParts.length > 0
+                    ? summaryParts.join(' ')
+                    : 'Request validation failed. Check error.suggestedFix and error.suggestedRequest.'
+                  : existingText
+              ).replaceAll(DRY_RUN_PLACEHOLDER_IMAGE_URL, '<upload-media-url>');
               return {
                 ...compactResult(cleanedPayload, cleanedText),
                 isError: true,

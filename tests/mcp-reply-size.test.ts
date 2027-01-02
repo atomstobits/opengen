@@ -1131,4 +1131,64 @@ describe('the size of an enriched free-generation success reply', () => {
       await app.close();
     }
   });
+
+  it('keeps pre-upload estimate_cost replies and sanitized validation errors concise plain text without placeholder leaks', async () => {
+    const ESTIMATE_ERROR_LIMIT = 8 * KB;
+    const app = await buildApp({
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+    });
+    const callReadonly = async (args: Record<string, unknown>) => {
+      const reply = await app.inject({
+        url: '/mcp/readonly',
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'estimate_cost', arguments: args },
+        },
+      });
+      expect(reply.statusCode).toBe(200);
+      return {
+        bytes: Buffer.byteLength(reply.body, 'utf8'),
+        result: reply.json().result,
+      };
+    };
+    try {
+      // Pre-upload dry-run success stays under toolLimits.estimate_cost with plain-text summary + disclosure.
+      const preUploadOk = await callReadonly({
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        input: { duration: 5, resolution: '720p' },
+      });
+      expect(preUploadOk.result.isError).not.toBe(true);
+      expect(preUploadOk.bytes).toBeLessThan(toolLimits.estimate_cost!);
+      expect(preUploadOk.result.content[0].text).not.toMatch(/^\s*\{/);
+      expect(preUploadOk.result.content[0].text).toContain('assumes 1 input frame');
+      expect(preUploadOk.result.content[0].text).not.toContain('opengen.invalid');
+
+      // Sanitized validation error summarizes the failure in plain text (never duplicated JSON) and strips placeholder media.
+      const preUploadErr = await callReadonly({
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        input: { prompt: 'Slow pan', duration: 2, resolution: '720p' },
+      });
+      expect(preUploadErr.result.isError).toBe(true);
+      expect(preUploadErr.bytes).toBeLessThan(ESTIMATE_ERROR_LIMIT);
+      const errText = preUploadErr.result.content[0].text as string;
+      expect(errText).not.toMatch(/^\s*\{/);
+      expect(errText).toContain('Set input.duration to');
+      expect(errText).not.toContain('opengen.invalid');
+      expect(preUploadErr.result.structuredContent.error.suggestedRequest?.input?.firstFrame).toBe(
+        undefined,
+      );
+      expect(JSON.stringify(preUploadErr.result.structuredContent)).not.toContain(
+        'opengen.invalid',
+      );
+    } finally {
+      await app.close();
+    }
+  });
 });
