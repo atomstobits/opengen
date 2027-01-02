@@ -7,7 +7,7 @@ name: Engineer Harness Fork Review
 # from the default branch with write permissions.
 on:
   pull_request_review:
-    types: [submitted]
+    types: [submitted, dismissed]
   pull_request_review_comment:
     types: [created]
 
@@ -15,21 +15,33 @@ permissions: {}
 
 jobs:
   signal:
+    concurrency:
+      group: engineer-harness-fork-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     if: >-
       ${{
         github.event.pull_request.head.repo.full_name != github.repository &&
+        github.event.pull_request.state == 'open' &&
+        !github.event.pull_request.draft &&
         (
           (
             github.event_name == 'pull_request_review' &&
             (
               github.event.review.user.login == (vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector') ||
               github.event.review.user.login == format('{0}[bot]', vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector') ||
-              github.event.review.state == 'approved' ||
-              github.event.review.state == 'changes_requested'
+              (
+                github.event.sender.type != 'Bot' &&
+                (
+                  github.event.review.state == 'approved' ||
+                  github.event.review.state == 'changes_requested' ||
+                  github.event.action == 'dismissed'
+                )
+              )
             )
           ) ||
           (
             github.event_name == 'pull_request_review_comment' &&
+            github.event.sender.type != 'Bot' &&
             github.event.comment.user.login != (vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector') &&
             github.event.comment.user.login != format('{0}[bot]', vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector')
           )

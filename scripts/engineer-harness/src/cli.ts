@@ -4,10 +4,15 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { loadConfigFromEnv } from './config.js';
-import { createInitialHarnessState, evaluateHarness } from './controller.js';
+import {
+  createInitialHarnessState,
+  ENGINEER_HARNESS_PR_LABELS,
+  evaluateHarness,
+} from './controller.js';
 import { GitHubClient } from './github-client.js';
 import { landPullRequest, MERGE_BASE_BRANCH, reconcileBehindPullRequests } from './merge.js';
 import { formatPlanIssueBody, PLAN_ISSUE_LABEL, type PlanIssueInput } from './plan-issue.js';
+import { resolveSyncAllPlan, runSyncAll } from './runner.js';
 import { formatHarnessStateComment } from './state-comment.js';
 
 const execFileAsync = promisify(execFile);
@@ -208,12 +213,21 @@ export const runSync = async (): Promise<void> => {
   const evaluation = evaluateHarness(snapshot, previousState, config);
   const nextStateComment = formatHarnessStateComment(evaluation.state, evaluation);
 
-  await client.ensureHarnessLabels();
+  const currentLabels = new Set(snapshot.labels);
+  const needsNewAgentLabel = evaluation.desiredLabels.some(
+    (label) =>
+      ENGINEER_HARNESS_PR_LABELS.some((candidate) => candidate === label) &&
+      !currentLabels.has(label),
+  );
+  if (needsNewAgentLabel) {
+    await client.ensureHarnessLabels();
+  }
   await client.syncIssueLabels(snapshot.number, snapshot.labels, evaluation.desiredLabels);
   await client.upsertHarnessStateComment(
     snapshot.number,
     existingStateComment?.id ?? null,
     nextStateComment,
+    existingStateComment?.body,
   );
 
   await client.reportReadyStatus(snapshot.headSha, evaluation.readyCheck, config.runUrl);
@@ -378,8 +392,30 @@ export const runCreatePlanIssue = async (args: string[]): Promise<void> => {
   process.stdout.write(`Created plan issue #${issue.number}: ${issue.url}\n`);
 };
 
+export const runSyncAllCommand = async (): Promise<void> => {
+  const config = loadConfigFromEnv(process.env);
+  const client = await createRepositoryClientFromEnv();
+  const mergeClient = await createMergeClientFromEnv();
+  const plan = await resolveSyncAllPlan(process.env, client);
+  const result = await runSyncAll(client, mergeClient, plan, config, {
+    isGitHubActions: isGitHubActionsEnv(),
+  });
+  if (result.failed.length > 0) {
+    throw new Error(
+      `Engineer harness failed on ${result.failed.length} pull request(s): ${result.failed
+        .map((failure) => `#${failure.prNumber}: ${failure.message}`)
+        .join('; ')}`,
+    );
+  }
+};
+
 export const main = async (argv: string[] = process.argv.slice(2)): Promise<void> => {
   const command = argv[0];
+  if (command === 'sync-all') {
+    await runSyncAllCommand();
+    return;
+  }
+
   if (command === 'sync') {
     await runSync();
     return;
@@ -401,7 +437,7 @@ export const main = async (argv: string[] = process.argv.slice(2)): Promise<void
   }
 
   throw new Error(
-    'Usage: node --import tsx scripts/engineer-harness/src/cli.ts <sync|merge|reconcile-main|create-plan-issue>',
+    'Usage: node --import tsx scripts/engineer-harness/src/cli.ts <sync-all|sync|merge|reconcile-main|create-plan-issue>',
   );
 };
 

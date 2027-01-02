@@ -1,5 +1,6 @@
 import { catalog } from '@media-router/catalog';
 import { expect, type Page } from '@playwright/test';
+import { hydrated } from './hydration-helpers';
 
 export async function expectPlaygroundModel(page: Page, modelId: string) {
   await expect(
@@ -9,6 +10,7 @@ export async function expectPlaygroundModel(page: Page, modelId: string) {
 
 export async function selectPlaygroundModel(page: Page, modelId: string) {
   const trigger = page.getByRole('combobox', { name: 'Choose generation model', exact: true });
+  await hydrated(trigger);
   await trigger.click();
   const kind = catalog.models.find((m) => m.id === modelId)!.modality;
   await page
@@ -19,6 +21,7 @@ export async function selectPlaygroundModel(page: Page, modelId: string) {
     .getByRole('listbox', { name: 'Generation models', exact: true })
     .locator(`[role="option"][data-value="${modelId}"]`)
     .click();
+  await expectPlaygroundModel(page, modelId);
 }
 
 export async function expectPlaygroundOperation(page: Page, operation: string) {
@@ -29,5 +32,8 @@ export async function expectPlaygroundOperation(page: Page, operation: string) {
 }
 
 export async function selectPlaygroundOperation(page: Page, operation: string) {
-  await page.locator(`button[data-operation="${operation}"]`).click();
+  const button = page.locator(`button[data-operation="${operation}"]`);
+  await hydrated(button);
+  await button.click();
+  await expectPlaygroundOperation(page, operation);
 }

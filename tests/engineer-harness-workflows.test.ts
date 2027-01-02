@@ -1,8 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   hasCodexReviewRequest,
@@ -36,11 +34,7 @@ const controllerSource = readFileSync(
   'utf8',
 );
 
-const syncSection = harnessWorkflow.slice(
-  harnessWorkflow.indexOf('\n  sync:\n'),
-  harnessWorkflow.indexOf('\n  reconcile_behind:\n'),
-);
-const reconcileSection = harnessWorkflow.slice(harnessWorkflow.indexOf('\n  reconcile_behind:\n'));
+const syncSection = harnessWorkflow.slice(harnessWorkflow.indexOf('\n  sync:\n'));
 const jobCondition = (
   syncSection.match(/^ {4}if: >-\n {6}\$\{\{\n([\s\S]*?)\n {6}\}\}\n/m)?.[1] ?? ''
 )
@@ -51,7 +45,7 @@ const actorClause = (field: string): string =>
   `${field} == (vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector') || ${field} == format('{0}[bot]', vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector')`;
 
 describe('engineer-harness.yml workflow contract and security invariants', () => {
-  it('triggers on base-branch edits, Checks, and fork review signals while filtering noisy or unprivileged fork runs', () => {
+  it('consolidates sync and behind-branch reconciliation into one serialized job with noisy/bot/cancelled filters', () => {
     const onBlock = harnessWorkflow.slice(
       harnessWorkflow.indexOf('\non:\n'),
       harnessWorkflow.indexOf('\npermissions:\n'),
@@ -69,67 +63,61 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     expect(onBlock).toMatch(
       /pull_request_target:\n {4}types: \[opened, synchronize, reopened, ready_for_review, closed, converted_to_draft\]\n/,
     );
+    expect(onBlock).toMatch(/pull_request_review:\n {4}types: \[submitted, dismissed\]\n/);
+    expect(onBlock).toMatch(/issue_comment:\n {4}types: \[created, edited\]\n/);
     expect(onBlock).toMatch(
       /workflow_run:\n {4}workflows: \['Checks', 'Engineer Harness Fork Review', 'Engineer Harness Base Edit'\]\n {4}types: \[completed\]\n/,
     );
     expect(harnessWorkflow).toMatch(
       /permissions:\n {2}actions: read\n {2}checks: read\n {2}contents: write\n {2}issues: write\n {2}pull-requests: write\n {2}statuses: write\n/,
     );
-    expect(syncSection).toMatch(
-      /outputs:\n {6}status: \$\{\{ steps\.harness_sync\.outputs\.status \}\}\n {6}base_ref: \$\{\{ steps\.harness_sync\.outputs\.base_ref \}\}\n {6}land_result: \$\{\{ steps\.harness_merge\.outputs\.land_result \}\}\n/,
-    );
-    expect(syncSection).toContain("ENGINEER_HARNESS_DEFER_BEHIND: 'true'");
+
+    // Single job (no separate reconcile_behind runner).
+    const jobsBlock = harnessWorkflow.slice(harnessWorkflow.indexOf('\njobs:\n'));
+    expect([...jobsBlock.matchAll(/^ {2}([a-z_]+):$/gm)].map((m) => m[1])).toEqual(['sync']);
+    expect(harnessWorkflow).not.toContain('\n  reconcile_behind:\n');
+
     expect(syncSection).toContain(
       'ENGINEER_HARNESS_MERGE_TOKEN: ${{ secrets.ENGINEER_HARNESS_MERGE_TOKEN || secrets.ENGINEER_HARNESS_QUEUE_TOKEN }}',
     );
-    expect(reconcileSection).toContain('needs: [sync]');
-    expect(reconcileSection).toContain(
+    expect(syncSection).toContain('run: node scripts/engineer-harness/dist/cli.js sync-all');
+    expect(syncSection).toContain("github.event_name == 'workflow_dispatch'");
+    expect(syncSection).toContain(
       "(github.event_name == 'push' && github.ref == 'refs/heads/main')",
     );
-    expect(reconcileSection).toContain(
-      "(github.event.action == 'closed' && github.event.pull_request.merged == false && github.event.pull_request.base.ref == 'main')",
-    );
-    expect(reconcileSection).toContain(
-      "(github.event.action == 'converted_to_draft' && github.event.pull_request.base.ref == 'main')",
-    );
-    expect(reconcileSection.replace(/\s+/g, ' ')).toContain(
-      "( github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Engineer Harness Base Edit' && github.event.workflow_run.event == 'pull_request_target' && github.event.workflow_run.conclusion == 'success' )",
-    );
-    expect(reconcileSection).toContain("needs.sync.result == 'success'");
-    expect(reconcileSection).toContain("needs.sync.outputs.base_ref == 'main'");
-    expect(reconcileSection).toContain("needs.sync.outputs.status == 'needs-local-claude'");
-    expect(reconcileSection).toContain("needs.sync.outputs.status == 'halted'");
-    expect(reconcileSection).toContain("needs.sync.outputs.status == 'ready-human'");
-    expect(reconcileSection).toContain("needs.sync.outputs.status == 'awaiting-codex'");
-    expect(reconcileSection).toContain("needs.sync.outputs.land_result == 'behind-needs-refresh'");
-    expect(reconcileSection).toMatch(
-      /^ {4}concurrency:\n {6}group: engineer-harness-reconcile-main\n {6}cancel-in-progress: false\n/m,
-    );
-    expect(reconcileSection).toContain(
-      'ENGINEER_HARNESS_MERGE_TOKEN: ${{ secrets.ENGINEER_HARNESS_MERGE_TOKEN || secrets.ENGINEER_HARNESS_QUEUE_TOKEN }}',
-    );
-    expect(reconcileSection).toContain(
-      'run: node --import tsx scripts/engineer-harness/src/cli.ts reconcile-main',
-    );
 
-    const expectedClauses = [
-      "github.event_name != 'push'",
-      "( github.event_name != 'pull_request_target' || ( github.event.action != 'closed' && github.event.action != 'converted_to_draft' ) )",
-      "( github.event_name != 'workflow_run' || (github.event.workflow_run.name == 'Checks' && github.event.workflow_run.event == 'pull_request') || ( github.event.workflow_run.name == 'Engineer Harness Fork Review' && (github.event.workflow_run.event == 'pull_request_review' || github.event.workflow_run.event == 'pull_request_review_comment') && github.event.workflow_run.conclusion == 'success' ) || ( github.event.workflow_run.name == 'Engineer Harness Base Edit' && github.event.workflow_run.event == 'pull_request_target' && github.event.workflow_run.conclusion == 'success' ) )",
-      `( github.event_name != 'issue_comment' || ( github.event.issue.pull_request != null && ( ${actorClause('github.event.comment.user.login')} || contains(github.event.comment.body, '@codex') || contains(github.event.comment.body, 'codex-auto-review') ) ) )`,
-      `( github.event_name != 'pull_request_review' || ( github.event.pull_request.head.repo.full_name == github.repository && ( ${actorClause('github.event.review.user.login')} || github.event.review.state == 'approved' || github.event.review.state == 'changes_requested' ) ) )`,
-      `( github.event_name != 'pull_request_review_comment' || ( github.event.pull_request.head.repo.full_name == github.repository && github.event.comment.user.login != (vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector') && github.event.comment.user.login != format('{0}[bot]', vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector') ) )`,
-    ];
-    expect(jobCondition).toBe(expectedClauses.join(' && '));
-    expect(jobCondition).not.toContain('workflow_dispatch');
+    // Key noise, bot, draft, cancelled, and automated-request filters in sync.if.
+    for (const clause of [
+      '!github.event.pull_request.draft',
+      "github.event.action == 'closed' && github.event.pull_request.merged == false && github.event.pull_request.base.ref == 'main'",
+      "github.event.action == 'converted_to_draft' && github.event.pull_request.base.ref == 'main'",
+      "github.event.workflow_run.conclusion != 'cancelled'",
+      "github.event.workflow_run.conclusion != 'skipped'",
+      'github.event.issue.pull_request != null',
+      "github.event.issue.state == 'open'",
+      'github.event.issue.draft != true',
+      actorClause('github.event.comment.user.login'),
+      "github.event.action == 'created' && github.event.sender.type != 'Bot' && contains(github.event.comment.body, '@codex') && !contains(github.event.comment.body, '<!-- codex-auto-review:')",
+      "github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.state == 'open' && !github.event.pull_request.draft",
+      actorClause('github.event.review.user.login'),
+      "github.event.sender.type != 'Bot' && ( github.event.review.state == 'approved' || github.event.review.state == 'changes_requested' || github.event.action == 'dismissed' )",
+      "github.event_name == 'pull_request_review_comment' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.state == 'open' && !github.event.pull_request.draft && github.event.sender.type != 'Bot'",
+    ]) {
+      expect(jobCondition).toContain(clause);
+    }
     expect(jobCondition).not.toContain('dequeued');
     expect(jobCondition).not.toContain('/harness-requeue');
 
     expect(forkReviewWorkflow).toContain('name: Engineer Harness Fork Review');
     expect(forkReviewWorkflow).toMatch(/^permissions: \{\}$/m);
+    expect(forkReviewWorkflow).not.toMatch(/^concurrency:/m);
+    expect(forkReviewWorkflow).toMatch(
+      /^ {4}concurrency:\n {6}group: engineer-harness-fork-review-\$\{\{ github\.event\.pull_request\.number \}\}\n {6}cancel-in-progress: true\n/m,
+    );
     expect(forkReviewWorkflow).toContain(
       'github.event.pull_request.head.repo.full_name != github.repository',
     );
+    expect(forkReviewWorkflow).toContain("github.event.sender.type != 'Bot'");
     expect(forkReviewWorkflow).toMatch(
       /run: \|\n {10}echo "Signaling Engineer Harness sync for fork PR #\$\{PR_NUMBER\}\."\n/,
     );
@@ -144,6 +132,9 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     expect(syncSection).toContain('name: Download base-edit pull request handoff artifact');
     expect(syncSection).toContain('name: engineer-harness-base-edit-pr');
     expect(syncSection).toContain('run-id: ${{ github.event.workflow_run.id }}');
+    expect(syncSection).toContain(
+      "BASE_EDIT_ARTIFACT_PATH: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Engineer Harness Base Edit' && format('{0}/engineer-harness-base-edit/pr.json', runner.temp) || '' }}",
+    );
   });
 
   it('keeps workflow event filters coupled to controller.ts Codex review request syntax', () => {
@@ -166,19 +157,20 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     }
   });
 
-  it('uses job-level concurrency, checks out only default-branch code with persist-credentials: false, and SHA-pins all external actions', () => {
+  it('uses job-level repo-wide concurrency, sparse default-branch checkout with cached bundle, and SHA-pins all external actions', () => {
     expect(harnessWorkflow).not.toMatch(/^concurrency:/m);
     expect(syncSection).toMatch(
-      /^ {4}concurrency:\n {6}group: engineer-harness-\$\{\{ inputs\.pr_number \|\| github\.event\.pull_request\.number \|\| github\.event\.issue\.number \|\| github\.event\.workflow_run\.pull_requests\[0\]\.number \|\| github\.event\.workflow_run\.head_sha \|\| github\.run_id \}\}\n {6}cancel-in-progress: false\n/m,
+      /^ {4}concurrency:\n {6}group: engineer-harness-sync\n {6}cancel-in-progress: false\n/m,
     );
 
     const checkouts = [
       ...harnessWorkflow.matchAll(/^ {6}- uses: actions\/checkout@[^\n]+\n((?: {8}[^\n]*\n)*)/gm),
     ].map((m) => m[1]);
     expect(checkouts).toEqual([
-      '        with:\n          ref: ${{ github.event.repository.default_branch }}\n          persist-credentials: false\n',
-      '        with:\n          ref: ${{ github.event.repository.default_branch }}\n          persist-credentials: false\n',
+      '        with:\n          ref: ${{ github.event.repository.default_branch }}\n          persist-credentials: false\n          sparse-checkout: scripts/engineer-harness\n',
     ]);
+    expect(syncSection).toContain('uses: actions/cache@');
+    expect(syncSection).toContain('scripts/engineer-harness/dist');
 
     // codex-auto-review.yml, engineer-harness-fork-review.yml, and engineer-harness-base-edit.yml must NEVER check out repository or PR code.
     expect(autoReviewWorkflow).not.toMatch(/uses:\s*actions\/checkout/);
@@ -195,171 +187,6 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
       for (const target of externalUses) {
         expect(target).toMatch(/^[^@]+@[0-9a-f]{40}$/);
       }
-    }
-  });
-
-  it('resolves pull request numbers across direct, fork-branch, deleted-fork, and orphaned workflow_run events', async () => {
-    const lines = harnessWorkflow.split('\n');
-    const start = lines.findIndex((line) => line.trim() === 'script: |');
-    expect(start).toBeGreaterThan(0);
-    const firstBodyLine = lines[start + 1] ?? '';
-    const indent = firstBodyLine.match(/^ */)?.[0].length ?? 0;
-    const bodyLines: string[] = [];
-    for (const line of lines.slice(start + 1)) {
-      if (line.trim() !== '' && (line.match(/^ */)?.[0].length ?? 0) < indent) {
-        break;
-      }
-      bodyLines.push(line.slice(indent));
-    }
-    const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (
-      ...args: string[]
-    ) => (
-      requireFn: NodeRequire,
-      github: unknown,
-      context: unknown,
-      core: unknown,
-    ) => Promise<void>;
-    const resolvePrScript = new AsyncFunction(
-      'require',
-      'github',
-      'context',
-      'core',
-      bodyLines.join('\n'),
-    );
-    const scriptRequire = createRequire(import.meta.url);
-
-    const runResolve = async (options: {
-      workflowRun: Record<string, unknown>;
-      branchPulls?: Array<Record<string, unknown>>;
-      commitPulls?: Array<Record<string, unknown>>;
-    }): Promise<string | undefined> => {
-      const outputs = new Map<string, string>();
-      await resolvePrScript(
-        scriptRequire,
-        {
-          rest: {
-            pulls: {
-              list: async () => ({ data: options.branchPulls ?? [] }),
-            },
-            repos: {
-              listPullRequestsAssociatedWithCommit: async () => ({
-                data: options.commitPulls ?? [],
-              }),
-            },
-          },
-        },
-        {
-          eventName: 'workflow_run',
-          repo: { owner: 'atomstobits', repo: 'opengen' },
-          payload: { workflow_run: options.workflowRun },
-        },
-        {
-          setOutput: (k: string, v: string) => outputs.set(k, v),
-          setFailed: (msg: string) => {
-            throw new Error(msg);
-          },
-          info: () => undefined,
-        },
-      );
-      return outputs.get('number');
-    };
-
-    // 1. Same-repo workflow_run with populated pull_requests.
-    await expect(runResolve({ workflowRun: { pull_requests: [{ number: 7 }] } })).resolves.toBe(
-      '7',
-    );
-
-    // 2. Fork PR workflow_run where pull_requests is empty -> resolved via head owner:branch.
-    await expect(
-      runResolve({
-        workflowRun: {
-          pull_requests: [],
-          head_repository: { owner: { login: 'fork-user' } },
-          head_branch: 'feat-1',
-          head_sha: 'a'.repeat(40),
-        },
-        branchPulls: [{ number: 19, head: { sha: 'a'.repeat(40) } }],
-      }),
-    ).resolves.toBe('19');
-
-    // 3. Deleted-fork workflow_run where head_repository is null -> resolved via commit association.
-    await expect(
-      runResolve({
-        workflowRun: {
-          pull_requests: [],
-          head_repository: null,
-          head_branch: 'feat-2',
-          head_sha: 'b'.repeat(40),
-        },
-        commitPulls: [{ number: 23, state: 'open' }],
-      }),
-    ).resolves.toBe('23');
-
-    // 4. Orphaned workflow_run -> empty output so sync steps skip cleanly without failing.
-    await expect(
-      runResolve({
-        workflowRun: {
-          pull_requests: [],
-          head_repository: { owner: { login: 'fork-user' } },
-          head_branch: 'gone',
-          head_sha: 'c'.repeat(40),
-        },
-      }),
-    ).resolves.toBe('');
-
-    // 5. Base-edit workflow_run resolves strictly from the validated handoff artifact (never default-branch head_sha).
-    const tempRunnerDir = mkdtempSync(join(tmpdir(), 'harness-base-edit-'));
-    const previousRunnerTemp = process.env.RUNNER_TEMP;
-    try {
-      process.env.RUNNER_TEMP = tempRunnerDir;
-      const handoffDir = join(tempRunnerDir, 'engineer-harness-base-edit');
-      mkdirSync(handoffDir, { recursive: true });
-      writeFileSync(join(handoffDir, 'pr.json'), '{"prNumber":42}\n', 'utf8');
-
-      await expect(
-        runResolve({
-          workflowRun: {
-            name: 'Engineer Harness Base Edit',
-            pull_requests: [],
-            head_repository: { owner: { login: 'atomstobits' } },
-            head_branch: 'main',
-            head_sha: 'd'.repeat(40),
-          },
-          commitPulls: [{ number: 99, state: 'closed' }],
-        }),
-      ).resolves.toBe('42');
-
-      // Invalid/missing prNumber must fail explicitly rather than falling back to default-branch commit PRs.
-      writeFileSync(join(handoffDir, 'pr.json'), '{"prNumber":0}\n', 'utf8');
-      await expect(
-        runResolve({
-          workflowRun: {
-            name: 'Engineer Harness Base Edit',
-            pull_requests: [],
-            head_sha: 'd'.repeat(40),
-          },
-          commitPulls: [{ number: 99, state: 'closed' }],
-        }),
-      ).rejects.toThrow(/positive prNumber/);
-
-      rmSync(join(handoffDir, 'pr.json'));
-      await expect(
-        runResolve({
-          workflowRun: {
-            name: 'Engineer Harness Base Edit',
-            pull_requests: [],
-            head_sha: 'd'.repeat(40),
-          },
-          commitPulls: [{ number: 99, state: 'closed' }],
-        }),
-      ).rejects.toThrow(/Failed to read base-edit PR handoff artifact/);
-    } finally {
-      if (previousRunnerTemp === undefined) {
-        delete process.env.RUNNER_TEMP;
-      } else {
-        process.env.RUNNER_TEMP = previousRunnerTemp;
-      }
-      rmSync(tempRunnerDir, { recursive: true, force: true });
     }
   });
 });
@@ -399,7 +226,7 @@ describe('check.yml browser parts', () => {
   it('gives every browser test file to exactly one part', () => {
     expect(parts).toEqual(parts.map((_, index) => index + 1));
     expect(browserJob.match(/--config apps\/web\/playwright\.config\.ts .*/g)).toEqual([
-      '--config apps/web/playwright.config.ts --shard=${{ matrix.part }}/${{ strategy.job-total }} --workers=1',
+      '--config apps/web/playwright.config.ts --shard=${{ matrix.part }}/${{ strategy.job-total }} --workers=2',
     ]);
   });
 
@@ -417,7 +244,9 @@ describe('check.yml browser parts', () => {
   });
 
   it('passes verify only when the backend and every browser part succeeded', () => {
-    expect(verifyJob).toContain('needs: [backend, browser]\n    if: always()\n');
+    expect(verifyJob).toContain(
+      'needs: [backend, browser]\n    if: ${{ always() && !cancelled() }}\n',
+    );
     expect(verifyJob).toContain('BACKEND: ${{ needs.backend.result }}\n');
     expect(verifyJob).toContain('BROWSER: ${{ needs.browser.result }}\n');
     const script = (verifyJob.split('run: |\n')[1] ?? '').replace(/^ {10}/gm, '');
@@ -580,7 +409,6 @@ describe('codex-auto-review.yml request script behavior and OSS fork/permission 
       new RegExp(`^<!-- codex-auto-review:${HEAD} -->\\n@codex review current head ${HEAD} `),
     );
 
-    // Already requested by the authenticated marker author -> no duplicate comment.
     const alreadyRequested = await runRequestScript({
       comments: [
         commentBy(
@@ -591,7 +419,6 @@ describe('codex-auto-review.yml request script behavior and OSS fork/permission 
     });
     expect(alreadyRequested.posted).toEqual([]);
 
-    // Already reviewed via clean receipt or formal review on HEAD -> no duplicate comment.
     for (const botLogin of ['chatgpt-codex-connector[bot]', 'chatgpt-codex-connector']) {
       const withCleanReceipt = await runRequestScript({
         comments: [
@@ -607,8 +434,6 @@ describe('codex-auto-review.yml request script behavior and OSS fork/permission 
       expect(withFormalReview.posted).toEqual([]);
     }
 
-    // External user (`author_association: 'NONE'`) or read-only org member (`permission: 'read'`)
-    // trying to spoof an intervening request on OTHER does not hide a valid collaborator receipt on HEAD.
     const trollIntervening = await runRequestScript({
       commenterPermissions: { 'readonly-member': 'read' },
       comments: [
