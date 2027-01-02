@@ -879,7 +879,11 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await page.evaluate(() => window.history.back());
   await expect(seedanceConnect).toHaveAttribute('data-operation', 'text-to-video');
 
-  await seedanceConnect.getByRole('combobox', { name: 'Exact variant' }).click();
+  const seedanceVariantPicker = seedanceConnect.getByRole('combobox', { name: 'Exact variant' });
+  await expect(seedanceVariantPicker).not.toHaveAttribute('popovertarget', /./, {
+    timeout: 10_000,
+  });
+  await seedanceVariantPicker.click();
   await seedanceConnect.getByRole('option', { name: 'Seedance 2.5', exact: true }).click();
   await expect(seedanceConnect).toHaveAttribute('data-model-id', 'bytedance/seedance-2.5');
   await expect(seedanceConnect.getByTestId('agent-prompt-box')).toContainText(
@@ -1497,6 +1501,7 @@ test('mobile pricing stays readable, without empty galleries on video, image, sp
     await expect(variantPicker.locator('img')).toHaveCount(1);
     if (slug === 'google/nano-banana-3') await expect(variantPicker).toBeDisabled();
     if (slug === 'minimax/h3' || slug === 'qwen/image-2.1') {
+      await expect(variantPicker).not.toHaveAttribute('popovertarget', /./, { timeout: 10_000 });
       await variantPicker.click();
       const options = page.getByRole('listbox', { name: 'Model variants' });
       await expect(options.getByRole('option').locator('img')).toHaveCount(
@@ -1506,7 +1511,12 @@ test('mobile pricing stays readable, without empty galleries on video, image, sp
       await page.keyboard.press('Escape');
     }
     if (slug === 'minimax/h3' || slug === 'google/nano-banana-3') {
-      await page.locator('#estimate').getByRole('combobox', { name: 'Model', exact: true }).click();
+      const modelPicker = page.locator('#estimate').getByRole('combobox', {
+        name: 'Model',
+        exact: true,
+      });
+      await expect(modelPicker).not.toHaveAttribute('popovertarget', /./, { timeout: 10_000 });
+      await modelPicker.click();
       const menu = page.getByRole('listbox', { name: 'Models' });
       await expect(menu).toBeVisible();
       expect(await menu.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);

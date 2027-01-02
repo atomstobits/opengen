@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { GenerateInput } from '@media-router/contracts';
+import { hydrated } from './hydration-helpers';
 import {
   expectPlaygroundModel,
   selectPlaygroundModel,
@@ -42,6 +43,7 @@ async function gotoPlayground(page: Page, url: string) {
   await expect(
     page.getByRole('region', { name: 'OpenGen account' }).getByRole('status'),
   ).toContainText('Account sign-in is not configured on this installation.');
+  await hydrated(page.getByRole('textbox', { name: 'Prompt', exact: true }));
 }
 
 async function copiedText(page: Page) {

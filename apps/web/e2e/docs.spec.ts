@@ -1293,12 +1293,17 @@ test('docs above-the-fold conversion bridge copies inline with zero shift, syncs
   await expect(floatingBar).toBeVisible();
 
   // Footer stays clear of the floating bar at the bottom of the page
-  await page.evaluate(() =>
-    window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }),
-  );
-  const lastFooterBox = (await page.locator('.site-footer a').last().boundingBox())!;
-  const floatingBox = (await floatingBar.boundingBox())!;
-  expect(lastFooterBox.y + lastFooterBox.height).toBeLessThan(floatingBox.y);
+  await expect
+    .poll(async () => {
+      await page.evaluate(() =>
+        window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }),
+      );
+      const lastFooterBox = await page.locator('.site-footer a').last().boundingBox();
+      const floatingBox = await floatingBar.boundingBox();
+      if (!lastFooterBox || !floatingBox) return false;
+      return lastFooterBox.y + lastFooterBox.height < floatingBox.y;
+    })
+    .toBe(true);
 
   // Scroll back to top -> floating bar unmounts; MCP setup link opens the client dialog
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));

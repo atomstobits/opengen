@@ -438,6 +438,56 @@ const toPullRequestReview = (review: z.infer<typeof reviewNodeSchema>): PullRequ
 
 const collaboratorPermissionResponseSchema = z.object({ permission: z.string() });
 
+export type OpenPullRequestFilter = 'non-draft' | 'non-draft-or-harness-labeled' | 'all';
+
+const openPullRequestSummarySchema = z.array(
+  z.object({
+    number: z.number().int().positive(),
+    draft: z.boolean().optional(),
+    head: z
+      .object({
+        sha: z.string(),
+      })
+      .optional(),
+    labels: z
+      .array(
+        z.object({
+          name: z.string(),
+        }),
+      )
+      .optional(),
+  }),
+);
+
+const commitPullRequestSummarySchema = z.array(
+  z.object({
+    number: z.number().int().positive(),
+    state: z.string(),
+    head: z.object({
+      sha: z.string(),
+    }),
+  }),
+);
+
+const harnessWorkflowRunsResponseSchema = z.object({
+  workflow_runs: z.array(
+    z.object({
+      id: z.number().int().positive(),
+      event: z.string(),
+      status: z.string().nullable(),
+      conclusion: z.string().nullable(),
+    }),
+  ),
+});
+
+const workflowRunJobsResponseSchema = z.object({
+  jobs: z.array(
+    z.object({
+      conclusion: z.string().nullable(),
+    }),
+  ),
+});
+
 const toGraphqlIssueComment = (comment: z.infer<typeof issueCommentNodeSchema>): IssueComment => ({
   id: comment.databaseId,
   body: comment.body,
@@ -669,13 +719,18 @@ export class GitHubClient {
     prNumber: number,
     existingCommentId: number | null,
     body: string,
-  ): Promise<void> {
+    existingBody?: string,
+  ): Promise<boolean> {
     if (existingCommentId === null) {
       await this.requestJson(`/repos/${this.owner}/${this.repo}/issues/${prNumber}/comments`, {
         method: 'POST',
         body: JSON.stringify({ body }),
       });
-      return;
+      return true;
+    }
+
+    if (existingBody !== undefined && existingBody === body) {
+      return false;
     }
 
     await this.requestJson(
@@ -685,6 +740,154 @@ export class GitHubClient {
         body: JSON.stringify({ body }),
       },
     );
+    return true;
+  }
+
+  public async listOpenPullRequestNumbers(
+    baseBranch: string | null = null,
+    filter: OpenPullRequestFilter = 'non-draft',
+  ): Promise<number[]> {
+    const numbers: number[] = [];
+    const seen = new Set<number>();
+    const baseQuery = baseBranch !== null ? `&base=${encodeURIComponent(baseBranch)}` : '';
+    for (let page = 1; ; page += 1) {
+      const response = await this.requestJson(
+        `/repos/${this.owner}/${this.repo}/pulls?state=open${baseQuery}&per_page=100&page=${page}`,
+        { method: 'GET' },
+      );
+      const pullRequests = openPullRequestSummarySchema.parse(response);
+      for (const pullRequest of pullRequests) {
+        const isDraft = pullRequest.draft === true;
+        const hasHarnessLabel = (pullRequest.labels ?? []).some((label) =>
+          isEngineerHarnessPrLabel(label.name),
+        );
+        const includePullRequest =
+          filter === 'all' ||
+          !isDraft ||
+          (filter === 'non-draft-or-harness-labeled' && hasHarnessLabel);
+        if (includePullRequest && !seen.has(pullRequest.number)) {
+          seen.add(pullRequest.number);
+          numbers.push(pullRequest.number);
+        }
+      }
+      if (pullRequests.length < 100) {
+        return numbers;
+      }
+    }
+  }
+
+  public async listOpenPullRequestNumbersForBranch(
+    headOwner: string,
+    headBranch: string,
+    headSha?: string,
+  ): Promise<number[]> {
+    const normalizedOwner = headOwner.trim();
+    const normalizedBranch = headBranch.trim();
+    if (normalizedOwner === '' || normalizedBranch === '') {
+      return [];
+    }
+    const response = await this.requestJson(
+      `/repos/${this.owner}/${this.repo}/pulls?state=open&head=${encodeURIComponent(`${normalizedOwner}:${normalizedBranch}`)}&per_page=20`,
+      { method: 'GET' },
+    );
+    const pullRequests = openPullRequestSummarySchema.parse(response);
+    if (pullRequests.length === 0) {
+      return [];
+    }
+    const normalizedSha = headSha?.trim().toLowerCase() ?? '';
+    const matching =
+      normalizedSha !== ''
+        ? pullRequests.find((pr) => pr.head?.sha.toLowerCase() === normalizedSha)
+        : undefined;
+    const chosen = matching ?? pullRequests[0];
+    return chosen === undefined ? [] : [chosen.number];
+  }
+
+  public async listOpenPullRequestNumbersForCommit(commitSha: string): Promise<number[]> {
+    const normalizedSha = commitSha.trim().toLowerCase();
+    if (!/^[a-f0-9]{40}$/.test(normalizedSha)) {
+      throw new Error(`Invalid commit SHA: ${commitSha}`);
+    }
+    const numbers: number[] = [];
+    const seen = new Set<number>();
+    for (let page = 1; ; page += 1) {
+      const response = await this.requestJson(
+        `/repos/${this.owner}/${this.repo}/commits/${normalizedSha}/pulls?per_page=100&page=${page}`,
+        { method: 'GET' },
+      );
+      const pullRequests = commitPullRequestSummarySchema.parse(response);
+      for (const pullRequest of pullRequests) {
+        if (pullRequest.state === 'open' && !seen.has(pullRequest.number)) {
+          seen.add(pullRequest.number);
+          numbers.push(pullRequest.number);
+        }
+      }
+      if (pullRequests.length < 100) {
+        return numbers;
+      }
+    }
+  }
+
+  private async hasSuccessfulWorkflowJob(runId: number): Promise<boolean> {
+    const response = await this.requestJson(
+      `/repos/${this.owner}/${this.repo}/actions/runs/${runId}/jobs?per_page=10`,
+      { method: 'GET' },
+    );
+    const { jobs } = workflowRunJobsResponseSchema.parse(response);
+    return jobs.some((job) => job.conclusion === 'success');
+  }
+
+  public async listSupersededHarnessRunEvents(
+    currentRunId: number,
+    maxPages = 5,
+    maxSuccessJobChecks = 25,
+  ): Promise<string[]> {
+    if (!Number.isSafeInteger(currentRunId) || currentRunId < 1) {
+      throw new Error(`Invalid workflow run ID: ${String(currentRunId)}`);
+    }
+    const unprocessedEvents = new Set<string>();
+    let successJobChecks = 0;
+    for (let page = 1; page <= maxPages; page += 1) {
+      // Do not filter by `branch=main`: pull_request_target runs record the PR's
+      // head_branch while still executing from the default branch under the same lock.
+      const response = await this.requestJson(
+        `/repos/${this.owner}/${this.repo}/actions/workflows/engineer-harness.yml/runs?status=completed&per_page=100&page=${page}`,
+        { method: 'GET' },
+      );
+      const { workflow_runs: runs } = harnessWorkflowRunsResponseSchema.parse(response);
+      const orderedRuns = runs.slice().sort((left, right) => right.id - left.id);
+      for (const run of orderedRuns) {
+        if (run.id >= currentRunId) {
+          continue;
+        }
+        if (run.conclusion === 'skipped') {
+          continue;
+        }
+        if (run.conclusion === 'success') {
+          // A job-level `if: false` skip can still report workflow-level conclusion="success".
+          // Only a run with an executed successful job establishes a clean recovery boundary.
+          if (successJobChecks >= maxSuccessJobChecks) {
+            unprocessedEvents.add('workflow_dispatch');
+            unprocessedEvents.add('push');
+            return [...unprocessedEvents];
+          }
+          successJobChecks += 1;
+          if (!(await this.hasSuccessfulWorkflowJob(run.id))) {
+            continue;
+          }
+          return [...unprocessedEvents];
+        }
+        // Cancelled, failed, timed-out, or other non-success completed runs do not establish a
+        // recovery boundary: retain their event and keep walking back to the last clean run.
+        unprocessedEvents.add(run.event);
+      }
+      if (runs.length < 100) {
+        return [...unprocessedEvents];
+      }
+    }
+    unprocessedEvents.add('workflow_dispatch');
+    unprocessedEvents.add('push');
+    return [...unprocessedEvents];
   }
 
   public async createIssueComment(prNumber: number, body: string): Promise<void> {
