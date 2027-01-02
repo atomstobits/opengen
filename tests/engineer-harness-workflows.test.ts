@@ -91,7 +91,6 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
       '!github.event.pull_request.draft',
       "github.event.action == 'closed' && github.event.pull_request.merged == false && github.event.pull_request.base.ref == 'main'",
       "github.event.action == 'converted_to_draft' && github.event.pull_request.base.ref == 'main'",
-      "github.event.workflow_run.conclusion != 'cancelled'",
       "github.event.workflow_run.conclusion != 'skipped'",
       'github.event.issue.pull_request != null',
       "github.event.issue.state == 'open'",
@@ -107,6 +106,9 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     }
     expect(jobCondition).not.toContain('dequeued');
     expect(jobCondition).not.toContain('/harness-requeue');
+    // Timed-out Checks jobs report workflow_run.conclusion == 'cancelled' even when verify fails;
+    // keep Checks eligible on cancelled runs so engineer-harness/ready never stays stuck pending.
+    expect(jobCondition).not.toContain("github.event.workflow_run.conclusion != 'cancelled'");
 
     expect(forkReviewWorkflow).toContain('name: Engineer Harness Fork Review');
     expect(forkReviewWorkflow).toMatch(/^permissions: \{\}$/m);
