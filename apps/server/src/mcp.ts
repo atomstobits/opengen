@@ -5,6 +5,12 @@ import {
   waitForGenerationReady,
 } from './job-status.js';
 import { buildGenerationValidationHint } from './validation-hints.js';
+import {
+  extractBatchItemIndex,
+  safeCatalogOperation,
+  safeGenerationIssueCode,
+  safeGenerationIssueField,
+} from './validation-diagnostics.js';
 import { formatGenerationValidationMessage } from '@media-router/contracts/generation';
 import {
   codeVideoFiles,
@@ -2083,6 +2089,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           (item) => item.id === normalizedId || item.aliases.includes(trimmed),
         );
         if (exactModel) return exactModel.id;
+        const lower = trimmed.toLowerCase();
+        const ciExact = catalog.models.find(
+          (item) =>
+            item.id.toLowerCase() === lower ||
+            item.aliases.some((alias) => alias.toLowerCase() === lower),
+        );
+        if (ciExact) return ciExact.id;
         const series = getSeriesDetail(trimmed);
         if (series && series.models.length === 1) {
           return series.models[0]!.id;
@@ -2093,6 +2106,78 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           if (routeModel) return routeModel.id;
         }
         return null;
+      };
+      const resolveEntryTargetTelemetry = (
+        entry: Record<string, unknown>,
+        opts: { allowId: boolean; allowRoute: boolean; inferSingleOp: boolean },
+      ): { modelId: string | null; operation?: string } => {
+        const rawCandidates: unknown[] = [
+          entry.modelId,
+          entry.model,
+          ...(opts.allowId ? [entry.id] : []),
+          ...(opts.allowRoute ? [entry.routeId] : []),
+        ];
+        let rawModel: string | null = null;
+        for (const candidate of rawCandidates) {
+          if (typeof candidate === 'string' && candidate.trim().length > 0) {
+            rawModel = candidate;
+            break;
+          }
+        }
+        const modelId = resolveTelemetryModelId(rawModel);
+        let operation = safeCatalogOperation(entry.operation);
+        if (!operation && opts.allowRoute && typeof entry.routeId === 'string') {
+          const trimmedRoute = entry.routeId.trim();
+          if (trimmedRoute) {
+            operation = safeCatalogOperation(resolveRoute(trimmedRoute)?.alias?.operation);
+          }
+        }
+        if (!operation && opts.inferSingleOp && modelId) {
+          const profiles = generationProfiles(modelId);
+          if (profiles.length === 1) {
+            operation = safeCatalogOperation(profiles[0]!.operation);
+          }
+        }
+        return { modelId, ...(operation ? { operation } : {}) };
+      };
+      const resolveToolTargetTelemetry = (
+        toolName: string,
+        rawInput: Record<string, unknown> | undefined,
+        rawFirstIssueField?: string,
+      ): { modelId: string | null; operation?: string } => {
+        if (!rawInput) return { modelId: null };
+        const allowId = toolName === 'get_model' || toolName === 'estimate_cost';
+        const allowRoute = toolName === 'estimate_cost' || toolName === 'generate';
+        const inferSingleOp = toolName === 'estimate_cost';
+        if (toolName === 'estimate_cost' && Array.isArray(rawInput.requests)) {
+          const requests = rawInput.requests;
+          const batchIndex = extractBatchItemIndex(rawFirstIssueField);
+          if (batchIndex !== undefined) {
+            const indexed = requests[batchIndex];
+            if (indexed && typeof indexed === 'object' && !Array.isArray(indexed)) {
+              return resolveEntryTargetTelemetry(indexed as Record<string, unknown>, {
+                allowId: true,
+                allowRoute: true,
+                inferSingleOp: true,
+              });
+            }
+          }
+          let fallbackOperation: string | undefined;
+          for (const item of requests) {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+            const resolved = resolveEntryTargetTelemetry(item as Record<string, unknown>, {
+              allowId: true,
+              allowRoute: true,
+              inferSingleOp: true,
+            });
+            if (resolved.modelId) return resolved;
+            if (!fallbackOperation && resolved.operation) {
+              fallbackOperation = resolved.operation;
+            }
+          }
+          return { modelId: null, ...(fallbackOperation ? { operation: fallbackOperation } : {}) };
+        }
+        return resolveEntryTargetTelemetry(rawInput, { allowId, allowRoute, inferSingleOp });
       };
       server.registerTool = ((name: string, ...rest: unknown[]) => {
         registeredToolNames.add(name);
@@ -2110,37 +2195,36 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             handlerArgs[0] && typeof handlerArgs[0] === 'object'
               ? (handlerArgs[0] as Record<string, unknown>)
               : undefined;
-          const rawModel =
-            typeof rawInput?.modelId === 'string'
-              ? rawInput.modelId
-              : typeof rawInput?.model === 'string'
-                ? rawInput.model
-                : (name === 'get_model' || name === 'estimate_cost') &&
-                    typeof rawInput?.id === 'string'
-                  ? rawInput.id
-                  : name === 'estimate_cost' && typeof rawInput?.routeId === 'string'
-                    ? rawInput.routeId
-                    : null;
-          const modelId = resolveTelemetryModelId(rawModel);
           const isUiPoll = name === 'job_get' && rawInput?.uiPoll === true;
           const emitToolEvent = async (
             isError: boolean,
             errorCode: string | null,
-            freeOffer?: { remainingFreeUnits?: unknown } | null,
+            details: {
+              modelId: string | null;
+              operation?: string;
+              firstIssueCode?: string;
+              firstIssueField?: string;
+              freeOffer?: { remainingFreeUnits?: unknown } | null;
+            },
           ) => {
             if (!hasTelemetrySink) return;
             try {
               const principal = authenticatedPrincipal ?? (await resolveTelemetryPrincipal());
               const freeOfferTelemetry =
-                freeOffer && typeof freeOffer === 'object'
+                details.freeOffer && typeof details.freeOffer === 'object'
                   ? {
                       has_free_offer: true,
                       free_offer_remaining:
-                        typeof freeOffer.remainingFreeUnits === 'number'
-                          ? freeOffer.remainingFreeUnits
+                        typeof details.freeOffer.remainingFreeUnits === 'number'
+                          ? details.freeOffer.remainingFreeUnits
                           : null,
                     }
                   : {};
+              const diagnosticTelemetry = {
+                ...(details.operation ? { operation: details.operation } : {}),
+                ...(details.firstIssueCode ? { first_issue_code: details.firstIssueCode } : {}),
+                ...(details.firstIssueField ? { first_issue_field: details.firstIssueField } : {}),
+              };
               if (principal) {
                 emitTelemetryEvent(context.extensions, {
                   name: 'mcp_tool_called',
@@ -2148,10 +2232,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   properties: {
                     endpoint: mcpPath,
                     tool_name: name,
-                    model_id: modelId,
+                    model_id: details.modelId,
                     is_error: isError,
                     error_code: errorCode,
                     ...(name === 'job_get' ? { caller_source: isUiPoll ? 'widget' : 'agent' } : {}),
+                    ...diagnosticTelemetry,
                     ...freeOfferTelemetry,
                   },
                 });
@@ -2162,9 +2247,10 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   processPersonProfile: false,
                   properties: {
                     tool_name: name,
-                    model_id: modelId,
+                    model_id: details.modelId,
                     is_error: isError,
                     error_code: errorCode,
+                    ...diagnosticTelemetry,
                   },
                 });
               }
@@ -2182,6 +2268,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                       freeOffer?: { remainingFreeUnits?: unknown };
                       error?: {
                         code?: unknown;
+                        issues?: unknown;
                         freeOffer?: { remainingFreeUnits?: unknown };
                       };
                     };
@@ -2195,12 +2282,55 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 : isError
                   ? 'tool_error'
                   : null;
+            const rawIssues =
+              isError && Array.isArray(record?.structuredContent?.error?.issues)
+                ? (record.structuredContent.error.issues as Array<{
+                    code?: unknown;
+                    field?: unknown;
+                  }>)
+                : [];
+            const rawFirstIssue =
+              rawIssues[0] && typeof rawIssues[0] === 'object' ? rawIssues[0] : undefined;
+            const rawFirstIssueField =
+              typeof rawFirstIssue?.field === 'string' ? rawFirstIssue.field : undefined;
+            const firstIssueCode = isError
+              ? safeGenerationIssueCode(rawFirstIssue?.code)
+              : undefined;
+            const firstIssueField = isError
+              ? safeGenerationIssueField(rawFirstIssueField, firstIssueCode)
+              : undefined;
+            const target = resolveToolTargetTelemetry(name, rawInput, rawFirstIssueField);
+            if (
+              isError &&
+              (errorCode === 'invalid_generation' || errorCode === 'invalid_request')
+            ) {
+              request.log.info(
+                {
+                  event: 'mcp_bad_request',
+                  endpoint: mcpPath,
+                  toolName: name,
+                  errorCode,
+                  ...(rawIssues.length > 0 ? { issueCount: rawIssues.length } : {}),
+                  ...(firstIssueCode ? { firstIssueCode } : {}),
+                  ...(firstIssueField ? { firstIssueField } : {}),
+                  ...(target.modelId ? { modelId: target.modelId } : {}),
+                  ...(target.operation ? { operation: target.operation } : {}),
+                },
+                'MCP tool request validation failed.',
+              );
+            }
             const freeOffer =
               record?.structuredContent?.freeOffer ??
               record?.structuredContent?.error?.freeOffer ??
               null;
             // Not awaited: it may look up who called, and an answer never waits for a count.
-            void emitToolEvent(isError, errorCode, freeOffer);
+            void emitToolEvent(isError, errorCode, {
+              modelId: target.modelId,
+              operation: target.operation,
+              firstIssueCode,
+              firstIssueField,
+              freeOffer,
+            });
             return result;
           } catch (error) {
             const rawCode = (error as { code?: unknown })?.code;
@@ -2208,7 +2338,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               typeof rawCode === 'string' && rawCode.length > 0 && rawCode.length <= 80
                 ? rawCode
                 : 'unexpected_error';
-            void emitToolEvent(true, errorCode);
+            const target = resolveToolTargetTelemetry(name, rawInput);
+            void emitToolEvent(true, errorCode, {
+              modelId: target.modelId,
+              operation: target.operation,
+            });
             throw error;
           }
         };
@@ -3255,7 +3389,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Inspect Model Schema & Pricing'),
           description:
-            'Inspect one exact model, series, or route in a single call. Accepts id (canonical) or modelId (alias). Defaults to detail="compact" (concise input fields, defaults, capabilities, example payload, routes, privacy facts, and the same starting prices as find_models, about 10 KB for most models); pass detail="full" (or read resource opengen://models/{provider}/{model}) for full raw Draft 2020-12 JSON Schemas and complete publishedPricing matrices. Read-only.',
+            'Inspect one exact model, series, or route in a single call. Accepts id (canonical), modelId, or model (aliases). Defaults to detail="compact" (concise input fields, defaults, capabilities, example payload, routes, privacy facts, and the same starting prices as find_models, about 10 KB for most models); pass detail="full" (or read resource opengen://models/{provider}/{model}) for full raw Draft 2020-12 JSON Schemas and complete publishedPricing matrices. Read-only.',
           inputSchema: {
             id: z
               .string()
@@ -3263,7 +3397,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .max(200)
               .optional()
               .describe(
-                'Exact model ID (e.g. "openai/gpt-image-2.5-flare", "bytedance/seedance-2.5"), alias, series ID, or route ID. Alias: modelId.',
+                'Exact model ID (e.g. "openai/gpt-image-2.5-flare", "bytedance/seedance-2.5"), alias, series ID, or route ID. Aliases: modelId, model.',
               ),
             modelId: z
               .string()
@@ -3273,6 +3407,12 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .describe(
                 'Optional alias for id (matches estimate_cost and generate parameter naming).',
               ),
+            model: z
+              .string()
+              .min(1)
+              .max(200)
+              .optional()
+              .describe('Optional alias for id (same as modelId).'),
             operation: generationSchema.shape.operation
               .optional()
               .describe(
@@ -3286,25 +3426,42 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               ),
           },
         },
-        async ({ id: rawId, modelId: rawModelId, operation, detail }) => {
+        async ({ id: rawId, modelId: rawModelId, model: rawModel, operation, detail }) => {
           const trimmedId = rawId?.trim();
           const trimmedModelId = rawModelId?.trim();
-          if (trimmedId && trimmedModelId && trimmedId !== trimmedModelId) {
+          const trimmedModel = rawModel?.trim();
+          if (rawId !== undefined && !trimmedId) {
+            return invalidArgsError('id must be a non-empty string.');
+          }
+          if (rawModelId !== undefined && !trimmedModelId) {
+            return invalidArgsError('modelId must be a non-empty string.');
+          }
+          if (rawModel !== undefined && !trimmedModel) {
+            return invalidArgsError('model must be a non-empty string.');
+          }
+          const providedIds = [trimmedId, trimmedModelId, trimmedModel].filter(
+            (value): value is string => Boolean(value),
+          );
+          if (new Set(providedIds).size > 1) {
             return invalidArgsError(
-              'Provide either id or modelId (or identical values), not conflicting identifiers.',
+              'Provide one of id, modelId, or model (or identical values), not conflicting identifiers.',
             );
           }
-          const id = trimmedId || trimmedModelId;
+          const id = providedIds[0];
           if (!id) {
+            const message =
+              'get_model requires id (or modelId / model) — for example { "id": "openai/gpt-image-2.5-flare" }. Call find_models first to discover model IDs.';
             return {
-              ...result({
-                error: {
-                  code: 'invalid_request',
-                  message:
-                    'get_model requires id (or modelId) — for example { "id": "openai/gpt-image-2.5-flare" }. Call find_models first to discover model IDs.',
-                  example: { id: 'openai/gpt-image-2.5-flare', operation: 'text-to-image' },
+              ...compactResult(
+                {
+                  error: {
+                    code: 'invalid_request',
+                    message,
+                    example: { id: 'openai/gpt-image-2.5-flare', operation: 'text-to-image' },
+                  },
                 },
-              }),
+                message,
+              ),
               isError: true,
             };
           }
@@ -3913,7 +4070,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Estimate Generation Cost'),
           description:
-            'Stateless dry-run cost and route-eligibility estimator for either a single generation request ({ modelId (or id, or routeId), operation, input?, ... }) or a batch of 1–20 requests ({ requests: [...] }, ideal for multi-shot video plans). Accepts confirmed exact catalog aliases (matching get_model) and infers modelId when only routeId is provided. For dry-run estimates only (never generate, which requires canonical fields), input may be omitted for default settings, prompt may be omitted on fixed-price text operations (text-to-image, text-to-video, text-to-3d, world-session), input.text maps to input.prompt on prompt-based models, and exact WxH input.size presets map to resolution+aspectRatio on non-size models only when both are supported; character-priced audio and media-input operations still require their inputs. On invalid_generation, returns suggestedFix, allowedValues, and an optional byte-bounded suggestedRequest (review any parameter changes before approving generate). Computes per-route estimatedCostMicros, recommendedMaxCostMicros, aggregate batch totals (keeping unknown totals null), and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
+            'Stateless dry-run cost and route-eligibility estimator for either a single generation request ({ modelId (or id, model, or routeId), operation, input?, ... }) or a batch of 1–20 requests ({ requests: [...] }, ideal for multi-shot video plans). Accepts confirmed exact catalog aliases (matching get_model) and infers modelId when only routeId is provided. For dry-run estimates only (never generate, which requires canonical fields), input may be omitted for default settings, prompt may be omitted on fixed-price text operations (text-to-image, text-to-video, text-to-3d, world-session), input.text maps to input.prompt on prompt-based models, and exact WxH input.size presets map to resolution+aspectRatio on non-size models only when both are supported; character-priced audio and media-input operations still require their inputs. On invalid_generation, returns suggestedFix, allowedValues, and an optional byte-bounded suggestedRequest (review any parameter changes before approving generate). Computes per-route estimatedCostMicros, recommendedMaxCostMicros, aggregate batch totals (keeping unknown totals null), and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
           inputSchema: {
             modelId: z
               .string()
@@ -3921,7 +4078,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .max(160)
               .optional()
               .describe(
-                'Exact model ID or confirmed catalog alias (single-request mode; alias: id; may be omitted if routeId is provided; omit when passing requests[]).',
+                'Exact model ID or confirmed catalog alias (single-request mode; aliases: id, model; may be omitted if routeId is provided; omit when passing requests[]).',
               ),
             id: z
               .string()
@@ -3930,6 +4087,14 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .optional()
               .describe(
                 'Optional alias for modelId (matches get_model; single-request mode; omit when passing requests[]).',
+              ),
+            model: z
+              .string()
+              .min(1)
+              .max(160)
+              .optional()
+              .describe(
+                'Optional alias for modelId (single-request mode; omit when passing requests[]).',
               ),
             reverseVideo: generationSchema.shape.reverseVideo,
             metadata: z
@@ -3974,7 +4139,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .max(20)
               .optional()
               .describe(
-                'Batch mode: array of 1–20 canonical generation request objects ({ modelId (or id, or routeId), operation, input?, billing?, routeId?, routing?, maxCostMicros? }). Mutually exclusive with top-level single-request fields.',
+                'Batch mode: array of 1–20 canonical generation request objects ({ modelId (or id, model, or routeId), operation, input?, billing?, routeId?, routing?, maxCostMicros? }). Mutually exclusive with top-level single-request fields.',
               ),
           },
         },
@@ -4142,6 +4307,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             if (
               args.modelId !== undefined ||
               args.id !== undefined ||
+              args.model !== undefined ||
               args.operation !== undefined ||
               args.input !== undefined ||
               args.billing !== undefined ||
@@ -4152,32 +4318,51 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               args.metadata !== undefined
             ) {
               return invalidArgsError(
-                'Pass either requests[] (batch mode) or top-level single-request fields (modelId/id, operation, input), not both.',
+                'Pass either requests[] (batch mode) or top-level single-request fields (modelId/id/model, operation, input), not both.',
               );
             }
             const normalizedRequests: Record<string, unknown>[] = [];
             for (const [index, entry] of args.requests.entries()) {
-              if (!('id' in entry) || entry.id === undefined) {
+              const hasId = 'id' in entry && entry.id !== undefined;
+              const hasModel = 'model' in entry && entry.model !== undefined;
+              if (!hasId && !hasModel) {
                 normalizedRequests.push(normalizeDryRunEstimateEntry(entry));
                 continue;
               }
-              if (typeof entry.id !== 'string' || !entry.id.trim()) {
-                return invalidArgsError(`requests[${index}].id must be a non-empty string.`);
+              let trimmedEntryId: string | undefined;
+              if (hasId) {
+                if (typeof entry.id !== 'string' || !entry.id.trim()) {
+                  return invalidArgsError(`requests[${index}].id must be a non-empty string.`);
+                }
+                trimmedEntryId = entry.id.trim();
               }
-              const trimmedEntryId = entry.id.trim();
+              let trimmedEntryModel: string | undefined;
+              if (hasModel) {
+                if (typeof entry.model !== 'string' || !entry.model.trim()) {
+                  return invalidArgsError(`requests[${index}].model must be a non-empty string.`);
+                }
+                trimmedEntryModel = entry.model.trim();
+              }
+              let trimmedEntryModelId: string | undefined;
               if (entry.modelId !== undefined) {
                 if (typeof entry.modelId !== 'string' || !entry.modelId.trim()) {
                   return invalidArgsError(`requests[${index}].modelId must be a non-empty string.`);
                 }
-                if (entry.modelId.trim() !== trimmedEntryId) {
-                  return invalidArgsError(
-                    `requests[${index}] must provide either modelId or id (or identical values), not conflicting identifiers.`,
-                  );
-                }
+                trimmedEntryModelId = entry.modelId.trim();
               }
-              const { id: _entryAliasId, ...restEntry } = entry;
+              const providedEntryIds = [
+                trimmedEntryModelId,
+                trimmedEntryId,
+                trimmedEntryModel,
+              ].filter((value): value is string => Boolean(value));
+              if (new Set(providedEntryIds).size > 1) {
+                return invalidArgsError(
+                  `requests[${index}] must provide one of modelId, id, or model (or identical values), not conflicting identifiers.`,
+                );
+              }
+              const { id: _entryAliasId, model: _entryAliasModel, ...restEntry } = entry;
               normalizedRequests.push(
-                normalizeDryRunEstimateEntry({ ...restEntry, modelId: trimmedEntryId }),
+                normalizeDryRunEstimateEntry({ ...restEntry, modelId: providedEntryIds[0] }),
               );
             }
             return withTopUpOffer(
@@ -4191,26 +4376,33 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           }
           const trimmedId = args.id?.trim();
           const trimmedModelId = args.modelId?.trim();
+          const trimmedModel = args.model?.trim();
           if (args.id !== undefined && !trimmedId) {
             return invalidArgsError('id must be a non-empty string.');
           }
           if (args.modelId !== undefined && !trimmedModelId) {
             return invalidArgsError('modelId must be a non-empty string.');
           }
-          if (trimmedId && trimmedModelId && trimmedId !== trimmedModelId) {
+          if (args.model !== undefined && !trimmedModel) {
+            return invalidArgsError('model must be a non-empty string.');
+          }
+          const providedIds = [trimmedModelId, trimmedId, trimmedModel].filter(
+            (value): value is string => Boolean(value),
+          );
+          if (new Set(providedIds).size > 1) {
             return invalidArgsError(
-              'Provide either modelId or id (or identical values), not conflicting identifiers.',
+              'Provide one of modelId, id, or model (or identical values), not conflicting identifiers.',
             );
           }
-          const resolvedModelId = trimmedModelId || trimmedId;
-          const { id: _aliasId, ...restArgs } = args;
+          const resolvedModelId = providedIds[0];
+          const { id: _aliasId, model: _aliasModel, ...restArgs } = args;
           const normalizedArgs = normalizeDryRunEstimateEntry(
             resolvedModelId ? { ...restArgs, modelId: resolvedModelId } : restArgs,
           );
           if (!normalizedArgs.modelId || !normalizedArgs.operation) {
             const hint = buildGenerationValidationHint('pricing.estimate', normalizedArgs);
             const message =
-              'Single-request estimate_cost requires modelId (or id, or a valid routeId) and operation (or pass requests[] for batch mode).';
+              'Single-request estimate_cost requires modelId (or id / model, or a valid routeId) and operation (or pass requests[] for batch mode).';
             const text = hint.hint ? `${message} ${hint.hint}` : message;
             return {
               ...compactResult(

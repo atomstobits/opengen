@@ -805,6 +805,290 @@ describe('OSS vendor-neutral telemetry hooks', () => {
       await app.close();
     }
   });
+
+  it('emits sanitized diagnostic telemetry and mcp_bad_request logs for single and batch MCP validation errors without leaking secrets', async () => {
+    const events: ServerTelemetryEvent[] = [];
+    const badRequestLogs: Array<Record<string, unknown>> = [];
+    const app = await buildApp({
+      apiToken: 'test-token',
+      workspaceId: 'user-diag-1',
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+      engine: {
+        getExecutableRouteIds: () => [],
+        submit: async () => {
+          throw new Error('should not submit invalid generation');
+        },
+        getJob: async () => null,
+        listJobs: async () => [],
+        cancelJob: async () => null,
+      },
+      extensions: [
+        {
+          id: 'mcp-diag-telemetry',
+          onTelemetryEvent(event) {
+            events.push(event);
+          },
+        },
+      ],
+    });
+    const originalInfo = app.log.info.bind(app.log);
+    app.log.info = ((...args: unknown[]) => {
+      if (
+        args[0] &&
+        typeof args[0] === 'object' &&
+        (args[0] as Record<string, unknown>).event === 'mcp_bad_request'
+      ) {
+        badRequestLogs.push(args[0] as Record<string, unknown>);
+      }
+      return (originalInfo as (...params: unknown[]) => unknown)(...args);
+    }) as typeof app.log.info;
+
+    const callTool = async (
+      endpoint: '/mcp' | '/mcp/readonly',
+      name: string,
+      args: Record<string, unknown>,
+    ) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: endpoint,
+        headers: {
+          ...(endpoint === '/mcp' ? { authorization: 'Bearer test-token' } : {}),
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().result;
+    };
+
+    try {
+      // 1. Authenticated /mcp generate invalid_generation emits operation, first_issue_code, first_issue_field, and mcp_bad_request log.
+      const invalidGen = await callTool('/mcp', 'generate', {
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'text-to-image',
+        idempotencyKey: 'diag-gen-1',
+        input: { prompt: 'TOP_SECRET_PROMPT_XYZ', resolution: '8K' },
+      });
+      expect(invalidGen.isError).toBe(true);
+      expect(invalidGen.structuredContent.error.code).toBe('invalid_generation');
+
+      // 2. Batch estimate_cost on /mcp/readonly failing on requests[1] attributes failing item's model_id + operation + sanitized issue.
+      const invalidBatch = await callTool('/mcp/readonly', 'estimate_cost', {
+        requests: [
+          {
+            model: 'google/nano-banana-3',
+            operation: 'text-to-image',
+            input: { prompt: 'Shot 1', resolution: '2K' },
+          },
+          {
+            model: 'minimax/h3',
+            operation: 'text-to-video',
+            input: { prompt: 'TOP_SECRET_BATCH_PROMPT', resolution: '1080p', duration: 5 },
+          },
+        ],
+      });
+      expect(invalidBatch.isError).toBe(true);
+      expect(invalidBatch.structuredContent.error.code).toBe('invalid_generation');
+
+      // 3. Batch estimate_cost with arbitrary unknown input key masks field to input.other (zero key leak).
+      const unknownArgBatch = await callTool('/mcp', 'estimate_cost', {
+        requests: [
+          {
+            modelId: 'google/nano-banana-3',
+            operation: 'text-to-image',
+            input: { prompt: 'Shot 1' },
+          },
+          {
+            modelId: 'bytedance/seed-audio-1.5',
+            operation: 'text-to-audio',
+            input: { prompt: 'Warm rain', TOP_SECRET_KEY_ABC: true },
+          },
+        ],
+      });
+      expect(unknownArgBatch.isError).toBe(true);
+
+      // 4. Batch estimate_cost with secret unknown model + secret unknown operation emits model_id: null and omits operation.
+      const secretOpBatch = await callTool('/mcp/readonly', 'estimate_cost', {
+        requests: [
+          {
+            modelId: 'private/sk_secret_model_999',
+            operation: 'TOP_SECRET_OP_999',
+            input: { prompt: 'TOP_SECRET_OP_PROMPT' },
+          },
+        ],
+      });
+      expect(secretOpBatch.isError).toBe(true);
+
+      // 5. Healthy batch estimate_cost resolves first valid catalog model_id + operation without logging mcp_bad_request.
+      const healthyBatch = await callTool('/mcp/readonly', 'estimate_cost', {
+        requests: [
+          {
+            model: 'google/nano-banana-3',
+            operation: 'text-to-image',
+            input: { prompt: 'Shot 1' },
+          },
+          {
+            model: 'minimax/h3',
+            operation: 'text-to-video',
+            input: { prompt: 'Shot 2', resolution: '768p', duration: 5 },
+          },
+        ],
+      });
+      expect(healthyBatch.isError).not.toBe(true);
+
+      // 6. Pre-executeOperation invalid_request on get_model and estimate_cost emits mcp_bad_request log and telemetry.
+      const missingGetModel = await callTool('/mcp/readonly', 'get_model', {});
+      expect(missingGetModel.isError).toBe(true);
+      const missingOpEstimate = await callTool('/mcp', 'estimate_cost', {
+        model: 'google/nano-banana-2',
+      });
+      expect(missingOpEstimate.isError).toBe(true);
+
+      expect(events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: 'mcp_tool_called',
+            distinctId: 'user-diag-1',
+            properties: expect.objectContaining({
+              endpoint: '/mcp',
+              tool_name: 'generate',
+              model_id: 'openai/gpt-image-2.5-flare',
+              operation: 'text-to-image',
+              is_error: true,
+              error_code: 'invalid_generation',
+              first_issue_code: 'unsupported_resolution',
+              first_issue_field: 'input.resolution',
+            }),
+          }),
+          expect.objectContaining({
+            name: 'mcp_readonly_tool_called',
+            properties: expect.objectContaining({
+              tool_name: 'estimate_cost',
+              model_id: 'minimax/h3',
+              operation: 'text-to-video',
+              is_error: true,
+              error_code: 'invalid_generation',
+              first_issue_code: 'unsupported_resolution',
+              first_issue_field: 'input.resolution',
+            }),
+          }),
+          expect.objectContaining({
+            name: 'mcp_tool_called',
+            distinctId: 'user-diag-1',
+            properties: expect.objectContaining({
+              endpoint: '/mcp',
+              tool_name: 'estimate_cost',
+              model_id: 'bytedance/seed-audio-1.5',
+              operation: 'text-to-audio',
+              is_error: true,
+              error_code: 'invalid_generation',
+              first_issue_code: 'unsupported_argument',
+              first_issue_field: 'input.other',
+            }),
+          }),
+          expect.objectContaining({
+            name: 'mcp_readonly_tool_called',
+            properties: expect.objectContaining({
+              tool_name: 'estimate_cost',
+              model_id: 'google/nano-banana-3',
+              operation: 'text-to-image',
+              is_error: false,
+              error_code: null,
+            }),
+          }),
+          expect.objectContaining({
+            name: 'mcp_tool_called',
+            distinctId: 'user-diag-1',
+            properties: expect.objectContaining({
+              endpoint: '/mcp',
+              tool_name: 'estimate_cost',
+              model_id: 'google/nano-banana-2',
+              is_error: true,
+              error_code: 'invalid_request',
+            }),
+          }),
+        ]),
+      );
+
+      const secretOpEvent = events.find(
+        (e) =>
+          e.name === 'mcp_readonly_tool_called' &&
+          e.properties?.tool_name === 'estimate_cost' &&
+          e.properties?.model_id === null,
+      );
+      expect(secretOpEvent).toBeDefined();
+      expect(secretOpEvent?.properties?.operation).toBeUndefined();
+      expect(secretOpEvent?.properties?.is_error).toBe(true);
+      expect(secretOpEvent?.properties?.error_code).toBe('invalid_generation');
+
+      expect(badRequestLogs).toHaveLength(6);
+      expect(badRequestLogs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            event: 'mcp_bad_request',
+            endpoint: '/mcp',
+            toolName: 'generate',
+            errorCode: 'invalid_generation',
+            issueCount: 1,
+            firstIssueCode: 'unsupported_resolution',
+            firstIssueField: 'input.resolution',
+            modelId: 'openai/gpt-image-2.5-flare',
+            operation: 'text-to-image',
+          }),
+          expect.objectContaining({
+            event: 'mcp_bad_request',
+            endpoint: '/mcp/readonly',
+            toolName: 'estimate_cost',
+            errorCode: 'invalid_generation',
+            firstIssueCode: 'unsupported_resolution',
+            firstIssueField: 'input.resolution',
+            modelId: 'minimax/h3',
+            operation: 'text-to-video',
+          }),
+          expect.objectContaining({
+            event: 'mcp_bad_request',
+            endpoint: '/mcp',
+            toolName: 'estimate_cost',
+            errorCode: 'invalid_generation',
+            firstIssueCode: 'unsupported_argument',
+            firstIssueField: 'input.other',
+            modelId: 'bytedance/seed-audio-1.5',
+            operation: 'text-to-audio',
+          }),
+          expect.objectContaining({
+            event: 'mcp_bad_request',
+            endpoint: '/mcp/readonly',
+            toolName: 'get_model',
+            errorCode: 'invalid_request',
+          }),
+          expect.objectContaining({
+            event: 'mcp_bad_request',
+            endpoint: '/mcp',
+            toolName: 'estimate_cost',
+            errorCode: 'invalid_request',
+            modelId: 'google/nano-banana-2',
+          }),
+        ]),
+      );
+
+      const serialized = JSON.stringify({ events, badRequestLogs });
+      expect(serialized).not.toContain('TOP_SECRET_PROMPT_XYZ');
+      expect(serialized).not.toContain('TOP_SECRET_BATCH_PROMPT');
+      expect(serialized).not.toContain('TOP_SECRET_KEY_ABC');
+      expect(serialized).not.toContain('TOP_SECRET_OP_999');
+      expect(serialized).not.toContain('TOP_SECRET_OP_PROMPT');
+      expect(serialized).not.toContain('sk_secret_model_999');
+    } finally {
+      await app.close();
+    }
+  });
 });
 
 describe('which assistant connects', () => {

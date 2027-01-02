@@ -1447,4 +1447,154 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       await app.close();
     }
   });
+
+  it('supports model alias on get_model and estimate_cost (single & batch) and returns plain-text errors', async () => {
+    const app = await buildApp({
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+    });
+    const callReadonly = async (name: string, args: Record<string, unknown>) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/mcp/readonly',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().result;
+    };
+    const assertPlainTextError = (
+      callResult: {
+        isError?: boolean;
+        content: Array<{ type: string; text: string }>;
+        structuredContent: { error: { code: string; message: string } };
+      },
+      expectedCode: string,
+    ) => {
+      expect(callResult.isError).toBe(true);
+      expect(callResult.structuredContent.error.code).toBe(expectedCode);
+      const text = callResult.content[0]?.text ?? '';
+      expect(text).toContain(callResult.structuredContent.error.message);
+      expect(text).not.toMatch(/^\s*\{/);
+    };
+
+    try {
+      // 1. get_model accepts model alias, identical duplicates, rejects conflicts/blank, and returns plain text when omitted.
+      const byId = await callReadonly('get_model', { id: 'openai/gpt-image-2.5-flare' });
+      const byModel = await callReadonly('get_model', { model: 'openai/gpt-image-2.5-flare' });
+      const bySameBoth = await callReadonly('get_model', {
+        id: 'openai/gpt-image-2.5-flare',
+        model: 'openai/gpt-image-2.5-flare',
+      });
+      expect(byId.isError).not.toBe(true);
+      expect(byModel).toEqual(byId);
+      expect(bySameBoth).toEqual(byId);
+
+      const getModelConflict = await callReadonly('get_model', {
+        id: 'openai/gpt-image-2.5-flare',
+        model: 'minimax/h3',
+      });
+      assertPlainTextError(getModelConflict, 'invalid_request');
+
+      const getModelBlank = await callReadonly('get_model', { model: '   ' });
+      assertPlainTextError(getModelBlank, 'invalid_request');
+      expect(getModelBlank.content[0].text).toBe('model must be a non-empty string.');
+
+      const getModelMissing = await callReadonly('get_model', {});
+      assertPlainTextError(getModelMissing, 'invalid_request');
+      expect(getModelMissing.structuredContent.error.example).toEqual({
+        id: 'openai/gpt-image-2.5-flare',
+        operation: 'text-to-image',
+      });
+
+      // 2. estimate_cost accepts model alias in single & batch modes and enforces alias guardrails.
+      const canonicalEstimate = await callReadonly('estimate_cost', {
+        modelId: 'minimax/h3',
+        operation: 'text-to-video',
+        input: { prompt: 'Ocean waves at dawn', resolution: '768p', duration: 5 },
+      });
+      const byModelEstimate = await callReadonly('estimate_cost', {
+        model: 'minimax/h3',
+        operation: 'text-to-video',
+        input: { prompt: 'Ocean waves at dawn', resolution: '768P', duration: 5 },
+      });
+      expect(byModelEstimate.isError).not.toBe(true);
+      expect(byModelEstimate.structuredContent.recommendedMaxCostMicros).toBe(
+        canonicalEstimate.structuredContent.recommendedMaxCostMicros,
+      );
+
+      const batchByModel = await callReadonly('estimate_cost', {
+        requests: [
+          {
+            model: 'minimax/h3',
+            operation: 'text-to-video',
+            input: { prompt: 'Shot 1', resolution: '768p', duration: 5 },
+          },
+          {
+            model: 'bytedance/seedance-2.5',
+            operation: 'text-to-video',
+            input: { prompt: 'Shot 2', resolution: '720p', duration: 5 },
+          },
+        ],
+      });
+      expect(batchByModel.isError).not.toBe(true);
+      expect(batchByModel.structuredContent.estimates).toHaveLength(2);
+
+      const singleConflict = await callReadonly('estimate_cost', {
+        model: 'minimax/h3',
+        modelId: 'google/nano-banana-3',
+        operation: 'text-to-image',
+      });
+      assertPlainTextError(singleConflict, 'invalid_request');
+
+      const singleBlank = await callReadonly('estimate_cost', {
+        model: '   ',
+        operation: 'text-to-image',
+      });
+      assertPlainTextError(singleBlank, 'invalid_request');
+      expect(singleBlank.content[0].text).toBe('model must be a non-empty string.');
+
+      const mixedBatchModel = await callReadonly('estimate_cost', {
+        model: 'minimax/h3',
+        requests: [
+          {
+            model: 'minimax/h3',
+            operation: 'text-to-video',
+            input: { prompt: 'Shot 1', resolution: '768p', duration: 5 },
+          },
+        ],
+      });
+      assertPlainTextError(mixedBatchModel, 'invalid_request');
+
+      const batchConflict = await callReadonly('estimate_cost', {
+        requests: [
+          {
+            model: 'minimax/h3',
+            id: 'google/nano-banana-3',
+            operation: 'text-to-image',
+          },
+        ],
+      });
+      assertPlainTextError(batchConflict, 'invalid_request');
+      expect(batchConflict.structuredContent.error.message).toContain('requests[0]');
+
+      const batchBlank = await callReadonly('estimate_cost', {
+        requests: [
+          {
+            model: '   ',
+            operation: 'text-to-image',
+          },
+        ],
+      });
+      assertPlainTextError(batchBlank, 'invalid_request');
+      expect(batchBlank.structuredContent.error.message).toContain('requests[0].model');
+    } finally {
+      await app.close();
+    }
+  });
 });

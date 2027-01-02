@@ -1,5 +1,6 @@
 import { operationalError } from './operational-error.js';
 import { buildGenerationValidationHint } from './validation-hints.js';
+import { safeBodyShapeHints, safeGenerationIssueField } from './validation-diagnostics.js';
 import { parseTrustedProxies } from './client-ip.js';
 import { registerGovernance } from './governance.js';
 import {
@@ -76,8 +77,6 @@ import type {
 } from '@media-router/contracts';
 import {
   GenerationValidationError,
-  generationArgumentSchema,
-  generationSchema,
   getGenerationDefinition,
   getGenerationSchema,
   mapGenerationAssets,
@@ -199,10 +198,6 @@ const DIAGNOSTIC_400_ROUTES = new Set([
   '/v1/world-sessions',
   '/v1/assets',
 ]);
-const KNOWN_ENVELOPE_FIELDS = new Set(Object.keys(generationSchema.shape));
-const KNOWN_INPUT_FIELDS = new Set(Object.keys(generationArgumentSchema.shape));
-const KNOWN_METADATA_FIELDS = new Set(['project', 'tags']);
-const KNOWN_FEE_ACCEPTANCE_FIELDS = new Set(['policyId', 'policyVersion']);
 const KNOWN_MCP_RPC_METHODS = new Set([
   'initialize',
   'notifications/initialized',
@@ -219,11 +214,6 @@ const KNOWN_MCP_RPC_METHODS = new Set([
   'notifications/cancelled',
   'notifications/progress',
   'server/discover',
-]);
-const KNOWN_CATALOG_MODEL_IDS = new Set(catalog.models.map((model) => model.id));
-const KNOWN_CATALOG_OPERATIONS = new Set<string>([
-  ...generationSchema.shape.operation.options,
-  ...catalog.routes.flatMap((route) => route.operations),
 ]);
 const KNOWN_ZOD_DIAGNOSTIC_FIELDS = new Set([
   'requests',
@@ -252,108 +242,6 @@ function readMcpJsonRpcMethod(body: unknown): string | null {
   if (record.jsonrpc !== '2.0' || typeof record.method !== 'string') return null;
   const method = record.method.trim();
   return method.length > 0 ? method : null;
-}
-
-const KNOWN_UNSUPPORTED_DIAGNOSTIC_KEYS = new Set([
-  'text',
-  'script',
-  'lyrics',
-  'style',
-  'voice_id',
-  'voiceid',
-  'speaker',
-  'speaker_id',
-  'language',
-  'lang',
-  'width',
-  'height',
-  'dimensions',
-  'image',
-  'image_url',
-  'imageurl',
-  'input_image',
-  'images',
-  'reference_image',
-  'reference_images',
-  'reference_audio',
-  'audio_url',
-  'voice_sample',
-  'video',
-  'video_url',
-  'videourl',
-  'input_video',
-  'mesh',
-  'mesh_url',
-  'model_url',
-  'n',
-  'num_outputs',
-  'batch_size',
-  'length',
-  'time',
-  'duration_sec',
-  'duration_s',
-  'audio_duration',
-  'max_duration',
-  'ratio',
-  'format',
-  'end_frame',
-  'start_frame',
-  'fps',
-  'steps',
-  'cfg',
-  'guidance_scale',
-]);
-
-function safeGenerationIssueField(
-  field: string | undefined,
-  code: string | undefined,
-): string | undefined {
-  if (!field) return undefined;
-  const normalized = field.replace(/^requests\[\d+\]\./, '');
-  const [root, second] = normalized.split('.');
-  if (code === 'unsupported_argument') {
-    if (root === 'input' && second) {
-      if (KNOWN_INPUT_FIELDS.has(second)) return `input.${second}`;
-      const lowered = second.toLowerCase();
-      if (KNOWN_UNSUPPORTED_DIAGNOSTIC_KEYS.has(lowered)) return `input.${lowered}`;
-      return 'input.other';
-    }
-    return undefined;
-  }
-  if (!root || !KNOWN_ENVELOPE_FIELDS.has(root)) return 'other';
-  if (root === 'input') {
-    return second && KNOWN_INPUT_FIELDS.has(second) ? `input.${second}` : 'input';
-  }
-  if (root === 'metadata') {
-    return second && KNOWN_METADATA_FIELDS.has(second) ? `metadata.${second}` : 'metadata';
-  }
-  if (root === 'feeAcceptance') {
-    return second && KNOWN_FEE_ACCEPTANCE_FIELDS.has(second)
-      ? `feeAcceptance.${second}`
-      : 'feeAcceptance';
-  }
-  return root;
-}
-
-function safeBodyShapeHints(body: unknown): { modelId?: string; operation?: string } {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return {};
-  const record = body as Record<string, unknown>;
-  const rawModelId = typeof record.modelId === 'string' ? record.modelId.trim() : '';
-  const modelId = rawModelId
-    ? KNOWN_CATALOG_MODEL_IDS.has(rawModelId)
-      ? rawModelId
-      : 'unknown'
-    : undefined;
-  const rawOperation = typeof record.operation === 'string' ? record.operation.trim() : '';
-  const operation = rawOperation
-    ? KNOWN_CATALOG_OPERATIONS.has(rawOperation)
-      ? rawOperation
-      : 'unknown'
-    : undefined;
-  return {
-    ...(modelId ? { modelId } : {}),
-    ...(operation ? { operation } : {}),
-  };
 }
 
 function safeLogErrorCode(error: unknown): { errorCode: string; sqlState?: string } {
