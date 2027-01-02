@@ -870,14 +870,14 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       expect(mcpMismatch.content[0].text).not.toMatch(/^\s*\{/);
       expect(mcpMismatch.content[0].text).toContain('Omit routeId to compare all routes');
 
-      // 7. Missing required media on dry-run estimate_cost surfaces placeholder URL guidance.
-      const missingFrame = await callReadonly('estimate_cost', {
+      // 7. Missing required media on high-variance dry-run estimate_cost surfaces placeholder URL guidance.
+      const missingSourceVideo = await callReadonly('estimate_cost', {
         modelId: 'bytedance/seedance-2.5',
-        operation: 'image-to-video',
-        input: { prompt: 'Gentle pan', duration: 5, resolution: '720p' },
+        operation: 'video-edit',
+        input: { prompt: 'Gentle pan' },
       });
-      expect(missingFrame.isError).toBe(true);
-      expect(missingFrame.structuredContent.error.hint).toContain('placeholder HTTPS URL');
+      expect(missingSourceVideo.isError).toBe(true);
+      expect(missingSourceVideo.structuredContent.error.hint).toContain('placeholder HTTPS URL');
 
       // 8. Snake_case LLM aliases, bare https:// single-asset URLs, stringified count/booleans,
       // unambiguous display model names, and single-operation auto-inference succeed cleanly.
@@ -1595,6 +1595,396 @@ describe('Generation capability canonicalization & MCP estimate_cost id alias', 
       expect(batchBlank.structuredContent.error.message).toContain('requests[0].model');
     } finally {
       await app.close();
+    }
+  });
+
+  it('supports pre-upload dry-run estimates on Tier 1/2 media ops with explicit disclosures while keeping Tier 3, REST, and generate strict', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const dryRunOnlyAdapter = (id: string): ProviderAdapter => ({
+      id,
+      isConfigured: (route) => route.adapter === id,
+      submit: async () => {
+        throw new Error(`Dry-run test must never call ${id} submit`);
+      },
+      poll: async () => {
+        throw new Error(`Dry-run test must never call ${id} poll`);
+      },
+    });
+    const engine = createEngine({
+      pool,
+      vaultKey: '33'.repeat(32),
+      storage,
+      publicUrl: 'https://opengen.example',
+      adapters: [dryRunOnlyAdapter('openai'), dryRunOnlyAdapter('byteplus')],
+      pollIntervalMs: 0,
+    });
+    await engine.initialize();
+    const ws = `ws-dry-run-${randomUUID().slice(0, 8)}`;
+    await engine.ensureWorkspace(ws, 0);
+    const apiKey = await engine.accounts.createKey(ws, {
+      name: 'Pre-Upload Dry-Run Key',
+      scopes: ['read', 'generate'],
+    });
+    const app = await buildApp({
+      engine,
+      publicUrl: 'https://opengen.example',
+      env: { NODE_ENV: 'test' },
+      paymentsAvailable: true,
+      minTopUpUsd: 10,
+      extensions: [
+        {
+          id: 'test-dry-run-free-offer',
+          getInsufficientBalanceExtras: async () => ({
+            topUpTool: 'create_topup_link',
+            minTopUpUsd: 10,
+            freeOffer: {
+              modelId: 'google/nano-banana-3',
+              operation: 'text-to-image',
+              routeId: 'google-gemini-global/google-nano-banana-3',
+              remainingFreeUnits: 2,
+              arguments: {
+                modelId: 'google/nano-banana-3',
+                operation: 'text-to-image',
+                input: { prompt: 'Studio portrait' },
+                billing: 'managed',
+                maxCostMicros: 0,
+              },
+              editArguments: {
+                modelId: 'google/nano-banana-3',
+                operation: 'image-edit',
+                input: {
+                  prompt: 'Edit image',
+                  references: [{ type: 'image', asset: { url: 'https://example.com/in.png' } }],
+                },
+                billing: 'managed',
+                maxCostMicros: 0,
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const callReadonly = async (name: string, args: Record<string, unknown>) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/mcp/readonly',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().result;
+    };
+    const callAuthedMcp = async (name: string, args: Record<string, unknown>) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${apiKey.token}`,
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().result;
+    };
+
+    try {
+      // 1. Tier 1: image-to-video succeeds without firstFrame (and with omitted input/prompt)
+      // and matches explicit-frame price with an explicit assumption disclosure.
+      const explicitI2v = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        input: {
+          prompt: 'Slow cinematic dolly forward',
+          firstFrame: { url: 'https://example.com/frame.png' },
+          duration: 5,
+          resolution: '720p',
+        },
+      });
+      expect(explicitI2v.isError).not.toBe(true);
+
+      const preUploadI2v = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        input: {
+          prompt: 'Slow cinematic dolly forward',
+          duration: 5,
+          resolution: '720p',
+        },
+      });
+      expect(preUploadI2v.isError).not.toBe(true);
+      expect(preUploadI2v.structuredContent.recommendedMaxCostMicros).toBe(
+        explicitI2v.structuredContent.recommendedMaxCostMicros,
+      );
+      expect(preUploadI2v.structuredContent.notices).toEqual(
+        expect.arrayContaining([expect.stringContaining('assumes 1 input frame')]),
+      );
+      expect(preUploadI2v.content[0].text).toContain('assumes 1 input frame');
+      expect(preUploadI2v.content[0].text).not.toContain('opengen.invalid');
+
+      const i2vOmittedInput = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+      });
+      expect(i2vOmittedInput.isError).not.toBe(true);
+      expect(i2vOmittedInput.structuredContent.recommendedMaxCostMicros).toBeGreaterThan(0);
+      expect(i2vOmittedInput.structuredContent.notices).toEqual(
+        expect.arrayContaining([expect.stringContaining('assumes 1 input frame')]),
+      );
+
+      // 2. Tier 1: background-remove (even with omitted operation & input) and image-to-3d succeed.
+      const bgRemove = await callReadonly('estimate_cost', {
+        modelId: 'bria/remove-background',
+      });
+      expect(bgRemove.isError).not.toBe(true);
+      expect(bgRemove.structuredContent.operation).toBe('background-remove');
+      expect(bgRemove.structuredContent.recommendedMaxCostMicros).toBeGreaterThan(0);
+      expect(bgRemove.structuredContent.notices).toEqual(
+        expect.arrayContaining([expect.stringContaining('assumes 1 input image')]),
+      );
+
+      const singleView3d = await callReadonly('estimate_cost', {
+        modelId: 'tripo/tripo-h3.5',
+        operation: 'image-to-3d',
+      });
+      expect(singleView3d.isError).not.toBe(true);
+      expect(singleView3d.structuredContent.recommendedMaxCostMicros).toBeGreaterThan(0);
+      expect(singleView3d.structuredContent.notices).toEqual(
+        expect.arrayContaining([expect.stringContaining('assumes 1 input image')]),
+      );
+
+      const multiView3d = await callReadonly('estimate_cost', {
+        modelId: 'tencent/hunyuan-3d-3.1-pro',
+        operation: 'image-to-3d',
+      });
+      expect(multiView3d.isError).not.toBe(true);
+      expect(multiView3d.structuredContent.recommendedMaxCostMicros).toBeGreaterThan(0);
+      expect(multiView3d.structuredContent.notices).toEqual(
+        expect.arrayContaining([expect.stringContaining('multi-view inputs may adjust price')]),
+      );
+
+      // 3. Tier 2: image-edit succeeds with 1-image quote + extra-reference/mask caveat,
+      // and surfaces $0 free-offer + top-up guidance on authenticated /mcp.
+      const preUploadEdit = await callReadonly('estimate_cost', {
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'image-edit',
+        input: { prompt: 'Warm sunset lighting' },
+      });
+      expect(preUploadEdit.isError).not.toBe(true);
+      expect(preUploadEdit.structuredContent.recommendedMaxCostMicros).toBeGreaterThan(0);
+      expect(preUploadEdit.structuredContent.notices).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('adding extra reference images or a mask can increase the hold'),
+        ]),
+      );
+      expect(preUploadEdit.content[0].text).toContain('assumes 1 input image');
+
+      const authedZeroEdit = await callAuthedMcp('estimate_cost', {
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'image-edit',
+      });
+      expect(authedZeroEdit.isError).not.toBe(true);
+      expect(authedZeroEdit.structuredContent.fundingRequired).toBe(true);
+      expect(authedZeroEdit.structuredContent.topUpTool).toBe('create_topup_link');
+      expect(authedZeroEdit.structuredContent.freeOffer?.modelId).toBe('google/nano-banana-3');
+      expect(authedZeroEdit.structuredContent.notices).toEqual(
+        expect.arrayContaining([expect.stringContaining('assumes 1 input image')]),
+      );
+      expect(authedZeroEdit.content[0].text).toContain('assumes 1 input image');
+      expect(authedZeroEdit.content[0].text).toContain('create_topup_link');
+
+      const authedZeroI2v = await callAuthedMcp('estimate_cost', {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        input: { duration: 5, resolution: '720p' },
+      });
+      expect(authedZeroI2v.isError).not.toBe(true);
+      expect(authedZeroI2v.structuredContent.fundingRequired).toBe(true);
+      expect(authedZeroI2v.structuredContent.topUpTool).toBe('create_topup_link');
+      expect(authedZeroI2v.structuredContent.notices).toEqual(
+        expect.arrayContaining([expect.stringContaining('assumes 1 input frame')]),
+      );
+
+      // 4. Batch mode attaches per-item assumption notices and deduplicates plain-text summary lines.
+      const batchPreUpload = await callReadonly('estimate_cost', {
+        requests: [
+          {
+            modelId: 'bytedance/seedance-2.5',
+            operation: 'image-to-video',
+            input: { duration: 5, resolution: '720p' },
+          },
+          {
+            modelId: 'bytedance/seedance-2.5',
+            operation: 'image-to-video',
+            input: { duration: 8, resolution: '720p' },
+          },
+          {
+            modelId: 'openai/gpt-image-2.5-flare',
+            operation: 'image-edit',
+            input: { prompt: 'Studio lighting' },
+          },
+        ],
+      });
+      expect(batchPreUpload.isError).not.toBe(true);
+      expect(batchPreUpload.structuredContent.estimates).toHaveLength(3);
+      expect(batchPreUpload.structuredContent.estimates[0].notices).toEqual(
+        expect.arrayContaining([expect.stringContaining('assumes 1 input frame')]),
+      );
+      expect(batchPreUpload.structuredContent.estimates[1].notices).toEqual(
+        expect.arrayContaining([expect.stringContaining('assumes 1 input frame')]),
+      );
+      expect(batchPreUpload.structuredContent.estimates[2].notices).toEqual(
+        expect.arrayContaining([expect.stringContaining('assumes 1 input image')]),
+      );
+      const frameNoticeMatches = batchPreUpload.content[0].text.match(
+        /Dry-run estimate assumes 1 input frame/g,
+      );
+      expect(frameNoticeMatches).toHaveLength(1);
+
+      // 5. Validation error on another field (e.g. bad duration) never leaks synthetic .invalid URLs into suggestedRequest or text.
+      const badDurationPreUpload = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        input: { prompt: 'Slow pan', duration: 2, resolution: '720p' },
+      });
+      expect(badDurationPreUpload.isError).toBe(true);
+      expect(badDurationPreUpload.structuredContent.error.code).toBe('invalid_generation');
+      expect(JSON.stringify(badDurationPreUpload.structuredContent)).not.toContain(
+        'opengen.invalid',
+      );
+      expect(badDurationPreUpload.content[0].text).not.toContain('opengen.invalid');
+      expect(badDurationPreUpload.structuredContent.error.suggestedRequest?.input?.firstFrame).toBe(
+        undefined,
+      );
+      const retriedPreUpload = await callReadonly(
+        'estimate_cost',
+        badDurationPreUpload.structuredContent.error.suggestedRequest,
+      );
+      expect(retriedPreUpload.isError).not.toBe(true);
+      expect(retriedPreUpload.structuredContent.notices).toEqual(
+        expect.arrayContaining([expect.stringContaining('assumes 1 input frame')]),
+      );
+
+      // Supplying lastFrame without firstFrame does not fabricate a synthetic firstFrame.
+      const lastFrameOnly = await callReadonly('estimate_cost', {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        input: {
+          prompt: 'Slow pan',
+          lastFrame: { url: 'https://example.com/end.png' },
+        },
+      });
+      expect(lastFrameOnly.isError).toBe(true);
+      expect(lastFrameOnly.structuredContent.error.code).toBe('invalid_generation');
+
+      // 6. Strict guardrails: Tier 3 ops, explicit empty/invalid values, unknown keys, REST, and MCP generate all stay strict.
+      const tier3Checks = [
+        {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'reference-to-video',
+          input: { prompt: 'Keep character', duration: 5, resolution: '720p' },
+        },
+        {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'video-edit',
+          input: { prompt: 'Make it rainy' },
+        },
+        {
+          modelId: 'clarity/clarity-upscaler',
+          operation: 'image-upscale',
+          input: {},
+        },
+        {
+          modelId: 'alibaba/cosyvoice-v3-flash',
+          operation: 'voice-cloning',
+          input: { prompt: 'Hello world' },
+        },
+      ];
+      for (const payload of tier3Checks) {
+        const res = await callReadonly('estimate_cost', payload);
+        expect(res.isError).toBe(true);
+        expect(res.structuredContent.error.code).toBe('invalid_generation');
+      }
+
+      // Explicit empty/null values are never silently overwritten.
+      for (const badExplicit of [
+        {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          input: { prompt: 'Pan', firstFrame: '' },
+        },
+        {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          input: { prompt: 'Pan', firstFrame: null },
+        },
+        {
+          modelId: 'openai/gpt-image-2.5-flare',
+          operation: 'image-edit',
+          input: { prompt: 'Edit', references: [] },
+        },
+        {
+          modelId: 'openai/gpt-image-2.5-flare',
+          operation: 'image-edit',
+          input: { prompt: '' },
+        },
+      ]) {
+        const res = await callReadonly('estimate_cost', badExplicit);
+        expect(res.isError).toBe(true);
+        expect(res.structuredContent.error.code).toBe('invalid_generation');
+      }
+
+      // Unknown/misspelled media key is never masked by placeholder injection.
+      const unknownKeyEdit = await callReadonly('estimate_cost', {
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'image-edit',
+        input: { prompt: 'Edit', image_url: 'https://example.com/in.png' },
+      });
+      expect(unknownKeyEdit.isError).toBe(true);
+      expect(unknownKeyEdit.structuredContent.error.code).toBe('invalid_generation');
+      expect(unknownKeyEdit.structuredContent.error.suggestedFix).toContain(
+        'Remove input.image_url',
+      );
+
+      // REST /v1/pricing/estimate stays strict.
+      const restI2v = await app.inject({
+        method: 'POST',
+        url: '/v1/pricing/estimate',
+        payload: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          input: { prompt: 'Slow pan', duration: 5, resolution: '720p' },
+        },
+      });
+      expect(restI2v.statusCode).toBe(400);
+      expect(restI2v.json().error.code).toBe('invalid_generation');
+
+      // MCP generate stays strict (never injects placeholder media).
+      const mcpGenerateI2v = await callAuthedMcp('generate', {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        idempotencyKey: `strict-i2v-${randomUUID()}`,
+        input: { prompt: 'Slow pan', duration: 5, resolution: '720p' },
+      });
+      expect(mcpGenerateI2v.isError).toBe(true);
+      expect(mcpGenerateI2v.structuredContent.error.code).toBe('invalid_generation');
+    } finally {
+      await app.close();
+      await engine.close();
+      await pg.close();
     }
   });
 });

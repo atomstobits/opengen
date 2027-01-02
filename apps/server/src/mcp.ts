@@ -3866,14 +3866,120 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         };
       };
 
-      /** Adds compact plain-text lines, blockers, and top-up guidance to an estimate response. */
+      const DRY_RUN_PLACEHOLDER_IMAGE_URL = 'https://assets.opengen.invalid/dry-run-input.png';
+
+      /** Adds compact plain-text lines, dry-run assumption notices, blockers, and top-up guidance to an estimate response. */
       const withTopUpOffer = async (
         response: CallToolResult,
         requestedOperation?: Operation,
+        dryRunAssumptions?: {
+          single?: string;
+          batch?: readonly (string | undefined)[];
+          singleInjectedMediaField?: 'firstFrame' | 'references';
+          batchInjectedMediaFields?: readonly ('firstFrame' | 'references' | undefined)[];
+        },
       ): Promise<CallToolResult> => {
-        const estimate = response.structuredContent as
+        if (response.isError) {
+          const stripMediaField = (
+            candidate: unknown,
+            field: 'firstFrame' | 'references' | undefined,
+          ): unknown => {
+            if (!field || !candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+              return candidate;
+            }
+            const record = candidate as Record<string, unknown>;
+            const rawInput = record.input;
+            if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+              return candidate;
+            }
+            const inputRecord = rawInput as Record<string, unknown>;
+            if (!(field in inputRecord)) return candidate;
+            const { [field]: _omitted, ...restInput } = inputRecord;
+            return { ...record, input: restInput };
+          };
+          const errContainer = response.structuredContent as
+            { error?: Record<string, unknown> } | undefined;
+          const suggested = errContainer?.error?.suggestedRequest;
+          if (suggested && typeof suggested === 'object' && !Array.isArray(suggested)) {
+            let cleanedSuggested: unknown = suggested;
+            if (dryRunAssumptions?.singleInjectedMediaField) {
+              cleanedSuggested = stripMediaField(
+                suggested,
+                dryRunAssumptions.singleInjectedMediaField,
+              );
+            } else if (
+              dryRunAssumptions?.batchInjectedMediaFields?.some(Boolean) &&
+              Array.isArray((suggested as Record<string, unknown>).requests)
+            ) {
+              const rawRequests = (suggested as Record<string, unknown>).requests as unknown[];
+              const cleanedRequests = rawRequests.map((item, idx) =>
+                stripMediaField(item, dryRunAssumptions.batchInjectedMediaFields?.[idx]),
+              );
+              if (cleanedRequests.some((item, idx) => item !== rawRequests[idx])) {
+                cleanedSuggested = {
+                  ...(suggested as Record<string, unknown>),
+                  requests: cleanedRequests,
+                };
+              }
+            }
+            if (cleanedSuggested !== suggested) {
+              const existingText =
+                response.content[0]?.type === 'text' ? response.content[0].text : '';
+              const cleanedPayload = {
+                ...errContainer,
+                error: {
+                  ...errContainer?.error,
+                  suggestedRequest: cleanedSuggested,
+                },
+              };
+              const isSerializedJson = existingText.trimStart().startsWith('{');
+              const cleanedText = isSerializedJson
+                ? JSON.stringify(cleanedPayload)
+                : existingText.replaceAll(DRY_RUN_PLACEHOLDER_IMAGE_URL, '<upload-media-url>');
+              return {
+                ...compactResult(cleanedPayload, cleanedText),
+                isError: true,
+              };
+            }
+          }
+          return response;
+        }
+        const rawEstimate = response.structuredContent as
           PricingEstimateResponse | PricingEstimateBatchResponse | undefined;
-        if (response.isError || !estimate) return response;
+        if (!rawEstimate) return response;
+        const mergeNotices = (
+          existing: readonly string[] | undefined,
+          extra: string | undefined,
+        ): string[] => {
+          const base = Array.isArray(existing) ? [...existing] : [];
+          if (extra && !base.includes(extra)) base.push(extra);
+          return base;
+        };
+        let estimate: PricingEstimateResponse | PricingEstimateBatchResponse = rawEstimate;
+        const assumptionLines: string[] = [];
+        if ('estimates' in rawEstimate) {
+          const batchNotes = dryRunAssumptions?.batch;
+          if (batchNotes?.some(Boolean)) {
+            estimate = {
+              ...rawEstimate,
+              estimates: rawEstimate.estimates.map((item, index) => {
+                const note = batchNotes[index];
+                return note ? { ...item, notices: mergeNotices(item.notices, note) } : item;
+              }),
+            };
+            for (const note of batchNotes) {
+              if (note && !assumptionLines.includes(note)) {
+                assumptionLines.push(note);
+              }
+            }
+          }
+        } else if (dryRunAssumptions?.single) {
+          estimate = {
+            ...rawEstimate,
+            notices: mergeNotices(rawEstimate.notices, dryRunAssumptions.single),
+          };
+          assumptionLines.push(dryRunAssumptions.single);
+        }
         const lines =
           'estimates' in estimate
             ? estimate.estimates.map((item, index) => `${index + 1}. ${estimateLine(item)}`)
@@ -3885,8 +3991,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
             .slice(0, 4)
             .map((item) => item.trim().slice(0, 240));
-          const summaryLines =
-            blockers.length > 0 ? [...lines, `Blocked: ${blockers.join(' ')}`] : lines;
+          const summaryLines = [
+            ...lines,
+            ...assumptionLines,
+            ...(blockers.length > 0 ? [`Blocked: ${blockers.join(' ')}`] : []),
+          ];
           return compactResult({ ...estimate }, summaryLines.join('\n'));
         }
         const resolvedOp =
@@ -3926,7 +4035,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           ...(advice.freeOffer !== undefined ? { freeOffer: advice.freeOffer } : {}),
           nextAction,
         };
-        return compactResult(funded, [...lines, nextAction].join('\n'));
+        return compactResult(funded, [...lines, ...assumptionLines, nextAction].join('\n'));
       };
 
       /**
@@ -4084,7 +4193,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Estimate Generation Cost'),
           description:
-            'Stateless dry-run cost and route-eligibility estimator for either a single generation request ({ modelId (or id, model, or routeId), operation, input?, ... }) or a batch of 1–20 requests ({ requests: [...] }, ideal for multi-shot video plans). Accepts confirmed exact catalog aliases (matching get_model) and infers modelId when only routeId is provided. For dry-run estimates only (never generate, which requires canonical fields), input may be omitted for default settings, prompt may be omitted on fixed-price text operations (text-to-image, text-to-video, text-to-3d, world-session), input.text maps to input.prompt on prompt-based models, and exact WxH input.size presets map to resolution+aspectRatio on non-size models only when both are supported; character-priced audio and media-input operations still require their inputs. On invalid_generation, returns suggestedFix, allowedValues, and an optional byte-bounded suggestedRequest (review any parameter changes before approving generate). Computes per-route estimatedCostMicros, recommendedMaxCostMicros, aggregate batch totals (keeping unknown totals null), and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
+            'Stateless dry-run cost and route-eligibility estimator for either a single generation request ({ modelId (or id, model, or routeId), operation, input?, ... }) or a batch of 1–20 requests ({ requests: [...] }, ideal for multi-shot video plans). Accepts confirmed exact catalog aliases (matching get_model) and infers modelId when only routeId is provided. For dry-run estimates only (never generate, which requires canonical fields), input may be omitted for default settings, prompt may be omitted on fixed-price text/image-input operations (text-to-image, text-to-video, text-to-3d, world-session, image-to-video, image-edit, image-to-3d), pre-upload media placeholders are assumed with an explicit disclosure when firstFrame is omitted on image-to-video (and lastFrame, keyframes, and draftJobId are also absent) or references is omitted on image-edit / background-remove / image-to-3d, input.text maps to input.prompt on prompt-based models, and exact WxH input.size presets map to resolution+aspectRatio on non-size models only when both are supported; character-priced audio and high-variance media operations (reference-to-video, video-edit, video-extend, image-upscale, voice-cloning, audio/dubbing) still require their inputs. On invalid_generation, returns suggestedFix, allowedValues, and an optional byte-bounded suggestedRequest (review any parameter changes before approving generate). Computes per-route estimatedCostMicros, recommendedMaxCostMicros, aggregate batch totals (keeping unknown totals null), and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
           inputSchema: {
             modelId: z
               .string()
@@ -4124,7 +4233,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .looseObject({})
               .optional()
               .describe(
-                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, geometryQuality, pbr, maxDurationSeconds, ... }; single-request mode; optional for default dry-run estimates on fixed-price text operations, never omitted on generate). Optional provider watermarks default to off.',
+                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, geometryQuality, pbr, maxDurationSeconds, ... }; single-request mode; optional for default dry-run estimates on fixed-price text and single-image pre-upload operations, never omitted on generate). Optional provider watermarks default to off.',
               ),
             billing: z.enum(['managed', 'byok']).optional().describe('Billing mode.'),
             routeId: z
@@ -4163,6 +4272,14 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             'text-to-video',
             'text-to-3d',
             'world-session',
+            'image-to-video',
+            'image-edit',
+            'image-to-3d',
+          ]);
+          const DRY_RUN_PLACEHOLDER_IMAGE_REF_OPS = new Set<string>([
+            'image-edit',
+            'background-remove',
+            'image-to-3d',
           ]);
           const resolveExactModelAlias = (rawId: string): string => {
             const canonical = canonicalModelId(rawId);
@@ -4182,7 +4299,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           };
           const normalizeDryRunEstimateEntry = (
             entry: Record<string, unknown>,
-          ): Record<string, unknown> => {
+          ): {
+            normalized: Record<string, unknown>;
+            assumptionNotice?: string;
+            injectedMediaField?: 'firstFrame' | 'references';
+          } => {
             const next: Record<string, unknown> = { ...entry };
             const rawRouteId = typeof next.routeId === 'string' ? next.routeId.trim() : '';
             if (rawRouteId) next.routeId = rawRouteId;
@@ -4211,6 +4332,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const normalized = normalizeGenerationInputRaw(next) as Record<string, unknown>;
             const modelId = typeof normalized.modelId === 'string' ? normalized.modelId : '';
             const operation = typeof normalized.operation === 'string' ? normalized.operation : '';
+            let assumptionNotice: string | undefined;
+            let injectedMediaField: 'firstFrame' | 'references' | undefined;
             if (modelId && operation) {
               const matchedProfile = generationProfiles(modelId).find(
                 (profile) => profile.operation === operation,
@@ -4222,15 +4345,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   ])
                 : undefined;
               const rawInput = normalized.input;
-              if (rawInput === undefined) {
-                normalized.input =
-                  matchedProfile?.promptRequired && DRY_RUN_PLACEHOLDER_PROMPT_OPS.has(operation)
-                    ? { prompt: 'Dry-run cost estimate' }
-                    : {};
-              } else if (rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)) {
-                let nextInput = rawInput as Record<string, unknown>;
+              if (
+                rawInput === undefined ||
+                (rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput))
+              ) {
+                const baseInput =
+                  rawInput === undefined ? {} : (rawInput as Record<string, unknown>);
+                let nextInput = baseInput;
                 const ensureMutable = () => {
-                  if (nextInput === rawInput) nextInput = { ...nextInput };
+                  if (nextInput === baseInput) nextInput = { ...nextInput };
                   return nextInput;
                 };
                 if (
@@ -4300,6 +4423,54 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     }
                   }
                 }
+                const hasUnknownInputKey = acceptedFields
+                  ? Object.keys(nextInput).some((key) => !acceptedFields.has(key))
+                  : false;
+                if (
+                  !hasUnknownInputKey &&
+                  matchedProfile &&
+                  acceptedFields &&
+                  operation === 'image-to-video' &&
+                  acceptedFields.has('firstFrame') &&
+                  nextInput.firstFrame === undefined &&
+                  nextInput.lastFrame === undefined &&
+                  nextInput.keyframes === undefined &&
+                  !nextInput.draftJobId
+                ) {
+                  const mutable = ensureMutable();
+                  mutable.firstFrame = { url: DRY_RUN_PLACEHOLDER_IMAGE_URL };
+                  injectedMediaField = 'firstFrame';
+                  assumptionNotice = matchedProfile.capabilities.frames.last
+                    ? 'Dry-run estimate assumes 1 input frame (upload real media before generate; adding lastFrame may adjust price on some routes).'
+                    : 'Dry-run estimate assumes 1 input frame (upload real media before generate).';
+                } else if (
+                  !hasUnknownInputKey &&
+                  matchedProfile &&
+                  acceptedFields &&
+                  DRY_RUN_PLACEHOLDER_IMAGE_REF_OPS.has(operation) &&
+                  acceptedFields.has('references') &&
+                  matchedProfile.capabilities.references.types.includes('image') &&
+                  nextInput.references === undefined
+                ) {
+                  const mutable = ensureMutable();
+                  mutable.references = [
+                    { type: 'image', asset: { url: DRY_RUN_PLACEHOLDER_IMAGE_URL } },
+                  ];
+                  injectedMediaField = 'references';
+                  if (operation === 'image-edit') {
+                    assumptionNotice =
+                      'Dry-run estimate assumes 1 input image (upload real media before generate; adding extra reference images or a mask can increase the hold — re-estimate with final assets before generate).';
+                  } else if (
+                    operation === 'image-to-3d' &&
+                    (matchedProfile.capabilities.references.maximum.image ?? 1) > 1
+                  ) {
+                    assumptionNotice =
+                      'Dry-run estimate assumes 1 input image (upload real media before generate; multi-view inputs may adjust price on some routes — re-estimate with final assets before generate).';
+                  } else {
+                    assumptionNotice =
+                      'Dry-run estimate assumes 1 input image (upload real media before generate).';
+                  }
+                }
                 if (
                   nextInput.prompt === undefined &&
                   !nextInput.draftJobId &&
@@ -4309,12 +4480,16 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   const mutable = ensureMutable();
                   mutable.prompt = 'Dry-run cost estimate';
                 }
-                if (nextInput !== rawInput) {
+                if (rawInput === undefined || nextInput !== baseInput) {
                   normalized.input = nextInput;
                 }
               }
             }
-            return normalized;
+            return {
+              normalized,
+              ...(assumptionNotice ? { assumptionNotice } : {}),
+              ...(injectedMediaField ? { injectedMediaField } : {}),
+            };
           };
 
           if (args.requests !== undefined) {
@@ -4336,11 +4511,16 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               );
             }
             const normalizedRequests: Record<string, unknown>[] = [];
+            const batchAssumptionNotices: (string | undefined)[] = [];
+            const batchInjectedMediaFields: ('firstFrame' | 'references' | undefined)[] = [];
             for (const [index, entry] of args.requests.entries()) {
               const hasId = 'id' in entry && entry.id !== undefined;
               const hasModel = 'model' in entry && entry.model !== undefined;
               if (!hasId && !hasModel) {
-                normalizedRequests.push(normalizeDryRunEstimateEntry(entry));
+                const prepared = normalizeDryRunEstimateEntry(entry);
+                normalizedRequests.push(prepared.normalized);
+                batchAssumptionNotices.push(prepared.assumptionNotice);
+                batchInjectedMediaFields.push(prepared.injectedMediaField);
                 continue;
               }
               let trimmedEntryId: string | undefined;
@@ -4385,9 +4565,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ]);
               }
               const { id: _entryAliasId, model: _entryAliasModel, ...restEntry } = entry;
-              normalizedRequests.push(
-                normalizeDryRunEstimateEntry({ ...restEntry, modelId: providedEntryIds[0] }),
-              );
+              const prepared = normalizeDryRunEstimateEntry({
+                ...restEntry,
+                modelId: providedEntryIds[0],
+              });
+              normalizedRequests.push(prepared.normalized);
+              batchAssumptionNotices.push(prepared.assumptionNotice);
+              batchInjectedMediaFields.push(prepared.injectedMediaField);
             }
             return withTopUpOffer(
               await executeOperation(
@@ -4396,6 +4580,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 undefined,
                 true,
               ),
+              undefined,
+              batchAssumptionNotices.some(Boolean) || batchInjectedMediaFields.some(Boolean)
+                ? {
+                    batch: batchAssumptionNotices,
+                    batchInjectedMediaFields,
+                  }
+                : undefined,
             );
           }
           const trimmedId = args.id?.trim();
@@ -4420,7 +4611,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           }
           const resolvedModelId = providedIds[0];
           const { id: _aliasId, model: _aliasModel, ...restArgs } = args;
-          const normalizedArgs = normalizeDryRunEstimateEntry(
+          const {
+            normalized: normalizedArgs,
+            assumptionNotice,
+            injectedMediaField,
+          } = normalizeDryRunEstimateEntry(
             resolvedModelId ? { ...restArgs, modelId: resolvedModelId } : restArgs,
           );
           if (!normalizedArgs.modelId || !normalizedArgs.operation) {
@@ -4445,6 +4640,12 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           return withTopUpOffer(
             await executeOperation('pricing.estimate', normalizedArgs, undefined, true),
             normalizedArgs.operation as Operation,
+            assumptionNotice || injectedMediaField
+              ? {
+                  ...(assumptionNotice ? { single: assumptionNotice } : {}),
+                  ...(injectedMediaField ? { singleInjectedMediaField: injectedMediaField } : {}),
+                }
+              : undefined,
           );
         },
       );
