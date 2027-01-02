@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { recoveryContext, recoveryKey } from '../app/playground-recovery';
+import { hydrated } from './hydration-helpers';
 import {
   expectPlaygroundModel,
   expectPlaygroundOperation,
@@ -110,11 +111,14 @@ test('desktop controls follow the expanded gallery and keep focused settings abo
   const form = page.locator('#playground-input-form');
   const pricing = page.locator('#playground-pricing');
   const generate = page.getByTestId('playground-signin-cta');
+  const seeAll = gallery.getByRole('button', { name: /^See all/ });
   await expect(generate).toBeInViewport();
+  await hydrated(seeAll);
+  await page.waitForLoadState('networkidle');
   await page.evaluate(() => document.fonts.ready);
   const height = () => form.evaluate((node) => node.clientHeight);
   const collapsed = await height();
-  await gallery.getByRole('button', { name: /^See all/ }).click();
+  await seeAll.click();
   await expect.poll(height).toBeGreaterThan(collapsed);
   const panelHeight = await form.evaluate((node) => node.parentElement!.offsetHeight);
   expect(panelHeight).toBe(await gallery.evaluate((node: HTMLElement) => node.offsetHeight));
