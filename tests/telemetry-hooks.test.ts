@@ -926,11 +926,11 @@ describe('OSS vendor-neutral telemetry hooks', () => {
       });
       expect(secretOpBatch.isError).toBe(true);
 
-      // 5. Healthy batch estimate_cost resolves first valid catalog model_id + operation without logging mcp_bad_request.
+      // 5. Healthy batch estimate_cost resolves first valid catalog model_id (including unique display name) + operation without logging mcp_bad_request.
       const healthyBatch = await callTool('/mcp/readonly', 'estimate_cost', {
         requests: [
           {
-            model: 'google/nano-banana-3',
+            model: 'Nano Banana 3',
             operation: 'text-to-image',
             input: { prompt: 'Shot 1' },
           },

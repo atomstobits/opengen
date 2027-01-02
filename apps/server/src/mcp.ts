@@ -2096,6 +2096,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             item.aliases.some((alias) => alias.toLowerCase() === lower),
         );
         if (ciExact) return ciExact.id;
+        const byName = catalog.models.filter((item) => item.name.toLowerCase() === lower);
+        if (byName.length === 1) return byName[0]!.id;
         const series = getSeriesDetail(trimmed);
         if (series && series.models.length === 1) {
           return series.models[0]!.id;
